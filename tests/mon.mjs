@@ -323,6 +323,29 @@ const P=idOf(30,21), Q=idOf(30,22);
   t=await W.jobMonTick(envT,{});
   ok(t.warn===0&&dmSent.length===0&&dcCalls.length===0,'★★同じ知らせは2回出さない');
   ok(!dcCalls.some((c)=>/guilds/.test(c.path)&&c.m==='GET'),'★会員のメッセージや一覧は読まない');
+  /* 大勢いても、手を入れる人だけを見る（もう知らせた人で枠を使い切らない）。 */
+  const envN=await mkEnv(); reset();
+  const iso=(ms)=>new Date(ms).toISOString();
+  for(let i=0;i<60;i++)                                    // もう知らせた60人（あと5〜11時間）
+    await envN.DB.prepare(`INSERT INTO mon (dc,state,from_at,end_at,code,code_to,warn_at,n,at,created_at) VALUES (?,'active',?,?,?,?,?,1,?,?)`)
+      .bind(String(5000+i),iso(Date.now()-60*3600000),iso(Date.now()+(5+i/10)*3600000),'MON-OLD0-'+String(1000+i),iso(Date.now()+90*3600000),
+            iso(Date.now()-3600000),iso(Date.now()),iso(Date.now())).run();
+  for(let i=0;i<100;i++)                                   // まだ先の100人
+    await envN.DB.prepare(`INSERT INTO mon (dc,state,from_at,end_at,code,code_to,n,at,created_at) VALUES (?,'active',?,?,?,?,1,?,?)`)
+      .bind(String(6000+i),iso(Date.now()),iso(Date.now()+70*3600000),'MON-FAR0-'+String(1000+i),iso(Date.now()+140*3600000),iso(Date.now()),iso(Date.now())).run();
+  await envN.DB.prepare(`INSERT INTO mon (dc,state,from_at,end_at,code,code_to,n,at,created_at) VALUES ('7001','active',?,?,?,?,1,?,?)`)
+    .bind(iso(Date.now()-61*3600000),iso(Date.now()+11.5*3600000),'MON-NEW0-0001',iso(Date.now()+90*3600000),iso(Date.now()),iso(Date.now())).run();
+  await envN.DB.prepare(`INSERT INTO mon (dc,state,from_at,end_at,code,code_to,warn_at,n,at,created_at) VALUES ('7002','active',?,?,?,?,?,1,?,?)`)
+    .bind(iso(Date.now()-73*3600000),iso(Date.now()-60000),'MON-END0-0001',iso(Date.now()+70*3600000),iso(Date.now()-12*3600000),iso(Date.now()),iso(Date.now())).run();
+  t=await W.jobMonTick(envN,{});
+  ok(t.warn===1&&t.end===1&&(await row(envN,'7001')).warn_at&&(await row(envN,'7002')).state==='ended',
+     '★★★モニターが大勢いても、知らせる人・終わる人を取りこぼさない（もう知らせた人・まだ先の人で枠を使い切らない）');
+  ok(dcCalls.length<=6,'★手を入れる人のぶんだけ Discord を呼ぶ（'+dcCalls.length+'回）');
+  /* 一度に大勢が終わるときは、1回の見回りで40人まで。残りは次の回。 */
+  await envN.DB.prepare(`UPDATE mon SET end_at=? WHERE dc LIKE '50%'`).bind(iso(Date.now()-1000)).run();
+  t=await W.jobMonTick(envN,{});
+  const t2n=await W.jobMonTick(envN,{});
+  ok(t.end===40&&t2n.end===20,'★★一度に大勢が終わるときは、1回に40人まで・残りは次の回（'+t.end+'＋'+t2n.end+'）');
 }
 
 console.log('=== ⑧ 終了：ロールを外す・終了の DM ===');
@@ -404,6 +427,15 @@ console.log('=== ⑨ コードの注文が来たら、自動でつなぐ ===');
   const n1=await row(env2,N);
   ok(n1.used_order==='88010'&&n1.state==='active'&&roles[N].has(ROLE.monitor)&&/ロールは手で付けてください/.test(told[0]||''),
      '★★ロールの自動が切なら、つなぐだけ。モニターのロールは時間まで残し、運営に「手で付けて」と知らせる');
+  /* コードが discount_applications の側にだけ入っている形の注文でも拾う。 */
+  const env3=await mkEnv(); reset();
+  const O=idOf(30,33);
+  await press(env3,O);
+  const o0=await row(env3,O);
+  const od=order(88020,'7000007777','');
+  od.discount_applications=[{ type:'discount_code', code:o0.code, value:'50.0', value_type:'percentage' },{ type:'automatic', title:'MON-XXXX-YYYY' }];
+  h=await hook(env3,od);
+  ok(h.mon&&h.mon.linked===true&&(await row(env3,O)).used_order==='88020','★★コードが discount_applications の側に入っている注文でも拾う');
   /* コードの付いていない注文・知らないコード。 */
   reset();
   h=await hook(env2,order(88011,'7000009999','SUMMER10'));

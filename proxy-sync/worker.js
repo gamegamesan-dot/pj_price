@@ -17741,7 +17741,7 @@ async function memHook(env, request) {
 const MON_MSG_KEY = "mon.msg";          // ボタンのメッセージ（チャンネルとメッセージの番号）
 const MON_HOURS = 72, MON_CODE_DAYS = 3, MON_MIN_AGE = 7, MON_WARN_H = 12;
 const MON_BTN_START = "pj_mon_start", MON_BTN_STATE = "pj_mon_state";
-const MON_TICK_MAX = 20;                // 1回の見回りで見る人数
+const MON_TICK_MAX = 40;                // 1回の見回りで手を入れる人数（終了・知らせ・コードの作り直し）
 const MON_CODE_RETRY = 3;               // 1回の見回りで作り直すコードの数
 const MON_ROWS_MAX = 300;               // 一覧に出す人数
 const DC_EPOCH_MS = 1420070400000;      // Discord の番号の起点（2015-01-01）
@@ -18072,16 +18072,25 @@ async function monEndOne(env, run, cfg, row, now) {
 async function jobMonTick(env, opt) {
   const res = { ok: false, end: 0, warn: 0, code: 0, fail: 0 };
   if (!(await monOk(env))) { res.ok = true; res.skip = "no_table"; return res; }
+  const any = await env.DB.prepare(`SELECT 1 AS x FROM mon WHERE state='active' LIMIT 1`).first();
+  if (!any) { res.ok = true; return res; }
+  const cfg = await monSettings(env);
   const now = Date.now();
-  const far = new Date(now + 240 * 3600000).toISOString();      // 知らせの時間の上限（240時間）より先は見ない
+  const nowI = new Date(now).toISOString();
+  const edge = new Date(now + cfg.warnH * 3600000).toISOString();
+  /* **手を入れる人だけ**を読む（もう知らせた人・まだ先の人で枠を使い切らない）。
+     順番：終わる人 → 知らせる人 → コードを作り直す人。 */
   const q = await env.DB.prepare(
-    `SELECT * FROM mon WHERE state='active' AND (end_at<=?1 OR COALESCE(code,'')='')
-      ORDER BY end_at ASC LIMIT ${MON_TICK_MAX}`).bind(far).all();
+    `SELECT * FROM mon WHERE state='active' AND (
+         end_at<=?1
+      OR (?3>0 AND COALESCE(warn_at,'')='' AND COALESCE(used_order,'')='' AND end_at<=?2)
+      OR (COALESCE(code,'')='' AND COALESCE(used_order,'')=''))
+      ORDER BY CASE WHEN end_at<=?1 THEN 0 WHEN COALESCE(code,'')<>'' THEN 1 ELSE 2 END, end_at ASC
+      LIMIT ${MON_TICK_MAX}`).bind(nowI, edge, cfg.warnH).all();
   const rows = (q && q.results) || [];
   if (!rows.length) { res.ok = true; return res; }
   const run = newRun("mon-tick");
   try {
-    const cfg = await monSettings(env);
     let made = 0;
     for (const row of rows) {
       const end = Date.parse(String(row.end_at || "")) || 0;
@@ -18118,7 +18127,10 @@ async function jobMonTick(env, opt) {
 /* ---- 注文に半額コードが付いていたら、その人をつなぐ（/mem/hook から）。 ---- */
 async function monCodeUsed(env, run, order, cfg, paid) {
   const o = order || {};
+  /* コードは discount_codes に入る。入っていない形の注文に備えて、discount_applications（種類が discount_code）も見る。 */
   const codes = (Array.isArray(o.discount_codes) ? o.discount_codes : [])
+    .concat((Array.isArray(o.discount_applications) ? o.discount_applications : [])
+      .filter((x) => String((x || {}).type || "") === "discount_code"))
     .map((x) => String((x || {}).code || "").trim().toUpperCase()).filter((c) => /^MON-/.test(c));
   if (!codes.length || !(await monOk(env))) return null;
   const row = await env.DB.prepare(`SELECT * FROM mon WHERE code=? LIMIT 1`).bind(codes[0]).first();
