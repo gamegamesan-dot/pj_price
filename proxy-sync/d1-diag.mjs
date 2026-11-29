@@ -126,6 +126,28 @@ export const Q_SUB_KICK =
 export const Q_AMZ_CART_LOW =
   "SELECT COUNT(*) AS n FROM mw_amz WHERE basis='カート' AND COALESCE(low,0)>0 "
   + "AND COALESCE(price,0)>0 AND price < low * 0.9";
+/* 8.122 ⚙の仕分けの裏づけ：設定の書き込み履歴から、**どの欄を何回変えたか**だけを数える。
+   読むのは時刻と欄の名前（keys）だけ。**値（before_json／after_json）は読まない。** */
+export const Q_CFG_KEYS = "SELECT at, keys FROM settings_log ORDER BY id DESC LIMIT 1000";
+export function cfgKeysSum(rows) {
+  const by = {};
+  let writes = 0, first = "", last = "";
+  for (const r of (rows || [])) {
+    const at = String(r.at || "");
+    writes++;
+    if (!last || at > last) last = at;
+    if (!first || at < first) first = at;
+    for (const k of String(r.keys || "").split(",")) {
+      const key = k.trim();
+      if (!/^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(key)) continue;
+      const o = by[key] || (by[key] = { key: key, n: 0, last: "" });
+      o.n++;
+      if (at > o.last) o.last = at;
+    }
+  }
+  const list = Object.keys(by).map((k) => by[k]).sort((a, b) => (b.n - a.n) || (a.key < b.key ? -1 : 1));
+  return { writes: writes, first: first, last: last, list: list };
+}
 /* 8.121 半額コードを API で作れるかの試し（印と結果）。 */
 export function discKickSql(at) {
   const q = (x) => "'" + String(x).replace(/'/g, "''") + "'";
@@ -229,6 +251,16 @@ function main() {
       const last = (k.rows || []).filter((r) => r.k === "sub.kick.last")[0];
       if (!last) console.log("（まだ配っていません）");
       else for (const line of subKickText(last.v)) console.log(line);
+    }
+  }
+  if (args.includes("--cfg-keys")) {
+    const res = q(Q_CFG_KEYS);
+    console.log("\n=== ⚙の欄を変えた回数（設定の書き込み履歴・値は読まない）===");
+    if (!res.ok) console.log("読めませんでした：" + clean(res.err, 200));
+    else {
+      const c = cfgKeysSum(res.rows);
+      console.log("書き込み " + c.writes + "回（" + clean(c.first, 10) + " 〜 " + clean(c.last, 10) + "）・変えたことのある欄 " + c.list.length);
+      for (const x of c.list) console.log("CFGKEY " + clean(x.key, 40) + " " + x.n + " " + clean(x.last, 10));
     }
   }
   if (args.includes("--discount-kick")) {

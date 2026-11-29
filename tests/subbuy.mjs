@@ -186,4 +186,12 @@ console.log('=== ⑦ 会員の一覧・確認用の出力・表が無いとき =
      '★★⚙を控えて pj-sync に渡す');
   ok(/function memWeekHtml/.test(h),'★会員の一覧に今週の点数を出す');
 }
+console.log('=== ⑧ ⚙の欄を変えた回数（8.122・仕分けの裏づけ）===');
+{
+  ok(!/before_json|after_json/.test(DIAG.Q_CFG_KEYS),'★★★履歴の値（前の値・後の値）は読まない');
+  const c=DIAG.cfgKeysSum([{ at:'2026-11-20T00:00:00Z', keys:'subMonFrom,fx' },{ at:'2026-11-25T00:00:00Z', keys:'subMonFrom' },
+    { at:'2026-11-10T00:00:00Z', keys:'bad key!,memGuild' }]);
+  ok(c.writes===3&&c.list[0].key==='subMonFrom'&&c.list[0].n===2&&c.list[0].last.slice(0,10)==='2026-11-25','★★欄ごとに回数と最後の日を数える（多い順）');
+  ok(!c.list.some((x)=>/bad/.test(x.key)),'★欄の名前でないものは出さない');
+}
 T.done();
