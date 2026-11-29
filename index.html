@@ -300,6 +300,12 @@ body.staff #syncOnHandFix{display:none !important}
 .cfgband{font-size:11.5px;font-weight:800;color:var(--mute);letter-spacing:.04em;
          margin:14px 2px 4px;display:flex;gap:6px;align-items:baseline}
 .cfgbandn{font-size:10.5px;font-weight:400}
+/* 8.124 ⚙の「ふだん使う／固定の設定」。隠すのは class だけ（検索の出す・隠すとは別）。 */
+.cfgvoff{display:none!important}
+#cfgViewBar .btn{padding:6px 8px;font-size:12.5px}
+#cfgViewBar .btn[aria-pressed="true"]{background:var(--ink);color:#fff}
+.cfgpin{font-size:11px;font-weight:700;padding:1px 7px;margin-left:6px;border:1px dashed var(--ink-2);
+  border-radius:10px;background:#fff;color:var(--ink-2);white-space:nowrap;flex:0 0 auto}
 .cfgg>summary.cfggsum{list-style:none;cursor:pointer;font-size:13.5px;font-weight:700;
          padding:11px 13px;display:flex;gap:8px;align-items:center;user-select:none}
 .cfgg>summary.cfggsum::-webkit-details-marker{display:none}
@@ -1870,6 +1876,408 @@ body.staff #syncOnHandFix{display:none !important}
     <div class="note2" id="cfgFindNote" style="margin:2px 0 0"></div>
     <nav class="toc" id="cfgFindBox"></nav>
   </div>
+  <!-- 8.124（カジの依頼）⚙を「ふだん使う」と「固定の設定」に分ける。欄は動かさず、出す・隠すだけを切り替える。 -->
+  <div class="body" id="cfgViewBar" style="padding:4px 2px 0">
+    <div style="display:flex;gap:6px">
+      <button class="btn" type="button" data-cfgview="a" aria-pressed="true" style="flex:1">ふだん使う</button>
+      <button class="btn" type="button" data-cfgview="b" aria-pressed="false" style="flex:1">固定の設定</button>
+      <button class="btn" type="button" data-cfgview="all" aria-pressed="false" style="flex:1">すべて</button>
+    </div>
+    <div style="display:flex;gap:6px;margin-top:4px;align-items:center;flex-wrap:wrap">
+      <button class="cfgpin" type="button" id="cfgPinEdit" aria-pressed="false" style="margin-left:0">出し入れする</button>
+      <span class="note2" id="cfgViewNote" style="margin:0"></span>
+    </div>
+    <div id="cfgTouchBox"></div>
+  </div>
+
+  <!-- 8.124（カジの依頼）会員まわり（会員・配信・Discord・会員便）を「Amazon刈取（国内FBA）」から出して、
+       「会員（Omakase Search）」のまとまりにした。**欄の id・保存の名前は変えていない**（置き場所だけ）。 -->
+  <div class="cfgband admcfg" id="cfgBandmem" data-toc="会員">会員（Omakase Search）<span class="cfgbandn">会員・配信・Discord・会員便</span></div>
+  <section class="admcfg" id="cfgBoxMem">
+    <details class="cfgg" id="cfgMemBox" data-cfgg="mem">
+      <summary class="cfggsum">会員とロール（つなぐ・一覧・月額課金）<span class="cfggn"></span></summary>
+      <div class="body">
+        <!-- 8.56（カジの依頼）会員の月額課金と Discord のロール。
+             pj からは定期購入を読めないので、**支払いの注文**だけを見る。
+             つなぎは**カジが手で**（カジの決定C）。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>会員の月額課金と Discord のロール</b></div>
+        <div class="note2" style="margin:0 0 6px">Shopify の<b>支払いの注文</b>（毎月の自動課金）を受けて、<b>支払い済みの期限</b>を1か月延ばします。<b>期限＋猶予</b>を過ぎたらロールを外します（<b>追い出しはしません</b>）。触るのは<b>下に入れた4つのロールだけ</b>です。残すのは<b>会員番号・Discord の番号・プラン・期限・状態</b>だけで、<b>氏名・住所・メールは残しません</b>。</div>
+        <div class="chk cfgprice"><input type="checkbox" id="memOn"><label for="memOn" style="flex:1"><b>ロールを自動で付け外しする</b>（切ると数えるだけ・手の付け直しは押せます）</label></div>
+        <div class="row cfgprice"><label for="memGuild">サーバーID（Discord）</label><input type="text" id="memGuild" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="row cfgprice"><label for="memRoleMonitor">ロールID：モニター／ライト</label><input type="text" id="memRoleMonitor" value="" inputmode="numeric"><input type="text" id="memRoleLight" value="" inputmode="numeric"></div>
+        <div class="row cfgprice"><label for="memRoleStandard">ロールID：スタンダード／プレミアム</label><input type="text" id="memRoleStandard" value="" inputmode="numeric"><input type="text" id="memRolePremium" value="" inputmode="numeric"></div>
+        <div class="note2" style="margin:0 0 6px">ロールID は Discord で<b>ロールを右クリック→「IDをコピー」</b>。ボットに<b>「ロールの管理」</b>が要り、<b>ボットのロールを4つのロールより上</b>に並べてください（下にあると付けられません）。</div>
+        <div class="row cfgprice"><label for="memVarLight">バリアント番号：ライト／スタンダード／プレミアム</label><input type="text" id="memVarLight" value="" inputmode="numeric"><input type="text" id="memVarStandard" value="" inputmode="numeric"><input type="text" id="memVarPremium" value="" inputmode="numeric"></div>
+        <div class="note2" style="margin:0 0 6px">Shopify の商品「Omakase Stock 会員（月額）」の<b>種類（バリアント）の番号</b>です。注文の行がどのプランかを、この番号で見分けます（<b>合わない注文は何もしません</b>）。</div>
+        <div class="row cfgprice"><label for="memGrace">猶予／モニターの日数</label><input type="number" id="memGrace" value="3" step="1" min="0" max="60" inputmode="numeric"><input type="number" id="memMonDays" value="21" step="1" min="1" max="180" inputmode="numeric"><span class="unit">日</span></div>
+        <div class="chk cfgprice"><input type="checkbox" id="memStack" checked><label for="memStack" style="flex:1"><b>上のプランには下のロールも付ける</b>（積み上げ。プレミアム＝ライト＋スタンダード＋プレミアム。<b>モニターは別</b>）</label></div>
+        <div class="chk cfgprice"><input type="checkbox" id="memMonOff" checked><label for="memMonOff" style="flex:1"><b>モニターのロールを3週間で外す</b>（切ると残します）</label></div>
+        <div class="chk cfgprice"><input type="checkbox" id="memKeepName" checked><label for="memKeepName" style="flex:1">Discord の<b>表示名</b>も控える（切ると番号だけ。氏名は残しません）</label></div>
+        <!-- 8.118（カジの依頼）紹介のお礼。お礼は支払いの注文の金額から出す（月額の金額は pj に持たせない）。 -->
+        <div class="row cfgprice"><label for="memRefRate">紹介のお礼の率／最長の月数</label><input type="number" id="memRefRate" value="40" step="1" min="0" max="100" inputmode="numeric"><span class="unit">%</span><input type="number" id="memRefMonths" value="12" step="1" min="1" max="120" inputmode="numeric"><span class="unit">か月</span></div>
+        <div class="note2" style="margin:0 0 6px">紹介のお礼は、紹介した会員の<b>有料プラン（ライト・スタンダード・プレミアム）の支払いの注文の金額</b>×率で、会員ごとに<b>最初の有料の支払いから最長の月数まで</b>数えます。<b>モニターの期間は数えません</b>。会員の一覧に月ごとの合計を出します。</div>
+        <div class="note2" style="margin:8px 0 2px"><b>手でつなぐ</b>（Shopify の会員番号と Discord の番号）</div>
+        <div class="row cfgprice"><label for="memLinkCust">会員番号／Discord の番号</label><input type="text" id="memLinkCust" value="" inputmode="numeric"><input type="text" id="memLinkDc" value="" inputmode="numeric"></div>
+        <div class="row cfgprice"><label for="memLinkPlan">プラン（モニターのときだけ選びます）／表示名</label><select id="memLinkPlan"><option value="">そのまま（注文で決める）</option><option value="monitor">モニター</option><option value="light">ライト</option><option value="standard">スタンダード</option><option value="premium">プレミアム</option></select><input type="text" id="memLinkName" value="" inputmode="text" placeholder="表示名（任意）"></div>
+        <div class="row cfgprice"><label for="memLinkRef">紹介者（任意）</label><input type="text" id="memLinkRef" value="" inputmode="text" maxlength="24" placeholder="呼び名か紹介コード（例：NAKANO）" style="flex:1"></div>
+        <div class="note2" style="margin:0 0 6px">紹介者は<b>呼び名か紹介コードだけ</b>（<b>氏名・住所・メールは入れません</b>）。紹介者がいない人は「本人」と入れると「紹介者なし（本人）」になります。空のままなら、今の紹介者は変えません。</div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn cfgprice" id="memLinkBtn" onclick="memLinkGo();return false" style="flex:1">つなぐ</button>
+          <button class="btn cfgprice" id="memListBtn" onclick="memListGo();return false" style="flex:1">会員の一覧を見る</button>
+          <button class="btn cfgprice" id="memSyncBtn" onclick="memSyncGo();return false" style="flex:1">ぜんぶ付け直す</button>
+        </div>
+        <div class="note2" id="memNote" style="margin-top:2px"></div>
+        <div id="memBox"></div>
+      </div>
+    </details>
+    <details class="cfgg" id="cfgMemSendBox" data-cfgg="memsend">
+      <summary class="cfggsum">配信（入／切・件数・一覧・モニター）<span class="cfggn"></span></summary>
+      <div class="body">
+        <!-- 8.11（【Y】）会員向け Discord の配信。いまはモニターだけ動かす。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>会員向け Discord の配信</b></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subOn"><label for="subOn" style="flex:1"><b>配信を使う</b>（平日の朝に自動で送る）</label></div>
+        <div class="note2" style="margin:0 0 4px">オフのあいだは<b>自動では送りません</b>。仕入れタブの「<b>今すぐ送る</b>」は、オフでも押せます（最初はこの形で始められます）。</div>
+        <div class="row cfgprice"><label for="subHour">配信の時刻（平日）</label><input type="number" id="subHour" value="8" step="1" min="0" max="23" inputmode="numeric"><span class="unit">時（日本時間）</span></div>
+        <div class="note2" style="margin:0 0 4px">毎時07分の回で見るので、8時の設定なら <b>8:07 ごろ</b>に出ます。土日は送りません。</div>
+        <div class="chk cfgprice"><input type="checkbox" id="subPre" checked><label for="subPre" style="flex:1">前日に「明日 ○時に配信します」の予告を出す</label></div>
+        <div class="row cfgprice"><label for="subDomain">Shopify のドメイン</label><input type="text" id="subDomain" value="" placeholder="omakase-ship.myshopify.com" style="flex:1"></div>
+        <div class="note2" style="margin:0 0 6px">購入リンクは <code>https://&lt;ここ&gt;/products/sub-&lt;JAN&gt;</code> になります。独自ドメインにしたらここを書き換えてください。<b>鍵（SHOPLOCK）がかかっているので、ログインしていない人はログイン画面に飛びます</b>（そのままでよいです）。<br><code>https://</code> や末尾の <code>/</code> が付いていても受け付けます（入れたあとに整えます）。</div>
+        <!-- 8.80（カジの依頼）自動配信。PC を開いていなくても pj-sync が
+             定時に 選ぶ → チェック → Shopify に作る → カードを出す → 報告 まで行う。
+             時刻・夜中の止め・チェックの決まりは shared/subauto.js の1か所。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>自動配信</b>（PC を開いていなくても pj-sync が配信します）</div>
+        <div class="chk cfgprice"><input type="checkbox" id="subAutoOn"><label for="subAutoOn" style="flex:1"><b>自動配信を使う</b>（<span id="subAutoTxt">いまは止めています</span>）</label></div>
+        <div class="note2" style="margin:0 0 4px">オンにすると、pj-sync が決まった時刻に <b>候補を選ぶ → 配信前のチェック → Shopify に会員用の商品（非公開）を作る → カードを出す → 運営に報告</b> までを自分でやります。<br>オンのあいだは、上の「<b>平日の朝の配信</b>」と前日の予告は出しません（こちらがまとめて受け持ちます）。MW で在庫が切れた品のカードは「<b>完売</b>」に書き換え、Shopify の在庫も 0 にします。</div>
+        <!-- 8.107（カジの依頼）週に1回の配信。決まりは shared/subauto.js の schedOf の1か所。
+             値は pj-sync に置いたものだけで動く（端末ごとの値の食い違いで二重に送らない）。 -->
+        <div class="row cfgprice"><label for="subAutoEvery">配信の間隔</label><select id="subAutoEvery" onchange="subAutoEveryUi()"><option value="day" selected>毎日（決めた時刻ごと）</option><option value="week">毎週（決めた曜日・時刻に1回）</option></select></div>
+        <div id="subAutoWeekBox" style="display:none">
+          <div class="row cfgprice"><label for="subAutoWeekDow">配信の曜日</label><select id="subAutoWeekDow"><option value="0">日曜</option><option value="1">月曜</option><option value="2" selected>火曜</option><option value="3">水曜</option><option value="4">木曜</option><option value="5">金曜</option><option value="6">土曜</option></select></div>
+          <div class="row cfgprice"><label for="subAutoWeekHour">配信の時刻（日本時間）</label><input type="number" id="subAutoWeekHour" value="12" step="1" min="8" max="23" inputmode="numeric"><span class="unit">時</span></div>
+          <div class="note2" style="margin:0 0 4px"><b>毎週</b>のときは、選んだ曜日・時刻の回（12時なら <b>12:07 ごろ</b>）に<b>1回だけ</b>配信し、ほかの定時の回では何もしません（Discord にも Shopify にも送りません）。週の区切りは<b>選んだ曜日の 0:00</b>（火曜なら、月曜 23:59 の注文の締めのすぐあと）。<b>その週に手で配信してあれば、自動では送りません</b>（二重に送らない）。失敗したとき・候補が0件だったときは社内用の Discord に知らせます（自動ではやり直しません）。</div>
+        </div>
+        <div id="subAutoDayBox">
+        <div class="row cfgprice"><label for="subAutoHours">配信の時刻（日本時間）</label><input type="text" id="subAutoHours" value="12,20" placeholder="12,20" inputmode="text" style="flex:1"><span class="unit">時</span></div>
+        <div class="note2" style="margin:0 0 4px">カンマで区切って入れます（1日 6回まで）。毎時07分の回で見るので、12 と入れたら <b>12:07 ごろ</b>に出ます。<b>0時〜8時（夜中）は配信しません</b>（0〜7 を入れても使いません）。MW の在庫CSV が新しくなったぶんは、<b>次の時刻にまとめて</b>配信します。</div>
+        <div class="chk cfgprice"><input type="checkbox" id="subAutoWeekend" checked><label for="subAutoWeekend" style="flex:1">土日も配信する（毎日のときだけ）</label></div>
+        </div>
+        <div class="row cfgprice"><label for="subAutoMax">1回に新しく出す商品の上限</label><input type="number" id="subAutoMax" value="20" step="1" min="1" max="200" inputmode="numeric"><span class="unit">件</span></div>
+        <div class="note2" style="margin:0 0 4px">同じ商品が複数のプランに出ても <b>1件</b>と数えます。プランごとの「1回に新しく出す件数」と、モニターの「<b>週に◯件</b>」はそのまま効きます（モニターは週の件数を超えて出しません）。</div>
+        <div class="chk cfgprice"><input type="checkbox" id="subAutoPic"><label for="subAutoPic" style="flex:1">写真（MW が許した写真）が無い品は配信しない</label></div>
+        <div class="note2" style="margin:0 0 4px"><b>既定はオフ</b>です。会員のカードと Shopify の会員用商品には<b>写真を載せていない</b>ので、オンにすると写真を取り込んでいない品がぜんぶ止まります。</div>
+        <div class="row cfgprice"><label for="subShopAdmin">Shopify の管理用ドメイン</label><input type="text" id="subShopAdmin" value="" placeholder="○○.myshopify.com" style="flex:1"></div>
+        <!-- 8.112（カジの報告）権限を足したあと、前に取った鍵を使い続けていた。取り直すボタン。 -->
+        <button class="btn cfgprice" id="shopTokenReset" style="width:100%;margin:2px 0">Shopify の通行証を取り直す</button>
+        <div class="note2" id="shopTokenNote" style="margin:0 0 6px">Shopify のアプリに権限を足したあとに押します。pj-sync が前に取った通行証（約24時間有効）を捨てて取り直し、新しい通行証に付いている権限を出します（通行証そのものは出しません）。権限が足りないと返ってきたときも、pj-sync が1回だけ自動で取り直します。</div>
+        <div class="note2" style="margin:0 0 4px">会員用の商品を作る先です。上の「Shopify のドメイン」が <code>○○.myshopify.com</code> なら<b>空のまま</b>で使えます（独自ドメインにしているときだけ入れます）。<br><b>鍵</b>は pj-sync（Worker）に <code>SHOPIFY_CLIENT_ID</code>／<code>SHOPIFY_CLIENT_SECRET</code> として登録します（⚙や画面には入れません）。</div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn cfgprice" id="subAutoTryBtn" onclick="subAxTry();return false" style="flex:1">試しに配信内容を作る（投稿しない）</button>
+        </div>
+        <div class="note2" style="margin:2px 0 0">次の回に<b>何が出て・何を止めるか</b>をこの画面で見ます。<b>Discord にも Shopify にも何も送りません</b>（自動配信がオフでも押せます）。</div>
+        <div class="note2" id="subAutoNote" style="margin-top:2px"></div>
+        <div id="subAutoStat"></div>
+        <div id="subAutoBox"></div>
+        <!-- 8.16（【1】）入れたらすぐ保存し、できたか・できなかったかを
+             この欄のそばに出す（黙って失敗しない）。 -->
+        <div class="note2" id="subCfgNote" style="margin:0 0 6px"></div>
+        <div class="note2" style="margin:8px 0 2px"><b>プランごとの配信</b>　いまは<b>モニターだけ</b>動かし、ほかは設定だけ持って止めてあります。チャンネルIDは Discord でチャンネルを右クリック→「IDをコピー」。</div>
+        <!-- 8.82（カジの依頼）プランの上限（料金表の見直し）。
+             数字の元は shared/subplan.js の PLANS の1か所（この欄の既定と同じ）。
+             欄の名前を変えたので、前に保存してあった数（ライト 2点など）は
+             引き継がず、新しい上限から始まる。 -->
+        <div class="note2" id="subLimNote" style="margin:0 0 6px">8.82：<b>プランの上限</b>は下の欄で変えられます（既定：モニター 5件・1点／ライト 5件・1点／スタンダード 20件・2点／プレミアム 50件・5点）。件数が上限を超えるときは、<b>今の並びのまま上から</b>上限までを出します。今日の配信の案・予定・カード・自動配信が<b>同じ数</b>を使います。</div>
+        <div class="chk cfgprice"><input type="checkbox" id="subQFix"><label for="subQFix" style="flex:1"><b>出ているカードの「お一人◯点まで」も、新しい上限に書き換える</b>（既定オフ：出ているカードは前の数のまま・新しく出すカードだけ新しい上限）</label></div>
+        <!-- 8.89（カジの依頼）Shopify で非公開・海外向けカタログに無いことを
+             管理 API で確かめた品だけを、新しく配る（既定オン）。 -->
+        <div class="chk cfgprice"><input type="checkbox" id="subVisGate" checked><label for="subVisGate" style="flex:1"><b>Shopify で非公開を確かめた品だけを配る</b>（非公開・オンラインストアに公開・海外向けカタログに無い、を管理 API で確かめる・既定オン）</label></div>
+        <!-- 8.83（カジの依頼）お一人の上限を Shopify でも抑える。pj が会員用の
+             商品に上限のタグ（qty-プラン-点数）を付け、テーマのスニペット
+             （shopify/snippets/member-qty-guard.liquid）が数量を抑える。 -->
+        <div class="chk cfgprice"><input type="checkbox" id="subShopQtyOn"><label for="subShopQtyOn" style="flex:1"><b>お一人の上限を Shopify の商品にも入れる</b>（テーマで数量を抑える・既定オフ）</label></div>
+        <div class="note2" id="subShopQtyNote" style="margin:0 0 6px">オンにすると、会員用の商品に<b>プランごとの上限のタグ</b>（例 <code>qty-light-1</code>）を付けます。数は、そのプランのチャンネルに<b>出ているカードに書いてある数</b>（出ていなければ上の欄の数）です。テーマにスニペットを貼ってあると、商品ページとカートの数量が上限までになります（貼り方は「Shopify会員用の鍵」の手順書 §14）。オンにしたあと、下の<b>「いまある会員用の商品を直す」</b>で、もうある商品にも付けます。<b>会員用でない商品（海外向け・サービス商品）には付けません。</b>上限を超えた注文が入ったときは、この欄に関係なく運営のチャンネルに知らせます。</div>
+        <!-- 8.86（カジの依頼）カードに毎回入っている共通の説明（粗利の
+             「Amazon FBA で売った場合〜」）を、#はじめに の「カードの読み方」に移す。
+             出ているカードが書き換わるので既定オフ（件数を見てから入れる）。 -->
+        <div class="chk cfgprice"><input type="checkbox" id="subCardSlim"><label for="subCardSlim" style="flex:1"><b>カードの共通の説明文を外す</b>（粗利の「Amazon FBA で売った場合〜」。数字は残します・既定オフ）</label></div>
+        <div class="note2" id="subCardSlimNote" style="margin:0 0 6px">同じ説明は <b>#はじめに の「カードの読み方」</b>に1回だけ載せます（下の「読み方の固定メッセージの文を作る」で作って貼ります）。各リストのピン留め「今週の一覧」にも、短い説明と #はじめに へのリンクが自動で入ります。<b>オンにすると、出ているカードを次の配信で書き換えます</b>（通知は鳴りません）。何枚書き換わるかは「今日の配信の予定を見る」に出ます。</div>
+        <!-- 8.86 チャンネルの説明文（トピック）を、プランの上限から作った文に合わせる。 -->
+        <div class="chk cfgprice"><input type="checkbox" id="subTopicOn" checked><label for="subTopicOn" style="flex:1"><b>チャンネルの説明文（トピック）を上限に合わせる</b>（配信の回に自動・既定オン）</label></div>
+        <div class="note2" id="subTopicCfgNote" style="margin:0 0 4px">プランのチャンネルの説明文を「◯◯の商品リスト。お一人◯点まで／1回◯件まで。…」にします。数字は上の<b>プランの上限</b>から作るので、上限を変えると次の配信で説明文も変わります。ボットに<b>「チャンネルの管理」</b>の権限が要ります。</div>
+        <div style="display:flex;gap:6px;margin:0 0 4px">
+          <button class="btn cfgprice" id="subTopicChkBtn" onclick="subTopicGo(false);return false" style="flex:1">説明文を確かめる（何も変えない）</button>
+          <button class="btn cfgprice" id="subTopicGoBtn" onclick="subTopicGo(true);return false" style="flex:1">説明文をいま合わせる</button>
+        </div>
+        <div class="note2" id="subTopicNote" style="margin:0 0 2px"></div>
+        <div id="subTopicBox" style="margin:0 0 6px"></div>
+        <div class="row cfgprice"><label for="subChMonitor">モニター：チャンネルID</label><input type="text" id="subChMonitor" value="" inputmode="numeric" style="flex:1"></div>
+        <!-- 8.53（カジの確認）モニターの「1回に新しく出す件数」の箱は、
+             上の「モニターだけは別の選び方です」の囲みに**1つだけ**にした
+             （ここにも同じ名前の箱があり、どちらが効くのか分からなかった）。 -->
+        <div class="row cfgprice"><label for="subQMonitor">　1商品で買える数（お一人）（1回の件数は上の<b>モニターの決まり</b>で入れます）</label><input type="number" id="subQMonitor" value="1" step="1" min="1" max="99" inputmode="numeric"><span class="unit">点</span></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subOnMonitor" checked><label for="subOnMonitor" style="flex:1">モニターに配信する（ゲームソフト通常版のみ・<span id="subOnTxtMonitor">配信中</span>）</label></div>
+        <div class="row cfgprice"><label for="subChLight">ライト：チャンネルID</label><input type="text" id="subChLight" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="row cfgprice"><label for="subLimNLight">　1回のリストの件数（上限）／1商品で買える数（お一人）</label><input type="number" id="subLimNLight" value="5" step="1" min="1" max="200" inputmode="numeric"><input type="number" id="subLimQLight" value="1" step="1" min="1" max="99" inputmode="numeric"><span class="unit">件／点</span></div>
+        <div class="row cfgprice"><label for="subLimWLight">　1週間に買える数（お一人・会員用の商品の合計）</label><input type="number" id="subLimWLight" value="5" step="1" min="1" max="999" inputmode="numeric"><span class="unit">点</span></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subOnLight"><label for="subOnLight" style="flex:1">ライトに配信する（<span id="subOnTxtLight">いまは止めています</span>）</label></div>
+        <div class="row cfgprice"><label for="subChStandard">スタンダード：チャンネルID</label><input type="text" id="subChStandard" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="row cfgprice"><label for="subLimNStandard">　1回のリストの件数（上限）／1商品で買える数（お一人）</label><input type="number" id="subLimNStandard" value="20" step="1" min="1" max="200" inputmode="numeric"><input type="number" id="subLimQStandard" value="2" step="1" min="1" max="99" inputmode="numeric"><span class="unit">件／点</span></div>
+        <div class="row cfgprice"><label for="subLimWStandard">　1週間に買える数（お一人・会員用の商品の合計）</label><input type="number" id="subLimWStandard" value="20" step="1" min="1" max="999" inputmode="numeric"><span class="unit">点</span></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subOnStandard"><label for="subOnStandard" style="flex:1">スタンダードに配信する（<span id="subOnTxtStandard">いまは止めています</span>）</label></div>
+        <div class="row cfgprice"><label for="subChPremium">プレミアム：チャンネルID</label><input type="text" id="subChPremium" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="row cfgprice"><label for="subLimNPremium">　1回のリストの件数（上限）／1商品で買える数（お一人）</label><input type="number" id="subLimNPremium" value="50" step="1" min="1" max="200" inputmode="numeric"><input type="number" id="subLimQPremium" value="5" step="1" min="1" max="99" inputmode="numeric"><span class="unit">件／点</span></div>
+        <div class="row cfgprice"><label for="subLimWPremium">　1週間に買える数（お一人・会員用の商品の合計）</label><input type="number" id="subLimWPremium" value="50" step="1" min="1" max="999" inputmode="numeric"><span class="unit">点</span></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subOnPremium"><label for="subOnPremium" style="flex:1">プレミアムに配信する（<span id="subOnTxtPremium">いまは止めています</span>・1点ものの先行）</label></div>
+        <div class="note2" style="margin:0 0 6px">8.120：<b>1週間に買える数</b>は、締めの曜日の次の日の 0:00（月曜が締めなら<b>火曜 0:00</b>）から数えます。Shopify の注文を pj-sync が自動で控え、上限を超えた注文は<b>運営のチャンネルに知らせます</b>（注文は止めません。取り消し・返金は手で）。いまのモニターはライトの数で見ます。</div>
+        <div class="note2" style="margin:0 0 6px">8.119：カードの「送料」は<b>プランごとに1つの書き方</b>です（商品ごとに変えません）。<b>プレミアム</b>（#リスト-プレミアム・目玉商品-先行）は「<b>送料無料（プレミアム会員）</b>」、<b>モニター・ライト・スタンダード</b>（目玉商品（スタンダード以上）も）は、下の<b>会員便の段</b>（Shopify の会員便と同じ表）をそのまま書きます。Shopify に無い特典（「◯本以上 送料無料」など）は書きません。</div>
+        <div class="note2" id="subCfgNote2" style="margin:0 0 6px"></div>
+        <div class="note2" style="margin:0 0 6px"><b>ボットのトークン</b>は pj-sync（Worker）に <code>DISCORD_BOT_TOKEN</code> として登録します（⚙や画面には入れません）。手順は README を見てください。</div>
+        <!-- 8.31（カジの依頼3・4）受付終了の扱いと「今週のねらい目」 -->
+        <div class="note2" style="margin:10px 0 2px"><b>リストから外れた商品と、今週のねらい目</b></div>
+        <div class="note2" style="margin:10px 0 6px"><b>1回の件数は「新しく出す件数」です</b>（前から出しているカードは数えません。値段と残り数の書き換えだけします）。たたき台は<b>モニター5／ライト5／スタンダード8／プレミアム10</b>。<br>カードが増えすぎるときは、下の「<b>受付終了から消すまで</b>」に日数を入れてください（<b>14日</b>＝配信2回ぶんがおすすめ。モニターは履歴として残すので <b>0</b> のままを おすすめします）。</div>
+        <!-- 8.111（カジの依頼）買えなくなったカードを消す。v361 までの「受付終了から消すまで」は使わなくなった（隠して値だけ残す）。 -->
+        <div style="display:none"><input type="number" id="subOffDays" value="0" step="1" min="0" max="180" inputmode="numeric" aria-hidden="true"></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subPruneOn" checked><label for="subPruneOn" style="flex:1">買えなくなったカードを毎時自動で消す（自動配信がオフでも動きます）</label></div>
+        <div class="note2" style="margin:0 0 6px"><b>購入期限を過ぎた</b>（モニター・配信から購入期限の日数）・<b>売り切れた</b>（販売数の上限に達した・MW の在庫が無い）・<b>リストから外れた</b>・<b>そのプランから外した</b>カードは、Discord の<b>メッセージを消します</b>（「受付終了」には書き換えません）。ピン留めの「今週の一覧」は消さずに、残っているカードだけに書き換えます。消した記録（JAN・チャンネル・送った日・消した日・理由）は pj-sync に残り、配信の控え・「前の週までに出した品」はこれまでどおり数えます。再入荷などでまた出すときは<b>新しいカード</b>として送ります。<br>この機能を入れる前に出したカードは、下の「<b>残っている古いカードをまとめて消す</b>」で確かめてから消してください（それまでは、入れたあとに出したカードだけを自動で消します）。</div>
+        <button class="btn cfgprice" id="subPruneBulk" style="width:100%">残っている古いカードをまとめて消す（確認してから）</button>
+        <div class="note2" id="subPruneNote" style="margin:2px 0 6px"></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subHotOn"><label for="subHotOn" style="flex:1">週1回「今週のねらい目」を出す（<span id="subHotTxt">いまは止めています</span>）</label></div>
+        <div class="row cfgprice"><label for="subHotDow">　曜日／件数</label><select id="subHotDow"><option value="0" selected>日曜</option><option value="1">月曜</option><option value="2">火曜</option><option value="3">水曜</option><option value="4">木曜</option><option value="5">金曜</option><option value="6">土曜</option></select><input type="number" id="subHotN" value="3" step="1" min="1" max="10" inputmode="numeric"><span class="unit">件まで</span></div>
+        <div class="note2" style="margin:0 0 6px"><b>◎（ねらい目）</b>の商品から選び、<b>すでに出したカードへのリンク</b>を1通にまとめて出します（新しいカードは作りません）。<b>先週選んだ商品は後ろに回します。</b><br>配信の時刻（上の「配信する時刻」）と同じ時刻に出ます。<b>@everyone・@here は使いません。</b></div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn cfgprice" onclick="subHotGo();return false" style="flex:1">今週のねらい目を今すぐ出す（お試し）</button>
+        </div>
+        <div class="note2" id="subHotNote" style="margin-top:2px"></div>
+        <!-- 8.46（カジの依頼）会員チャンネルの「今週の一覧（目次）」。
+             固定の1通をピン留めして、配信のたびに書き換える（通知なし）。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>今週の一覧（目次）</b></div>
+        <div class="note2" style="margin:0 0 6px">カードが増えるとスクロールが大変なので、各プランのチャンネルに<b>いま買える品の一覧</b>を出します。<b>固定の1通をピン留めして書き換える</b>ので、<b>通知は鳴りません</b>。受付終了・完売・残り0の品は一覧から外れます。<b>1品1行：札・商品名・仕入れ値・粗利・残り数・カードへのリンク</b>（卸値や仕入れ先は入りません）。<b>CSV では配りません。</b></div>
+        <div class="chk cfgprice"><input type="checkbox" id="gdIdxOn" checked><label for="gdIdxOn" style="flex:1"><b>一覧を出す</b>（プランごとのチャンネルと目玉商品のチャンネル）</label></div>
+        <div class="chk cfgprice"><input type="checkbox" id="gdIdxAuto" checked><label for="gdIdxAuto" style="flex:1"><b>配信のあとに書き換える</b>（押さなくても最新になります）</label></div>
+        <div class="chk cfgprice"><input type="checkbox" id="gdIdxWeek" checked><label for="gdIdxWeek" style="flex:1"><b>配信した日に「今週の新着」を1通出す</b>（一覧へのリンク付き・<b>通知は1日1回</b>。モニターは「今週の配信」に入ります）</label></div>
+        <div class="chk cfgprice"><input type="checkbox" id="gdIdxYen" checked><label for="gdIdxYen" style="flex:1"><b>一覧に仕入れ値と粗利を出す</b>（外すと 札・商品名・残り数・リンクだけ）</label></div>
+        <div class="row cfgprice"><label for="gdIdxName">商品名の字数／新着の行数</label><input type="number" id="gdIdxName" value="28" step="1" min="8" max="60" inputmode="numeric"><input type="number" id="gdIdxWeekN" value="10" step="1" min="1" max="30" inputmode="numeric"><span class="unit">字／行</span></div>
+        <div class="rowv cfgprice"><label for="gdIdxCats">カテゴリの順</label><input type="text" id="gdIdxCats" value="" placeholder="ゲーム,フィギュア,その他,1点もの" inputmode="text"></div>
+        <div class="note2" style="margin:0 0 6px">ジャンルは<b>機種から</b>決まります（ゲーム／フィギュア／その他。グッズは「その他」に入ります）。空なら上の順です。</div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn cfgprice" id="gdIdxPlanBtn" onclick="gdIdxPlan();return false" style="flex:1">一覧の予定を見る</button>
+          <button class="btn cfgprice" id="gdIdxBtn" onclick="gdIdxGo();return false" style="flex:1">一覧を書き直す</button>
+        </div>
+        <div class="note2" id="gdIdxNote" style="margin-top:2px"></div>
+        <div id="gdIdxBox"></div>
+        <!-- 8.30（カジの依頼）固定メッセージは「共通1本＋チャンネルごとの
+             短い文」に分ける。共通の置き場と、注文の流れの曜日はここで決める。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>読み方の固定メッセージ</b></div>
+        <div class="rowv cfgprice"><label for="gdPinCh">共通の文を貼るチャンネル</label><input type="text" id="gdPinCh" value="" placeholder="はじめに" inputmode="text"></div>
+        <div class="note2" style="margin:0 0 6px">名前（例 <code>はじめに</code>）でも<b>チャンネルID</b>でも入れられます。<b>ID を入れると <code>&lt;#ID&gt;</code> のリンク</b>になり、会員がタップで飛べます。空なら <code>#はじめに</code>。</div>
+        <div class="row cfgprice"><label for="gdCloseDay">締めの曜日／発送の曜日</label><select id="gdCloseDay"><option value="月" selected>月曜</option><option value="火">火曜</option><option value="水">水曜</option><option value="木">木曜</option><option value="金">金曜</option><option value="土">土曜</option><option value="日">日曜</option></select><select id="gdShipDay"><option value="月">月曜</option><option value="火" selected>火曜</option><option value="水">水曜</option><option value="木">木曜</option><option value="金">金曜</option><option value="土">土曜</option><option value="日">日曜</option></select></div>
+        <div class="note2" style="margin:0 0 6px">共通の文の「ご注文の流れ」に出します（<b>◯曜が締め・◯曜から順に発送</b>）。</div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn cfgprice" onclick="gdPinGo();return false" style="flex:1">読み方の固定メッセージの文を作る</button>
+        </div>
+        <div class="note2" id="gdPinNote" style="margin-top:2px"></div>
+        <div id="gdPinBox"></div>
+        <!-- 8.18 今日の配信の案（振り分けの決まり）。
+             決まりそのものは shared/subplan.js の1か所だけ。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>今日の配信の案（自動の振り分け）</b></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subPickNoAmz" checked><label for="subPickNoAmz" style="flex:1">Amazon 本体ありは案に入れない</label></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subPickSkipBuy" checked><label for="subPickSkipBuy" style="flex:1">「仕入れる」の印を付けた商品は案から外す（自分で刈り取る分）</label></div>
+        <!-- 8.43（カジの依頼1）モニターは「3週間・週1回・毎回新しい5件」。
+             決まりは shared/subplan.js の1か所だけ。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>モニター（お試しの3週間）</b></div>
+        <div class="note2" style="margin:0 0 6px">モニターだけは<b>別の選び方</b>です。<b>1回に新しく出すのは下の件数</b>（前から出している品は数えません）。<b>速く売れる品</b>だけを候補にして、<b>1週目は速い順・2週目からはランダム</b>に選びます（同じ週なら押し直しても同じ品です）。<b>前の週までにモニターへ出した品は選びません。</b></div>
+        <!-- 8.53（カジの確認）**ここが**モニターの件数（左）と人数（右）。 -->
+        <!-- 8.116（カジの依頼）モニターにはライトと同じ品を配る（既定オン）。購入の制限はモニターのまま。 -->
+        <div class="chk cfgprice"><input type="checkbox" id="subMonSame" checked><label for="subMonSame" style="flex:1"><b>モニターにはライトと同じ品を配る</b>（購入の制限はモニターのまま：お一人1点・購入期限。ライトに出す品には Shopify の grade-monitor も付けます）</label></div>
+        <div class="row cfgprice"><label for="subMonNew">1回に新しく出す件数（モニターはここだけ）／モニターの人数</label><input type="number" id="subMonNew" value="5" step="1" min="1" max="50" inputmode="numeric"><input type="number" id="subMonPeople" value="10" step="1" min="1" max="999" inputmode="numeric"><span class="unit">件／人</span></div>
+        <div class="row cfgprice"><label for="subMonLimitDays">購入期限</label><input type="number" id="subMonLimitDays" value="7" step="1" min="1" max="90" inputmode="numeric"><span class="unit">日</span></div>
+        <div class="note2" style="margin:0 0 6px"><b>売れ行きの下限は「3か月で◯個」</b>です（既定 <b>10個</b>）。<b>MW の在庫の減り</b>がある品を先に選び、足りない分だけ<b>Amazon の順位からの推定</b>で埋めます（推定の品には案に印が出ます）。値崩れは<b>お一人1点</b>と<b>出せる数</b>と<b>全会員ぶんの合計の上限</b>で抑えます。<b>購入期限</b>が過ぎたカードは「<b>受付終了</b>」に書き換えます（消しません・通知も鳴りません）。</div>
+        <div class="row cfgprice"><label for="subMonQ3">3か月の個数の下限／足りないとき下げる</label><input type="number" id="subMonQ3" value="10" step="1" min="0" max="10000" inputmode="numeric"><input type="number" id="subMonShort" value="50" step="5" min="0" max="90" inputmode="numeric"><span class="unit">個・%</span></div>
+        <div class="row cfgprice"><label for="subMonSpeedMin">（点/日で決めたいとき）</label><input type="number" id="subMonSpeedMin" value="" step="0.1" min="0" max="999" inputmode="decimal"><span class="unit">点/日</span></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subMonWide" checked><label for="subMonWide" style="flex:1"><b>クリックポストで送れる品まで広げる</b>（ゲームソフトは<b>通常版だけ</b>のまま。フィギュア・グッズも入ります）</label></div>
+        <div class="note2" style="margin:0 0 6px">候補が件数に足りない週は、<b>速さの下限をこの%だけ下げて埋めます</b>（下げて入れた品には案に印が出ます）。それでも足りなければ<b>そのまま少なく出します</b>。</div>
+        <div class="chk cfgprice"><input type="checkbox" id="subMonNote" checked><label for="subMonNote" style="flex:1"><b>モニターに「今週の配信」を1通出す</b>（上のプランの件数だけ・商品名や価格は出さない）</label></div>
+        <div class="row cfgprice"><label for="subMonFrom">モニターの開始日（空なら今までどおり）</label><input type="date" id="subMonFrom" value=""></div>
+        <div class="note2" style="margin:0 0 6px">正式にモニターを始める日を入れると、<b>その日より前に出したカード（テスト配信）は「前の週に出した品」に数えません</b>。<b>1週目もこの日から数え直します</b>（開始日から7日間が1週目）。空のままなら、今までどおり<b>モニターに出したことのある品ぜんぶ</b>を外します。</div>
+        <div class="note2" style="margin:10px 0 2px"><b>案の振り分け（ライト以上）</b></div>
+        <div class="row cfgprice"><label for="subStockPct">MW在庫の何%まで出すか</label><input type="number" id="subStockPct" value="30" step="5" min="0" max="100" inputmode="numeric"><span class="unit">%</span></div>
+        <div class="row cfgprice"><label for="subWantQty">会員の想定購入数（1商品）</label><input type="number" id="subWantQty" value="5" step="1" min="0" max="999" inputmode="numeric"><span class="unit">点</span></div>
+        <!-- 8.22（【2】）1点ものの配信先と先行の時間 -->
+        <div class="row cfgprice"><label for="subChPre">#目玉商品-先行：チャンネルID</label><input type="text" id="subChPre" value="" inputmode="numeric" style="flex:1" placeholder="プレミアムだけに先に出す"></div>
+        <div class="row cfgprice"><label for="subChHot">#目玉商品：チャンネルID</label><input type="text" id="subChHot" value="" inputmode="numeric" style="flex:1" placeholder="スタンダード以上"></div>
+        <div class="row cfgprice"><label for="subPreHours">先行だけに出す時間</label><input type="number" id="subPreHours" value="24" step="1" min="1" max="720" inputmode="numeric"><span class="unit">時間</span></div>
+        <div class="rowv cfgprice"><label for="subOneOpenGrades">先行のあとで出すプラン</label><input type="text" id="subOneOpenGrades" value="" placeholder="standard,premium"><div class="note2" style="margin-top:2px">Shopify のタグ（<code>grade-*</code>）に入れるプランです。空なら <code>standard,premium</code>。先行のあいだは <code>grade-premium</code> だけが付きます。</div></div>
+        <div class="row cfgprice"><label for="subQtyDays">MW が先に売る日数を引く</label><input type="number" id="subQtyDays" value="2" step="1" min="0" max="60" inputmode="numeric"><span class="unit">日</span></div>
+        <!-- 8.21（【1】）モニターは「ゲームソフト通常版のみ」。
+             通常版でないことを示す言葉を足せる（表は shared/subplan.js）。 -->
+        <div class="rowv cfgprice"><label for="subNormalNg">通常版でない言葉（足す分）</label><input type="text" id="subNormalNg" value="" placeholder="例：アルティメット、スペシャルパック"><div class="note2" style="margin-top:2px">モニター（ゲームソフト<b>通常版のみ</b>）から外す言葉です。読点・カンマ・空白で区切ります。<br>はじめから入っている言葉：限定版・特装版・初回限定・初回生産・完全生産限定・数量限定・豪華版・コレクターズ・同梱・セット・BOX・ボックス・DXパック・デラックスエディション・プレミアムエディション・アニバーサリーエディション・特別版・ツインパック・ダブルパック・トリプルパック<br>「薔薇と椿 〜お豪華絢爛版〜」のように<b>作品名に「版」が入るもの</b>は通常版として残し、案に「<b>通常版か要確認</b>」の印を出します。</div></div>
+        <div class="note2" style="margin:0 0 6px">販売数の上限は <b>（MW在庫 − 売れる速さ×日数）× ◯%</b> と <b>会員の想定購入数</b>の<b>小さいほう</b>です（1点も出せない商品は案に出しません）。<br>1回の件数はプランごとの「1回の件数／1商品の数」で決まります。</div>
+      </div>
+    </details>
+    <details class="cfgg" id="cfgMemRuleBox" data-cfgg="memrule">
+      <summary class="cfggsum">会員価格・送料・カードの決まり<span class="cfggn"></span></summary>
+      <div class="body">
+        <!-- 6.173（【U の改】）会員向け（Shopify）の重さの足し分。
+             eBay の送料計算に使う「梱包マージン（ゲーム60g／フィギュア250g）」
+             とは**別**にする。あちらは Amazon の梱包重量に足して eBay の
+             送料を出すためのもので、0 にはできない。 -->
+        <!-- 6.178（【2】）会員に出す販売価格。方針は「商品代に利益を載せない。
+             会費が収益」。掛け率（×1.3）はやめた。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>会員向けの販売価格</b></div>
+        <div class="note2" style="margin:0 0 4px"><b>商品代に利益を載せません</b>（収益は会費）。おすすめ値は<br>
+          <b>仕入原価（卸値×1.1＋下の「会員価格に含める MW 送料」）＋ 梱包材 ＋ 上乗せ</b> を、
+          <b>カード決済手数料ぶん割り戻した額</b>です。
+          <b>10円単位の切り上げはしません</b>（端数を残します。きれいな値段にすると卸値を逆算されやすいため）。
+          卸値そのもの・卸値×1.1 と同じ額になったときは1円ずらします。</div>
+        <!-- 6.187（【1】）会員のぶんはカジの仕入れとまとめて MW に発注するので、
+             5万円以上で送料無料になることが多い。1点あたりはほぼ 0。 -->
+        <div class="row cfgprice"><label for="mwSubShip">会員価格に含める MW 送料（1点あたり）</label><input type="number" id="mwSubShip" value="0" step="10" min="0" max="10000" inputmode="numeric"><span class="unit">円</span></div>
+        <div class="note2" style="margin:0 0 4px"><b>既定は ¥0</b> です。会員のぶんは<b>カジの仕入れとまとめて MW に発注</b>するので、5万円以上で送料無料になることが多く、1点あたりはほぼ 0 だからです。<br>仕入れタブの<b>利益（カジの利益・せどりすと方式）は今までどおり</b>⚙「MW の1点あたりの仕入れ送料」（既定 ¥176）を引きます。<b>ここは会員価格だけ</b>に効きます（Shopify の <code>Cost per item</code> も会員向けの仕入原価なので、この値で入ります）。</div>
+        <div class="row cfgprice"><label for="mwSubCardFee">カード決済手数料</label><input type="number" id="mwSubCardFee" value="3.55" step="0.05" min="0" max="20" inputmode="decimal"><span class="unit">%</span></div>
+        <div class="row cfgprice"><label for="mwSubPack">梱包材</label><input type="number" id="mwSubPack" value="30" step="5" min="0" max="2000" inputmode="numeric"><span class="unit">円</span></div>
+        <div class="row cfgprice"><label for="mwSubAddMin">上乗せ（下）</label><input type="number" id="mwSubAddMin" value="10" step="5" min="0" max="10000" inputmode="numeric"><span class="unit">円</span></div>
+        <div class="row cfgprice"><label for="mwSubAddMax">上乗せ（上）</label><input type="number" id="mwSubAddMax" value="150" step="5" min="0" max="10000" inputmode="numeric"><span class="unit">円</span></div>
+        <div class="note2" style="margin:0 0 4px">上乗せは<b>出し直すたびに、この範囲の乱数で決め直します</b>（同じ商品でも毎回変わります）。
+          同じ Handle で上書きすると Shopify の値段が変わりますが、それでかまいません。
+          <b>人が直した値段（おすすめ値の範囲の外）は、そのまま使います。</b></div>
+        <div class="row cfgprice"><label for="mwSubGrossMin">会員の粗利の下限</label><input type="number" id="mwSubGrossMin" value="800" step="50" min="0" max="100000" inputmode="numeric"><span class="unit">円</span></div>
+        <!-- 6.188（【2】）安い商品でも利益率がよければ出せるようにする。 -->
+        <div class="row cfgprice"><label for="mwSubRateMin">会員の利益率の下限</label><input type="number" id="mwSubRateMin" value="30" step="5" min="0" max="100" inputmode="numeric"><span class="unit">%</span></div>
+        <div class="row cfgprice"><label for="mwSubGrossFloor">　そのときの粗利の最低額</label><input type="number" id="mwSubGrossFloor" value="300" step="50" min="0" max="100000" inputmode="numeric"><span class="unit">円</span></div>
+        <!-- 8.48（カジの②・簡単な版）新しい足切り（率 かつ 粗利）。
+             いまは「数えるだけ」で、判定には使わない。 -->
+        <!-- 8.52（カジの決定）足切りは「売り方ごとの手残り」で**本判定**。
+             既定：メルカリ・手残り¥400・率の条件は重ねない。 -->
+        <div class="chk cfgprice"><input type="checkbox" id="subNetOn" checked><label for="subNetOn" style="flex:1"><b>手残りで会員向きかを決める</b>（切ると前の決まり＝粗利の下限 または 率の下限に戻ります）</label></div>
+        <div class="row cfgprice"><label for="subCutWay">足切りの売り方／手残りの下限</label><select id="subCutWay"><option value="mercari" selected>メルカリ</option><option value="amz_self">Amazon 自己配送</option><option value="amz_fba">Amazon FBA</option><option value="yahoo">ヤフオク</option></select><input type="number" id="subCutNet" value="400" step="50" min="0" max="100000" inputmode="numeric"><span class="unit">円</span></div>
+        <div class="note2" style="margin:0 0 6px"><b>手残り</b>＝売値 −（販売手数料＋発送の送料＋梱包材など）−（会員が払う額＋こちらに払う送料）。売値は<b>メルカリなら Amazon の価格×90%</b>（⚙）です。<b>送り方の区分が分からない品は「送料は別」</b>として見ます（外しません）。</div>
+        <div class="chk cfgprice"><input type="checkbox" id="subNetBuyShip" checked><label for="subNetBuyShip" style="flex:1"><b>会員がこちらに払う送料も引く</b>（1点のときの会員便の段。切ると商品代金だけで見ます）</label></div>
+        <!-- 8.52（カジの決定）プランの並び。下は早い品から・上は手残りの大きい順。 -->
+        <div class="chk cfgprice"><input type="checkbox" id="subSortNet" checked><label for="subSortNet" style="flex:1"><b>プランの並びを手残りで決める</b>（<b>モニター・ライト</b>は<b>早い品から</b>／<b>スタンダード・プレミアム</b>は<b>手残りの大きい順</b>。切ると今までの「粗利×速さ」の順に戻ります）</label></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subCutRateOn"><label for="subCutRateOn" style="flex:1">利益率の条件も重ねる（仕入れ値に対して）</label><input type="number" id="subCutRate" value="15" step="1" min="0" max="100" inputmode="numeric"><span class="unit">%</span></div>
+        <div class="note2" style="margin:0 0 6px"><b>会員の粗利の目安</b>＝Amazon の実売 − Amazon の手数料 − 販売価格。
+          <b>会員の利益率（仕入れ値に対して）</b>＝会員の粗利の目安 ÷ 販売価格（＝会員が払う額）。<br>
+          <b>粗利が下限（既定 ¥800）以上</b>、または
+          <b>利益率が下限（既定 30%）以上で、粗利が最低額（既定 ¥300）以上</b>なら会員向きです。
+          <b>どちらも満たさないときだけ</b>「<b>会員向きではありません</b>」と出します
+          （安い商品でも利益率がよければ出せるように）。</div>
+        <!-- 8.49（カジの③）採寸が無い品に送り方と重さの目安を当てる。
+             種類の表は shared/shipguess.js の1か所だけ（pj-sync も同じ）。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>採寸が無い品（送り方の目安）</b></div>
+        <div class="note2" style="margin:0 0 6px">Amazon に採寸が無い品（グッズはほとんど）は送り方が決められず、会員に出せていませんでした。<b>商品名の言葉から種類を見分けて、送り方と重さの既定を当てます</b>（当てた値は<b>目安</b>です）。<b>迷う種類は大きめの区分</b>に寄せ、<b>重さは必ず入れます</b>（Shopify は重さの段で送料を決めるため）。<b>「分からない」に当てた品は案に印が出ます</b>（自動では出しません）。</div>
+        <div class="chk cfgprice"><input type="checkbox" id="sgOn" checked><label for="sgOn" style="flex:1"><b>採寸が無い品に既定を当てる</b>（切ると今までどおり「送り方 未確認」のままです）</label></div>
+        <div class="rowv cfgprice"><label for="sgNg">出さない種類（言葉）</label><input type="text" id="sgNg" value="ポスター" placeholder="ポスター" inputmode="text"></div>
+        <div class="note2" style="margin:0 0 6px">この言葉が商品名に入っている品は、<b>案にも配信にも入れません</b>（既定は<b>ポスター</b>＝レターパックでは送れないため）。外した件数は案のまとめに出ます。読点・カンマ・改行で区切れます。</div>
+        <div class="row cfgprice"><label for="sgUnknownWay">分からない品の既定：送り方／重さ</label><select id="sgUnknownWay"><option value="cp">クリックポスト</option><option value="letter">レターパックプラス</option><option value="compact">宅急便コンパクト</option><option value="box60" selected>宅配便（60サイズ）</option><option value="box80">宅配便（80サイズ）</option></select><input type="number" id="sgUnknownG" value="800" step="50" min="0" max="30000" inputmode="numeric"><span class="unit">g</span></div>
+        <div class="rowv cfgprice"><label for="sgTable">種類を足す（1行 <code>言葉=送り方,重さ</code>）</label><textarea id="sgTable" rows="2" placeholder="ドラマCD=クリックポスト,120"></textarea></div>
+        <div class="note2" style="margin:0 0 6px">はじめから入っている種類：<b>缶バッジ 50g・アクリルスタンド 120g・クリアファイル 60g・キーホルダー 60g・色紙 80g</b>（クリックポスト）／<b>タペストリー 700g（宅配便80）</b>・<b>スリム／ミニのタペストリーだけ 200g（クリックポスト）</b>／<b>ぬいぐるみ 400g（宅急便コンパクト）</b>／<b>フィギュア 900g（宅配便60）</b>／<b>BOX・セット 1,500g（宅配便80）</b>。ここに同じ言葉を書くと上書きできます。</div>
+        <!-- 8.47（カジの①）Amazon の順位から「売れ行き」を見積もる。
+             換算表は shared/rankspd.js の1か所だけ（pj-sync も同じ）。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>売れ行きの推定（Amazon の順位から）</b></div>
+        <div class="note2" style="margin:0 0 6px"><b>これは推定です</b>（pj は Keepa の月間販売数を持っていません）。<b>MW の在庫の減りがある品はそちらを先に使います。</b><b>会員のカードに数字は出しません</b>（出すのは「売れるまで：早い／ふつう／ゆっくり」の言葉だけ）。数は<b>3か月の個数</b>で入れてください。</div>
+        <div class="chk cfgprice"><input type="checkbox" id="rsOn" checked><label for="rsOn" style="flex:1"><b>順位からの推定を使う</b>（切ると MW の減りがある品だけになります）</label></div>
+        <div class="row cfgprice"><label for="rsB1">〜1,000位／〜5,000位</label><input type="number" id="rsB1" value="270" step="1" min="0" max="100000" inputmode="numeric"><input type="number" id="rsB2" value="30" step="1" min="0" max="100000" inputmode="numeric"><span class="unit">個/3か月</span></div>
+        <div class="row cfgprice"><label for="rsB3">〜10,000位／〜30,000位</label><input type="number" id="rsB3" value="11" step="1" min="0" max="100000" inputmode="numeric"><input type="number" id="rsB4" value="2.5" step="0.5" min="0" max="100000" inputmode="decimal"><span class="unit">個/3か月</span></div>
+        <div class="row cfgprice"><label for="rsB5">〜50,000位／上限</label><input type="number" id="rsB5" value="1" step="0.5" min="0" max="100000" inputmode="decimal"><input type="number" id="rsCap" value="270" step="10" min="1" max="100000" inputmode="numeric"><span class="unit">個/3か月</span></div>
+        <div class="note2" style="margin:0 0 6px"><b>50,000位より下・順位が無い品は推定しません</b>（候補に入りません）。</div>
+        <div class="row cfgprice"><label for="rsGame">係数：ゲーム／フィギュア／その他</label><input type="number" id="rsGame" value="1" step="0.1" min="0" max="10" inputmode="decimal"><input type="number" id="rsHobby" value="0.5" step="0.1" min="0" max="10" inputmode="decimal"><input type="number" id="rsOther" value="0.3" step="0.1" min="0" max="10" inputmode="decimal"><span class="unit">倍</span></div>
+        <div class="row cfgprice"><label for="rsFast">「早い」／「ゆっくり」の境目</label><input type="number" id="rsFast" value="30" step="1" min="0" max="100000" inputmode="numeric"><input type="number" id="rsSlow" value="10" step="1" min="0" max="100000" inputmode="numeric"><span class="unit">個/3か月</span></div>
+        <div class="note2" style="margin:0 0 6px">カードの言葉はこの2つの境目で決まります（<b>30個以上＝早い／10〜30個＝ふつう／10個未満＝ゆっくり</b>）。</div>
+        <div class="note2" style="margin:10px 0 2px"><b>会員向け（Shopify）の重さ</b></div>
+        <!-- 6.183（v263）ゲームソフトは一律の重さ。Shopify の送料は本数ではなく
+             合計の重さで段が変わるので、1本ごとにばらつく Amazon の梱包重量だと
+             本数と段が合わない。 -->
+        <div class="row cfgprice"><label for="mwSubGameG">ゲームソフト1本の重さ（Shopify 用）</label><input type="number" id="mwSubGameG" value="100" step="10" min="0" max="2000" inputmode="numeric"><span class="unit">g</span></div>
+        <div class="note2" style="margin:0 0 6px"><b>機種がゲームの行</b>（NS／NS2／PS5 など）の <code>Variant Grams</code> は、Amazon の梱包重量ではなく<b>この値</b>にします。Shopify の送料は<b>本数ではなく合計の重さ</b>で段が変わるので、1本ごとにばらつく梱包重量のままだと本数と段が合いません（例：2本で段が上がってしまう）。<br><b>0 にすると今までどおり</b>（Amazon の梱包重量＋下の足し分）になります。ゲームソフト以外は下の足し分のままです。<br>送料の段は <b>0〜250g ¥200／251〜350g ¥300／351g〜 ¥600</b> の予定なので、100g なら 1〜2本 ¥200・3本 ¥300・4本以上 ¥600 になります（4本以上を無料にするなら、Shopify 側で「¥○○以上は送料無料」を足してください）。<br><b>限定版など重いものは機種がゲームでも 100g で出ます</b>。重さで分けたい商品は、この欄を 0 にするか、Shopify 側で個別に直してください。</div>
+        <div class="row cfgprice"><label for="mwSubAddG">Shopify に出す重さの足し分</label><input type="number" id="mwSubAddG" value="0" step="10" min="0" max="2000" inputmode="numeric"><span class="unit">g</span></div>
+        <div class="note2" style="margin:0 0 6px">Shopify の商品CSV の <code>Weight value (grams)</code> は
+          <b>Amazon の梱包重量（なければ商品の重量）＋この足し分</b>で出します。
+          Shopify は<b>重さの段</b>で送料を決めるので、ここを増やすと段が上に動きます。
+          <b>既定は 0g</b>（Amazon の梱包重量をそのまま使う）。<br>
+          ⚙「見直しのしきい値・既定重量・梱包」の<b>梱包マージン（ゲーム60g／
+          フィギュア250g）は eBay の送料計算用</b>で、こちらには足しません
+          （別の欄です）。<br>
+          Shopify 側の <b>設定 → 配送と配達 → 梱包</b>にある
+          「<b>既定の梱包の重さ</b>」は <b>Shopify 自身の設定</b>で、
+          商品1点ごとに足されます。重さの段をずらしたくないので
+          <b>Shopify 側は 0g</b> にし、足し分はこの欄で持ってください。</div>
+        <!-- 8.27（カジの依頼）送り方（送料の区分）の決まり。
+             カードの送料の文・CSV のタグ・案の印が、ぜんぶここを読む。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>送り方（送料の区分）</b></div>
+        <div class="rowv cfgprice"><label for="mwSubTiers">会員便の段（Shopify と同じに）</label><input type="text" id="mwSubTiers" value="" placeholder="250:200／350:300／0:600" inputmode="text"></div>
+        <div class="note2" style="margin:0 0 6px"><b>重さ:金額</b> を <b>／</b> で区切って、軽い順に書きます（<code>0</code> は「それより上はぜんぶ」）。空なら <b>250:200／350:300／0:600</b>。<br><b>カードに出す送料の金額はここから取ります。</b>Shopify の「マーケット → 日本 → 配送」の段と<b>同じ数字</b>にしてください（食い違うと、会員が見た額とお会計の額が変わります）。</div>
+        <div class="rowv cfgprice"><label for="mwSubThinKishu">薄物とみなす機種（足す分）</label><input type="text" id="mwSubThinKishu" value="" placeholder="NS,NS2,PS5" inputmode="text"></div>
+        <div class="note2" style="margin:0 0 6px">クリックポスト（34×25cm・厚さ3cm・1kg まで）に入る商品の<b>機種</b>をカンマ区切りで足せます。空なら<b>機種の表のとおり</b>（ゲーム機の記号は薄物、フィギュア・プラモデルは箱）。<br>機種の前に <code>-</code> を付けると薄物から外します（例 <code>-NS2</code>）。<br><b>採寸（3辺）が取れている行は採寸が優先です</b>（機種がゲームでも、限定版の大きな箱は宅配便になります）。</div>
+        <div class="row cfgprice"><label for="mwSubBoxMin">箱ものの送料の下限</label><input type="number" id="mwSubBoxMin" value="600" step="50" min="0" max="5000" inputmode="numeric"><span class="unit">円</span></div>
+        <!-- 8.81（カジの依頼）箱ものの「送料用の重さ」。会員便（重さの段）は
+             そのまま使い、箱ものだけ送り方ごとに決めた重さを Shopify に入れて
+             実額の段に乗せる。表と重さは shared/shopcsv.js の1か所。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>箱ものの送料（送料用の重さ）</b></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subBoxOn"><label for="subBoxOn" style="flex:1"><b>箱ものは「送料用の重さ」で実額を取る</b>（会員便に段を足す）</label></div>
+        <div class="note2" style="margin:0 0 4px">クリックポスト<b>以外</b>で送る品（宅急便コンパクト・レターパックプラス・宅配便）は、実際の重さの代わりに<b>送り方ごとに決めた重さ</b>を Shopify に入れます。会員便の段を下の表のとおりに足せば、<b>箱もの1点は実額ちょうど</b>・複数は<b>合計の重さ</b>で段が決まり・ゲームソフトと一緒でも<b>足し上げになりません</b>。<b>ゲームソフトの送料は今のまま</b>です。<br><b>実際の重さは pj が持ったまま</b>です（Amazon の採寸は書き換えません）。<br><b>入れる前に</b>、Shopify の「マーケット → 日本 → 配送」の会員便を<b>下の表と同じ段</b>にしてください（先に pj だけ入れると、箱ものがいちばん上の段の料金になります）。箱ものの料金は、下の「売り方ごとの送料（実額）」の欄から取ります。</div>
+        <div id="subBoxTbl"></div>
+        <div class="row cfgprice"><label for="subShopOverseas">海外向けの商品リストの名前</label><input type="text" id="subShopOverseas" value="Overseas products" style="flex:1"></div>
+        <div class="row cfgprice"><label for="subShopOverseasId">海外向けカタログの ID</label><input type="text" id="subShopOverseasId" value="" placeholder="例 133353570467" inputmode="numeric" style="flex:1"></div>
+        <div class="note2" style="margin:0 0 4px">入れると、名前より先に <b>ID で</b>カタログを引きます（名前で見つからないとき用）。Shopify の「マーケット → カタログ」で開いたカタログの URL の末尾の数字です。カンマ区切りで複数入れられます。</div>
+        <div class="note2" style="margin:0 0 4px">会員用の商品を作る・直すときに、Shopify のこの名前の商品リスト（カタログ）から<b>外します</b>（送料用の重さで国際送料が計算されないように）。カンマ区切りで複数入れられます。<b>見つからないときは、送料用の重さの品は作りません</b>（空にすると外しません）。</div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn cfgprice" id="subBoxChkBtn" onclick="subBoxGo(false);return false" style="flex:1">確かめる（何も変えない）</button>
+          <button class="btn cfgprice" id="subBoxGoBtn" onclick="subBoxGo(true);return false" style="flex:1">いまある会員用の商品を直す</button>
+        </div>
+        <div class="note2" style="margin:2px 0 0">「いまある会員用の商品を直す」は、もう Shopify にある会員用の商品（印あり・読み込み済み）の<b>重さ</b>を送り方に合わせ、海外向けの商品リストから外します。送り方を手で直したあとも、これで入れ替わります（自動配信を使っていれば、定時の回でも少しずつ直します）。</div>
+        <div class="note2" id="subBoxNote" style="margin-top:2px"></div>
+        <div id="subBoxBox"></div>
+        <!-- 8.57（カジの依頼）会員から受け取る額が実際の送料より安い品の扱い。
+             既定オフ（いまの段では箱ものがほぼ全部当たるので、
+             まず件数を見てから決める）。 -->
+        <div class="chk cfgprice"><input type="checkbox" id="subShipShortOff"><label for="subShipShortOff" style="flex:1"><b>送料が足りない品は自動では出さない</b>（会員から受け取る額＜実際の送料。<b>出してあるカードは触りません</b>・送り方を直せば戻ります）</label></div>
+        <div class="note2" style="margin:0 0 6px">実際の送料は⚙「売り方ごとの送料」（クリックポスト ¥185／レターパックプラス ¥600／宅急便コンパクト ¥520／宅配便60 ¥800／80 ¥1,000／100以上 ¥1,200）と比べます。<b>入れる前に、①の案に出る件数を見てください</b>（いまの段だと箱ものがほぼ全部当たります）。</div>
+        <div class="note2" style="margin:0 0 6px">クリックポスト<b>以外</b>の送り方なのに、会員便の段がこの額より安いとき、案と一覧に <b style="color:var(--bad)">⚠ 送料が足りません</b> と出します（レターパックプラスは ¥600・宅急便コンパクトと宅配便はそれ以上かかります）。0 にすると知らせません。</div>
+        <!-- 8.29（カジの依頼）買うかどうかの目安。しきい値はここで直せる。
+             決まりは shared/subguide.js の1か所だけ。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>買うかどうかの目安（会員カード）</b></div>
+        <div class="note2" style="margin:0 0 6px">せどりが初めての会員でも、カードだけで決められるようにする案内です。<b>総合の札（◎ねらい目／○ふつう／△慎重に）</b>と、売れ行き・値動き・ライバル・赤字にならない売値を<b>1項目1行</b>で出します。<br><b>カードには必ず「目安です。利益を保証するものではありません」と出ます。</b></div>
+        <div class="row cfgprice"><label for="gdMode">出し方</label><select id="gdMode"><option value="word" selected>加工した表現だけ（よく売れています）</option><option value="num">数字も出す（ランキング・平均・出品者数）</option></select></div>
+        <div class="note2" style="margin:0 0 6px">既定は<b>加工した表現だけ</b>です（外から買ったデータをそのまま会員に配ってよいかが未確認のため。規約を確かめてから「数字も出す」に変えてください）。</div>
+        <div class="row cfgprice"><label for="gdOldDays">データが古いとみなす日数</label><input type="number" id="gdOldDays" value="14" step="1" min="0" max="180" inputmode="numeric"><span class="unit">日</span></div>
+        <div class="note2" style="margin:0 0 6px">Amazon の値段をこれより前に取った行は、<b>札を出さず「— データ確認中」</b>にします（古い数字で決めさせないため）。0 にすると古さを見ません。</div>
+        <div class="row cfgprice"><label for="gdRankA">よく売れている／ふつう（ランキング）</label><input type="number" id="gdRankA" value="30000" step="1000" min="0" inputmode="numeric"><input type="number" id="gdRankB" value="120000" step="1000" min="0" inputmode="numeric"><span class="unit">位以内</span></div>
+        <div class="row cfgprice"><label for="gdSellA">よく売れている／ふつう（月の販売数）</label><input type="number" id="gdSellA" value="30" step="1" min="0" inputmode="numeric"><input type="number" id="gdSellB" value="8" step="1" min="0" inputmode="numeric"><span class="unit">個以上</span></div>
+        <div class="note2" style="margin:0 0 6px">月の販売数は <b>Keepa につないだときだけ</b>使います（いまは pj が持っている<b>ランキング</b>で見ています）。</div>
+        <div class="row cfgprice"><label for="gdRivalA">ライバルが少ない／ふつう（出品者）</label><input type="number" id="gdRivalA" value="5" step="1" min="0" inputmode="numeric"><input type="number" id="gdRivalB" value="15" step="1" min="0" inputmode="numeric"><span class="unit">人以内</span></div>
+        <div class="row cfgprice"><label for="gdRateA">利益率が高め／ふつう</label><input type="number" id="gdRateA" value="25" step="1" min="0" max="100" inputmode="numeric"><input type="number" id="gdRateB" value="12" step="1" min="0" max="100" inputmode="numeric"><span class="unit">%以上</span></div>
+        <div class="row cfgprice"><label for="gdPxPct">平均より高い／安いと言う幅</label><input type="number" id="gdPxPct" value="5" step="1" min="0" max="50" inputmode="numeric"><span class="unit">%</span></div>
+        <!-- 8.37（v296・カジの依頼）「赤字にならない売値」を売り方ごとに出す。
+             率・送料・梱包材はここで直す（コードに数字を書かない）。
+             決まりは shared/sellway.js の1か所だけ。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>赤字にならない売値（売り方ごと）</b></div>
+        <div class="note2" style="margin:0 0 6px">ゲーム数本だと FBA は<b>倉庫までの送料</b>で利益が消えるので、会員の多くは <b>Amazon 自己配送・メルカリ・ヤフオク</b>で売ります。カードには<b>売り方ごとに</b>「この値段以上で売れれば赤字になりません」を出します。<b>メルカリ・ヤフオクの相場は取りに行きません</b>（規約で機械的な読み取りが禁止されているため）。</div>
+        <div class="rowv cfgprice"><label for="gdWays">カードに出す売り方</label><input type="text" id="gdWays" value="" placeholder="amz_self,mercari,yahoo" inputmode="text"></div>
+        <div class="note2" style="margin:0 0 6px"><code>amz_self</code>＝Amazon 自己配送／<code>amz_fba</code>＝Amazon FBA／<code>mercari</code>＝メルカリ／<code>yahoo</code>＝ヤフオク。カンマで区切ります（<b>空なら amz_self,mercari,yahoo</b>）。</div>
+        <div class="row cfgprice"><label for="gdFeeMercari">メルカリ／ヤフオクの手数料</label><input type="number" id="gdFeeMercari" value="10" step="0.5" min="0" max="50" inputmode="decimal"><input type="number" id="gdFeeYahoo" value="10" step="0.5" min="0" max="50" inputmode="decimal"><span class="unit">%</span></div>
+        <div class="note2" style="margin:0 0 6px">左が<b>メルカリの販売手数料</b>、右が<b>ヤフオクの落札システム利用料</b>です。</div>
+        <div class="row cfgprice"><label for="gdAmzClose">Amazon の成約料（1点ごと）</label><input type="number" id="gdAmzClose" value="0" step="10" min="0" max="2000" inputmode="numeric"><span class="unit">円</span></div>
+        <div class="note2" style="margin:0 0 6px">本・CD・DVD などで<b>1点ごとにかかる成約料</b>があるときに入れてください（ゲームは 0 のままで大丈夫です）。<b>販売手数料（カテゴリー別）は、その商品で実際に取れている額</b>を使うので⚙には置いていません。</div>
+        <div class="row cfgprice"><label for="gdPack">梱包材（自己配送）／FBA 倉庫までの送料</label><input type="number" id="gdPack" value="20" step="10" min="0" max="2000" inputmode="numeric"><input type="number" id="gdFbaIn" value="50" step="10" min="0" max="2000" inputmode="numeric"><span class="unit">円</span></div>
+        <!-- 8.50（カジの依頼）メルカリ・ヤフオクの売値は Amazon の価格の◯%
+             と仮定する（相場は取りに行かない）。 -->
+        <div class="row cfgprice"><label for="gdPctMercari">売値の仮定：メルカリ／ヤフオク</label><input type="number" id="gdPctMercari" value="90" step="5" min="10" max="200" inputmode="numeric"><input type="number" id="gdPctYahoo" value="90" step="5" min="10" max="200" inputmode="numeric"><span class="unit">% of Amazon</span></div>
+        <div class="note2" style="margin:0 0 6px"><b>メルカリ・ヤフオクの相場は取りに行きません</b>（規約で機械的な読み取りが禁止されているため）。<b>Amazon の価格の◯%</b>で売れると仮定して、手数料と送料を引いた<b>手残り</b>を出します（<b>目安</b>です）。</div>
+        <div class="note2" style="margin:0 0 6px">左が<b>自己配送の梱包材</b>（1点あたり）、右が <b>FBA の倉庫までの送料</b>（1点あたり）です。</div>
+        <div class="note2" style="margin:6px 0 2px"><b>送料（送り方の区分ごと・1点あたり）</b></div>
+        <div class="row cfgprice"><label for="gdShipCp">クリックポスト（薄物）</label><input type="number" id="gdShipCp" value="185" step="10" min="0" max="10000" inputmode="numeric"><span class="unit">円</span></div>
+        <div class="row cfgprice"><label for="gdShipLetter">レターパックプラス</label><input type="number" id="gdShipLetter" value="600" step="10" min="0" max="10000" inputmode="numeric"><span class="unit">円</span></div>
+        <div class="row cfgprice"><label for="gdShipCompact">宅急便コンパクト</label><input type="number" id="gdShipCompact" value="520" step="10" min="0" max="10000" inputmode="numeric"><span class="unit">円</span></div>
+        <div class="row cfgprice"><label for="gdShipBox60">宅配便（60／80／100以上）</label><input type="number" id="gdShipBox60" value="800" step="50" min="0" max="20000" inputmode="numeric"><input type="number" id="gdShipBox80" value="1000" step="50" min="0" max="20000" inputmode="numeric"><input type="number" id="gdShipBox" value="1200" step="50" min="0" max="20000" inputmode="numeric"><span class="unit">円</span></div>
+        <div class="note2" style="margin:0 0 6px">送り方の区分は<b>商品の大きさ</b>から決めます（決まりは「会員に出す（Shopify）」の送料と同じ）。<b>ネコポス</b>のように同じ大きさの送り方を使うときは、<b>クリックポストの欄にその金額</b>を入れてください。<b>区分が分からない商品は送料を足さず、カードに「送料は別」と書きます。</b></div>
+        <div class="note2" style="margin:10px 0 2px"><b>プランごとに出す項目</b>（<code>badge,sell,px,rival,floor,limit</code> から選ぶ）</div>
+        <div class="rowv cfgprice"><label for="gdItemsMonitor">　モニター</label><input type="text" id="gdItemsMonitor" value="" placeholder="badge,sell" inputmode="text"></div>
+        <div class="rowv cfgprice"><label for="gdItemsLight">　ライト</label><input type="text" id="gdItemsLight" value="" placeholder="badge,sell,rival" inputmode="text"></div>
+        <div class="rowv cfgprice"><label for="gdItemsStandard">　スタンダード</label><input type="text" id="gdItemsStandard" value="" placeholder="badge,sell,px,rival,floor" inputmode="text"></div>
+        <div class="rowv cfgprice"><label for="gdItemsPremium">　プレミアム</label><input type="text" id="gdItemsPremium" value="" placeholder="badge,sell,px,rival,floor" inputmode="text"></div>
+        <div class="note2" style="margin:0 0 6px"><b>badge</b>＝総合の札／<b>sell</b>＝売れ行き／<b>px</b>＝値動き／<b>rival</b>＝ライバル／<b>floor</b>＝赤字にならない売値。空なら上の既定（モニターは短く、プレミアムはぜんぶ）です。<br><b>取れていない項目は、その行ごと出しません</b>（当てずっぽうを書かないため）。<br>8.34：<b>「出品できるか」の注意はカードに出しません</b>（1枚ごとに同じ文が出て煩わしいため）。<b>#はじめに の共通の文には必ず入ります</b>し、チャンネルごとの短い文からも指しています。</div>
+      </div>
+    </details>
+  </section>
 
   <div class="cfgband admcfg" id="cfgBandprice" data-toc="1. 値付け">1. 値付け<span class="cfgbandn">売値の決め方・相場・手数料</span></div>
   <section class="cfgprice admcfg">
@@ -2040,16 +2448,6 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" style="margin-top:0">売れてから仕入れる出品（CustomLabel が M-、または行のボタンで印を付けた出品）の上限です。超えると警告を出します。0 で上限なし。</div>
       <div class="chk" style="margin-top:8px"><input type="checkbox" id="syncOnHand" checked><label for="syncOnHand" style="flex:1">名簿を送るとき、FBA在庫が未確認の行に「手元在庫あり」を付ける</label></div>
       <div class="note2" style="margin-top:0">仕入れてすぐeBayに出し、FBA納品はその後になる運用のためです。印が付いた行はFBAが0でも売り越しの警告を出しません。</div>
-      <!-- 8.123 発送待ち（ラベル作成）の決まり。いまは仮の場所（⚙の並べ替えのときに「固定の設定」へ移す）。
-           決まりは shared/shipq.js の1か所（pj-sync も同じものを読む）。 -->
-      <div class="note2" style="margin:10px 0 2px"><b>発送待ち（ラベル作成）の決まり</b></div>
-      <div class="rowv"><label for="shipKinds">内容品の表（種類ごと）</label><textarea id="shipKinds" rows="5" placeholder="139973|Video game software (No battery)|||0|" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
-      <div class="note2" style="margin-top:0">1行に <code>種類|内容品名（英語）|HSコード|原産国|電池（0／1）|Zonos の規制の質問の答え</code>。種類は <b>eBay のカテゴリ番号</b>（例 139973＝ゲーム）か、<code>cart</code>（カートリッジのみ＝SKU の末尾が -C）。<b>空なら初期値</b>（ゲームソフト・カートリッジのみ・フィギュア）を使います。表に無い種類と、電池が 1 の種類の注文は「要確認」になります。HS コードは空でもかまいません（アメリカあてで空のときは一覧に印が出ます）。</div>
-      <div class="row"><label for="shipWayUs">送り方：アメリカ／それ以外</label><select id="shipWayUs"><option value="zonos" selected>Zonos</option><option value="jppost">国際郵便マイページ</option></select><select id="shipWayOther"><option value="jppost" selected>国際郵便マイページ</option><option value="zonos">Zonos</option></select></div>
-      <div class="row"><label for="shipEmsG">「要確認（EMS）」にする重さ／3辺の合計</label><input type="number" id="shipEmsG" value="2000" step="100" min="100" max="30000" inputmode="numeric"><input type="number" id="shipEmsCm" value="90" step="5" min="30" max="300" inputmode="numeric"><span class="unit">g／cm 超</span></div>
-      <div class="row"><label for="shipSvcEco">配送の種類の言葉：エコノミー／スタンダード</label><input type="text" id="shipSvcEco" value="Economy" inputmode="text"><input type="text" id="shipSvcStd" value="Standard" inputmode="text"></div>
-      <div class="row"><label for="shipEmsUsd">サービス名で決まらないとき：アメリカの送料がこれ以上なら EMS</label><input type="number" id="shipEmsUsd" value="35" step="1" min="0" max="500" inputmode="decimal"><span class="unit">USD</span></div>
-      <div class="note2" style="margin-top:0">買い手が<b>エコノミー</b>を選んだ注文は<b>国際エアパケット</b>、<b>スタンダード</b>を選んだ注文は <b>EMS</b> で送ります（アメリカは Zonos、それ以外は国際郵便マイページ）。見分けは eBay の<b>配送の種類（サービス名）</b>に上の言葉が入っているかで行い、決まらないときだけ買い手が払った送料の額で見ます（アメリカだけ）。どちらにも当たらない注文は「要確認（送り方が決まらない）」です。エアパケットの注文で、上の重さ・3辺の合計を超えるものは「要確認（EMS）」になります。申告する金額は<b>商品代金（USD）</b>で、円にするときは<b>為替レート</b>（⚙の値）を使います。</div>
       </div>
     </details>
   </section>
@@ -2282,374 +2680,6 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="row"><label>知らせる上位の件数</label><input type="number" id="mwNtTop" value="100" step="1" min="1" max="200" inputmode="numeric"><span class="unit">件</span></div>
         <!-- 6.164：知らせに出す項目の出し分け（【S】の4）。 -->
         <div class="rowv cfgprice"><label for="mwNtAudience">知らせに出す項目</label><select id="mwNtAudience"><option value="staff" selected>社内用（卸値・社・MW在庫を出す）</option><option value="member">会員用（卸値・社・MW在庫は出さない）</option></select><div class="note2" style="margin-top:2px"><b>社内用</b>は今までどおり <b>卸値・社・MW在庫</b>を出します。<b>会員用</b>は<b>卸値・社・MW在庫・MW の画像・備考を出さず</b>、代わりに<b>販売価格・見込みの Amazon 粗利・購入できる数</b>を出します（会員向けのリストに流すときに使います）。<b>いまは社内用のままにしてください。</b></div></div>
-        <!-- 6.173（【U の改】）会員向け（Shopify）の重さの足し分。
-             eBay の送料計算に使う「梱包マージン（ゲーム60g／フィギュア250g）」
-             とは**別**にする。あちらは Amazon の梱包重量に足して eBay の
-             送料を出すためのもので、0 にはできない。 -->
-        <!-- 6.178（【2】）会員に出す販売価格。方針は「商品代に利益を載せない。
-             会費が収益」。掛け率（×1.3）はやめた。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>会員向けの販売価格</b></div>
-        <div class="note2" style="margin:0 0 4px"><b>商品代に利益を載せません</b>（収益は会費）。おすすめ値は<br>
-          <b>仕入原価（卸値×1.1＋下の「会員価格に含める MW 送料」）＋ 梱包材 ＋ 上乗せ</b> を、
-          <b>カード決済手数料ぶん割り戻した額</b>です。
-          <b>10円単位の切り上げはしません</b>（端数を残します。きれいな値段にすると卸値を逆算されやすいため）。
-          卸値そのもの・卸値×1.1 と同じ額になったときは1円ずらします。</div>
-        <!-- 6.187（【1】）会員のぶんはカジの仕入れとまとめて MW に発注するので、
-             5万円以上で送料無料になることが多い。1点あたりはほぼ 0。 -->
-        <div class="row cfgprice"><label for="mwSubShip">会員価格に含める MW 送料（1点あたり）</label><input type="number" id="mwSubShip" value="0" step="10" min="0" max="10000" inputmode="numeric"><span class="unit">円</span></div>
-        <div class="note2" style="margin:0 0 4px"><b>既定は ¥0</b> です。会員のぶんは<b>カジの仕入れとまとめて MW に発注</b>するので、5万円以上で送料無料になることが多く、1点あたりはほぼ 0 だからです。<br>仕入れタブの<b>利益（カジの利益・せどりすと方式）は今までどおり</b>⚙「MW の1点あたりの仕入れ送料」（既定 ¥176）を引きます。<b>ここは会員価格だけ</b>に効きます（Shopify の <code>Cost per item</code> も会員向けの仕入原価なので、この値で入ります）。</div>
-        <div class="row cfgprice"><label for="mwSubCardFee">カード決済手数料</label><input type="number" id="mwSubCardFee" value="3.55" step="0.05" min="0" max="20" inputmode="decimal"><span class="unit">%</span></div>
-        <div class="row cfgprice"><label for="mwSubPack">梱包材</label><input type="number" id="mwSubPack" value="30" step="5" min="0" max="2000" inputmode="numeric"><span class="unit">円</span></div>
-        <div class="row cfgprice"><label for="mwSubAddMin">上乗せ（下）</label><input type="number" id="mwSubAddMin" value="10" step="5" min="0" max="10000" inputmode="numeric"><span class="unit">円</span></div>
-        <div class="row cfgprice"><label for="mwSubAddMax">上乗せ（上）</label><input type="number" id="mwSubAddMax" value="150" step="5" min="0" max="10000" inputmode="numeric"><span class="unit">円</span></div>
-        <div class="note2" style="margin:0 0 4px">上乗せは<b>出し直すたびに、この範囲の乱数で決め直します</b>（同じ商品でも毎回変わります）。
-          同じ Handle で上書きすると Shopify の値段が変わりますが、それでかまいません。
-          <b>人が直した値段（おすすめ値の範囲の外）は、そのまま使います。</b></div>
-        <div class="row cfgprice"><label for="mwSubGrossMin">会員の粗利の下限</label><input type="number" id="mwSubGrossMin" value="800" step="50" min="0" max="100000" inputmode="numeric"><span class="unit">円</span></div>
-        <!-- 6.188（【2】）安い商品でも利益率がよければ出せるようにする。 -->
-        <div class="row cfgprice"><label for="mwSubRateMin">会員の利益率の下限</label><input type="number" id="mwSubRateMin" value="30" step="5" min="0" max="100" inputmode="numeric"><span class="unit">%</span></div>
-        <div class="row cfgprice"><label for="mwSubGrossFloor">　そのときの粗利の最低額</label><input type="number" id="mwSubGrossFloor" value="300" step="50" min="0" max="100000" inputmode="numeric"><span class="unit">円</span></div>
-        <!-- 8.48（カジの②・簡単な版）新しい足切り（率 かつ 粗利）。
-             いまは「数えるだけ」で、判定には使わない。 -->
-        <!-- 8.52（カジの決定）足切りは「売り方ごとの手残り」で**本判定**。
-             既定：メルカリ・手残り¥400・率の条件は重ねない。 -->
-        <div class="chk cfgprice"><input type="checkbox" id="subNetOn" checked><label for="subNetOn" style="flex:1"><b>手残りで会員向きかを決める</b>（切ると前の決まり＝粗利の下限 または 率の下限に戻ります）</label></div>
-        <div class="row cfgprice"><label for="subCutWay">足切りの売り方／手残りの下限</label><select id="subCutWay"><option value="mercari" selected>メルカリ</option><option value="amz_self">Amazon 自己配送</option><option value="amz_fba">Amazon FBA</option><option value="yahoo">ヤフオク</option></select><input type="number" id="subCutNet" value="400" step="50" min="0" max="100000" inputmode="numeric"><span class="unit">円</span></div>
-        <div class="note2" style="margin:0 0 6px"><b>手残り</b>＝売値 −（販売手数料＋発送の送料＋梱包材など）−（会員が払う額＋こちらに払う送料）。売値は<b>メルカリなら Amazon の価格×90%</b>（⚙）です。<b>送り方の区分が分からない品は「送料は別」</b>として見ます（外しません）。</div>
-        <div class="chk cfgprice"><input type="checkbox" id="subNetBuyShip" checked><label for="subNetBuyShip" style="flex:1"><b>会員がこちらに払う送料も引く</b>（1点のときの会員便の段。切ると商品代金だけで見ます）</label></div>
-        <!-- 8.52（カジの決定）プランの並び。下は早い品から・上は手残りの大きい順。 -->
-        <div class="chk cfgprice"><input type="checkbox" id="subSortNet" checked><label for="subSortNet" style="flex:1"><b>プランの並びを手残りで決める</b>（<b>モニター・ライト</b>は<b>早い品から</b>／<b>スタンダード・プレミアム</b>は<b>手残りの大きい順</b>。切ると今までの「粗利×速さ」の順に戻ります）</label></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subCutRateOn"><label for="subCutRateOn" style="flex:1">利益率の条件も重ねる（仕入れ値に対して）</label><input type="number" id="subCutRate" value="15" step="1" min="0" max="100" inputmode="numeric"><span class="unit">%</span></div>
-        <div class="note2" style="margin:0 0 6px"><b>会員の粗利の目安</b>＝Amazon の実売 − Amazon の手数料 − 販売価格。
-          <b>会員の利益率（仕入れ値に対して）</b>＝会員の粗利の目安 ÷ 販売価格（＝会員が払う額）。<br>
-          <b>粗利が下限（既定 ¥800）以上</b>、または
-          <b>利益率が下限（既定 30%）以上で、粗利が最低額（既定 ¥300）以上</b>なら会員向きです。
-          <b>どちらも満たさないときだけ</b>「<b>会員向きではありません</b>」と出します
-          （安い商品でも利益率がよければ出せるように）。</div>
-        <!-- 8.18 今日の配信の案（振り分けの決まり）。
-             決まりそのものは shared/subplan.js の1か所だけ。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>今日の配信の案（自動の振り分け）</b></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subPickNoAmz" checked><label for="subPickNoAmz" style="flex:1">Amazon 本体ありは案に入れない</label></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subPickSkipBuy" checked><label for="subPickSkipBuy" style="flex:1">「仕入れる」の印を付けた商品は案から外す（自分で刈り取る分）</label></div>
-        <!-- 8.43（カジの依頼1）モニターは「3週間・週1回・毎回新しい5件」。
-             決まりは shared/subplan.js の1か所だけ。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>モニター（お試しの3週間）</b></div>
-        <div class="note2" style="margin:0 0 6px">モニターだけは<b>別の選び方</b>です。<b>1回に新しく出すのは下の件数</b>（前から出している品は数えません）。<b>速く売れる品</b>だけを候補にして、<b>1週目は速い順・2週目からはランダム</b>に選びます（同じ週なら押し直しても同じ品です）。<b>前の週までにモニターへ出した品は選びません。</b></div>
-        <!-- 8.53（カジの確認）**ここが**モニターの件数（左）と人数（右）。 -->
-        <!-- 8.116（カジの依頼）モニターにはライトと同じ品を配る（既定オン）。購入の制限はモニターのまま。 -->
-        <div class="chk cfgprice"><input type="checkbox" id="subMonSame" checked><label for="subMonSame" style="flex:1"><b>モニターにはライトと同じ品を配る</b>（購入の制限はモニターのまま：お一人1点・購入期限。ライトに出す品には Shopify の grade-monitor も付けます）</label></div>
-        <div class="row cfgprice"><label for="subMonNew">1回に新しく出す件数（モニターはここだけ）／モニターの人数</label><input type="number" id="subMonNew" value="5" step="1" min="1" max="50" inputmode="numeric"><input type="number" id="subMonPeople" value="10" step="1" min="1" max="999" inputmode="numeric"><span class="unit">件／人</span></div>
-        <div class="row cfgprice"><label for="subMonLimitDays">購入期限</label><input type="number" id="subMonLimitDays" value="7" step="1" min="1" max="90" inputmode="numeric"><span class="unit">日</span></div>
-        <div class="note2" style="margin:0 0 6px"><b>売れ行きの下限は「3か月で◯個」</b>です（既定 <b>10個</b>）。<b>MW の在庫の減り</b>がある品を先に選び、足りない分だけ<b>Amazon の順位からの推定</b>で埋めます（推定の品には案に印が出ます）。値崩れは<b>お一人1点</b>と<b>出せる数</b>と<b>全会員ぶんの合計の上限</b>で抑えます。<b>購入期限</b>が過ぎたカードは「<b>受付終了</b>」に書き換えます（消しません・通知も鳴りません）。</div>
-        <div class="row cfgprice"><label for="subMonQ3">3か月の個数の下限／足りないとき下げる</label><input type="number" id="subMonQ3" value="10" step="1" min="0" max="10000" inputmode="numeric"><input type="number" id="subMonShort" value="50" step="5" min="0" max="90" inputmode="numeric"><span class="unit">個・%</span></div>
-        <div class="row cfgprice"><label for="subMonSpeedMin">（点/日で決めたいとき）</label><input type="number" id="subMonSpeedMin" value="" step="0.1" min="0" max="999" inputmode="decimal"><span class="unit">点/日</span></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subMonWide" checked><label for="subMonWide" style="flex:1"><b>クリックポストで送れる品まで広げる</b>（ゲームソフトは<b>通常版だけ</b>のまま。フィギュア・グッズも入ります）</label></div>
-        <div class="note2" style="margin:0 0 6px">候補が件数に足りない週は、<b>速さの下限をこの%だけ下げて埋めます</b>（下げて入れた品には案に印が出ます）。それでも足りなければ<b>そのまま少なく出します</b>。</div>
-        <div class="chk cfgprice"><input type="checkbox" id="subMonNote" checked><label for="subMonNote" style="flex:1"><b>モニターに「今週の配信」を1通出す</b>（上のプランの件数だけ・商品名や価格は出さない）</label></div>
-        <div class="row cfgprice"><label for="subMonFrom">モニターの開始日（空なら今までどおり）</label><input type="date" id="subMonFrom" value=""></div>
-        <div class="note2" style="margin:0 0 6px">正式にモニターを始める日を入れると、<b>その日より前に出したカード（テスト配信）は「前の週に出した品」に数えません</b>。<b>1週目もこの日から数え直します</b>（開始日から7日間が1週目）。空のままなら、今までどおり<b>モニターに出したことのある品ぜんぶ</b>を外します。</div>
-        <!-- 8.49（カジの③）採寸が無い品に送り方と重さの目安を当てる。
-             種類の表は shared/shipguess.js の1か所だけ（pj-sync も同じ）。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>採寸が無い品（送り方の目安）</b></div>
-        <div class="note2" style="margin:0 0 6px">Amazon に採寸が無い品（グッズはほとんど）は送り方が決められず、会員に出せていませんでした。<b>商品名の言葉から種類を見分けて、送り方と重さの既定を当てます</b>（当てた値は<b>目安</b>です）。<b>迷う種類は大きめの区分</b>に寄せ、<b>重さは必ず入れます</b>（Shopify は重さの段で送料を決めるため）。<b>「分からない」に当てた品は案に印が出ます</b>（自動では出しません）。</div>
-        <div class="chk cfgprice"><input type="checkbox" id="sgOn" checked><label for="sgOn" style="flex:1"><b>採寸が無い品に既定を当てる</b>（切ると今までどおり「送り方 未確認」のままです）</label></div>
-        <div class="rowv cfgprice"><label for="sgNg">出さない種類（言葉）</label><input type="text" id="sgNg" value="ポスター" placeholder="ポスター" inputmode="text"></div>
-        <div class="note2" style="margin:0 0 6px">この言葉が商品名に入っている品は、<b>案にも配信にも入れません</b>（既定は<b>ポスター</b>＝レターパックでは送れないため）。外した件数は案のまとめに出ます。読点・カンマ・改行で区切れます。</div>
-        <div class="row cfgprice"><label for="sgUnknownWay">分からない品の既定：送り方／重さ</label><select id="sgUnknownWay"><option value="cp">クリックポスト</option><option value="letter">レターパックプラス</option><option value="compact">宅急便コンパクト</option><option value="box60" selected>宅配便（60サイズ）</option><option value="box80">宅配便（80サイズ）</option></select><input type="number" id="sgUnknownG" value="800" step="50" min="0" max="30000" inputmode="numeric"><span class="unit">g</span></div>
-        <div class="rowv cfgprice"><label for="sgTable">種類を足す（1行 <code>言葉=送り方,重さ</code>）</label><textarea id="sgTable" rows="2" placeholder="ドラマCD=クリックポスト,120"></textarea></div>
-        <div class="note2" style="margin:0 0 6px">はじめから入っている種類：<b>缶バッジ 50g・アクリルスタンド 120g・クリアファイル 60g・キーホルダー 60g・色紙 80g</b>（クリックポスト）／<b>タペストリー 700g（宅配便80）</b>・<b>スリム／ミニのタペストリーだけ 200g（クリックポスト）</b>／<b>ぬいぐるみ 400g（宅急便コンパクト）</b>／<b>フィギュア 900g（宅配便60）</b>／<b>BOX・セット 1,500g（宅配便80）</b>。ここに同じ言葉を書くと上書きできます。</div>
-        <!-- 8.47（カジの①）Amazon の順位から「売れ行き」を見積もる。
-             換算表は shared/rankspd.js の1か所だけ（pj-sync も同じ）。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>売れ行きの推定（Amazon の順位から）</b></div>
-        <div class="note2" style="margin:0 0 6px"><b>これは推定です</b>（pj は Keepa の月間販売数を持っていません）。<b>MW の在庫の減りがある品はそちらを先に使います。</b><b>会員のカードに数字は出しません</b>（出すのは「売れるまで：早い／ふつう／ゆっくり」の言葉だけ）。数は<b>3か月の個数</b>で入れてください。</div>
-        <div class="chk cfgprice"><input type="checkbox" id="rsOn" checked><label for="rsOn" style="flex:1"><b>順位からの推定を使う</b>（切ると MW の減りがある品だけになります）</label></div>
-        <div class="row cfgprice"><label for="rsB1">〜1,000位／〜5,000位</label><input type="number" id="rsB1" value="270" step="1" min="0" max="100000" inputmode="numeric"><input type="number" id="rsB2" value="30" step="1" min="0" max="100000" inputmode="numeric"><span class="unit">個/3か月</span></div>
-        <div class="row cfgprice"><label for="rsB3">〜10,000位／〜30,000位</label><input type="number" id="rsB3" value="11" step="1" min="0" max="100000" inputmode="numeric"><input type="number" id="rsB4" value="2.5" step="0.5" min="0" max="100000" inputmode="decimal"><span class="unit">個/3か月</span></div>
-        <div class="row cfgprice"><label for="rsB5">〜50,000位／上限</label><input type="number" id="rsB5" value="1" step="0.5" min="0" max="100000" inputmode="decimal"><input type="number" id="rsCap" value="270" step="10" min="1" max="100000" inputmode="numeric"><span class="unit">個/3か月</span></div>
-        <div class="note2" style="margin:0 0 6px"><b>50,000位より下・順位が無い品は推定しません</b>（候補に入りません）。</div>
-        <div class="row cfgprice"><label for="rsGame">係数：ゲーム／フィギュア／その他</label><input type="number" id="rsGame" value="1" step="0.1" min="0" max="10" inputmode="decimal"><input type="number" id="rsHobby" value="0.5" step="0.1" min="0" max="10" inputmode="decimal"><input type="number" id="rsOther" value="0.3" step="0.1" min="0" max="10" inputmode="decimal"><span class="unit">倍</span></div>
-        <div class="row cfgprice"><label for="rsFast">「早い」／「ゆっくり」の境目</label><input type="number" id="rsFast" value="30" step="1" min="0" max="100000" inputmode="numeric"><input type="number" id="rsSlow" value="10" step="1" min="0" max="100000" inputmode="numeric"><span class="unit">個/3か月</span></div>
-        <div class="note2" style="margin:0 0 6px">カードの言葉はこの2つの境目で決まります（<b>30個以上＝早い／10〜30個＝ふつう／10個未満＝ゆっくり</b>）。</div>
-        <div class="note2" style="margin:10px 0 2px"><b>案の振り分け（ライト以上）</b></div>
-        <div class="row cfgprice"><label for="subStockPct">MW在庫の何%まで出すか</label><input type="number" id="subStockPct" value="30" step="5" min="0" max="100" inputmode="numeric"><span class="unit">%</span></div>
-        <div class="row cfgprice"><label for="subWantQty">会員の想定購入数（1商品）</label><input type="number" id="subWantQty" value="5" step="1" min="0" max="999" inputmode="numeric"><span class="unit">点</span></div>
-        <!-- 8.22（【2】）1点ものの配信先と先行の時間 -->
-        <div class="row cfgprice"><label for="subChPre">#目玉商品-先行：チャンネルID</label><input type="text" id="subChPre" value="" inputmode="numeric" style="flex:1" placeholder="プレミアムだけに先に出す"></div>
-        <div class="row cfgprice"><label for="subChHot">#目玉商品：チャンネルID</label><input type="text" id="subChHot" value="" inputmode="numeric" style="flex:1" placeholder="スタンダード以上"></div>
-        <div class="row cfgprice"><label for="subPreHours">先行だけに出す時間</label><input type="number" id="subPreHours" value="24" step="1" min="1" max="720" inputmode="numeric"><span class="unit">時間</span></div>
-        <div class="rowv cfgprice"><label for="subOneOpenGrades">先行のあとで出すプラン</label><input type="text" id="subOneOpenGrades" value="" placeholder="standard,premium"><div class="note2" style="margin-top:2px">Shopify のタグ（<code>grade-*</code>）に入れるプランです。空なら <code>standard,premium</code>。先行のあいだは <code>grade-premium</code> だけが付きます。</div></div>
-        <div class="row cfgprice"><label for="subQtyDays">MW が先に売る日数を引く</label><input type="number" id="subQtyDays" value="2" step="1" min="0" max="60" inputmode="numeric"><span class="unit">日</span></div>
-        <!-- 8.21（【1】）モニターは「ゲームソフト通常版のみ」。
-             通常版でないことを示す言葉を足せる（表は shared/subplan.js）。 -->
-        <div class="rowv cfgprice"><label for="subNormalNg">通常版でない言葉（足す分）</label><input type="text" id="subNormalNg" value="" placeholder="例：アルティメット、スペシャルパック"><div class="note2" style="margin-top:2px">モニター（ゲームソフト<b>通常版のみ</b>）から外す言葉です。読点・カンマ・空白で区切ります。<br>はじめから入っている言葉：限定版・特装版・初回限定・初回生産・完全生産限定・数量限定・豪華版・コレクターズ・同梱・セット・BOX・ボックス・DXパック・デラックスエディション・プレミアムエディション・アニバーサリーエディション・特別版・ツインパック・ダブルパック・トリプルパック<br>「薔薇と椿 〜お豪華絢爛版〜」のように<b>作品名に「版」が入るもの</b>は通常版として残し、案に「<b>通常版か要確認</b>」の印を出します。</div></div>
-        <div class="note2" style="margin:0 0 6px">販売数の上限は <b>（MW在庫 − 売れる速さ×日数）× ◯%</b> と <b>会員の想定購入数</b>の<b>小さいほう</b>です（1点も出せない商品は案に出しません）。<br>1回の件数はプランごとの「1回の件数／1商品の数」で決まります。</div>
-        <!-- 8.11（【Y】）会員向け Discord の配信。いまはモニターだけ動かす。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>会員向け Discord の配信</b></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subOn"><label for="subOn" style="flex:1"><b>配信を使う</b>（平日の朝に自動で送る）</label></div>
-        <div class="note2" style="margin:0 0 4px">オフのあいだは<b>自動では送りません</b>。仕入れタブの「<b>今すぐ送る</b>」は、オフでも押せます（最初はこの形で始められます）。</div>
-        <div class="row cfgprice"><label for="subHour">配信の時刻（平日）</label><input type="number" id="subHour" value="8" step="1" min="0" max="23" inputmode="numeric"><span class="unit">時（日本時間）</span></div>
-        <div class="note2" style="margin:0 0 4px">毎時07分の回で見るので、8時の設定なら <b>8:07 ごろ</b>に出ます。土日は送りません。</div>
-        <div class="chk cfgprice"><input type="checkbox" id="subPre" checked><label for="subPre" style="flex:1">前日に「明日 ○時に配信します」の予告を出す</label></div>
-        <div class="row cfgprice"><label for="subDomain">Shopify のドメイン</label><input type="text" id="subDomain" value="" placeholder="omakase-ship.myshopify.com" style="flex:1"></div>
-        <div class="note2" style="margin:0 0 6px">購入リンクは <code>https://&lt;ここ&gt;/products/sub-&lt;JAN&gt;</code> になります。独自ドメインにしたらここを書き換えてください。<b>鍵（SHOPLOCK）がかかっているので、ログインしていない人はログイン画面に飛びます</b>（そのままでよいです）。<br><code>https://</code> や末尾の <code>/</code> が付いていても受け付けます（入れたあとに整えます）。</div>
-        <!-- 8.80（カジの依頼）自動配信。PC を開いていなくても pj-sync が
-             定時に 選ぶ → チェック → Shopify に作る → カードを出す → 報告 まで行う。
-             時刻・夜中の止め・チェックの決まりは shared/subauto.js の1か所。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>自動配信</b>（PC を開いていなくても pj-sync が配信します）</div>
-        <div class="chk cfgprice"><input type="checkbox" id="subAutoOn"><label for="subAutoOn" style="flex:1"><b>自動配信を使う</b>（<span id="subAutoTxt">いまは止めています</span>）</label></div>
-        <div class="note2" style="margin:0 0 4px">オンにすると、pj-sync が決まった時刻に <b>候補を選ぶ → 配信前のチェック → Shopify に会員用の商品（非公開）を作る → カードを出す → 運営に報告</b> までを自分でやります。<br>オンのあいだは、上の「<b>平日の朝の配信</b>」と前日の予告は出しません（こちらがまとめて受け持ちます）。MW で在庫が切れた品のカードは「<b>完売</b>」に書き換え、Shopify の在庫も 0 にします。</div>
-        <!-- 8.107（カジの依頼）週に1回の配信。決まりは shared/subauto.js の schedOf の1か所。
-             値は pj-sync に置いたものだけで動く（端末ごとの値の食い違いで二重に送らない）。 -->
-        <div class="row cfgprice"><label for="subAutoEvery">配信の間隔</label><select id="subAutoEvery" onchange="subAutoEveryUi()"><option value="day" selected>毎日（決めた時刻ごと）</option><option value="week">毎週（決めた曜日・時刻に1回）</option></select></div>
-        <div id="subAutoWeekBox" style="display:none">
-          <div class="row cfgprice"><label for="subAutoWeekDow">配信の曜日</label><select id="subAutoWeekDow"><option value="0">日曜</option><option value="1">月曜</option><option value="2" selected>火曜</option><option value="3">水曜</option><option value="4">木曜</option><option value="5">金曜</option><option value="6">土曜</option></select></div>
-          <div class="row cfgprice"><label for="subAutoWeekHour">配信の時刻（日本時間）</label><input type="number" id="subAutoWeekHour" value="12" step="1" min="8" max="23" inputmode="numeric"><span class="unit">時</span></div>
-          <div class="note2" style="margin:0 0 4px"><b>毎週</b>のときは、選んだ曜日・時刻の回（12時なら <b>12:07 ごろ</b>）に<b>1回だけ</b>配信し、ほかの定時の回では何もしません（Discord にも Shopify にも送りません）。週の区切りは<b>選んだ曜日の 0:00</b>（火曜なら、月曜 23:59 の注文の締めのすぐあと）。<b>その週に手で配信してあれば、自動では送りません</b>（二重に送らない）。失敗したとき・候補が0件だったときは社内用の Discord に知らせます（自動ではやり直しません）。</div>
-        </div>
-        <div id="subAutoDayBox">
-        <div class="row cfgprice"><label for="subAutoHours">配信の時刻（日本時間）</label><input type="text" id="subAutoHours" value="12,20" placeholder="12,20" inputmode="text" style="flex:1"><span class="unit">時</span></div>
-        <div class="note2" style="margin:0 0 4px">カンマで区切って入れます（1日 6回まで）。毎時07分の回で見るので、12 と入れたら <b>12:07 ごろ</b>に出ます。<b>0時〜8時（夜中）は配信しません</b>（0〜7 を入れても使いません）。MW の在庫CSV が新しくなったぶんは、<b>次の時刻にまとめて</b>配信します。</div>
-        <div class="chk cfgprice"><input type="checkbox" id="subAutoWeekend" checked><label for="subAutoWeekend" style="flex:1">土日も配信する（毎日のときだけ）</label></div>
-        </div>
-        <div class="row cfgprice"><label for="subAutoMax">1回に新しく出す商品の上限</label><input type="number" id="subAutoMax" value="20" step="1" min="1" max="200" inputmode="numeric"><span class="unit">件</span></div>
-        <div class="note2" style="margin:0 0 4px">同じ商品が複数のプランに出ても <b>1件</b>と数えます。プランごとの「1回に新しく出す件数」と、モニターの「<b>週に◯件</b>」はそのまま効きます（モニターは週の件数を超えて出しません）。</div>
-        <div class="chk cfgprice"><input type="checkbox" id="subAutoPic"><label for="subAutoPic" style="flex:1">写真（MW が許した写真）が無い品は配信しない</label></div>
-        <div class="note2" style="margin:0 0 4px"><b>既定はオフ</b>です。会員のカードと Shopify の会員用商品には<b>写真を載せていない</b>ので、オンにすると写真を取り込んでいない品がぜんぶ止まります。</div>
-        <div class="row cfgprice"><label for="subShopAdmin">Shopify の管理用ドメイン</label><input type="text" id="subShopAdmin" value="" placeholder="○○.myshopify.com" style="flex:1"></div>
-        <!-- 8.112（カジの報告）権限を足したあと、前に取った鍵を使い続けていた。取り直すボタン。 -->
-        <button class="btn cfgprice" id="shopTokenReset" style="width:100%;margin:2px 0">Shopify の通行証を取り直す</button>
-        <div class="note2" id="shopTokenNote" style="margin:0 0 6px">Shopify のアプリに権限を足したあとに押します。pj-sync が前に取った通行証（約24時間有効）を捨てて取り直し、新しい通行証に付いている権限を出します（通行証そのものは出しません）。権限が足りないと返ってきたときも、pj-sync が1回だけ自動で取り直します。</div>
-        <div class="note2" style="margin:0 0 4px">会員用の商品を作る先です。上の「Shopify のドメイン」が <code>○○.myshopify.com</code> なら<b>空のまま</b>で使えます（独自ドメインにしているときだけ入れます）。<br><b>鍵</b>は pj-sync（Worker）に <code>SHOPIFY_CLIENT_ID</code>／<code>SHOPIFY_CLIENT_SECRET</code> として登録します（⚙や画面には入れません）。</div>
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn cfgprice" id="subAutoTryBtn" onclick="subAxTry();return false" style="flex:1">試しに配信内容を作る（投稿しない）</button>
-        </div>
-        <div class="note2" style="margin:2px 0 0">次の回に<b>何が出て・何を止めるか</b>をこの画面で見ます。<b>Discord にも Shopify にも何も送りません</b>（自動配信がオフでも押せます）。</div>
-        <div class="note2" id="subAutoNote" style="margin-top:2px"></div>
-        <div id="subAutoStat"></div>
-        <div id="subAutoBox"></div>
-        <!-- 8.16（【1】）入れたらすぐ保存し、できたか・できなかったかを
-             この欄のそばに出す（黙って失敗しない）。 -->
-        <div class="note2" id="subCfgNote" style="margin:0 0 6px"></div>
-        <div class="note2" style="margin:8px 0 2px"><b>プランごとの配信</b>　いまは<b>モニターだけ</b>動かし、ほかは設定だけ持って止めてあります。チャンネルIDは Discord でチャンネルを右クリック→「IDをコピー」。</div>
-        <!-- 8.82（カジの依頼）プランの上限（料金表の見直し）。
-             数字の元は shared/subplan.js の PLANS の1か所（この欄の既定と同じ）。
-             欄の名前を変えたので、前に保存してあった数（ライト 2点など）は
-             引き継がず、新しい上限から始まる。 -->
-        <div class="note2" id="subLimNote" style="margin:0 0 6px">8.82：<b>プランの上限</b>は下の欄で変えられます（既定：モニター 5件・1点／ライト 5件・1点／スタンダード 20件・2点／プレミアム 50件・5点）。件数が上限を超えるときは、<b>今の並びのまま上から</b>上限までを出します。今日の配信の案・予定・カード・自動配信が<b>同じ数</b>を使います。</div>
-        <div class="chk cfgprice"><input type="checkbox" id="subQFix"><label for="subQFix" style="flex:1"><b>出ているカードの「お一人◯点まで」も、新しい上限に書き換える</b>（既定オフ：出ているカードは前の数のまま・新しく出すカードだけ新しい上限）</label></div>
-        <!-- 8.89（カジの依頼）Shopify で非公開・海外向けカタログに無いことを
-             管理 API で確かめた品だけを、新しく配る（既定オン）。 -->
-        <div class="chk cfgprice"><input type="checkbox" id="subVisGate" checked><label for="subVisGate" style="flex:1"><b>Shopify で非公開を確かめた品だけを配る</b>（非公開・オンラインストアに公開・海外向けカタログに無い、を管理 API で確かめる・既定オン）</label></div>
-        <!-- 8.83（カジの依頼）お一人の上限を Shopify でも抑える。pj が会員用の
-             商品に上限のタグ（qty-プラン-点数）を付け、テーマのスニペット
-             （shopify/snippets/member-qty-guard.liquid）が数量を抑える。 -->
-        <div class="chk cfgprice"><input type="checkbox" id="subShopQtyOn"><label for="subShopQtyOn" style="flex:1"><b>お一人の上限を Shopify の商品にも入れる</b>（テーマで数量を抑える・既定オフ）</label></div>
-        <div class="note2" id="subShopQtyNote" style="margin:0 0 6px">オンにすると、会員用の商品に<b>プランごとの上限のタグ</b>（例 <code>qty-light-1</code>）を付けます。数は、そのプランのチャンネルに<b>出ているカードに書いてある数</b>（出ていなければ上の欄の数）です。テーマにスニペットを貼ってあると、商品ページとカートの数量が上限までになります（貼り方は「Shopify会員用の鍵」の手順書 §14）。オンにしたあと、下の<b>「いまある会員用の商品を直す」</b>で、もうある商品にも付けます。<b>会員用でない商品（海外向け・サービス商品）には付けません。</b>上限を超えた注文が入ったときは、この欄に関係なく運営のチャンネルに知らせます。</div>
-        <!-- 8.86（カジの依頼）カードに毎回入っている共通の説明（粗利の
-             「Amazon FBA で売った場合〜」）を、#はじめに の「カードの読み方」に移す。
-             出ているカードが書き換わるので既定オフ（件数を見てから入れる）。 -->
-        <div class="chk cfgprice"><input type="checkbox" id="subCardSlim"><label for="subCardSlim" style="flex:1"><b>カードの共通の説明文を外す</b>（粗利の「Amazon FBA で売った場合〜」。数字は残します・既定オフ）</label></div>
-        <div class="note2" id="subCardSlimNote" style="margin:0 0 6px">同じ説明は <b>#はじめに の「カードの読み方」</b>に1回だけ載せます（下の「読み方の固定メッセージの文を作る」で作って貼ります）。各リストのピン留め「今週の一覧」にも、短い説明と #はじめに へのリンクが自動で入ります。<b>オンにすると、出ているカードを次の配信で書き換えます</b>（通知は鳴りません）。何枚書き換わるかは「今日の配信の予定を見る」に出ます。</div>
-        <!-- 8.86 チャンネルの説明文（トピック）を、プランの上限から作った文に合わせる。 -->
-        <div class="chk cfgprice"><input type="checkbox" id="subTopicOn" checked><label for="subTopicOn" style="flex:1"><b>チャンネルの説明文（トピック）を上限に合わせる</b>（配信の回に自動・既定オン）</label></div>
-        <div class="note2" id="subTopicCfgNote" style="margin:0 0 4px">プランのチャンネルの説明文を「◯◯の商品リスト。お一人◯点まで／1回◯件まで。…」にします。数字は上の<b>プランの上限</b>から作るので、上限を変えると次の配信で説明文も変わります。ボットに<b>「チャンネルの管理」</b>の権限が要ります。</div>
-        <div style="display:flex;gap:6px;margin:0 0 4px">
-          <button class="btn cfgprice" id="subTopicChkBtn" onclick="subTopicGo(false);return false" style="flex:1">説明文を確かめる（何も変えない）</button>
-          <button class="btn cfgprice" id="subTopicGoBtn" onclick="subTopicGo(true);return false" style="flex:1">説明文をいま合わせる</button>
-        </div>
-        <div class="note2" id="subTopicNote" style="margin:0 0 2px"></div>
-        <div id="subTopicBox" style="margin:0 0 6px"></div>
-        <div class="row cfgprice"><label for="subChMonitor">モニター：チャンネルID</label><input type="text" id="subChMonitor" value="" inputmode="numeric" style="flex:1"></div>
-        <!-- 8.53（カジの確認）モニターの「1回に新しく出す件数」の箱は、
-             上の「モニターだけは別の選び方です」の囲みに**1つだけ**にした
-             （ここにも同じ名前の箱があり、どちらが効くのか分からなかった）。 -->
-        <div class="row cfgprice"><label for="subQMonitor">　1商品で買える数（お一人）（1回の件数は上の<b>モニターの決まり</b>で入れます）</label><input type="number" id="subQMonitor" value="1" step="1" min="1" max="99" inputmode="numeric"><span class="unit">点</span></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subOnMonitor" checked><label for="subOnMonitor" style="flex:1">モニターに配信する（ゲームソフト通常版のみ・<span id="subOnTxtMonitor">配信中</span>）</label></div>
-        <div class="row cfgprice"><label for="subChLight">ライト：チャンネルID</label><input type="text" id="subChLight" value="" inputmode="numeric" style="flex:1"></div>
-        <div class="row cfgprice"><label for="subLimNLight">　1回のリストの件数（上限）／1商品で買える数（お一人）</label><input type="number" id="subLimNLight" value="5" step="1" min="1" max="200" inputmode="numeric"><input type="number" id="subLimQLight" value="1" step="1" min="1" max="99" inputmode="numeric"><span class="unit">件／点</span></div>
-        <div class="row cfgprice"><label for="subLimWLight">　1週間に買える数（お一人・会員用の商品の合計）</label><input type="number" id="subLimWLight" value="5" step="1" min="1" max="999" inputmode="numeric"><span class="unit">点</span></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subOnLight"><label for="subOnLight" style="flex:1">ライトに配信する（<span id="subOnTxtLight">いまは止めています</span>）</label></div>
-        <div class="row cfgprice"><label for="subChStandard">スタンダード：チャンネルID</label><input type="text" id="subChStandard" value="" inputmode="numeric" style="flex:1"></div>
-        <div class="row cfgprice"><label for="subLimNStandard">　1回のリストの件数（上限）／1商品で買える数（お一人）</label><input type="number" id="subLimNStandard" value="20" step="1" min="1" max="200" inputmode="numeric"><input type="number" id="subLimQStandard" value="2" step="1" min="1" max="99" inputmode="numeric"><span class="unit">件／点</span></div>
-        <div class="row cfgprice"><label for="subLimWStandard">　1週間に買える数（お一人・会員用の商品の合計）</label><input type="number" id="subLimWStandard" value="20" step="1" min="1" max="999" inputmode="numeric"><span class="unit">点</span></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subOnStandard"><label for="subOnStandard" style="flex:1">スタンダードに配信する（<span id="subOnTxtStandard">いまは止めています</span>）</label></div>
-        <div class="row cfgprice"><label for="subChPremium">プレミアム：チャンネルID</label><input type="text" id="subChPremium" value="" inputmode="numeric" style="flex:1"></div>
-        <div class="row cfgprice"><label for="subLimNPremium">　1回のリストの件数（上限）／1商品で買える数（お一人）</label><input type="number" id="subLimNPremium" value="50" step="1" min="1" max="200" inputmode="numeric"><input type="number" id="subLimQPremium" value="5" step="1" min="1" max="99" inputmode="numeric"><span class="unit">件／点</span></div>
-        <div class="row cfgprice"><label for="subLimWPremium">　1週間に買える数（お一人・会員用の商品の合計）</label><input type="number" id="subLimWPremium" value="50" step="1" min="1" max="999" inputmode="numeric"><span class="unit">点</span></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subOnPremium"><label for="subOnPremium" style="flex:1">プレミアムに配信する（<span id="subOnTxtPremium">いまは止めています</span>・1点ものの先行）</label></div>
-        <div class="note2" style="margin:0 0 6px">8.120：<b>1週間に買える数</b>は、締めの曜日の次の日の 0:00（月曜が締めなら<b>火曜 0:00</b>）から数えます。Shopify の注文を pj-sync が自動で控え、上限を超えた注文は<b>運営のチャンネルに知らせます</b>（注文は止めません。取り消し・返金は手で）。いまのモニターはライトの数で見ます。</div>
-        <div class="note2" style="margin:0 0 6px">8.119：カードの「送料」は<b>プランごとに1つの書き方</b>です（商品ごとに変えません）。<b>プレミアム</b>（#リスト-プレミアム・目玉商品-先行）は「<b>送料無料（プレミアム会員）</b>」、<b>モニター・ライト・スタンダード</b>（目玉商品（スタンダード以上）も）は、下の<b>会員便の段</b>（Shopify の会員便と同じ表）をそのまま書きます。Shopify に無い特典（「◯本以上 送料無料」など）は書きません。</div>
-        <div class="note2" id="subCfgNote2" style="margin:0 0 6px"></div>
-        <div class="note2" style="margin:0 0 6px"><b>ボットのトークン</b>は pj-sync（Worker）に <code>DISCORD_BOT_TOKEN</code> として登録します（⚙や画面には入れません）。手順は README を見てください。</div>
-        <!-- 8.31（カジの依頼3・4）受付終了の扱いと「今週のねらい目」 -->
-        <div class="note2" style="margin:10px 0 2px"><b>リストから外れた商品と、今週のねらい目</b></div>
-        <div class="note2" style="margin:10px 0 6px"><b>1回の件数は「新しく出す件数」です</b>（前から出しているカードは数えません。値段と残り数の書き換えだけします）。たたき台は<b>モニター5／ライト5／スタンダード8／プレミアム10</b>。<br>カードが増えすぎるときは、下の「<b>受付終了から消すまで</b>」に日数を入れてください（<b>14日</b>＝配信2回ぶんがおすすめ。モニターは履歴として残すので <b>0</b> のままを おすすめします）。</div>
-        <!-- 8.111（カジの依頼）買えなくなったカードを消す。v361 までの「受付終了から消すまで」は使わなくなった（隠して値だけ残す）。 -->
-        <div style="display:none"><input type="number" id="subOffDays" value="0" step="1" min="0" max="180" inputmode="numeric" aria-hidden="true"></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subPruneOn" checked><label for="subPruneOn" style="flex:1">買えなくなったカードを毎時自動で消す（自動配信がオフでも動きます）</label></div>
-        <div class="note2" style="margin:0 0 6px"><b>購入期限を過ぎた</b>（モニター・配信から購入期限の日数）・<b>売り切れた</b>（販売数の上限に達した・MW の在庫が無い）・<b>リストから外れた</b>・<b>そのプランから外した</b>カードは、Discord の<b>メッセージを消します</b>（「受付終了」には書き換えません）。ピン留めの「今週の一覧」は消さずに、残っているカードだけに書き換えます。消した記録（JAN・チャンネル・送った日・消した日・理由）は pj-sync に残り、配信の控え・「前の週までに出した品」はこれまでどおり数えます。再入荷などでまた出すときは<b>新しいカード</b>として送ります。<br>この機能を入れる前に出したカードは、下の「<b>残っている古いカードをまとめて消す</b>」で確かめてから消してください（それまでは、入れたあとに出したカードだけを自動で消します）。</div>
-        <button class="btn cfgprice" id="subPruneBulk" style="width:100%">残っている古いカードをまとめて消す（確認してから）</button>
-        <div class="note2" id="subPruneNote" style="margin:2px 0 6px"></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subHotOn"><label for="subHotOn" style="flex:1">週1回「今週のねらい目」を出す（<span id="subHotTxt">いまは止めています</span>）</label></div>
-        <div class="row cfgprice"><label for="subHotDow">　曜日／件数</label><select id="subHotDow"><option value="0" selected>日曜</option><option value="1">月曜</option><option value="2">火曜</option><option value="3">水曜</option><option value="4">木曜</option><option value="5">金曜</option><option value="6">土曜</option></select><input type="number" id="subHotN" value="3" step="1" min="1" max="10" inputmode="numeric"><span class="unit">件まで</span></div>
-        <div class="note2" style="margin:0 0 6px"><b>◎（ねらい目）</b>の商品から選び、<b>すでに出したカードへのリンク</b>を1通にまとめて出します（新しいカードは作りません）。<b>先週選んだ商品は後ろに回します。</b><br>配信の時刻（上の「配信する時刻」）と同じ時刻に出ます。<b>@everyone・@here は使いません。</b></div>
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn cfgprice" onclick="subHotGo();return false" style="flex:1">今週のねらい目を今すぐ出す（お試し）</button>
-        </div>
-        <div class="note2" id="subHotNote" style="margin-top:2px"></div>
-        <div class="note2" style="margin:10px 0 2px"><b>会員向け（Shopify）の重さ</b></div>
-        <!-- 6.183（v263）ゲームソフトは一律の重さ。Shopify の送料は本数ではなく
-             合計の重さで段が変わるので、1本ごとにばらつく Amazon の梱包重量だと
-             本数と段が合わない。 -->
-        <div class="row cfgprice"><label for="mwSubGameG">ゲームソフト1本の重さ（Shopify 用）</label><input type="number" id="mwSubGameG" value="100" step="10" min="0" max="2000" inputmode="numeric"><span class="unit">g</span></div>
-        <div class="note2" style="margin:0 0 6px"><b>機種がゲームの行</b>（NS／NS2／PS5 など）の <code>Variant Grams</code> は、Amazon の梱包重量ではなく<b>この値</b>にします。Shopify の送料は<b>本数ではなく合計の重さ</b>で段が変わるので、1本ごとにばらつく梱包重量のままだと本数と段が合いません（例：2本で段が上がってしまう）。<br><b>0 にすると今までどおり</b>（Amazon の梱包重量＋下の足し分）になります。ゲームソフト以外は下の足し分のままです。<br>送料の段は <b>0〜250g ¥200／251〜350g ¥300／351g〜 ¥600</b> の予定なので、100g なら 1〜2本 ¥200・3本 ¥300・4本以上 ¥600 になります（4本以上を無料にするなら、Shopify 側で「¥○○以上は送料無料」を足してください）。<br><b>限定版など重いものは機種がゲームでも 100g で出ます</b>。重さで分けたい商品は、この欄を 0 にするか、Shopify 側で個別に直してください。</div>
-        <div class="row cfgprice"><label for="mwSubAddG">Shopify に出す重さの足し分</label><input type="number" id="mwSubAddG" value="0" step="10" min="0" max="2000" inputmode="numeric"><span class="unit">g</span></div>
-        <!-- 8.27（カジの依頼）送り方（送料の区分）の決まり。
-             カードの送料の文・CSV のタグ・案の印が、ぜんぶここを読む。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>送り方（送料の区分）</b></div>
-        <div class="rowv cfgprice"><label for="mwSubTiers">会員便の段（Shopify と同じに）</label><input type="text" id="mwSubTiers" value="" placeholder="250:200／350:300／0:600" inputmode="text"></div>
-        <div class="note2" style="margin:0 0 6px"><b>重さ:金額</b> を <b>／</b> で区切って、軽い順に書きます（<code>0</code> は「それより上はぜんぶ」）。空なら <b>250:200／350:300／0:600</b>。<br><b>カードに出す送料の金額はここから取ります。</b>Shopify の「マーケット → 日本 → 配送」の段と<b>同じ数字</b>にしてください（食い違うと、会員が見た額とお会計の額が変わります）。</div>
-        <div class="rowv cfgprice"><label for="mwSubThinKishu">薄物とみなす機種（足す分）</label><input type="text" id="mwSubThinKishu" value="" placeholder="NS,NS2,PS5" inputmode="text"></div>
-        <div class="note2" style="margin:0 0 6px">クリックポスト（34×25cm・厚さ3cm・1kg まで）に入る商品の<b>機種</b>をカンマ区切りで足せます。空なら<b>機種の表のとおり</b>（ゲーム機の記号は薄物、フィギュア・プラモデルは箱）。<br>機種の前に <code>-</code> を付けると薄物から外します（例 <code>-NS2</code>）。<br><b>採寸（3辺）が取れている行は採寸が優先です</b>（機種がゲームでも、限定版の大きな箱は宅配便になります）。</div>
-        <div class="row cfgprice"><label for="mwSubBoxMin">箱ものの送料の下限</label><input type="number" id="mwSubBoxMin" value="600" step="50" min="0" max="5000" inputmode="numeric"><span class="unit">円</span></div>
-        <!-- 8.81（カジの依頼）箱ものの「送料用の重さ」。会員便（重さの段）は
-             そのまま使い、箱ものだけ送り方ごとに決めた重さを Shopify に入れて
-             実額の段に乗せる。表と重さは shared/shopcsv.js の1か所。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>箱ものの送料（送料用の重さ）</b></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subBoxOn"><label for="subBoxOn" style="flex:1"><b>箱ものは「送料用の重さ」で実額を取る</b>（会員便に段を足す）</label></div>
-        <div class="note2" style="margin:0 0 4px">クリックポスト<b>以外</b>で送る品（宅急便コンパクト・レターパックプラス・宅配便）は、実際の重さの代わりに<b>送り方ごとに決めた重さ</b>を Shopify に入れます。会員便の段を下の表のとおりに足せば、<b>箱もの1点は実額ちょうど</b>・複数は<b>合計の重さ</b>で段が決まり・ゲームソフトと一緒でも<b>足し上げになりません</b>。<b>ゲームソフトの送料は今のまま</b>です。<br><b>実際の重さは pj が持ったまま</b>です（Amazon の採寸は書き換えません）。<br><b>入れる前に</b>、Shopify の「マーケット → 日本 → 配送」の会員便を<b>下の表と同じ段</b>にしてください（先に pj だけ入れると、箱ものがいちばん上の段の料金になります）。箱ものの料金は、下の「売り方ごとの送料（実額）」の欄から取ります。</div>
-        <div id="subBoxTbl"></div>
-        <div class="row cfgprice"><label for="subShopOverseas">海外向けの商品リストの名前</label><input type="text" id="subShopOverseas" value="Overseas products" style="flex:1"></div>
-        <div class="row cfgprice"><label for="subShopOverseasId">海外向けカタログの ID</label><input type="text" id="subShopOverseasId" value="" placeholder="例 133353570467" inputmode="numeric" style="flex:1"></div>
-        <div class="note2" style="margin:0 0 4px">入れると、名前より先に <b>ID で</b>カタログを引きます（名前で見つからないとき用）。Shopify の「マーケット → カタログ」で開いたカタログの URL の末尾の数字です。カンマ区切りで複数入れられます。</div>
-        <div class="note2" style="margin:0 0 4px">会員用の商品を作る・直すときに、Shopify のこの名前の商品リスト（カタログ）から<b>外します</b>（送料用の重さで国際送料が計算されないように）。カンマ区切りで複数入れられます。<b>見つからないときは、送料用の重さの品は作りません</b>（空にすると外しません）。</div>
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn cfgprice" id="subBoxChkBtn" onclick="subBoxGo(false);return false" style="flex:1">確かめる（何も変えない）</button>
-          <button class="btn cfgprice" id="subBoxGoBtn" onclick="subBoxGo(true);return false" style="flex:1">いまある会員用の商品を直す</button>
-        </div>
-        <div class="note2" style="margin:2px 0 0">「いまある会員用の商品を直す」は、もう Shopify にある会員用の商品（印あり・読み込み済み）の<b>重さ</b>を送り方に合わせ、海外向けの商品リストから外します。送り方を手で直したあとも、これで入れ替わります（自動配信を使っていれば、定時の回でも少しずつ直します）。</div>
-        <div class="note2" id="subBoxNote" style="margin-top:2px"></div>
-        <div id="subBoxBox"></div>
-        <!-- 8.57（カジの依頼）会員から受け取る額が実際の送料より安い品の扱い。
-             既定オフ（いまの段では箱ものがほぼ全部当たるので、
-             まず件数を見てから決める）。 -->
-        <div class="chk cfgprice"><input type="checkbox" id="subShipShortOff"><label for="subShipShortOff" style="flex:1"><b>送料が足りない品は自動では出さない</b>（会員から受け取る額＜実際の送料。<b>出してあるカードは触りません</b>・送り方を直せば戻ります）</label></div>
-        <div class="note2" style="margin:0 0 6px">実際の送料は⚙「売り方ごとの送料」（クリックポスト ¥185／レターパックプラス ¥600／宅急便コンパクト ¥520／宅配便60 ¥800／80 ¥1,000／100以上 ¥1,200）と比べます。<b>入れる前に、①の案に出る件数を見てください</b>（いまの段だと箱ものがほぼ全部当たります）。</div>
-        <div class="note2" style="margin:0 0 6px">クリックポスト<b>以外</b>の送り方なのに、会員便の段がこの額より安いとき、案と一覧に <b style="color:var(--bad)">⚠ 送料が足りません</b> と出します（レターパックプラスは ¥600・宅急便コンパクトと宅配便はそれ以上かかります）。0 にすると知らせません。</div>
-        <!-- 8.29（カジの依頼）買うかどうかの目安。しきい値はここで直せる。
-             決まりは shared/subguide.js の1か所だけ。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>買うかどうかの目安（会員カード）</b></div>
-        <div class="note2" style="margin:0 0 6px">せどりが初めての会員でも、カードだけで決められるようにする案内です。<b>総合の札（◎ねらい目／○ふつう／△慎重に）</b>と、売れ行き・値動き・ライバル・赤字にならない売値を<b>1項目1行</b>で出します。<br><b>カードには必ず「目安です。利益を保証するものではありません」と出ます。</b></div>
-        <div class="row cfgprice"><label for="gdMode">出し方</label><select id="gdMode"><option value="word" selected>加工した表現だけ（よく売れています）</option><option value="num">数字も出す（ランキング・平均・出品者数）</option></select></div>
-        <div class="note2" style="margin:0 0 6px">既定は<b>加工した表現だけ</b>です（外から買ったデータをそのまま会員に配ってよいかが未確認のため。規約を確かめてから「数字も出す」に変えてください）。</div>
-        <div class="row cfgprice"><label for="gdOldDays">データが古いとみなす日数</label><input type="number" id="gdOldDays" value="14" step="1" min="0" max="180" inputmode="numeric"><span class="unit">日</span></div>
-        <div class="note2" style="margin:0 0 6px">Amazon の値段をこれより前に取った行は、<b>札を出さず「— データ確認中」</b>にします（古い数字で決めさせないため）。0 にすると古さを見ません。</div>
-        <div class="row cfgprice"><label for="gdRankA">よく売れている／ふつう（ランキング）</label><input type="number" id="gdRankA" value="30000" step="1000" min="0" inputmode="numeric"><input type="number" id="gdRankB" value="120000" step="1000" min="0" inputmode="numeric"><span class="unit">位以内</span></div>
-        <div class="row cfgprice"><label for="gdSellA">よく売れている／ふつう（月の販売数）</label><input type="number" id="gdSellA" value="30" step="1" min="0" inputmode="numeric"><input type="number" id="gdSellB" value="8" step="1" min="0" inputmode="numeric"><span class="unit">個以上</span></div>
-        <div class="note2" style="margin:0 0 6px">月の販売数は <b>Keepa につないだときだけ</b>使います（いまは pj が持っている<b>ランキング</b>で見ています）。</div>
-        <div class="row cfgprice"><label for="gdRivalA">ライバルが少ない／ふつう（出品者）</label><input type="number" id="gdRivalA" value="5" step="1" min="0" inputmode="numeric"><input type="number" id="gdRivalB" value="15" step="1" min="0" inputmode="numeric"><span class="unit">人以内</span></div>
-        <div class="row cfgprice"><label for="gdRateA">利益率が高め／ふつう</label><input type="number" id="gdRateA" value="25" step="1" min="0" max="100" inputmode="numeric"><input type="number" id="gdRateB" value="12" step="1" min="0" max="100" inputmode="numeric"><span class="unit">%以上</span></div>
-        <div class="row cfgprice"><label for="gdPxPct">平均より高い／安いと言う幅</label><input type="number" id="gdPxPct" value="5" step="1" min="0" max="50" inputmode="numeric"><span class="unit">%</span></div>
-        <!-- 8.37（v296・カジの依頼）「赤字にならない売値」を売り方ごとに出す。
-             率・送料・梱包材はここで直す（コードに数字を書かない）。
-             決まりは shared/sellway.js の1か所だけ。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>赤字にならない売値（売り方ごと）</b></div>
-        <div class="note2" style="margin:0 0 6px">ゲーム数本だと FBA は<b>倉庫までの送料</b>で利益が消えるので、会員の多くは <b>Amazon 自己配送・メルカリ・ヤフオク</b>で売ります。カードには<b>売り方ごとに</b>「この値段以上で売れれば赤字になりません」を出します。<b>メルカリ・ヤフオクの相場は取りに行きません</b>（規約で機械的な読み取りが禁止されているため）。</div>
-        <div class="rowv cfgprice"><label for="gdWays">カードに出す売り方</label><input type="text" id="gdWays" value="" placeholder="amz_self,mercari,yahoo" inputmode="text"></div>
-        <div class="note2" style="margin:0 0 6px"><code>amz_self</code>＝Amazon 自己配送／<code>amz_fba</code>＝Amazon FBA／<code>mercari</code>＝メルカリ／<code>yahoo</code>＝ヤフオク。カンマで区切ります（<b>空なら amz_self,mercari,yahoo</b>）。</div>
-        <div class="row cfgprice"><label for="gdFeeMercari">メルカリ／ヤフオクの手数料</label><input type="number" id="gdFeeMercari" value="10" step="0.5" min="0" max="50" inputmode="decimal"><input type="number" id="gdFeeYahoo" value="10" step="0.5" min="0" max="50" inputmode="decimal"><span class="unit">%</span></div>
-        <div class="note2" style="margin:0 0 6px">左が<b>メルカリの販売手数料</b>、右が<b>ヤフオクの落札システム利用料</b>です。</div>
-        <div class="row cfgprice"><label for="gdAmzClose">Amazon の成約料（1点ごと）</label><input type="number" id="gdAmzClose" value="0" step="10" min="0" max="2000" inputmode="numeric"><span class="unit">円</span></div>
-        <div class="note2" style="margin:0 0 6px">本・CD・DVD などで<b>1点ごとにかかる成約料</b>があるときに入れてください（ゲームは 0 のままで大丈夫です）。<b>販売手数料（カテゴリー別）は、その商品で実際に取れている額</b>を使うので⚙には置いていません。</div>
-        <div class="row cfgprice"><label for="gdPack">梱包材（自己配送）／FBA 倉庫までの送料</label><input type="number" id="gdPack" value="20" step="10" min="0" max="2000" inputmode="numeric"><input type="number" id="gdFbaIn" value="50" step="10" min="0" max="2000" inputmode="numeric"><span class="unit">円</span></div>
-        <!-- 8.50（カジの依頼）メルカリ・ヤフオクの売値は Amazon の価格の◯%
-             と仮定する（相場は取りに行かない）。 -->
-        <div class="row cfgprice"><label for="gdPctMercari">売値の仮定：メルカリ／ヤフオク</label><input type="number" id="gdPctMercari" value="90" step="5" min="10" max="200" inputmode="numeric"><input type="number" id="gdPctYahoo" value="90" step="5" min="10" max="200" inputmode="numeric"><span class="unit">% of Amazon</span></div>
-        <div class="note2" style="margin:0 0 6px"><b>メルカリ・ヤフオクの相場は取りに行きません</b>（規約で機械的な読み取りが禁止されているため）。<b>Amazon の価格の◯%</b>で売れると仮定して、手数料と送料を引いた<b>手残り</b>を出します（<b>目安</b>です）。</div>
-        <div class="note2" style="margin:0 0 6px">左が<b>自己配送の梱包材</b>（1点あたり）、右が <b>FBA の倉庫までの送料</b>（1点あたり）です。</div>
-        <div class="note2" style="margin:6px 0 2px"><b>送料（送り方の区分ごと・1点あたり）</b></div>
-        <div class="row cfgprice"><label for="gdShipCp">クリックポスト（薄物）</label><input type="number" id="gdShipCp" value="185" step="10" min="0" max="10000" inputmode="numeric"><span class="unit">円</span></div>
-        <div class="row cfgprice"><label for="gdShipLetter">レターパックプラス</label><input type="number" id="gdShipLetter" value="600" step="10" min="0" max="10000" inputmode="numeric"><span class="unit">円</span></div>
-        <div class="row cfgprice"><label for="gdShipCompact">宅急便コンパクト</label><input type="number" id="gdShipCompact" value="520" step="10" min="0" max="10000" inputmode="numeric"><span class="unit">円</span></div>
-        <div class="row cfgprice"><label for="gdShipBox60">宅配便（60／80／100以上）</label><input type="number" id="gdShipBox60" value="800" step="50" min="0" max="20000" inputmode="numeric"><input type="number" id="gdShipBox80" value="1000" step="50" min="0" max="20000" inputmode="numeric"><input type="number" id="gdShipBox" value="1200" step="50" min="0" max="20000" inputmode="numeric"><span class="unit">円</span></div>
-        <div class="note2" style="margin:0 0 6px">送り方の区分は<b>商品の大きさ</b>から決めます（決まりは「会員に出す（Shopify）」の送料と同じ）。<b>ネコポス</b>のように同じ大きさの送り方を使うときは、<b>クリックポストの欄にその金額</b>を入れてください。<b>区分が分からない商品は送料を足さず、カードに「送料は別」と書きます。</b></div>
-        <div class="note2" style="margin:10px 0 2px"><b>プランごとに出す項目</b>（<code>badge,sell,px,rival,floor,limit</code> から選ぶ）</div>
-        <div class="rowv cfgprice"><label for="gdItemsMonitor">　モニター</label><input type="text" id="gdItemsMonitor" value="" placeholder="badge,sell" inputmode="text"></div>
-        <div class="rowv cfgprice"><label for="gdItemsLight">　ライト</label><input type="text" id="gdItemsLight" value="" placeholder="badge,sell,rival" inputmode="text"></div>
-        <div class="rowv cfgprice"><label for="gdItemsStandard">　スタンダード</label><input type="text" id="gdItemsStandard" value="" placeholder="badge,sell,px,rival,floor" inputmode="text"></div>
-        <div class="rowv cfgprice"><label for="gdItemsPremium">　プレミアム</label><input type="text" id="gdItemsPremium" value="" placeholder="badge,sell,px,rival,floor" inputmode="text"></div>
-        <div class="note2" style="margin:0 0 6px"><b>badge</b>＝総合の札／<b>sell</b>＝売れ行き／<b>px</b>＝値動き／<b>rival</b>＝ライバル／<b>floor</b>＝赤字にならない売値。空なら上の既定（モニターは短く、プレミアムはぜんぶ）です。<br><b>取れていない項目は、その行ごと出しません</b>（当てずっぽうを書かないため）。<br>8.34：<b>「出品できるか」の注意はカードに出しません</b>（1枚ごとに同じ文が出て煩わしいため）。<b>#はじめに の共通の文には必ず入ります</b>し、チャンネルごとの短い文からも指しています。</div>
-        <!-- 8.30（カジの依頼）固定メッセージは「共通1本＋チャンネルごとの
-             短い文」に分ける。共通の置き場と、注文の流れの曜日はここで決める。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>読み方の固定メッセージ</b></div>
-        <div class="rowv cfgprice"><label for="gdPinCh">共通の文を貼るチャンネル</label><input type="text" id="gdPinCh" value="" placeholder="はじめに" inputmode="text"></div>
-        <div class="note2" style="margin:0 0 6px">名前（例 <code>はじめに</code>）でも<b>チャンネルID</b>でも入れられます。<b>ID を入れると <code>&lt;#ID&gt;</code> のリンク</b>になり、会員がタップで飛べます。空なら <code>#はじめに</code>。</div>
-        <div class="row cfgprice"><label for="gdCloseDay">締めの曜日／発送の曜日</label><select id="gdCloseDay"><option value="月" selected>月曜</option><option value="火">火曜</option><option value="水">水曜</option><option value="木">木曜</option><option value="金">金曜</option><option value="土">土曜</option><option value="日">日曜</option></select><select id="gdShipDay"><option value="月">月曜</option><option value="火" selected>火曜</option><option value="水">水曜</option><option value="木">木曜</option><option value="金">金曜</option><option value="土">土曜</option><option value="日">日曜</option></select></div>
-        <div class="note2" style="margin:0 0 6px">共通の文の「ご注文の流れ」に出します（<b>◯曜が締め・◯曜から順に発送</b>）。</div>
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn cfgprice" onclick="gdPinGo();return false" style="flex:1">読み方の固定メッセージの文を作る</button>
-        </div>
-        <div class="note2" id="gdPinNote" style="margin-top:2px"></div>
-        <div id="gdPinBox"></div>
-        <!-- 8.46（カジの依頼）会員チャンネルの「今週の一覧（目次）」。
-             固定の1通をピン留めして、配信のたびに書き換える（通知なし）。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>今週の一覧（目次）</b></div>
-        <div class="note2" style="margin:0 0 6px">カードが増えるとスクロールが大変なので、各プランのチャンネルに<b>いま買える品の一覧</b>を出します。<b>固定の1通をピン留めして書き換える</b>ので、<b>通知は鳴りません</b>。受付終了・完売・残り0の品は一覧から外れます。<b>1品1行：札・商品名・仕入れ値・粗利・残り数・カードへのリンク</b>（卸値や仕入れ先は入りません）。<b>CSV では配りません。</b></div>
-        <div class="chk cfgprice"><input type="checkbox" id="gdIdxOn" checked><label for="gdIdxOn" style="flex:1"><b>一覧を出す</b>（プランごとのチャンネルと目玉商品のチャンネル）</label></div>
-        <div class="chk cfgprice"><input type="checkbox" id="gdIdxAuto" checked><label for="gdIdxAuto" style="flex:1"><b>配信のあとに書き換える</b>（押さなくても最新になります）</label></div>
-        <div class="chk cfgprice"><input type="checkbox" id="gdIdxWeek" checked><label for="gdIdxWeek" style="flex:1"><b>配信した日に「今週の新着」を1通出す</b>（一覧へのリンク付き・<b>通知は1日1回</b>。モニターは「今週の配信」に入ります）</label></div>
-        <div class="chk cfgprice"><input type="checkbox" id="gdIdxYen" checked><label for="gdIdxYen" style="flex:1"><b>一覧に仕入れ値と粗利を出す</b>（外すと 札・商品名・残り数・リンクだけ）</label></div>
-        <div class="row cfgprice"><label for="gdIdxName">商品名の字数／新着の行数</label><input type="number" id="gdIdxName" value="28" step="1" min="8" max="60" inputmode="numeric"><input type="number" id="gdIdxWeekN" value="10" step="1" min="1" max="30" inputmode="numeric"><span class="unit">字／行</span></div>
-        <div class="rowv cfgprice"><label for="gdIdxCats">カテゴリの順</label><input type="text" id="gdIdxCats" value="" placeholder="ゲーム,フィギュア,その他,1点もの" inputmode="text"></div>
-        <div class="note2" style="margin:0 0 6px">ジャンルは<b>機種から</b>決まります（ゲーム／フィギュア／その他。グッズは「その他」に入ります）。空なら上の順です。</div>
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn cfgprice" id="gdIdxPlanBtn" onclick="gdIdxPlan();return false" style="flex:1">一覧の予定を見る</button>
-          <button class="btn cfgprice" id="gdIdxBtn" onclick="gdIdxGo();return false" style="flex:1">一覧を書き直す</button>
-        </div>
-        <div class="note2" id="gdIdxNote" style="margin-top:2px"></div>
-        <div id="gdIdxBox"></div>
-        <!-- 8.56（カジの依頼）会員の月額課金と Discord のロール。
-             pj からは定期購入を読めないので、**支払いの注文**だけを見る。
-             つなぎは**カジが手で**（カジの決定C）。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>会員の月額課金と Discord のロール</b></div>
-        <div class="note2" style="margin:0 0 6px">Shopify の<b>支払いの注文</b>（毎月の自動課金）を受けて、<b>支払い済みの期限</b>を1か月延ばします。<b>期限＋猶予</b>を過ぎたらロールを外します（<b>追い出しはしません</b>）。触るのは<b>下に入れた4つのロールだけ</b>です。残すのは<b>会員番号・Discord の番号・プラン・期限・状態</b>だけで、<b>氏名・住所・メールは残しません</b>。</div>
-        <div class="chk cfgprice"><input type="checkbox" id="memOn"><label for="memOn" style="flex:1"><b>ロールを自動で付け外しする</b>（切ると数えるだけ・手の付け直しは押せます）</label></div>
-        <div class="row cfgprice"><label for="memGuild">サーバーID（Discord）</label><input type="text" id="memGuild" value="" inputmode="numeric" style="flex:1"></div>
-        <div class="row cfgprice"><label for="memRoleMonitor">ロールID：モニター／ライト</label><input type="text" id="memRoleMonitor" value="" inputmode="numeric"><input type="text" id="memRoleLight" value="" inputmode="numeric"></div>
-        <div class="row cfgprice"><label for="memRoleStandard">ロールID：スタンダード／プレミアム</label><input type="text" id="memRoleStandard" value="" inputmode="numeric"><input type="text" id="memRolePremium" value="" inputmode="numeric"></div>
-        <div class="note2" style="margin:0 0 6px">ロールID は Discord で<b>ロールを右クリック→「IDをコピー」</b>。ボットに<b>「ロールの管理」</b>が要り、<b>ボットのロールを4つのロールより上</b>に並べてください（下にあると付けられません）。</div>
-        <div class="row cfgprice"><label for="memVarLight">バリアント番号：ライト／スタンダード／プレミアム</label><input type="text" id="memVarLight" value="" inputmode="numeric"><input type="text" id="memVarStandard" value="" inputmode="numeric"><input type="text" id="memVarPremium" value="" inputmode="numeric"></div>
-        <div class="note2" style="margin:0 0 6px">Shopify の商品「Omakase Stock 会員（月額）」の<b>種類（バリアント）の番号</b>です。注文の行がどのプランかを、この番号で見分けます（<b>合わない注文は何もしません</b>）。</div>
-        <div class="row cfgprice"><label for="memGrace">猶予／モニターの日数</label><input type="number" id="memGrace" value="3" step="1" min="0" max="60" inputmode="numeric"><input type="number" id="memMonDays" value="21" step="1" min="1" max="180" inputmode="numeric"><span class="unit">日</span></div>
-        <div class="chk cfgprice"><input type="checkbox" id="memStack" checked><label for="memStack" style="flex:1"><b>上のプランには下のロールも付ける</b>（積み上げ。プレミアム＝ライト＋スタンダード＋プレミアム。<b>モニターは別</b>）</label></div>
-        <div class="chk cfgprice"><input type="checkbox" id="memMonOff" checked><label for="memMonOff" style="flex:1"><b>モニターのロールを3週間で外す</b>（切ると残します）</label></div>
-        <div class="chk cfgprice"><input type="checkbox" id="memKeepName" checked><label for="memKeepName" style="flex:1">Discord の<b>表示名</b>も控える（切ると番号だけ。氏名は残しません）</label></div>
-        <!-- 8.118（カジの依頼）紹介のお礼。お礼は支払いの注文の金額から出す（月額の金額は pj に持たせない）。 -->
-        <div class="row cfgprice"><label for="memRefRate">紹介のお礼の率／最長の月数</label><input type="number" id="memRefRate" value="40" step="1" min="0" max="100" inputmode="numeric"><span class="unit">%</span><input type="number" id="memRefMonths" value="12" step="1" min="1" max="120" inputmode="numeric"><span class="unit">か月</span></div>
-        <div class="note2" style="margin:0 0 6px">紹介のお礼は、紹介した会員の<b>有料プラン（ライト・スタンダード・プレミアム）の支払いの注文の金額</b>×率で、会員ごとに<b>最初の有料の支払いから最長の月数まで</b>数えます。<b>モニターの期間は数えません</b>。会員の一覧に月ごとの合計を出します。</div>
-        <div class="note2" style="margin:8px 0 2px"><b>手でつなぐ</b>（Shopify の会員番号と Discord の番号）</div>
-        <div class="row cfgprice"><label for="memLinkCust">会員番号／Discord の番号</label><input type="text" id="memLinkCust" value="" inputmode="numeric"><input type="text" id="memLinkDc" value="" inputmode="numeric"></div>
-        <div class="row cfgprice"><label for="memLinkPlan">プラン（モニターのときだけ選びます）／表示名</label><select id="memLinkPlan"><option value="">そのまま（注文で決める）</option><option value="monitor">モニター</option><option value="light">ライト</option><option value="standard">スタンダード</option><option value="premium">プレミアム</option></select><input type="text" id="memLinkName" value="" inputmode="text" placeholder="表示名（任意）"></div>
-        <div class="row cfgprice"><label for="memLinkRef">紹介者（任意）</label><input type="text" id="memLinkRef" value="" inputmode="text" maxlength="24" placeholder="呼び名か紹介コード（例：NAKANO）" style="flex:1"></div>
-        <div class="note2" style="margin:0 0 6px">紹介者は<b>呼び名か紹介コードだけ</b>（<b>氏名・住所・メールは入れません</b>）。紹介者がいない人は「本人」と入れると「紹介者なし（本人）」になります。空のままなら、今の紹介者は変えません。</div>
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn cfgprice" id="memLinkBtn" onclick="memLinkGo();return false" style="flex:1">つなぐ</button>
-          <button class="btn cfgprice" id="memListBtn" onclick="memListGo();return false" style="flex:1">会員の一覧を見る</button>
-          <button class="btn cfgprice" id="memSyncBtn" onclick="memSyncGo();return false" style="flex:1">ぜんぶ付け直す</button>
-        </div>
-        <div class="note2" id="memNote" style="margin-top:2px"></div>
-        <div id="memBox"></div>
-        <div class="note2" style="margin:0 0 6px">Shopify の商品CSV の <code>Weight value (grams)</code> は
-          <b>Amazon の梱包重量（なければ商品の重量）＋この足し分</b>で出します。
-          Shopify は<b>重さの段</b>で送料を決めるので、ここを増やすと段が上に動きます。
-          <b>既定は 0g</b>（Amazon の梱包重量をそのまま使う）。<br>
-          ⚙「見直しのしきい値・既定重量・梱包」の<b>梱包マージン（ゲーム60g／
-          フィギュア250g）は eBay の送料計算用</b>で、こちらには足しません
-          （別の欄です）。<br>
-          Shopify 側の <b>設定 → 配送と配達 → 梱包</b>にある
-          「<b>既定の梱包の重さ</b>」は <b>Shopify 自身の設定</b>で、
-          商品1点ごとに足されます。重さの段をずらしたくないので
-          <b>Shopify 側は 0g</b> にし、足し分はこの欄で持ってください。</div>
         <!-- 6.166（【T】）在庫の動きの記録と目安 -->
         <div class="note2" style="margin:10px 0 2px"><b>在庫の動きと目安（売れる速さ・再入荷）</b></div>
         <details class="exp" data-exp="mwMove"><summary>何を記録して何が分かるかの説明</summary>
@@ -2914,6 +2944,23 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="rowv"><label>発送元</label><input type="text" id="csvLocation" value="Tokyo, Japan"></div>
       <div class="rowv"><label>封筒用の配送ポリシー名</label><input type="text" id="csvShipProfileLoose" placeholder="空なら今までのポリシー"><div class="note2" style="margin-top:2px">フィギュアのみの行をこのポリシーで出します。空のときは即発送／再調達用のこれまでの決まりで出します。</div></div>
       <div class="note2">ビジネスポリシー名はSeller Hubの表記と一字一句合わせてください。画像（PicURL）はフェーズ3で対応するため、いまは空欄で書き出します。</div>
+      </div>
+    </details>
+  </section>
+
+  <section class="admcfg">
+    <details class="cfgg" id="cfgShipBox" data-cfgg="ship">
+      <summary class="cfggsum">発送待ちの決まり（内容品の表・送り方）<span class="cfggn"></span></summary>
+      <div class="body">
+      <!-- 8.123 発送待ち（ラベル作成）の決まり。8.124 で「販売連携の上限と印」からここ（固定の設定）へ移した。
+           決まりは shared/shipq.js の1か所（pj-sync も同じものを読む）。欄の id は変えていない。 -->
+      <div class="rowv"><label for="shipKinds">内容品の表（種類ごと）</label><textarea id="shipKinds" rows="5" placeholder="139973|Video game software (No battery)|||0|" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
+      <div class="note2" style="margin-top:0">1行に <code>種類|内容品名（英語）|HSコード|原産国|電池（0／1）|Zonos の規制の質問の答え</code>。種類は <b>eBay のカテゴリ番号</b>（例 139973＝ゲーム）か、<code>cart</code>（カートリッジのみ＝SKU の末尾が -C）。<b>空なら初期値</b>（ゲームソフト・カートリッジのみ・フィギュア）を使います。表に無い種類と、電池が 1 の種類の注文は「要確認」になります。HS コードは空でもかまいません（アメリカあてで空のときは一覧に印が出ます）。</div>
+      <div class="row"><label for="shipWayUs">送り方：アメリカ／それ以外</label><select id="shipWayUs"><option value="zonos" selected>Zonos</option><option value="jppost">国際郵便マイページ</option></select><select id="shipWayOther"><option value="jppost" selected>国際郵便マイページ</option><option value="zonos">Zonos</option></select></div>
+      <div class="row"><label for="shipEmsG">「要確認（EMS）」にする重さ／3辺の合計</label><input type="number" id="shipEmsG" value="2000" step="100" min="100" max="30000" inputmode="numeric"><input type="number" id="shipEmsCm" value="90" step="5" min="30" max="300" inputmode="numeric"><span class="unit">g／cm 超</span></div>
+      <div class="row"><label for="shipSvcEco">配送の種類の言葉：エコノミー／スタンダード</label><input type="text" id="shipSvcEco" value="Economy" inputmode="text"><input type="text" id="shipSvcStd" value="Standard" inputmode="text"></div>
+      <div class="row"><label for="shipEmsUsd">サービス名で決まらないとき：アメリカの送料がこれ以上なら EMS</label><input type="number" id="shipEmsUsd" value="35" step="1" min="0" max="500" inputmode="decimal"><span class="unit">USD</span></div>
+      <div class="note2" style="margin-top:0">買い手が<b>エコノミー</b>を選んだ注文は<b>国際エアパケット</b>、<b>スタンダード</b>を選んだ注文は <b>EMS</b> で送ります（アメリカは Zonos、それ以外は国際郵便マイページ）。見分けは eBay の<b>配送の種類（サービス名）</b>に上の言葉が入っているかで行い、決まらないときだけ買い手が払った送料の額で見ます（アメリカだけ）。どちらにも当たらない注文は「要確認（送り方が決まらない）」です。エアパケットの注文で、上の重さ・3辺の合計を超えるものは「要確認（EMS）」になります。申告する金額は<b>商品代金（USD）</b>で、円にするときは<b>為替レート</b>（⚙の値）を使います。</div>
       </div>
     </details>
   </section>
@@ -3310,6 +3357,7 @@ var PJ_KEY_JA={
   'pj:ui:v1':'画面の設定','pj:tab:v1':'最後に開いたタブ',
   'pj:shopee:v1':'Shopee の設定','pj:sku:v1':'SKU の控え',
   'pj:listn:v1':'一覧の件数','pj:cfggrp:v1':'⚙の開閉',
+  'pj:cfgview:v1':'⚙の表示（ふだん／固定）','pj:cfgpin:v1':'⚙の出し入れ','pj:cfgtouch:v1':'⚙を変えた回数',
   'pj:buysrc:v1':'仕入れ先の選び','pj:exp:v1':'説明の開閉',
   'pj_mw_open':'刈取の行の開閉','pj:det:v1':'詳しい欄の開閉',
   'pj:boxopen:v1':'箱の開閉','pj:syncmore:v1':'もっと見るの開閉',
@@ -5195,7 +5243,11 @@ function cfgGrpRender(){
       // 直すまで開いて目立たせる（自動で開いたぶんは控えに残さない）
       if(c&&!d.open){ d.setAttribute('data-cfgauto','1'); d.open=true; }
     });
+  /* 8.124 要対応が出た・消えたときは、ふだん／固定の出し分けをやり直す。 */
+  var badNow=Object.keys(n).filter(function(k){ return Number(n[k]||0)>0; }).join();
+  if(badNow!==cfgGrpBadWas){ cfgGrpBadWas=badNow; try{ if($('tabCfg').__cfgu)cfgViewApply(); }catch(eB){} }
 }
+var cfgGrpBadWas='';
 /* 説明文は1行だけにして、残りは「?」で出す（6.50）。
    中身を書き替える案内（id の付いた note2）は触らない。 */
 var CFG_Q_LEN=42;               // これより長い説明を分ける
@@ -5459,6 +5511,8 @@ function cfgFindGo(e){
     CFG_FIND_DET=[]; CFG_FIND_ON=false;
     if(note)note.innerHTML='';
     if(box)box.innerHTML='';
+    /* 8.124 検索を消したら、ふだん／固定の表示に戻す。 */
+    try{ cfgViewApply(); cfgViewOpen(); }catch(eV){}
     return;
   }
   /* 畳んである「詳細」を開く（1回だけ控えて、消したときに戻す）。 */
@@ -5469,6 +5523,8 @@ function cfgFindGo(e){
     });
     CFG_FIND_ON=true;
   }
+  /* 8.124 検索しているあいだは、ふだん／固定の仕分けを外す（どこにあっても当たった欄を出す）。 */
+  try{ cfgViewApply(); }catch(eV2){}
   CFG_FIND_DET.forEach(function(x){ x.el.open=true; });
   /* ① 1項目ずつ当てる（言葉ぜんぶに当たるものだけ）。 */
   items.forEach(function(it){
@@ -5536,6 +5592,304 @@ function cfgFindGo(e){
       +'（別の言葉でためしてください。例：開始日／会員便／ロール／猶予）';
   if(box)box.innerHTML=hits.join('');
 }
+/* ===== 8.124（カジの依頼）⚙を「ふだん使う」と「固定の設定」に分ける =====
+   ⚙が長くなり（欄とボタンで約400）、使うボタンや値にたどり着くのに時間がかかっていた。
+   ・⚙を開くと「ふだん使う」（押して使うボタン・週や配信ごとに変える値）だけが出る
+   ・「固定の設定」（ID・URL・率・表・長い説明）は切り替えて出す。「すべて」は今までの並び
+   ・**欄は動かさない・id も保存の名前も変えない**。出す・隠すを切り替えるだけ（値はそのまま保存される）
+   ・最初の仕分けは CFG_A_DEF（設定の書き込み履歴の回数を見て決めた）。欄ごとに「ふだんへ出す／固定へ戻す」で
+     自分で出し入れできる（この端末に覚える・pj:cfgpin:v1）
+   ・欄ごとに「変えた日・回数」（ボタンは押した回数）をこの端末に控え（pj:cfgtouch:v1）、30日で2日以上変えた
+     固定の欄と、90日使っていないふだんの欄を**知らせるだけ**（自動では動かさない）
+   ・検索しているあいだは仕分けを外し、当たった欄をどこにあっても出す（今までの検索のまま） */
+var CFG_VIEW_KEY='pj:cfgview:v1', CFG_PIN_KEY='pj:cfgpin:v1', CFG_TOUCH_KEY='pj:cfgtouch:v1';
+var CFG_A_DEF=('amzKishu amzShipMax amzStockMin mwCountBtn mwCsvStop mwCsvNow mwCsvRunsBtn mwNtFind mwNtFindCam '
+  +'mwNtFindClear mwNtFindCamStop subMonNew subMonFrom subAutoOn subAutoMax subAutoTryBtn subOnMonitor '
+  +'subLimNLight subLimQLight subLimWLight subOnLight subLimNStandard subLimQStandard subLimWStandard subOnStandard '
+  +'subLimNPremium subLimQPremium subLimWPremium subOnPremium subPruneBulk gdIdxPlanBtn gdIdxBtn '
+  +'memLinkCust memLinkDc memLinkPlan memLinkName memLinkRef memLinkBtn memListBtn memSyncBtn '
+  +'mwMoveJan mwPutLogBtn mwFixSku mwFixPrice mwFixGo mwAutoRunsBtn mwAutoNow '
+  +'mwKishu mwShipMax mwStockMin mwNewOnly mwNoteAll '
+  +'csvTitleRedo csvDropOn csvDropOff csvShipCsv csvRevise csvRevisePrice csvTrashAll csvTrashPurge '
+  /* 履歴で3回以上変えていた欄（固定から上げた7つ）と、迷う欄のうち2回以上変えていた2つ。 */
+  +'autoRkDrop syncPxMax subPickSkipBuy subShipShortOff gdIdxWeek memKeepName mwUsedPct memOn mwCsvAuto').split(' ');
+/* id の無いボタン（文で見分ける）。 */
+var CFG_A_BTN=['今週のねらい目を今すぐ出す','読み方の固定メッセージの文を作る','目安のまとめを見る','いますぐ知らせる','記録を見る'];
+var CFG_TOUCH_DAYS=30, CFG_TOUCH_MIN=2, CFG_IDLE_DAYS=90, CFG_TOUCH_SHOW=3;
+var cfgView='a', cfgPin={}, cfgTouch={ since:'', by:{}, no:{} }, cfgPinOn=false;
+var CFG_UNITS=[], CFG_A_SET={}, CFG_VIEW_DET=null;
+CFG_A_DEF.forEach(function(k){ CFG_A_SET[k]=1; });
+function cfgDay(ms){ return new Date((ms||Date.now())+9*3600000).toISOString().slice(0,10); }
+function cfgCtlKey(c){
+  if(c.id)return c.id;
+  return 'btn:'+String(c.textContent||'').replace(/\s+/g,' ').trim().slice(0,30);
+}
+function cfgIsBox(el){
+  return !el||el.id==='tabCfg'||el.tagName==='DETAILS'||el.tagName==='SECTION'
+    ||(el.classList&&el.classList.contains('body'));
+}
+function cfgIsHead(el){
+  if(!el.classList||!el.classList.contains('note2'))return false;
+  var b=el.firstElementChild;
+  if(!b||b.tagName!=='B')return false;
+  return /margin:(8|10)px 0 2px/.test(String(el.getAttribute('style')||''));
+}
+/* 欄の「ひとかたまり」（1行）に印を付ける。1回だけ（はじめから画面にある欄だけ）。 */
+function cfgUnitsBuild(){
+  var pane=$('tabCfg'); if(!pane||pane.__cfgu)return;
+  pane.__cfgu=1;
+  var cs=pane.querySelectorAll('input,select,textarea,button'), i, c, u, pars=[];
+  for(i=0;i<cs.length;i++){
+    c=cs[i];
+    if(c.type==='hidden'||c.id==='cfgBack'||c.id==='cfgBack2')continue;
+    if(c.closest('#cfgFindBar,#cfgToc,#cfgViewBar'))continue;
+    /* id の無い入力欄は、画面があとで描き直す一覧の中身（例：自動申告の種類の一覧）。欄としては数えず、
+       入っている箱ごと、前の欄に付いて出たり隠れたりする。 */
+    if(!c.id&&c.tagName!=='BUTTON')continue;
+    u=c.closest('.row,.rowv,.chk');
+    /* 行の中にさらに行があるときは、外側の行を1かたまりにする（中だけ出して外が隠れる、を作らない）。 */
+    while(u&&u.parentElement&&u.parentElement.closest('.row,.rowv,.chk')
+          &&$('tabCfg').contains(u.parentElement.closest('.row,.rowv,.chk')))u=u.parentElement.closest('.row,.rowv,.chk');
+    /* 行（.row など）に入っていない欄は、まわりの小さな囲みまでを1かたまりにする。
+       ほかの行を抱えた囲み（例：eBay だけの欄をまとめた箱）までは広げない（中の行ごと隠してしまうため）。 */
+    if(!u){ u=c; while(u.parentElement&&!cfgIsBox(u.parentElement)
+                       &&!u.parentElement.querySelector('.row,.rowv,.chk'))u=u.parentElement; }
+    if(!u.__keys){
+      u.__keys=[]; u.setAttribute('data-cfgu',cfgCtlKey(c)); CFG_UNITS.push(u);
+      if(pars.indexOf(u.parentElement)<0)pars.push(u.parentElement);
+    }
+    u.__keys.push(cfgCtlKey(c));
+  }
+  /* 欄のあとに続く説明・結果の箱（tail）と見出し。 */
+  pars.forEach(function(par){
+    var cur=null, head=null, ch, k, free=[];
+    for(k=0;k<par.children.length;k++){
+      ch=par.children[k];
+      if(ch.tagName==='SUMMARY')continue;
+      if(ch.hasAttribute('data-cfgu')){
+        cur=ch; if(head)head.__units.push(ch);
+        free.forEach(function(t){ if(!t.__next)t.__next=ch; });
+        continue;
+      }
+      if(ch.querySelector&&ch.querySelector('[data-cfgu]')){
+        if(head)[].forEach.call(ch.querySelectorAll('[data-cfgu]'),function(x){ head.__units.push(x); });
+        cur=null; continue;
+      }
+      if(cfgIsHead(ch)){ head=ch; ch.setAttribute('data-cfgh','1'); ch.__units=[]; cur=null; continue; }
+      ch.setAttribute('data-cfgt','1');
+      ch.__unit=cur; ch.__next=null;
+      ch.__dyn=!!(ch.id||(ch.querySelector&&ch.querySelector('[id]')));
+      free.push(ch);
+    }
+  });
+}
+function cfgUnitA(u){
+  var p=cfgPin[u.getAttribute('data-cfgu')];
+  if(p==='a')return true;
+  if(p==='b')return false;
+  var ks=u.__keys||[], i, j;
+  for(i=0;i<ks.length;i++){
+    if(CFG_A_SET[ks[i]])return true;
+    if(ks[i].indexOf('btn:')===0)
+      for(j=0;j<CFG_A_BTN.length;j++)if(ks[i].indexOf(CFG_A_BTN[j])===4)return true;
+  }
+  return false;
+}
+function cfgUnitLabel(u){
+  var l=u.querySelector?u.querySelector('label'):null;
+  var t=String((l?l.textContent:u.textContent)||'').replace(/\s+/g,' ').trim();
+  return t.slice(0,28)||'（この欄）';
+}
+/* 出す・隠す（class を付けるだけ。検索の出す・隠す＝style とは別）。 */
+function cfgViewApply(){
+  var pane=$('tabCfg'); if(!pane)return;
+  cfgUnitsBuild();
+  var v=(CFG_FIND_ON||cfgView==='all')?'all':cfgView;
+  pane.setAttribute('data-cfgview',v);
+  var off=function(el,on){ if(el&&el.classList)el.classList.toggle('cfgvoff',!!on); };
+  var shown=function(u){ return !!u&&!u.classList.contains('cfgvoff'); };
+  var nA=0, nB=0;
+  /* 要対応（キーが空 など）で赤く出ているまとまりは、「ふだん使う」でも中の欄ごと出す（直すまで）。 */
+  var bad=function(u){
+    if(v!=='a')return false;
+    var g=u.closest('details[data-cfgg]'), sm=g?g.querySelector('summary'):null;
+    return !!(sm&&sm.classList.contains('cfggbad'));
+  };
+  CFG_UNITS.forEach(function(u){
+    var a=cfgUnitA(u); u.__a=a;
+    if(u.isConnected!==false){ if(a)nA++; else nB++; }     // 画面が描き直して外した行は数えない
+    off(u,v!=='all'&&(a!==(v==='a'))&&!bad(u));
+    if(u.__pinb)off(u.__pinb,!shown(u));
+  });
+  [].forEach.call(pane.querySelectorAll('[data-cfgt]'),function(t){
+    if(v==='all'){ off(t,false); return; }
+    var near=shown(t.__unit)||(!t.__unit&&shown(t.__next));
+    if(v==='a')off(t,!(t.__dyn&&near));                 // ふだん：結果・状態の箱だけ（説明は出さない）
+    else off(t,(t.__unit||t.__next)?!near:false);       // 固定：その欄の説明も出す
+  });
+  [].forEach.call(pane.querySelectorAll('[data-cfgh]'),function(h){
+    if(v==='all'){ off(h,false); return; }
+    var any=(h.__units||[]).some(shown);
+    off(h,!(any||(v==='b'&&!(h.__units||[]).length)));
+  });
+  var has=function(el){ return !!el.querySelector('[data-cfgu]:not(.cfgvoff)'); };
+  var anyU=function(el){ return !!el.querySelector('[data-cfgu]'); };
+  [].forEach.call(pane.querySelectorAll('details,section'),function(d){
+    if(d.closest('#cfgFindBar,#cfgViewBar')){ return; }
+    off(d,v!=='all'&&!(has(d)||(v==='b'&&!anyU(d))));
+  });
+  var bands=[].slice.call(pane.querySelectorAll('.cfgband'));
+  bands.forEach(function(b){
+    if(v==='all'){ off(b,false); return; }
+    var any=false, el=b.nextElementSibling;
+    while(el&&!(el.classList&&el.classList.contains('cfgband'))){
+      if(el.tagName==='SECTION'&&!el.classList.contains('cfgvoff'))any=true;
+      el=el.nextElementSibling;
+    }
+    off(b,!any);
+  });
+  [].forEach.call(document.querySelectorAll('#cfgViewBar [data-cfgview]'),function(b){
+    b.setAttribute('aria-pressed',String(b.getAttribute('data-cfgview')===cfgView)); });
+  var note=$('cfgViewNote');
+  if(note)note.textContent=CFG_FIND_ON?'検索中は、ふだん・固定のどちらの欄も出します'
+    :('ふだん使う '+nA+'・固定の設定 '+nB);
+  try{ tocRender('cfgToc'); }catch(e){}
+  try{ cfgTouchRender(); }catch(e2){}
+}
+/* 「ふだん使う」では、欄のあるまとまりを開いておく（もとの開閉は控えて、ほかの表示に戻したら戻す）。 */
+function cfgViewOpen(){
+  var pane=$('tabCfg'); if(!pane)return;
+  var set=function(d,on){
+    if(!!d.open===!!on)return;
+    if(d.getAttribute('data-cfgg'))d.setAttribute('data-cfgauto','1');   // 開閉の控え（pj:cfggrp:v1）に残さない
+    d.open=!!on;
+  };
+  if(cfgView==='a'){
+    if(!CFG_VIEW_DET){
+      CFG_VIEW_DET=[];
+      [].forEach.call(pane.querySelectorAll('details'),function(d){ CFG_VIEW_DET.push({ el:d, open:!!d.open }); });
+    }
+    [].forEach.call(pane.querySelectorAll('details'),function(d){
+      if(d.querySelector('[data-cfgu]:not(.cfgvoff)'))set(d,true); });
+  } else if(CFG_VIEW_DET){
+    /* まとまり（data-cfgg）は、覚えている開閉（pj:cfggrp:v1・無ければ初期値）に戻す。ほかは開く前の状態に戻す。 */
+    CFG_VIEW_DET.forEach(function(x){
+      var k=x.el.getAttribute('data-cfgg');
+      set(x.el,k?((cfgGrp[k]===undefined)?!!CFG_GRP_DEF[k]:!!cfgGrp[k]):x.open);
+    });
+    CFG_VIEW_DET=null;
+  }
+}
+function cfgViewSet(v){
+  cfgView=(v==='b'||v==='all')?v:'a';
+  try{ lsSet(CFG_VIEW_KEY,cfgView); }catch(e){}
+  cfgViewApply(); cfgViewOpen();
+}
+/* 出し入れ（ピン）。押した欄だけ、最初の仕分けと違うときに控える。 */
+function cfgPinSave(){ try{ lsSet(CFG_PIN_KEY,JSON.stringify(cfgPin)); }catch(e){} }
+function cfgPinPut(key,to){
+  var u=null;
+  CFG_UNITS.forEach(function(x){ if(x.getAttribute('data-cfgu')===key)u=x; });
+  if(!u)return false;
+  delete cfgPin[key];
+  if(cfgUnitA(u)!==(to==='a'))cfgPin[key]=(to==='a')?'a':'b';
+  cfgPinSave(); cfgViewApply(); cfgViewOpen(); cfgPinDraw();
+  return true;
+}
+function cfgPinDraw(){
+  cfgUnitsBuild();
+  var eb=$('cfgPinEdit'); if(eb)eb.setAttribute('aria-pressed',String(cfgPinOn));
+  CFG_UNITS.forEach(function(u){
+    var b=u.__pinb;
+    if(!cfgPinOn){ if(b){ if(b.parentNode)b.parentNode.removeChild(b); u.__pinb=null; } return; }
+    if(!b){
+      b=document.createElement('button');
+      b.type='button'; b.className='cfgpin';
+      b.setAttribute('data-cfgpin',u.getAttribute('data-cfgu'));
+      if(/^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(u.tagName))u.insertAdjacentElement('afterend',b);
+      else u.appendChild(b);
+      u.__pinb=b;
+    }
+    b.textContent=u.__a?'固定へ戻す':'ふだんへ出す';
+    b.classList.toggle('cfgvoff',u.classList.contains('cfgvoff'));
+  });
+}
+/* 変えた日・回数の控え。 */
+function cfgTouchSave(){ try{ lsSet(CFG_TOUCH_KEY,JSON.stringify(cfgTouch)); }catch(e){} }
+function cfgTouchHit(key){
+  if(!key)return;
+  var day=cfgDay(), t=cfgTouch.by[key]||(cfgTouch.by[key]={ n:0, d:[] });
+  t.n++;
+  if(t.d[t.d.length-1]!==day)t.d.push(day);
+  if(t.d.length>8)t.d=t.d.slice(-8);
+  cfgTouchSave();
+}
+function cfgTouchList(){
+  var out=[], now=Date.now(), from=cfgDay(now-CFG_TOUCH_DAYS*86400000);
+  var idleFrom=cfgDay(now-CFG_IDLE_DAYS*86400000);
+  var old=!!cfgTouch.since&&cfgTouch.since<=idleFrom;
+  CFG_UNITS.forEach(function(u){
+    var key=u.getAttribute('data-cfgu'), t=cfgTouch.by[key]||{ n:0, d:[] };
+    var no=String(cfgTouch.no[key]||'');
+    var last=t.d.length?t.d[t.d.length-1]:'';
+    if(!u.__a){
+      var days=t.d.filter(function(x){ return x>=from; }).length;
+      if(days>=CFG_TOUCH_MIN&&!(no&&no>=from))
+        out.push({ key:key, to:'a', label:cfgUnitLabel(u), why:CFG_TOUCH_DAYS+'日で'+days+'日 変えています' });
+    } else if(old&&(!last||last<idleFrom)&&!(no&&no>=idleFrom)){
+      out.push({ key:key, to:'b', label:cfgUnitLabel(u), why:CFG_IDLE_DAYS+'日 使っていません' });
+    }
+  });
+  out.sort(function(a,b){ return (a.to===b.to)?0:(a.to==='a'?-1:1); });
+  return out;
+}
+function cfgTouchRender(){
+  var box=$('cfgTouchBox'); if(!box)return;
+  if(CFG_FIND_ON||cfgView!=='a'){ box.innerHTML=''; return; }
+  var a=cfgTouchList().slice(0,CFG_TOUCH_SHOW);
+  box.innerHTML=a.map(function(x){
+    return '<div class="note2" style="margin:4px 0">'+(x.to==='a'?'固定の欄':'ふだんの欄')+'「<b>'+esc(x.label)+'</b>」：'
+      +esc(x.why)+'　<button type="button" class="cfgpin" data-cfgsug="'+esc(x.key)+'" data-to="'+x.to+'">'
+      +(x.to==='a'?'ふだんへ出す':'固定へ戻す')+'</button> '
+      +'<button type="button" class="cfgpin" data-cfgsugno="'+esc(x.key)+'">'+(x.to==='a'?'出さない':'そのまま')+'</button></div>';
+  }).join('');
+}
+function cfgViewInit(){
+  try{ var v=String(lsGet(CFG_VIEW_KEY)||''); if(v==='a'||v==='b'||v==='all')cfgView=v; }catch(e){}
+  try{ var o=JSON.parse(lsGet(CFG_PIN_KEY)||'{}'); if(o&&typeof o==='object')cfgPin=o; }catch(e2){ cfgPin={}; }
+  try{ var t=JSON.parse(lsGet(CFG_TOUCH_KEY)||'{}');
+       if(t&&typeof t==='object'){ cfgTouch.since=String(t.since||''); cfgTouch.by=t.by||{}; cfgTouch.no=t.no||{}; } }catch(e3){}
+  if(!cfgTouch.since){ cfgTouch.since=cfgDay(); cfgTouchSave(); }
+  cfgViewApply(); cfgViewOpen();
+}
+document.addEventListener('click',function(e){
+  var t=e.target; if(!t||!t.getAttribute)return;
+  var v=t.getAttribute('data-cfgview');
+  if(v){ if(e.preventDefault)e.preventDefault(); cfgViewSet(v); return; }
+  if(t.id==='cfgPinEdit'){ if(e.preventDefault)e.preventDefault(); cfgPinOn=!cfgPinOn; cfgPinDraw(); return; }
+  var k=t.getAttribute('data-cfgpin');
+  if(k){
+    if(e.preventDefault)e.preventDefault(); if(e.stopPropagation)e.stopPropagation();
+    var uu=null;
+    CFG_UNITS.forEach(function(x){ if(x.getAttribute('data-cfgu')===k)uu=x; });
+    cfgPinPut(k,(uu&&uu.__a)?'b':'a'); return;
+  }
+  var s=t.getAttribute('data-cfgsug');
+  if(s){ if(e.preventDefault)e.preventDefault(); cfgPinPut(s,t.getAttribute('data-to')==='a'?'a':'b'); return; }
+  var no=t.getAttribute('data-cfgsugno');
+  if(no){ if(e.preventDefault)e.preventDefault(); cfgTouch.no[no]=cfgDay(); cfgTouchSave(); cfgTouchRender(); return; }
+  /* ボタンを押した回数。 */
+  if(t.tagName==='BUTTON'&&t.closest){
+    var bu=t.closest('#tabCfg [data-cfgu]');
+    if(bu&&!t.classList.contains('cfgpin'))cfgTouchHit(bu.getAttribute('data-cfgu'));
+  }
+},true);
+document.addEventListener('change',function(e){
+  var t=e.target; if(!t||!t.closest)return;
+  if(t.id==='cfgFind')return;
+  var u=t.closest('#tabCfg [data-cfgu]');
+  if(u)cfgTouchHit(u.getAttribute('data-cfgu'));
+},true);
 function switchTab(t){
   if(t==='A'||t==='B')EB_SUB=t;
   /* 6.150：仕入れタブは「刈取（F）」「無在庫（M）」のサブタブ。 */
@@ -33333,6 +33687,7 @@ try{
 try{ osCfgClean(); }catch(e){}     // 8.73 ⚙の Vendor／Type の ID の取り違えを消す
 roleLoad(); roleApply();          // 作業者用キーなら価格の欄を出さない（6.52）
 uiTabsApply(); cfgNotesTrim(); cfgGrpLoad(); cfgLineRender();
+try{ cfgViewInit(); }catch(eCv){}
 syncSentLoad(); syncMoreLoad(); detLoad(); boxApply();   // 折りたたみの開閉（6.80）
 mwOpenLoad(); mwOpenBtnRender();   // 6.182：一覧の行の開閉
 /* 1ページの件数は⚙設定と一覧の上の2か所にある。保存された値を両方に入れる。 */
@@ -33395,7 +33750,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v374';   // sw.js の const V と必ず同じ値にする
+var APP_V='v375';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

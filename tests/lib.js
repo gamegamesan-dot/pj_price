@@ -65,6 +65,16 @@ function harness(title){
     const ctx=await browser.newContext(Object.assign({viewport:{width:390,height:900}},
       (opt&&opt.context)||{}));
     if(SHIFT_MS)await ctx.addInitScript(SHIFT_SRC+'(window,'+SHIFT_MS+');');
+    /* 8.124：⚙は「ふだん使う」が既定で、固定の設定の欄は隠れている。
+       今までの確認は**欄そのものの動き**を見るものなので、既定は「すべて」にして開く
+       （まだ何も控えていないときだけ入れる＝試験が自分で入れた値は消さない）。
+       既定の表示（ふだん使う）そのものは tests/cfgviewui.js が { cfgView:false } で見る。
+       **ページの準備が終わってから**入れる（DOMContentLoaded）。ページを開いた瞬間に localStorage を読むと、
+       開き直しの直前に書いた値がまだ届いておらず、古い中身を読むことがあるため。 */
+    if(!(opt&&opt.cfgView===false))await ctx.addInitScript(
+      "document.addEventListener('DOMContentLoaded',function(){ try{"
+      +" if(typeof cfgViewSet==='function'&&localStorage.getItem('pj:cfgview:v1')===null)cfgViewSet('"
+      +String((opt&&opt.cfgView)||'all')+"'); }catch(e){} });");
     page=await ctx.newPage();
     page.on('pageerror',(e)=>errs.push(e.message));
     await page.goto(PAGE);

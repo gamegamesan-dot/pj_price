@@ -31,18 +31,19 @@ g.forEach(x=>console.log('   '+(x.open?'開':'閉')+' '+x.k+' '+x.sum));
 const band=await p.evaluate(()=>Array.from(document.querySelectorAll('#tabCfg .cfgband'))
   .map(d=>d.textContent.replace(/\s+/g,' ').trim()));
 console.log('   帯: '+JSON.stringify(band));
-ok(band.length===5&&/1\. 値付け/.test(band[0])&&/2\. 自動/.test(band[1])
-   &&/3\. 仕入れ/.test(band[2])&&/4\. 出品の既定値/.test(band[3])
-   &&/5\. ほぼ触らない/.test(band[4]),
-   '★「値付け／自動／仕入れ／出品の既定値／ほぼ触らない」の5つ（6.150）');
+/* 8.124：先頭に「会員（Omakase Search）」の帯が入った（会員まわりを Amazon刈取 から分けた）。 */
+ok(band.length===6&&/^会員/.test(band[0])&&/1\. 値付け/.test(band[1])&&/2\. 自動/.test(band[2])
+   &&/3\. 仕入れ/.test(band[3])&&/4\. 出品の既定値/.test(band[4])
+   &&/5\. ほぼ触らない/.test(band[5]),
+   '★「会員」＋「値付け／自動／仕入れ／出品の既定値／ほぼ触らない」の5つ（6.150・8.124）');
 ok(g.map(x=>x.k).join()
-   ==='goal,sold,fee,md,rv,sync,amz,tune,list,policy,conn,ui,ops,man',
+   ==='mem,memsend,memrule,goal,sold,fee,md,rv,sync,amz,tune,list,policy,ship,conn,ui,ops,man',
    '★まとまりごとに並ぶ（値付け→自動→仕入れ→出品の既定値→ほぼ触らない）');
 /* 6.150：上の目次からそのまとまりへ飛べる。 */
 const toc=await p.evaluate(()=>Array.from(
   document.querySelectorAll('#cfgToc button')).map(b=>b.textContent.trim()));
 console.log('   目次: '+JSON.stringify(toc));
-ok(toc.length===5&&/1\. 値付け/.test(toc[0]),'★上に目次が出る（5つ）');
+ok(toc.length===6&&/^会員/.test(toc[0])&&/1\. 値付け/.test(toc[1]),'★上に目次が出る（会員＋5つ）');
 const jumped=await p.evaluate(()=>{
   const b=Array.from(document.querySelectorAll('#cfgToc button'))
     .filter(x=>/3\. 仕入れ/.test(x.textContent))[0];
@@ -54,7 +55,7 @@ ok(jumped,'★押すとそのまとまりへ飛ぶ');
 console.log('\n=== 上の4つは初期から開く ===');
 ok(['goal','md','rv','sold'].every(k=>byKey(g,k).open===true),
    '★値付けの目標・自動値下げ・売値の自動反映・相場の扱いは開いて始まる');
-ok(['tune','list','amz','fee','policy','sync','ops','man','ui']
+ok(['tune','list','amz','fee','policy','sync','ops','man','ui','mem','memsend','memrule','ship']
    .every(k=>byKey(g,k).open===false),
    '★中・下のグループは畳んで始まる（接続設定はキーが空なので別に見る）');
 

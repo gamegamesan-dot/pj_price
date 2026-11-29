@@ -170,10 +170,10 @@ v=await p.evaluate(()=>{
   return out;
 });
 console.log('   '+JSON.stringify(v));
-ok(v.D.length>=4&&v.E.length>=5&&v.F.length>=4&&v.M.length>=3&&v.G.length===5,
+ok(v.D.length>=4&&v.E.length>=5&&v.F.length>=4&&v.M.length>=3&&v.G.length===6,
    '★★どのタブにも目次が出る');
-ok(v.G.join('|')==='1. 値付け|2. 自動|3. 仕入れ|4. 出品の既定値|5. ほぼ触らない',
-   '★★⚙は5つのまとまり');
+ok(v.G.join('|')==='会員|1. 値付け|2. 自動|3. 仕入れ|4. 出品の既定値|5. ほぼ触らない',
+   '★★⚙は「会員」＋5つのまとまり（8.124）');
 /* 押すとその欄へ飛び、畳んでいた欄は開く。 */
 v=await p.evaluate(()=>{
   switchTab('D');
