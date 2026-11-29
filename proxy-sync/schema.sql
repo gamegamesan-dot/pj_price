@@ -1297,6 +1297,31 @@ CREATE TABLE IF NOT EXISTS ebay_stat (
   PRIMARY KEY (asin, cond)
 );
 
+/* ===== 8.123 eBay の「発送待ち」（migrate-0081）=====
+   pj の側で付ける中身だけ（重さ・状態・ラベルの結果）。買い手の氏名・住所・電話・メールは控えない。 */
+CREATE TABLE IF NOT EXISTS ship (
+  order_id   TEXT PRIMARY KEY,               -- eBay の注文番号
+  weight_g   INTEGER,                        -- 梱包込みの総重量
+  state      TEXT,                           -- ''／working／done／hold
+  why        TEXT,                           -- 要確認の理由
+  tracking   TEXT,
+  carrier    TEXT,
+  cost       REAL,
+  duty       REAL,
+  file       TEXT,                           -- label-<注文番号>.pdf
+  country    TEXT,                           -- 送り先の国コード（2文字だけ）
+  usd        REAL,                           -- 申告する金額（商品代金の合計）
+  done_at    TEXT,
+  at         TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ship_state ON ship(state, at);
+CREATE TABLE IF NOT EXISTS ship_cat (
+  item_id    TEXT PRIMARY KEY,               -- eBay の ItemID
+  cat        TEXT,                           -- eBay のカテゴリ番号
+  at         TEXT
+);
+
 /* ===== 8.120 会員用の商品の注文の控え（migrate-0080）=====
    「1週間に◯点まで」を数える元。氏名・住所・メール・金額は残さない。 */
 CREATE TABLE IF NOT EXISTS sub_buy (

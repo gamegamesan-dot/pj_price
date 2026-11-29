@@ -1779,6 +1779,19 @@ body.staff #syncOnHandFix{display:none !important}
     </div>
   </section>
 
+  <!-- 8.123（カジの依頼）eBay の「発送待ち」。ラベル作成の半自動化の土台。
+       売れてまだ発送していない注文を pj-sync が eBay から読み、重さを入れた行が「ラベル待ち」になる。
+       買い手の氏名・住所・電話・メールは pj にも pj-sync にも持たない。 -->
+  <section data-toc="発送待ち" id="shipSec">
+    <div class="h">発送待ち（eBay）</div>
+    <div class="body">
+      <div class="note2" style="margin-top:0">eBay で売れて<b>まだ発送していない注文</b>です。<b>重さ（梱包込みの総重量）</b>を入れると「ラベル待ち」になります。eBay で追跡番号が入った注文は、次に開いたときに一覧から外れます。<b>買い手の氏名・住所・電話・メールは持っていません</b>（ラベルを作るときに eBay の注文ページから読みます）。</div>
+      <button class="btn primary" id="shipLoad" onclick="shipLoadGo();return false" style="width:100%">発送待ちを見る</button>
+      <div class="note2" id="shipNote"></div>
+      <div id="shipBox"></div>
+    </div>
+  </section>
+
   <details id="syncListBox" data-box="1" data-toc="販売連携の一覧" open>
     <summary style="padding:11px 13px;font-size:13px;font-weight:700;cursor:pointer">一覧</summary>
     <div class="body" style="padding-top:0">
@@ -2027,6 +2040,16 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" style="margin-top:0">売れてから仕入れる出品（CustomLabel が M-、または行のボタンで印を付けた出品）の上限です。超えると警告を出します。0 で上限なし。</div>
       <div class="chk" style="margin-top:8px"><input type="checkbox" id="syncOnHand" checked><label for="syncOnHand" style="flex:1">名簿を送るとき、FBA在庫が未確認の行に「手元在庫あり」を付ける</label></div>
       <div class="note2" style="margin-top:0">仕入れてすぐeBayに出し、FBA納品はその後になる運用のためです。印が付いた行はFBAが0でも売り越しの警告を出しません。</div>
+      <!-- 8.123 発送待ち（ラベル作成）の決まり。いまは仮の場所（⚙の並べ替えのときに「固定の設定」へ移す）。
+           決まりは shared/shipq.js の1か所（pj-sync も同じものを読む）。 -->
+      <div class="note2" style="margin:10px 0 2px"><b>発送待ち（ラベル作成）の決まり</b></div>
+      <div class="rowv"><label for="shipKinds">内容品の表（種類ごと）</label><textarea id="shipKinds" rows="5" placeholder="139973|Video game software (No battery)|||0|" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
+      <div class="note2" style="margin-top:0">1行に <code>種類|内容品名（英語）|HSコード|原産国|電池（0／1）|Zonos の規制の質問の答え</code>。種類は <b>eBay のカテゴリ番号</b>（例 139973＝ゲーム）か、<code>cart</code>（カートリッジのみ＝SKU の末尾が -C）。<b>空なら初期値</b>（ゲームソフト・カートリッジのみ・フィギュア）を使います。表に無い種類と、電池が 1 の種類の注文は「要確認」になります。HS コードは空でもかまいません（アメリカあてで空のときは一覧に印が出ます）。</div>
+      <div class="row"><label for="shipWayUs">送り方：アメリカ／それ以外</label><select id="shipWayUs"><option value="zonos" selected>Zonos</option><option value="jppost">国際郵便マイページ</option></select><select id="shipWayOther"><option value="jppost" selected>国際郵便マイページ</option><option value="zonos">Zonos</option></select></div>
+      <div class="row"><label for="shipEmsG">「要確認（EMS）」にする重さ／3辺の合計</label><input type="number" id="shipEmsG" value="2000" step="100" min="100" max="30000" inputmode="numeric"><input type="number" id="shipEmsCm" value="90" step="5" min="30" max="300" inputmode="numeric"><span class="unit">g／cm 超</span></div>
+      <div class="row"><label for="shipSvcEco">配送の種類の言葉：エコノミー／スタンダード</label><input type="text" id="shipSvcEco" value="Economy" inputmode="text"><input type="text" id="shipSvcStd" value="Standard" inputmode="text"></div>
+      <div class="row"><label for="shipEmsUsd">サービス名で決まらないとき：アメリカの送料がこれ以上なら EMS</label><input type="number" id="shipEmsUsd" value="35" step="1" min="0" max="500" inputmode="decimal"><span class="unit">USD</span></div>
+      <div class="note2" style="margin-top:0">買い手が<b>エコノミー</b>を選んだ注文は<b>国際エアパケット</b>、<b>スタンダード</b>を選んだ注文は <b>EMS</b> で送ります（アメリカは Zonos、それ以外は国際郵便マイページ）。見分けは eBay の<b>配送の種類（サービス名）</b>に上の言葉が入っているかで行い、決まらないときだけ買い手が払った送料の額で見ます（アメリカだけ）。どちらにも当たらない注文は「要確認（送り方が決まらない）」です。エアパケットの注文で、上の重さ・3辺の合計を超えるものは「要確認（EMS）」になります。申告する金額は<b>商品代金（USD）</b>で、円にするときは<b>為替レート</b>（⚙の値）を使います。</div>
       </div>
     </details>
   </section>
@@ -3145,6 +3168,7 @@ body.staff #syncOnHandFix{display:none !important}
 <script src="./shared/mwmatch.js"></script>
 <!-- 8.108 eBay の英題の決まり（種類の語・宣伝の言葉・全部大文字・80字）。 -->
 <script src="./shared/titlefit.js"></script>
+<script src="./shared/shipq.js"></script>
 <!-- 会員向け Discord のプランとカード（8.11）。pj-sync も同じこれを読む。 -->
 <script src="./shared/subplan.js"></script>
 <!-- 8.37 売り方ごとの「赤字にならない売値」（Amazon 自己配送・FBA・
@@ -3208,6 +3232,9 @@ var MWMATCH=PJ_MWMATCH;
 /* 8.108 eBay の英題の決まり（figTitleFrom／gameTitleFrom が使う）。 */
 if(typeof PJ_TITLEFIT==='undefined')
   throw new Error('shared/titlefit.js が読み込めていません（英題の決まり）');
+/* 8.123 eBay の「発送待ち」の決まり（内容品の表・送り方・状態）。 */
+if(typeof PJ_SHIPQ==='undefined')
+  throw new Error('shared/shipq.js が読み込めていません（発送待ちの決まり）');
 /* 8.11（【Y】）会員向け Discord のプランの表とカードの作り方。
    pj-sync（配信）も同じこれを読む。 */
 if(typeof PJ_SUBPLAN==='undefined')
@@ -3945,6 +3972,9 @@ var ADV_SUB=['subHour','subDomain',
              'subChPremium','subLimNPremium','subLimQPremium',
              /* 8.120 1週間に買える数（プランごと）。 */
              'subLimWLight','subLimWStandard','subLimWPremium',
+             /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
+             'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
+             'shipSvcEco','shipSvcStd','shipEmsUsd',
              /* 8.18 今日の配信の案（振り分けの決まり）。
                 8.21 通常版でない言葉（足す分）。pj-sync も同じ判定を使う。 */
              'subStockPct','subWantQty','subQtyDays','subNormalNg',
@@ -8041,6 +8071,9 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'subLimNPremium','subLimQPremium','subChPremium',
                  /* 8.120 1週間に買える数（プランごと）。 */
                  'subLimWLight','subLimWStandard','subLimWPremium',
+                 /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
+                 'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
+             'shipSvcEco','shipSvcStd','shipEmsUsd',
                  /* 8.18 今日の配信の案（振り分けの決まり）。
                     8.21 通常版でない言葉（足す分）。 */
                  'subStockPct','subWantQty','subQtyDays','subNormalNg',
@@ -21513,6 +21546,127 @@ function gdPinList(){
 /* 8.51（カジの直し2）採寸を取り直す。
    「最後に調べた時刻」を空にするだけで、ASIN・採寸・値段は消さない。
    そのあと「Amazonで調べる」を押すと、その行から先に取り直す。 */
+/* ===== 8.123（カジの依頼）eBay の「発送待ち」=====
+   一覧（重さの欄・状態・まとめの印）と、Claude（Chrome）が呼ぶ口。
+     shipQueue()                 … 「ラベル待ち」の行を返す（Promise で配列・URL は入れない）
+     shipStart(注文番号)          … 作成中にする
+     shipDone(注文番号, {tracking, carrier, cost, duty, file}) … 作成済みにして控える
+     shipHold(注文番号, 理由)     … 要確認にする
+   どれも確認の画面（confirm）を出さない。決まりは shared/shipq.js（pj-sync も同じ）。 */
+var SHIPQ=window.PJ_SHIPQ;
+var SHIP_HUB='https://www.ebay.com/sh/ord/details?orderid=';
+var SHIP_ROWS=[];
+var SHIP_PILL={ wait:'#8a6d00', ready:'#0b6b3a', working:'#1e5aa8', done:'#555', hold:'#b3261e' };
+function shipSay(t,bad){
+  var el=$('shipNote'); if(!el)return;
+  el.innerHTML=(bad?'<b style="color:var(--bad)">':'')+(t||'')+(bad?'</b>':'');
+}
+function shipDate(v){
+  var t=Date.parse(String(v||'')); if(!isFinite(t))return '';
+  var d=new Date(t+9*3600000);
+  return (d.getUTCMonth()+1)+'/'+d.getUTCDate()+' '+d.getUTCHours()+':'+('0'+d.getUTCMinutes()).slice(-2);
+}
+function shipRowHtml(r){
+  var id=esc(String(r.order_id||''));
+  var lines=(r.lines||[]).map(function(l){
+    return '<div style="margin:2px 0">'+esc(String(l.title||''))+'　×'+mwN(+l.qty||0)
+      +'　<span style="opacity:.75">'+esc(String(l.sku||'（SKU なし）'))
+      +(l.drop?('（無在庫'+(l.buy==='sent'?'・仕入れの知らせ済み':'')+'）'):'（手元在庫）')
+      +(l.jan?('・JAN '+esc(String(l.jan))):'')+'・ItemID '+esc(String(l.item_id||''))+'</span>'
+      +'<br><span class="note2">内容品：'+(l.content?esc(String(l.content)):'<b style="color:var(--bad)">未登録</b>')
+      +'／HS '+(l.hs?esc(String(l.hs)):'—')+'／原産国 '+(l.origin?esc(String(l.origin)):'—')+'</span></div>';
+  }).join('');
+  var done=(r.state==='done')
+    ?('<div class="note2">追跡 <b>'+esc(String(r.tracking||''))+'</b>'+(r.carrier?('（'+esc(String(r.carrier))+'）'):'')
+      +((r.cost!==null&&r.cost!==undefined)?('　送料 '+mwN(+r.cost)):'')
+      +((r.duty!==null&&r.duty!==undefined)?('　関税の前払い '+mwN(+r.duty)):'')
+      +(r.done_at?('　'+esc(shipDate(r.done_at))):'')+(r.file?('　'+esc(String(r.file))):'')+'</div>'):'';
+  return '<div class="shiprow" data-shiporder="'+id+'" style="border-top:1px solid var(--line);padding:8px 0">'
+    +'<div><span style="display:inline-block;padding:0 8px;border-radius:10px;color:#fff;font-weight:700;background:'
+    +(SHIP_PILL[r.state]||'#555')+'">'+esc(String(r.state_ja||''))+'</span>'
+    +'　注文 <b>'+id+'</b>　<b>'+esc(String(r.country||'国なし'))+'</b>'
+    +(r.group?('　<b style="color:#1e5aa8">まとめ '+esc(String(r.group))+'</b>'):'')
+    +(r.hs_missing?'　<b style="color:var(--bad)">HS コードなし</b>':'')
+    +'　$'+esc(String((+r.usd||0).toFixed(2)))+'　'+esc(shipDate(r.at))+'</div>'
+    +(r.why?('<div style="color:var(--bad)"><b>'+esc(String(r.why))+'</b></div>'):'')
+    +lines
+    +'<div class="note2">買い手が選んだ配送：'+esc(String(r.service||'—'))
+    +((+r.ship_paid>0)?('（送料 $'+esc((+r.ship_paid).toFixed(2))+'）'):'')
+    +'　送り方：<b>'+esc(String(r.method_ja||'決まらない'))+'</b>　'+esc(String(r.way_ja||'—'))+'</div>'
+    +done
+    +'<div class="row" style="margin-top:4px"><label for="shipW_'+id+'">重さ（梱包込み）</label>'
+    +'<input type="number" id="shipW_'+id+'" value="'+((+r.weight_g>0)?esc(String(r.weight_g)):'')+'" step="1" min="0" max="30000"'
+    +' inputmode="numeric" placeholder="g" data-shipw="'+id+'"><span class="unit">g</span></div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap">'
+    +'<a class="btn" style="padding:2px 8px" target="_blank" rel="noopener" href="'+SHIP_HUB+encodeURIComponent(String(r.order_id||''))+'">Seller Hub で開く</a>'
+    +((r.state==='hold'&&!r.auto_hold)
+      ?('<button class="btn" style="padding:2px 8px" data-shipfree="'+id+'">要確認を外す</button>')
+      :((r.state!=='done')?('<button class="btn" style="padding:2px 8px" data-shiphold="'+id+'">要確認にする</button>'):''))
+    +'</div></div>';
+}
+function shipRender(d){
+  SHIP_ROWS=(d&&d.rows)||[];
+  var by=(d&&d.by)||{};
+  var box=$('shipBox'); if(!box)return;
+  var head='<div class="note2" style="margin:4px 0"><b>'+mwN(SHIP_ROWS.length)+'件</b>　'
+    +['wait','ready','working','done','hold'].map(function(k){
+      return esc(SHIPQ.STATES[k])+' '+mwN(+by[k]||0); }).join('・')+'</div>';
+  box.innerHTML=head+(SHIP_ROWS.length?SHIP_ROWS.map(shipRowHtml).join('')
+    :'<div class="note2">発送待ちの注文はありません。</div>');
+}
+function shipLoadGo(quiet){
+  if(!syncUrl()||!syncApiKey()){ shipSay('pj-sync のURLとキーを⚙設定に入れてください。',1); return Promise.resolve(null); }
+  if(!quiet)shipSay('eBay から読んでいます…');
+  return mwGet('/ship/queue').then(function(d){
+    if(!d||d.error){ shipSay('⚠ 読めませんでした：'+esc(String((d||{}).detail||(d||{}).error||'')),1); return d; }
+    shipRender(d);
+    if(!quiet)shipSay('発送待ちの一覧です（eBay からいま読みました）。');
+    return d;
+  })['catch'](function(e){ shipSay('⚠ '+esc(e.message),1); return null; });
+}
+function shipPost(kind,body){
+  return mwPost('/ship/'+kind,body).then(function(r){
+    if($('shipBox')&&$('shipBox').innerHTML)shipLoadGo(1);
+    return r;
+  });
+}
+/* Claude（Chrome）が読む口・書く口。確認の画面は出さない。 */
+function shipQueue(){
+  return mwGet('/ship/queue?label=1').then(function(d){
+    if(!d||d.error)throw new Error(String((d||{}).detail||(d||{}).error||'読めませんでした'));
+    return d.rows||[];
+  });
+}
+function shipStart(order){ return shipPost('start',{ order:String(order||'') }); }
+function shipDone(order,o){
+  var x=o||{};
+  return shipPost('done',{ order:String(order||''), tracking:x.tracking, carrier:x.carrier,
+    cost:x.cost, duty:x.duty, file:x.file||SHIPQ.fileOf(order) });
+}
+function shipHold(order,why){ return shipPost('hold',{ order:String(order||''), why:String(why||'') }); }
+window.shipQueue=shipQueue; window.shipStart=shipStart; window.shipDone=shipDone; window.shipHold=shipHold;
+/* 一覧の中の操作（重さ・要確認）。 */
+document.addEventListener('change',function(e){
+  var t=e.target, id=(t&&t.getAttribute)?t.getAttribute('data-shipw'):'';
+  if(!id)return;
+  var g=Math.round(Number(t.value)||0);
+  shipSay('重さを控えています…');
+  mwPost('/ship/weight',{ order:id, g:g }).then(function(r){
+    if(!r||r.error){ shipSay('⚠ 控えられませんでした：'+esc(String((r||{}).detail||(r||{}).error||'')),1); return; }
+    shipSay('✓ 注文 '+esc(id)+' の重さを '+(g>0?(mwN(g)+'g にしました'):'空にしました'));
+    return shipLoadGo(1);
+  })['catch'](function(e2){ shipSay('⚠ '+esc(e2.message),1); });
+},false);
+document.addEventListener('click',function(e){
+  var t=e.target; if(!t||!t.getAttribute)return;
+  var h=t.getAttribute('data-shiphold'), f=t.getAttribute('data-shipfree');
+  if(!h&&!f)return;
+  if(e.preventDefault)e.preventDefault();
+  (h?shipHold(h,'手で要確認にしました'):shipPost('free',{ order:f })).then(function(r){
+    if(!r||r.error)shipSay('⚠ 変えられませんでした：'+esc(String((r||{}).detail||(r||{}).error||'')),1);
+    else shipSay('✓ 注文 '+esc(h||f)+' を'+(h?'要確認にしました':'要確認から外しました'));
+  })['catch'](function(e2){ shipSay('⚠ '+esc(e2.message),1); });
+},false);
 /* ===== 8.56（カジの依頼）会員の月額課金と Discord のロール =====
    ・一覧（会員番号は**下4桁**・Discord の名前・プラン・期限・状態）
    ・手でつなぐ（カジの決定C）／つなぎを外す／状態を変える
@@ -33241,7 +33395,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v373';   // sw.js の const V と必ず同じ値にする
+var APP_V='v374';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

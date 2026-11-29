@@ -77,6 +77,7 @@ import RANKSPD from "../shared/rankspd.js";
 /* 8.80（カジの依頼）会員向けの自動配信。配信の時刻・配信前のチェック・
    運営への報告の文はこの1か所だけ（画面の「試しに作る」も同じものを読む）。 */
 import SUBAUTO from "../shared/subauto.js";
+import SHIPQ from "../shared/shipq.js";
 
 const ALLOW_ORIGIN = "https://gamegamesan-dot.github.io";
 const MP_FE = "A1VC38T7YXB528";                      // amazon.co.jp
@@ -2800,6 +2801,8 @@ async function ebayGetOne(env, run, token, itemId) {
            currency: xmlAttr(ss, "CurrentPrice", "currencyID") || "USD",
            /* 8.108 閲覧数（HitCount）とウォッチの数。返らない出品は null。 */
            sold: sold,
+           /* 8.123 出品のカテゴリ番号（発送待ちの内容品の表を引く）。 */
+           cat: String(xmlTag(xmlTag(xml, "PrimaryCategory"), "CategoryID") || "").replace(/\D/g, ""),
            views: xmlTag(xml, "HitCount") === "" ? null : (Number(xmlTag(xml, "HitCount")) || 0),
            watch: xmlTag(xml, "WatchCount") === "" ? null : (Number(xmlTag(xml, "WatchCount")) || 0) };
 }
@@ -12439,6 +12442,238 @@ async function subOverHook(env, run, order) {
   const tags = (ct === undefined || ct === null) ? null
     : MGATE.tags(Array.isArray(ct) ? ct : String(ct));
   return await subOverQty(env, run, lines, () => tags, {});
+}
+/* ===== 8.123（カジの依頼）eBay の「発送待ち」=====
+   ラベル作成の半自動化の土台。pj が持つのは「一覧」と「Claude が読む口・書く口」まで。
+   ・売れてまだ発送していない注文を、**一覧を開くたびに eBay から読む**（Fulfillment API・読むだけ）
+   ・読むのは 注文番号・明細（ItemID・SKU・題・数量・商品代金）・**送り先の国コード（2文字）**・配送の種類。
+     「まとめられる注文」の印を付けるために、買い手の ID と送り先の郵便番号・住所の1行目を
+     **その場で突き合わせるだけ**で、D1 にも返事にもログにも出さない（まとめ A・B… の印だけ返す）
+   ・D1（ship）に控えるのは pj の側で付ける中身だけ（重さ・状態・追跡番号・送料・関税・PDF の名前・国コード）
+   ・eBay で発送済みになった注文は、次に読んだときに一覧から外れる
+   ・内容品・送り方・状態の決まりは shared/shipq.js の1か所
+   ・返事に URL は入れない（Seller Hub へのリンクは画面が注文番号から作る） */
+const SHIP_PAGES = 4;                   // 1回に読む注文のページ（50件ずつ）
+const SHIP_CAT_MAX = 12;                // 1回に新しく調べるカテゴリの数（GetItem）
+async function shipOk(env) { return await colOk(env, "ship", "state"); }
+function shipOrderIdOk(v) { return /^[0-9A-Za-z\-]{5,40}$/.test(String(v || "")); }
+/* eBay から、まだ発送していない注文を読む。 */
+async function shipLive(env, run) {
+  const out = { ok: false, orders: [] };
+  const token = await ebayToken(env, run);
+  let offset = 0;
+  for (let page = 0; page < SHIP_PAGES; page++) {
+    const q = new URLSearchParams({ filter: "orderfulfillmentstatus:{NOT_STARTED|IN_PROGRESS}",
+                                    limit: "50", offset: String(offset) });
+    const resp = await net(run, EBAY_API + "/sell/fulfillment/v1/order?" + q.toString(), {
+      headers: { authorization: "Bearer " + token, accept: "application/json" } });
+    if (!resp.ok) { run.errors++; run.notes.push("ship: ebay_getOrders -> " + resp.status);
+                    out.status = resp.status; return out; }
+    const d = await resp.json();
+    for (const o of d.orders || []) {
+      const cs = String((o.cancelStatus && o.cancelStatus.cancelState) || "");
+      if (/^CANCELED$|^CANCELLED$/i.test(cs)) continue;                 // 取り消し済み
+      const pay = String(o.orderPaymentStatus || "");
+      if (pay && !/^PAID$|^PARTIALLY_REFUNDED$/i.test(pay)) continue;   // 支払いがまだ・返金済み
+      const step = (((o.fulfillmentStartInstructions || [])[0] || {}).shippingStep) || {};
+      const adr = ((step.shipTo || {}).contactAddress) || {};
+      const lines = [];
+      for (const li of o.lineItems || []) {
+        const qty = Number(li.quantity || 0) || 1;
+        lines.push({ lineId: String(li.lineItemId || ""),
+          itemId: String(li.legacyItemId || "").replace(/\D/g, ""),
+          sku: String(li.sku || "").trim().slice(0, 60),
+          title: String(li.title || "").slice(0, 120), qty: qty,
+          /* 商品代金（買い手が払った送料は入らない）。 */
+          usd: Math.round(Number((li.lineItemCost && li.lineItemCost.value) || 0) * 100) / 100 });
+      }
+      if (!lines.length) continue;
+      /* まとめの印のための突き合わせ（この関数の外には出さない・控えない）。 */
+      const who = String((o.buyer && o.buyer.username) || "").toLowerCase();
+      const gk = who ? [who, String(adr.countryCode || ""), String(adr.postalCode || ""),
+                        String(adr.addressLine1 || "")].join("|").toLowerCase().replace(/\s+/g, "") : "";
+      out.orders.push({ orderId: String(o.orderId || ""), at: String(o.creationDate || ""),
+        country: String(adr.countryCode || "").toUpperCase().slice(0, 2),
+        service: String(step.shippingServiceCode || "").slice(0, 60),
+        /* 買い手が払った送料（サービス名で送り方が決まらないときにだけ使う）。 */
+        shipPaid: Math.round(Number((((o.pricingSummary || {}).deliveryCost) || {}).value || 0) * 100) / 100,
+        /* 取り消しの依頼が出ている（NONE_REQUESTED は「出ていない」）。 */
+        cancelReq: /^CANCEL_(REQUESTED|PENDING)$/i.test(cs), gk: gk, lines: lines });
+    }
+    const total = Number(d.total || 0);
+    offset += 50;
+    if (offset >= total || !(d.orders || []).length) break;
+  }
+  out.ok = true;
+  return out;
+}
+/* 出品（ItemID）のカテゴリ番号。控えに無いものだけ GetItem で取る（1回 SHIP_CAT_MAX 件まで）。 */
+async function shipCats(env, run, itemIds) {
+  const by = {};
+  const ids = Array.from(new Set((itemIds || []).filter(Boolean)));
+  for (let i = 0; i < ids.length; i += 50) {
+    const part = ids.slice(i, i + 50);
+    const q = await env.DB.prepare(
+      `SELECT item_id, cat FROM ship_cat WHERE item_id IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+    for (const r of ((q && q.results) || [])) by[String(r.item_id)] = String(r.cat || "");
+  }
+  const miss = ids.filter((x) => by[x] === undefined).slice(0, SHIP_CAT_MAX);
+  if (miss.length) {
+    let token = "";
+    try { token = await ebayToken(env, run); } catch (e) { token = ""; }
+    for (const id of (token ? miss : [])) {
+      let got = null;
+      try { got = await ebayGetOne(env, run, token, id); } catch (e) { got = null; }
+      if (!got || !got.ok || !got.cat) continue;                       // 取れなければ次の回に
+      by[id] = got.cat;
+      await env.DB.prepare(
+        `INSERT INTO ship_cat (item_id,cat,at) VALUES (?1,?2,?3)
+         ON CONFLICT(item_id) DO UPDATE SET cat=excluded.cat, at=excluded.at`).bind(id, got.cat, nowIso()).run();
+    }
+  }
+  return by;
+}
+/* 発送待ちの一覧（画面と Claude の両方が読む）。 */
+async function shipList(env, opt) {
+  const res = { ok: false, rows: [], n: 0, by: {} };
+  const run = newRun("ship-list");
+  try {
+    if (!(await shipOk(env))) { res.error = "no_table"; res.detail = "ship がありません（migrate-0081-ship.sql）"; return res; }
+    let st = {};
+    try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+    const cfg = SHIPQ.cfgOf(st);
+    const live = await shipLive(env, run);
+    if (!live.ok) { res.error = "ebay"; res.detail = "eBay の注文を読めませんでした" + (live.status ? "（" + live.status + "）" : ""); return res; }
+    const cats = await shipCats(env, run, live.orders.reduce((a, o) => a.concat(o.lines.map((l) => l.itemId)), []));
+    /* 控え（重さ・状態）。 */
+    const mine = {};
+    const oids = live.orders.map((o) => o.orderId);
+    for (let i = 0; i < oids.length; i += 50) {
+      const part = oids.slice(i, i + 50);
+      const q = await env.DB.prepare(
+        `SELECT * FROM ship WHERE order_id IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+      for (const r of ((q && q.results) || [])) mine[String(r.order_id)] = r;
+    }
+    /* 無在庫（W-<JAN>）の採寸（3辺の合計）と、「どこで買うか」の知らせの様子。 */
+    const jans = [];
+    for (const o of live.orders) for (const l of o.lines) { const j = mwJanOfSku(l.sku); if (j && jans.indexOf(j) < 0) jans.push(j); }
+    const dims = {};
+    for (let i = 0; i < jans.length; i += 50) {
+      const part = jans.slice(i, i + 50);
+      try {
+        const q = await env.DB.prepare(
+          `SELECT jan, COALESCE(size_long,0)+COALESCE(size_wid,0)+COALESCE(size_hei,0) AS cm FROM mw_amz
+            WHERE jan IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+        for (const r of ((q && q.results) || [])) dims[String(r.jan)] = Math.round(Number(r.cm) || 0);
+      } catch (e) { /* 採寸が無くても止めない */ }
+    }
+    const buy = {};
+    try {
+      for (let i = 0; i < oids.length; i += 50) {
+        const part = oids.slice(i, i + 50);
+        const q = await env.DB.prepare(
+          `SELECT order_id, line_id, state FROM buy_note WHERE order_id IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+        for (const r of ((q && q.results) || [])) buy[r.order_id + "|" + r.line_id] = String(r.state || "");
+      }
+    } catch (e) { /* buy_note が無い D1 でも止めない */ }
+    /* まとめの印（同じ買い手・同じ送り先が2件以上あるものだけ A・B…）。鍵そのものは返さない。 */
+    const gn = {};
+    for (const o of live.orders) if (o.gk) gn[o.gk] = (gn[o.gk] || 0) + 1;
+    const gl = {};
+    let gi = 0;
+    for (const o of live.orders) if (o.gk && gn[o.gk] > 1 && gl[o.gk] === undefined) {
+      gl[o.gk] = (gi < 26) ? String.fromCharCode(65 + gi) : ("A" + (gi - 25)); gi++;
+    }
+    for (const o of live.orders) {
+      const m = mine[o.orderId] || {};
+      const lines = o.lines.map((l) => {
+        const jan = mwJanOfSku(l.sku);
+        return { item_id: l.itemId, sku: l.sku, jan: jan, title: l.title, qty: l.qty, usd: l.usd,
+                 drop: !!jan, cat: cats[l.itemId] || "", dims_cm: jan ? (dims[jan] || 0) : 0,
+                 buy: buy[o.orderId + "|" + l.lineId] || "" };
+      });
+      const j = SHIPQ.judge({ state: String(m.state || ""), why: String(m.why || ""), weight_g: Number(m.weight_g) || 0,
+        country: o.country, service: o.service, ship_paid: o.shipPaid,
+        lines: lines, holds: o.cancelReq ? ["取り消しの依頼が出ています"] : [] }, cfg);
+      res.rows.push({ order_id: o.orderId, at: o.at, country: o.country, service: o.service,
+        lines: lines.map((l, k) => Object.assign({}, l, j.items[k] || {})),
+        qty: lines.reduce((t, l) => t + l.qty, 0), usd: j.usd,
+        weight_g: Number(m.weight_g) || 0, state: j.state, state_ja: j.state_ja, why: j.why,
+        auto_hold: !!j.auto_hold, way: j.way, way_ja: j.way_ja, hs_missing: j.hs_missing,
+        ship_paid: o.shipPaid, method: j.method, method_ja: j.method_ja, method_why: j.method_why,
+        origin_missing: j.origin_missing, group: gl[o.gk] || "",
+        tracking: String(m.tracking || ""), carrier: String(m.carrier || ""),
+        cost: (m.cost === null || m.cost === undefined) ? null : Number(m.cost),
+        duty: (m.duty === null || m.duty === undefined) ? null : Number(m.duty),
+        file: String(m.file || ""), done_at: String(m.done_at || "") });
+    }
+    res.rows.sort((a, b) => (a.at < b.at ? -1 : (a.at > b.at ? 1 : 0)));
+    for (const r of res.rows) res.by[r.state] = (res.by[r.state] || 0) + 1;
+    res.n = res.rows.length;
+    res.fx = cfg.fx;
+    /* Claude が読む形（ラベル待ちだけ・URL なし）。 */
+    if ((opt || {}).label) {
+      res.rows = res.rows.filter((r) => r.state === "ready").map((r) => {
+        const f = r.lines[0] || {};
+        return { order: r.order_id, itemId: f.item_id || "", title: f.title || "", qty: r.qty, usd: r.usd,
+          jpy: cfg.fx > 0 ? Math.round(r.usd * cfg.fx) : null,
+          country: r.country, service: r.service, weight_g: r.weight_g,
+          content: f.content || "", hs: f.hs || "", origin: f.origin || "", answer: f.answer || "",
+          way: r.way, way_ja: r.way_ja, hs_missing: r.hs_missing, group: r.group,
+          /* 送り方（airpacket／ems）と、その理由（サービス名・送料の額）。 */
+          method: r.method, method_why: r.method_why, ship_paid: r.ship_paid,
+          file: SHIPQ.fileOf(r.order_id),
+          items: r.lines.map((l) => ({ itemId: l.item_id, sku: l.sku, title: l.title, qty: l.qty, usd: l.usd,
+            content: l.content || "", hs: l.hs || "", origin: l.origin || "" })) };
+      });
+      res.n = res.rows.length;
+    }
+    res.ok = true;
+    return res;
+  } catch (e) {
+    res.error = "error"; res.detail = String((e && e.message) || e).slice(0, 200);
+    return res;
+  } finally { try { await saveRun(env, run); } catch (e) {} }
+}
+/* 書く口：重さ・作成中・作成済み・要確認・要確認を外す。 */
+async function shipSet(env, kind, body) {
+  const res = { ok: false };
+  if (!(await shipOk(env))) { res.error = "no_table"; res.detail = "ship がありません（migrate-0081-ship.sql）"; return res; }
+  const b = body || {};
+  const oid = String(b.order || b.order_id || "").trim();
+  if (!shipOrderIdOk(oid)) { res.error = "bad_order"; res.detail = "注文番号がありません"; return res; }
+  const now = nowIso();
+  const up = async (sets, vals) => {
+    await env.DB.prepare(
+      `INSERT INTO ship (order_id, at, created_at) VALUES (?1, ?2, ?2) ON CONFLICT(order_id) DO NOTHING`).bind(oid, now).run();
+    await env.DB.prepare(`UPDATE ship SET ${sets}, at=?2 WHERE order_id=?1`).bind(oid, now, ...vals).run();
+  };
+  const txt = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
+  const numOrNull = (v) => { const n = Number(v); return (v === "" || v === null || v === undefined || !isFinite(n)) ? null : n; };
+  if (kind === "weight") {
+    const g = Math.round(Number(b.g) || 0);
+    if (g < 0 || g > 30000) { res.error = "bad_weight"; res.detail = "重さは 0〜30000g で入れてください"; return res; }
+    await up("weight_g=?3", [g > 0 ? g : null]);
+    res.weight_g = g;
+  } else if (kind === "start") {
+    await up("state='working', why=''", []);
+  } else if (kind === "done") {
+    const tr = txt(b.tracking, 40).replace(/[^0-9A-Za-z\- ]/g, "");
+    if (!tr) { res.error = "no_tracking"; res.detail = "追跡番号がありません"; return res; }
+    /* PDF の名前は label-<注文番号>.pdf の形だけ（氏名を入れさせない）。 */
+    const f0 = txt(b.file, 80).replace(/^.*[\\/]/, "");
+    const file = /^label-[0-9A-Za-z\-]+\.pdf$/.test(f0) ? f0 : SHIPQ.fileOf(oid);
+    await up("state='done', why='', tracking=?3, carrier=?4, cost=?5, duty=?6, file=?7, country=COALESCE(?8,country), usd=COALESCE(?9,usd), done_at=?2",
+      [tr, txt(b.carrier, 30), numOrNull(b.cost), numOrNull(b.duty), file,
+       /^[A-Za-z]{2}$/.test(String(b.country || "")) ? String(b.country).toUpperCase() : null, numOrNull(b.usd)]);
+    res.file = file; res.tracking = tr;
+  } else if (kind === "hold") {
+    await up("state='hold', why=?3", [txt(b.why || b.reason, 200) || "要確認"]);
+  } else if (kind === "free") {
+    await up("state='', why=''", []);
+  } else { res.error = "bad_kind"; return res; }
+  res.ok = true; res.order = oid;
+  return res;
 }
 /* ===== 8.121（段2の最初・カジの依頼）半額コードを API で作れるかの試し =====
    モニターごとの使い捨ての割引コード（50%引き・**最初の3回の支払いだけ**・1回だけ使える・期限つき）を
@@ -23514,7 +23749,7 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   "ebay_cat", "ebay_stat",
   "mem", "mem_log", "mem_order",
   "os_item", "os_pick", "sub_draft",
-  "sub_buy", "sub_del", "sub_post", "sub_order", "sub_stop",
+  "ship", "ship_cat", "sub_buy", "sub_del", "sub_post", "sub_order", "sub_stop",
   "order_queue", "orders",
   "pb_log", "pb_runs", "rk_log", "rk_runs", "rv_log", "rv_runs",
   "settings_log", "sk_log", "sk_runs", "skus", "sync_runs", "sync_state"];
@@ -23545,6 +23780,8 @@ const SCHEMA_FIX = [
   /* 8.111 会員向けのカードを消した記録。 */
   /* 8.120 会員用の商品の注文の控え（1週間の点数）。 */
   ["sub_buy", "migrate-0080-sub-buy.sql"],
+  /* 8.123 eBay の発送待ち。 */
+  ["ship_cat", "migrate-0081-ship.sql"],
   ["sub_del", "migrate-0077-sub-del.sql"],
   /* 8.108 英題の作り直し（いまの題名・売れた数・ウォッチ・閲覧数）。 */
   ["ebay_stat", "migrate-0075-title-fix.sql"],
@@ -23656,6 +23893,8 @@ const SCHEMA_FIX = [
   ["sold_usd", "migrate-0012-price-source.sql"],
   ["ebay_ship_profile", "migrate-0011-ship-profile.sql"],
   ["hand_qty", "migrate-0010-cart-hand.sql"],
+  /* 8.123 発送待ちの表（ship）。名前が短く、ほかの「ship_…」（ship_way など）にも当たるので**いちばん後ろ**に置く。 */
+  ["ship", "migrate-0081-ship.sql"],
 ];
 function schemaFixOf(name) {
   const n = String(name || "");
@@ -24449,6 +24688,13 @@ export default {
            POST /mem/state  … 状態を変える（解約・支払い失敗・戻す）
            POST /mem/sync   … ロールを付け直す（cust を渡せば1人だけ）
          どれも管理者だけ（上の枝で弾いている）。 */
+      /* 8.123 eBay の「発送待ち」。読む口（?label=1 は Claude 用：ラベル待ちだけ）と書く口。 */
+      if (request.method === "GET" && url.pathname === "/ship/queue")
+        return json(await shipList(env, { label: url.searchParams.get("label") === "1" }), 200, origin);
+      if (request.method === "POST" && /^\/ship\/(weight|start|done|hold|free)$/.test(url.pathname)) {
+        const b = await request.json().catch(() => ({}));
+        return json(await shipSet(env, url.pathname.slice(6), b), 200, origin);
+      }
       if (request.method === "GET" && url.pathname === "/mem")
         return json(await memList(env), 200, origin);
       if (request.method === "POST" && url.pathname === "/mem/link") {
@@ -25099,6 +25345,8 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   /* 8.99 */
   /* 8.107 */
   subLastPostMs, subWeekTell,
+  /* 8.123 */
+  shipLive, shipList, shipSet, shipCats,
   /* 8.121 */
   shopDiscountTest, jobShopDiscountKick, shopDiscInput,
   /* 8.120 */
