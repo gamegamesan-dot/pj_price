@@ -33,17 +33,17 @@
        プレミアム   … 50件まで／5点まで
      ⚙で変えられる（下の limIds の名前）。月額の金額は pj に持たせない。 */
   var PLANS = [
-    { key: "monitor",  name: "モニター",     kinds: "game", n: 5, q: 1,
+    { key: "monitor",  name: "モニター",     kinds: "game", n: 5, q: 1, w: 5,
       /* 8.21（【1】）normal … **通常版だけ**のプラン（限定版・特装版などを外す）。
          8.45 モニターは⚙でクリックポストで送れる品まで広げられる。 */
       normal: true,
       on: true,  note: "通常版のゲーム（⚙でクリックポストの品まで）"
         + "・1回に新しく5件・1商品1点まで" },
-    { key: "light",    name: "ライト",       kinds: "game", n: 5, q: 1,
+    { key: "light",    name: "ライト",       kinds: "game", n: 5, q: 1, w: 5,
       on: false, note: "ゲームソフト全件（いまは止めています）" },
-    { key: "standard", name: "スタンダード", kinds: "all",  n: 20, q: 2,
+    { key: "standard", name: "スタンダード", kinds: "all",  n: 20, q: 2, w: 20,
       on: false, note: "全部（いまは止めています）" },
-    { key: "premium",  name: "プレミアム",   kinds: "one",  n: 50, q: 5,
+    { key: "premium",  name: "プレミアム",   kinds: "one",  n: 50, q: 5, w: 50,
       on: false, note: "全部＋1点もの（先行）（いまは止めています）" }
   ];
   /* ===== 8.21（【1】）通常版かどうか =====
@@ -142,7 +142,10 @@
       var n = (p.key === "monitor") ? num(pickOpt(o).monNew)
                                     : num(o[ids.n]);
       var q = num(o[ids.q]);
+      /* 8.120 1週間に買える数（お一人・会員用の商品の合計）。 */
+      var w = num(o[ids.w]);
       return { key: p.key, name: p.name, kinds: p.kinds, note: p.note,
+               w: (w > 0) ? Math.min(W_MAX, Math.round(w)) : p.w,
                on: (on === undefined || on === null || on === "")
                  ? p.on : !!(on === true || on === 1 || on === "1"),
                n: (n > 0) ? Math.min(N_MAX, Math.round(n)) : p.n,
@@ -160,8 +163,45 @@
      モニターは今までの名前のまま（件数は subMonNew・点数は subQMonitor）。 */
   function limIds(key) {
     var U = keyUp(key);
-    if (s(key) === "monitor") return { n: "subMonNew", q: "subQMonitor" };
-    return { n: "subLimN" + U, q: "subLimQ" + U };
+    /* 8.120 w … 1週間に買える数。モニター（いまの2人）はライト相当なのでライトの欄を読む。 */
+    if (s(key) === "monitor") return { n: "subMonNew", q: "subQMonitor", w: "subLimWLight" };
+    return { n: "subLimN" + U, q: "subLimQ" + U, w: "subLimW" + U };
+  }
+  /* ===== 8.120（カジの方針）「買える数」は1週間でも数える =====
+     ・プランごとに「1週間に◯点まで」（⚙ subLimW◯。既定 ライト5・スタンダード20・プレミアム50）
+     ・週の区切りは**締めの曜日（⚙ gdCloseDay・既定 月曜）の次の日の 0:00（日本時間）**
+       ＝ 月曜 23:59 が締めなら、火曜 0:00 から次の月曜 23:59 までが1週間
+     ・週の名前（weekKey）は、その週の**最初の日**（日本時間の YYYY-MM-DD） */
+  var W_MAX = 999;
+  var DAY_JA = ["日", "月", "火", "水", "木", "金", "土"];
+  function closeDow(v) {
+    var x = s(v).trim();
+    if (x === "") return 1;                                  // 既定は月曜
+    var n = Number(x);
+    if (isFinite(n) && n >= 0 && n <= 6) return Math.round(n);
+    for (var i = 0; i < DAY_JA.length; i++) if (x.indexOf(DAY_JA[i]) === 0) return i;
+    return 1;
+  }
+  function weekStartMs(at, closeDay) {
+    var t = (at instanceof Date) ? at.getTime()
+      : (typeof at === "number" ? at : Date.parse(s(at)));
+    if (!isFinite(t)) return NaN;
+    var j = new Date(t + 9 * 3600000);                       // 日本時間に直した時計
+    var start = (closeDow(closeDay) + 1) % 7;                // 週の最初の曜日
+    var back = (j.getUTCDay() - start + 7) % 7;
+    var d0 = Date.UTC(j.getUTCFullYear(), j.getUTCMonth(), j.getUTCDate() - back);
+    return d0 - 9 * 3600000;                                 // その日の 0:00（日本時間）
+  }
+  function weekKey(at, closeDay) {
+    var ms = weekStartMs(at, closeDay);
+    if (!isFinite(ms)) return "";
+    return new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+  }
+  /* そのプランの1週間の上限（知らないプランは 0＝数えない）。 */
+  function weekCap(planKey, cfg) {
+    var a = list(cfg || {});
+    for (var i = 0; i < a.length; i++) if (a[i].key === s(planKey)) return a[i].w;
+    return 0;
   }
   /* 8.82 より前に出したカードに書いてある「お一人◯点まで」。
      前の⚙（subQ◯）に値が残っていればそれ、無ければ前の既定。 */
@@ -905,6 +945,9 @@
               keyUp: keyUp, PICK: PICK, pickOpt: pickOpt, qtyOf: qtyOf,
               /* 8.82 上限の⚙の名前・前の数・出ているカードの数の決め方。 */
               limIds: limIds, LEGACY_Q: LEGACY_Q, legacyQ: legacyQ,
+              /* 8.120 */
+              W_MAX: W_MAX, closeDow: closeDow, weekStartMs: weekStartMs, weekKey: weekKey,
+              weekCap: weekCap,
               keepQ: keepQ,
               scoreOf: scoreOf, whyNot: whyNot, draft: draft,
               monSameGrades: monSameGrades,

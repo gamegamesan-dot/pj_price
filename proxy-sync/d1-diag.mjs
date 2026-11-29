@@ -126,6 +126,11 @@ export const Q_SUB_KICK =
 export const Q_AMZ_CART_LOW =
   "SELECT COUNT(*) AS n FROM mw_amz WHERE basis='カート' AND COALESCE(low,0)>0 "
   + "AND COALESCE(price,0)>0 AND price < low * 0.9";
+/* 8.120 会員用の商品の注文の控え（週ごと・会員番号は下4桁・商品名は出さない）。 */
+export const Q_SUB_WEEK =
+  "SELECT week, substr(cust,-4) AS c4, COALESCE(plan,'') AS plan, COUNT(DISTINCT order_id) AS orders, "
+  + "SUM(MAX(0, qty - back)) AS n, SUM(CASE WHEN COALESCE(canceled_at,'')<>'' THEN 1 ELSE 0 END) AS canceled "
+  + "FROM sub_buy GROUP BY week, cust ORDER BY week DESC, n DESC LIMIT 40";
 /* sub.kick.last の中身（数だけ）を1行ずつの文にする。 */
 export function subKickText(v) {
   let o = {};
@@ -204,6 +209,16 @@ function main() {
       if (!last) console.log("（まだ配っていません）");
       else for (const line of subKickText(last.v)) console.log(line);
     }
+  }
+  if (args.includes("--sub-week")) {
+    const w = q(Q_SUB_WEEK);
+    console.log("\n=== 会員用の商品の注文の控え（週ごと・会員番号は下4桁）===");
+    if (!w.ok) console.log("読めませんでした：" + clean(w.err, 200));
+    else if (!w.rows.length) console.log("（まだ注文の控えがありません）");
+    else for (const r of w.rows)
+      console.log("週 " + clean(r.week, 10) + "〜 | …" + clean(r.c4, 4) + " | " + (clean(r.plan, 12) || "プラン不明")
+        + " | 注文 " + (Number(r.orders) || 0) + "件 | " + (Number(r.n) || 0) + "点"
+        + (Number(r.canceled) ? " | 取り消した行 " + Number(r.canceled) : ""));
   }
   if (args.includes("--mw-match")) {
     /* 行が多いので、wrangler の出力を大きめに受ける（既定の 1MB では切れる）。 */

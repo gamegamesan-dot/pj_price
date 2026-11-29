@@ -1297,6 +1297,27 @@ CREATE TABLE IF NOT EXISTS ebay_stat (
   PRIMARY KEY (asin, cond)
 );
 
+/* ===== 8.120 会員用の商品の注文の控え（migrate-0080）=====
+   「1週間に◯点まで」を数える元。氏名・住所・メール・金額は残さない。 */
+CREATE TABLE IF NOT EXISTS sub_buy (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id    TEXT NOT NULL,                 -- Shopify の注文の番号（内部の番号）
+  line_id     TEXT NOT NULL,                 -- 注文の行の番号
+  order_no    TEXT,                          -- 注文番号（#1234）
+  cust        TEXT,                          -- 会員番号（数字だけ）
+  plan        TEXT,                          -- 買ったときのプラン
+  jan         TEXT NOT NULL,
+  qty         INTEGER NOT NULL DEFAULT 0,
+  back        INTEGER NOT NULL DEFAULT 0,    -- 返金・取り消しで戻した点数
+  at          TEXT,
+  week        TEXT,                          -- 週の最初の日（日本時間）
+  canceled_at TEXT,
+  created_at  TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sub_buy_line ON sub_buy(order_id, line_id);
+CREATE INDEX IF NOT EXISTS idx_sub_buy_cust ON sub_buy(cust, week);
+CREATE INDEX IF NOT EXISTS idx_sub_buy_week ON sub_buy(week);
+
 /* ===== 8.111（カジの依頼）会員向け Discord の買えなくなったカードを消した記録 =====
    （migrate-0077）。sub_post の行は消さない（msg_id を空にするだけ）。 */
 CREATE TABLE IF NOT EXISTS sub_del (

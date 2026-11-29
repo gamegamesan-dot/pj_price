@@ -12440,6 +12440,179 @@ async function subOverHook(env, run, order) {
     : MGATE.tags(Array.isArray(ct) ? ct : String(ct));
   return await subOverQty(env, run, lines, () => tags, {});
 }
+/* ===== 8.120（カジの方針）会員用の商品の注文を控えて、1週間の点数を数える =====
+   「見るのは無料・買うのは有料、プランの差は買える数」の土台（段1）。
+   ・Shopify の注文の webhook（/mem/hook）から、会員用の商品（SKU が SUB-<JAN>-…）の行を
+     sub_buy に控える（注文の番号・会員番号・JAN・点数・日時だけ。氏名・住所・メール・金額は残さない）
+   ・週は締めの曜日（⚙ gdCloseDay）の次の日の 0:00（日本時間）から。決まりは shared/subplan.js の1か所
+   ・プランごとの1週間の上限（⚙ subLimW◯）を超えた注文、同じ商品を注文を分けて上限より多く買った注文は、
+     運営のチャンネルに知らせる（**pj は注文を止めない・取り消さない**。対応はカジが手でする）
+   ・取り消し（orders/cancelled）・返金（refunds/create）が来たら、そのぶんを今週の合計から引く
+   ・1点もの（one-）は数えない（会員用の商品だけ） */
+const SUB_OVERW_KEY = "sub.overw.seen";
+const SUB_OVERW_KEEP = 200;
+async function subBuyOk(env) { return await colOk(env, "sub_buy", "week"); }
+/* その会員の、いまのプラン。会員の控え（mem）でいま会員ならそのプラン、
+   無ければ注文に付いてきた顧客のタグ（grade-◯◯）のいちばん上。分からなければ ''。 */
+async function subBuyPlan(env, cust, tags, now) {
+  if (cust && (await memOk(env))) {
+    try {
+      const r = await memRow(env, cust);
+      if (r && memActive(r, await memSettings(env), now)) return String(r.plan || "");
+    } catch (e) { /* 下のタグで見る */ }
+  }
+  const g = MGATE.gradesOf(Array.isArray(tags) ? tags : []).map((t) => t.slice(6));
+  for (const k of ["premium", "standard", "light", "monitor"]) if (g.indexOf(k) >= 0) return k;
+  return "";
+}
+/* その会員の、その週の点数（取り消し・返金を引いたあと）。{ n, by: { JAN: 点数 }, orders } */
+async function subWeekOf(env, cust, week) {
+  const out = { n: 0, by: {}, orders: 0 };
+  if (!cust || !week) return out;
+  const q = await env.DB.prepare(
+    `SELECT order_id, jan, qty, back FROM sub_buy
+      WHERE cust=?1 AND week=?2 AND COALESCE(canceled_at,'')=''`).bind(String(cust), String(week)).all();
+  const seen = {};
+  for (const r of ((q && q.results) || [])) {
+    const n = Math.max(0, (Number(r.qty) || 0) - (Number(r.back) || 0));
+    if (!n) continue;
+    out.n += n;
+    out.by[String(r.jan)] = (out.by[String(r.jan)] || 0) + n;
+    if (!seen[r.order_id]) { seen[r.order_id] = 1; out.orders++; }
+  }
+  return out;
+}
+/* 注文（orders/create・orders/paid）を控えて、今週の上限を見る。 */
+async function subBuyHook(env, run, order) {
+  const res = { ok: false, added: 0, week: "", n: 0, cap: 0, over: 0, told: false };
+  const o = order || {};
+  if (!(await subBuyOk(env))) { res.skip = "no_table"; return res; }
+  const oid = String(o.id || "").replace(/\D/g, "");
+  if (!oid) { res.skip = "no_id"; return res; }
+  const no = String(o.name || o.order_number || "").trim().slice(0, 40);
+  const cust = String(((o.customer || {}).id) || "").replace(/\D/g, "");
+  const at = String(o.created_at || o.processed_at || nowIso());
+  const lines = [];
+  for (const li of (Array.isArray(o.line_items) ? o.line_items : [])) {
+    const jan = subSkuJan(String((li || {}).sku || ""));
+    if (!/^[0-9]{8,}$/.test(jan)) continue;                 // 会員用の商品だけ（1点ものは数えない）
+    const lid = String((li || {}).id || "").replace(/\D/g, "");
+    const qty = Math.max(0, Math.round(Number((li || {}).quantity) || 0));
+    if (!lid || !qty) continue;
+    lines.push({ lid: lid, jan: jan, qty: qty });
+  }
+  if (!lines.length) { res.ok = true; res.skip = "no_sub"; return res; }
+  const cfg = await subSettings(env);
+  const week = SUBPLAN.weekKey(at, (cfg.guide || {}).gdCloseDay);
+  const ct = (o.customer || {}).tags;
+  const tags = (ct === undefined || ct === null) ? []
+    : MGATE.tags(Array.isArray(ct) ? ct : String(ct));
+  const plan = await subBuyPlan(env, cust, tags, Date.parse(at) || Date.now());
+  const now = nowIso();
+  res.week = week; res.plan = plan;
+  /* 同じ行は1回だけ（orders/create と orders/paid の両方が来る）。 */
+  for (const l of lines) {
+    const r = await env.DB.prepare(
+      `INSERT OR IGNORE INTO sub_buy (order_id,line_id,order_no,cust,plan,jan,qty,back,at,week,created_at)
+       VALUES (?1,?2,?3,?4,?5,?6,?7,0,?8,?9,?10)`)
+      .bind(oid, l.lid, no, cust, plan, l.jan, l.qty, at, week, now).run();
+    if (r && r.meta && Number(r.meta.changes) > 0) res.added++;
+  }
+  res.ok = true;
+  if (!res.added || !cust) return res;                     // 2回目の知らせ・会員番号なしは数えない
+  /* ---- 今週の上限 ---- */
+  const wk = await subWeekOf(env, cust, week);
+  const pl = (cfg.plans || []).filter((p) => p.key === plan)[0] || null;
+  /* プランが分からない注文は、いちばんきびしい上限（ライト）で見る。 */
+  const base = pl || (cfg.plans || []).filter((p) => p.key === "light")[0] || { w: 0, q: 0 };
+  res.n = wk.n; res.cap = Number(base.w) || 0;
+  const why = [];
+  if (res.cap > 0 && wk.n > res.cap)
+    why.push("今週の合計 " + wk.n + "点／上限 " + res.cap + "点（" + (wk.n - res.cap) + "点 多い）");
+  /* 同じ商品を、注文を分けて上限より多く（1つの注文の中の超えは 8.83 の知らせが拾う）。 */
+  const q1 = Number(base.q) || 0;
+  const mine = {};
+  for (const l of lines) mine[l.jan] = (mine[l.jan] || 0) + l.qty;
+  for (const jan of Object.keys(mine))
+    if (q1 > 0 && mine[jan] <= q1 && (wk.by[jan] || 0) > q1)
+      why.push("同じ商品（" + jan + "）を今週 合計 " + wk.by[jan] + "点／上限 " + q1 + "点");
+  if (!why.length) return res;
+  res.over = why.length;
+  let seen = [];
+  try { seen = JSON.parse(String(await stateGet(env, SUB_OVERW_KEY) || "[]")); } catch (e) { seen = []; }
+  if (!Array.isArray(seen)) seen = [];
+  if (seen.indexOf(oid) >= 0) return res;
+  const t = ["⚠️ **今週の上限を超えた注文**",
+    "・注文 " + (no || oid) + "　会員 …" + cust.slice(-4)
+      + "　プラン：" + (subPlanJa(plan) || "分かりません（ライトの上限で見ました）")
+      + "　週 " + week + "〜",
+    "　" + why.join("\n　"),
+    "テーマの上限をすり抜けたか、続けて注文された可能性があります。"
+      + "取り消し・返金は手でお願いします（pj は注文を止めません）。"];
+  res.told = !!(await notify(env, run, t.join("\n"), { ops: true }));
+  if (res.told) {
+    try { await stateSet(env, SUB_OVERW_KEY, JSON.stringify(seen.concat([oid]).slice(-SUB_OVERW_KEEP))).run(); }
+    catch (e) { /* 控えが書けなくても止めない */ }
+  }
+  if (run) run.notes.push("今週の上限を超えた注文 1件" + (res.told ? "を知らせました" : "（知らせの宛先がありません）"));
+  return res;
+}
+/* 取り消し（orders/cancelled）：その注文の行に印を付ける（今週の合計から外れる）。 */
+async function subBuyCancel(env, order) {
+  const res = { ok: false, n: 0 };
+  if (!(await subBuyOk(env))) { res.skip = "no_table"; return res; }
+  const oid = String((order || {}).id || "").replace(/\D/g, "");
+  if (!oid) { res.skip = "no_id"; return res; }
+  const at = String((order || {}).cancelled_at || nowIso());
+  const r = await env.DB.prepare(
+    `UPDATE sub_buy SET canceled_at=?2 WHERE order_id=?1 AND COALESCE(canceled_at,'')=''`).bind(oid, at).run();
+  res.n = Number((r && r.meta && r.meta.changes) || 0);
+  res.ok = true;
+  return res;
+}
+/* 返金（refunds/create）：返した点数を行ごとに控える（買った点数より多くは引かない）。
+   同じ返金を2回数えないよう、返金の番号を控える。 */
+const SUB_REFUND_KEY = "sub.refund.seen";
+async function subBuyRefund(env, refund) {
+  const res = { ok: false, n: 0 };
+  if (!(await subBuyOk(env))) { res.skip = "no_table"; return res; }
+  const f = refund || {};
+  const oid = String(f.order_id || "").replace(/\D/g, "");
+  const rid = String(f.id || "").replace(/\D/g, "");
+  if (!oid || !rid) { res.skip = "no_id"; return res; }
+  let seen = [];
+  try { seen = JSON.parse(String(await stateGet(env, SUB_REFUND_KEY) || "[]")); } catch (e) { seen = []; }
+  if (!Array.isArray(seen)) seen = [];
+  if (seen.indexOf(rid) >= 0) { res.ok = true; res.same = true; return res; }
+  for (const li of (Array.isArray(f.refund_line_items) ? f.refund_line_items : [])) {
+    const lid = String((li || {}).line_item_id || "").replace(/\D/g, "");
+    const q = Math.max(0, Math.round(Number((li || {}).quantity) || 0));
+    if (!lid || !q) continue;
+    const r = await env.DB.prepare(
+      `UPDATE sub_buy SET back = MIN(qty, back + ?3) WHERE order_id=?1 AND line_id=?2`).bind(oid, lid, q).run();
+    res.n += Number((r && r.meta && r.meta.changes) || 0);
+  }
+  try { await stateSet(env, SUB_REFUND_KEY, JSON.stringify(seen.concat([rid]).slice(-SUB_OVERW_KEEP))).run(); }
+  catch (e) { /* 止めない */ }
+  res.ok = true;
+  return res;
+}
+/* 会員ごとの今週の点数（会員の一覧に出す）。{ week, by: { 会員番号: 点数 } } */
+async function subWeekAll(env, now) {
+  const out = { week: "", by: {}, ok: false };
+  if (!(await subBuyOk(env))) return out;
+  const cfg = await subSettings(env);
+  out.week = SUBPLAN.weekKey(now || Date.now(), (cfg.guide || {}).gdCloseDay);
+  out.caps = {};
+  for (const p of (cfg.plans || [])) out.caps[p.key] = p.w;
+  const q = await env.DB.prepare(
+    `SELECT cust, SUM(MAX(0, qty - back)) AS n FROM sub_buy
+      WHERE week=?1 AND COALESCE(canceled_at,'')='' AND COALESCE(cust,'')<>'' GROUP BY cust`)
+    .bind(out.week).all();
+  for (const r of ((q && q.results) || [])) out.by[String(r.cust)] = Number(r.n) || 0;
+  out.ok = true;
+  return out;
+}
 /* 8.80（カジの依頼）MW で在庫が切れた品か（自動配信を使うあいだだけ見る）。
    当たった品は、出してあるカードを**完売**に書き換え、新しくは出さない。
    MW に在庫が戻れば、次の回でカードも元に戻る（中身の指紋が変わるため）。 */
@@ -16771,6 +16944,15 @@ async function memList(env) {
       ref: String(r.ref_code || ""),
     };
   });
+  /* 8.120 今週買った点数と、プランの1週間の上限（注文の控え sub_buy から）。 */
+  try {
+    const wk = await subWeekAll(env, now);
+    res.week = wk.week; res.week_ok = wk.ok;
+    if (wk.ok) for (const x of res.rows) {
+      x.week_n = wk.by[x.cust] || 0;
+      x.week_cap = Number((wk.caps || {})[x.plan]) || 0;
+    }
+  } catch (e) { res.week_ok = false; }
   /* 8.118 紹介者ごとの集計と、月ごとのお礼。 */
   res.ref_col = await memRefColOk(env);
   res.ref_rate = cfg.refRate; res.ref_months = cfg.refMonths;
@@ -17155,6 +17337,19 @@ async function memHook(env, request) {
       if (overQ.n) await saveRun(env, run2);
     } catch (e) { overQ = null; }
   }
+  /* 8.120 会員用の商品の注文を控えて、1週間の点数を数える（失敗しても webhook は落とさない）。 */
+  let buy = null;
+  try {
+    if (["orders/paid", "orders/create"].indexOf(topic) >= 0) {
+      const run3 = newRun("sub-buy");
+      buy = await subBuyHook(env, run3, JSON.parse(raw));
+      if (buy.over) await saveRun(env, run3);
+    } else if (topic === "orders/cancelled") {
+      return { status: 200, body: { ok: true, cancel: await subBuyCancel(env, JSON.parse(raw)) } };
+    } else if (topic === "refunds/create") {
+      return { status: 200, body: { ok: true, refund: await subBuyRefund(env, JSON.parse(raw)) } };
+    }
+  } catch (e) { buy = null; }
   if (!(await memOk(env)))
     return { status: 200, body: { ok: false, error: "no_table",
       detail: "mem がありません（migrate-0065-mem.sql）" } };
@@ -17171,6 +17366,7 @@ async function memHook(env, request) {
     r.sync = await jobMemSync(env, { cust: r.cust, cfg: cfg });
   await saveRun(env, run);
   if (overQ && overQ.n) r.over_qty = overQ.n;
+  if (buy && buy.added) r.buy = { added: buy.added, week: buy.week, n: buy.n, cap: buy.cap, over: buy.over };
   return { status: 200, body: r };
 }
 /* ===== 8.46（カジの依頼）会員チャンネルの「今週の一覧（目次）」=====
@@ -23214,7 +23410,7 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   "ebay_cat", "ebay_stat",
   "mem", "mem_log", "mem_order",
   "os_item", "os_pick", "sub_draft",
-  "sub_del", "sub_post", "sub_order", "sub_stop",
+  "sub_buy", "sub_del", "sub_post", "sub_order", "sub_stop",
   "order_queue", "orders",
   "pb_log", "pb_runs", "rk_log", "rk_runs", "rv_log", "rv_runs",
   "settings_log", "sk_log", "sk_runs", "skus", "sync_runs", "sync_state"];
@@ -23243,6 +23439,8 @@ const SCHEMA_FIX = [
   /* 8.113 会員の品を海外向け（os-）にも出す印。 */
   ["os_pick", "migrate-0078-os-pick.sql"],
   /* 8.111 会員向けのカードを消した記録。 */
+  /* 8.120 会員用の商品の注文の控え（1週間の点数）。 */
+  ["sub_buy", "migrate-0080-sub-buy.sql"],
   ["sub_del", "migrate-0077-sub-del.sql"],
   /* 8.108 英題の作り直し（いまの題名・売れた数・ウォッチ・閲覧数）。 */
   ["ebay_stat", "migrate-0075-title-fix.sql"],
@@ -24795,6 +24993,8 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   /* 8.99 */
   /* 8.107 */
   subLastPostMs, subWeekTell,
+  /* 8.120 */
+  subBuyHook, subBuyCancel, subBuyRefund, subWeekOf, subWeekAll, subBuyPlan,
   /* 8.118 */
   memRefNorm, memRefSet, memRefSum, memRefPay, memRefRows, memMonthJst, MEM_REF_SELF,
   /* 8.117 */
