@@ -71,7 +71,12 @@ const hmac=async(raw)=>{
   const mac=await crypto.subtle.sign('HMAC',k,new TextEncoder().encode(raw));
   return btoa(String.fromCharCode(...new Uint8Array(mac)));
 };
-const order=(o)=>Object.assign({ id:'5001', created_at:'2026-11-17T00:00:00Z',
+/* 注文の日は「いちばん近い過ぎた17日」から数える（日付を固定すると、日がたって
+   会員が期限切れ扱いになり、ロールの試験が落ちる・2026-11-29 に時計を進めて見つけた）。
+   D(0)＝その17日、D(1)＝1か月あと、D(2)＝2か月あと。 */
+const D=(k)=>{ const n=new Date(); const m=n.getUTCMonth()-(n.getUTCDate()<17?1:0);
+  return new Date(Date.UTC(n.getUTCFullYear(),m+k,17)).toISOString(); };
+const order=(o)=>Object.assign({ id:'5001', created_at:D(0),
   customer:{ id:'7777000001' },
   line_items:[{ variant_id:VL, price:'2980', quantity:1,
                 selling_plan_id:'991' }] },o||{});
@@ -110,8 +115,8 @@ console.log('\n=== ② 支払いの注文で期限を1か月延ばす ===');
   const a=await row(env,'7777000001');
   console.log('   '+JSON.stringify({ plan:a.plan, paid_to:a.paid_to,
     state:a.state, last:a.last_order }));
-  ok(String(a.paid_to||'').slice(0,10)==='2026-12-17',
-     '★★★期限は1か月あと（2026-11-17 → 2026-12-17）');
+  ok(String(a.paid_to||'').slice(0,10)===D(1).slice(0,10),
+     '★★★期限は1か月あと（'+D(0).slice(0,10)+' → '+D(1).slice(0,10)+'）');
   ok(a.state==='active','★★状態は「有効」');
   /* 同じ注文をもう一度（Shopify は再送することがある）。 */
   const r2=await hook(env,order());
@@ -119,13 +124,13 @@ console.log('\n=== ② 支払いの注文で期限を1か月延ばす ===');
   ok(r2.body.same===true&&b.paid_to===a.paid_to,
      '★★★同じ注文が2回来ても二重に延ばさない');
   /* 次の月の注文（番号が違う）。 */
-  await hook(env,order({ id:'5002', created_at:'2026-12-17T00:00:00Z' }));
+  await hook(env,order({ id:'5002', created_at:D(1) }));
   const c=await row(env,'7777000001');
   console.log('   2か月め '+c.paid_to);
-  ok(String(c.paid_to||'').slice(0,10)==='2027-01-17',
+  ok(String(c.paid_to||'').slice(0,10)===D(2).slice(0,10),
      '★★★次の支払いでまた1か月延びる');
   /* プランが上がった注文（バリアントが違う）。 */
-  await hook(env,order({ id:'5003', created_at:'2027-01-17T00:00:00Z',
+  await hook(env,order({ id:'5003', created_at:D(2),
     line_items:[{ variant_id:VP, price:'9800', quantity:1,
                   selling_plan_id:'993' }] }));
   const d=await row(env,'7777000001');

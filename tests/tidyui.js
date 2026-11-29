@@ -80,7 +80,8 @@ ok(/仕入れタブ/.test(v.cfgNote),'★⚙には移した先の案内だけ残
 console.log('\n=== 長い一覧は既定10件＋「さらに10件」「すべて表示」===');
 const seed=async(n)=>await p.evaluate((n)=>{
   csvTrash=[];
-  for(let i=0;i<n;i++)csvTrash.push({ at:'2026-11-07T00:00:00Z',
+  /* 捨てた日は「きのう」（日付を固定すると、日がたってゴミ箱の片づけに当たり、0件になる）。 */
+  for(let i=0;i<n;i++)csvTrash.push({ at:new Date(Date.now()-86400000).toISOString(),
     r:{ id:'t'+i, sku:'SKU'+i, cat:'act', pics:[], titleJa:'商品'+i } });
   switchTab('G'); csvTrashRender();
   return true;
