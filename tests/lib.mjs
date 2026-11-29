@@ -6,6 +6,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/* ===== 時計を先に進めて流す（日付の固定で、日がたつと落ちる試験を見つけるため）=====
+   PJ_TEST_DAYS=60 sh tests/run.sh のように流すと、試験の中の「いま」が◯日先になる
+   （new Date()・Date.now() だけ。日付を渡した new Date(x) はそのまま）。
+   ふだん（変数なし）は何もしない。 */
+const SHIFT_MS=Math.round((Number(process.env.PJ_TEST_DAYS)||0)*86400000);
+if(SHIFT_MS&&!globalThis.__pjClock){
+  const D=globalThis.Date;
+  class ShiftDate extends D{
+    constructor(...a){ if(a.length===0)super(D.now()+SHIFT_MS); else super(...a); }
+    static now(){ return D.now()+SHIFT_MS; }
+  }
+  globalThis.Date=ShiftDate; globalThis.__pjClock=SHIFT_MS;
+}
+
 export const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export const WORKER=path.join(ROOT,'proxy-sync/worker.js');
 export const SCHEMA=path.join(ROOT,'proxy-sync/schema.sql');

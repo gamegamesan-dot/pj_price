@@ -6,6 +6,19 @@
 const fs=require('fs');
 const path=require('path');
 
+/* ===== 時計を先に進めて流す（日付の固定で、日がたつと落ちる試験を見つけるため）=====
+   PJ_TEST_DAYS=60 sh tests/run.sh のように流すと、試験の中の「いま」が◯日先になる
+   （new Date()・Date.now() だけ。日付を渡した new Date(x) はそのまま）。
+   ふだん（変数なし）は何もしない。 */
+const SHIFT_MS=Math.round((Number(process.env.PJ_TEST_DAYS)||0)*86400000);
+/* 同じ中身を Node とページの両方に入れる（ページには文字のまま渡す）。 */
+const SHIFT_SRC='(function(g,ms){ if(!ms||g.__pjClock)return; var D=g.Date;'
+  +' class ShiftDate extends D{ constructor(){ var a=arguments;'
+  +' if(a.length===0)super(D.now()+ms); else super(...a); }'
+  +' static now(){ return D.now()+ms; } }'
+  +' g.Date=ShiftDate; g.__pjClock=ms; })';
+if(SHIFT_MS)(0,eval)(SHIFT_SRC)(globalThis,SHIFT_MS);
+
 const ROOT=path.resolve(__dirname,'..');
 const PAGE='file://'+path.join(ROOT,'index.html');
 
@@ -51,6 +64,7 @@ function harness(title){
     browser=await chromium.launch({executablePath:chromePath()});
     const ctx=await browser.newContext(Object.assign({viewport:{width:390,height:900}},
       (opt&&opt.context)||{}));
+    if(SHIFT_MS)await ctx.addInitScript(SHIFT_SRC+'(window,'+SHIFT_MS+');');
     page=await ctx.newPage();
     page.on('pageerror',(e)=>errs.push(e.message));
     await page.goto(PAGE);
