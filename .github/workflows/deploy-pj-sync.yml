@@ -76,6 +76,11 @@ on:
         default: false
       # 8.116（カジの依頼）会員のカードをいますぐ配る印を置く（pj-sync の15分ごとの回が拾う）。
       # モニターはライトと同じ品。ライト・スタンダード・プレミアムは新しく出さず書き換えだけ。
+      # 8.121（段2の最初）半額コードを API で作れるかの試し（テスト用のコードを1つ作って、すぐ消す）。
+      discount_test:
+        description: '半額コードを API で作れるか試す（テスト用を1つ作ってすぐ消す・15分以内）'
+        type: boolean
+        default: false
       sub_now:
         description: '会員のカードをいますぐ配る（モニター＝ライトと同じ品・一覧の書き換え・15分以内）'
         type: boolean
@@ -240,6 +245,13 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node d1-diag.mjs --kick
 
+      - name: 半額コードの試しの印を置く
+        if: inputs.discount_test && !inputs.dry_run
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node d1-diag.mjs --discount-kick
+
       - name: 会員のカードをいますぐ配る印を置く
         if: inputs.sub_now && !inputs.dry_run
         env:
@@ -254,7 +266,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           # 8.105 商品違いの疑いの数（ログは件数だけ）。例は社内用の Discord に送る。
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: node d1-diag.mjs --mw-csv --mw-match --title-len --mem-tags --sub-count --sub-week
+        run: node d1-diag.mjs --mw-csv --mw-match --title-len --mem-tags --sub-count --sub-week --discount-test
 
       - name: デプロイしない理由を出す
         if: inputs.deploy && inputs.dry_run

@@ -12440,6 +12440,110 @@ async function subOverHook(env, run, order) {
     : MGATE.tags(Array.isArray(ct) ? ct : String(ct));
   return await subOverQty(env, run, lines, () => tags, {});
 }
+/* ===== 8.121（段2の最初・カジの依頼）半額コードを API で作れるかの試し =====
+   モニターごとの使い捨ての割引コード（50%引き・**最初の3回の支払いだけ**・1回だけ使える・期限つき）を
+   Admin API（discountCodeBasicCreate）で作れるかを、**テスト用のコードを1つ作って、中身を読み、すぐ消して**確かめる。
+   ・Actions の discount_test が sync_state の shop.discount.kick に印を置き、15分ごとの回が1回だけ拾う
+   ・コードは PJTEST- で始まり、期限は作ってから10分・使えるのは1回（消せなかったときも10分で切れる）
+   ・結果は sync_state の shop.discount.test に控える（設定の値と Shopify の返事の文だけ。鍵・顧客の情報は入れない）
+   ・要る権限は write_discounts（無ければ何も作らず「足りない」とだけ返す） */
+const SHOP_DISC_KICK = "shop.discount.kick", SHOP_DISC_TEST = "shop.discount.test";
+const SHOP_DISC_Q = `mutation pjDiscTest($d: DiscountCodeBasicInput!) {
+  discountCodeBasicCreate(basicCodeDiscount: $d) {
+    codeDiscountNode { id codeDiscount { ... on DiscountCodeBasic {
+      status startsAt endsAt usageLimit appliesOncePerCustomer recurringCycleLimit
+      customerGets { appliesOnSubscription appliesOnOneTimePurchase
+        value { ... on DiscountPercentage { percentage } } } } } }
+    userErrors { field message code } } }`;
+const SHOP_DISC_DEL = `mutation pjDiscDel($id: ID!) {
+  discountCodeDelete(id: $id) { deletedCodeDiscountId userErrors { field message code } } }`;
+function shopDiscInput(code, variantIds, now, how) {
+  const t0 = new Date(now).toISOString();
+  const t1 = new Date(now + 10 * 60000).toISOString();
+  const items = (variantIds || []).length
+    ? { products: { productVariantsToAdd: variantIds.map((v) => "gid://shopify/ProductVariant/" + v) } }
+    : { all: true };
+  const d = { title: "pj の試し（すぐ消します） " + code, code: code, startsAt: t0, endsAt: t1,
+    usageLimit: 1, appliesOncePerCustomer: true, recurringCycleLimit: 3,
+    customerGets: { value: { percentage: 0.5 }, items: items,
+                    appliesOnSubscription: true, appliesOnOneTimePurchase: false } };
+  /* だれが使えるか：前の書き方（customerSelection）と新しい書き方（context）の両方を試す。 */
+  if (how === "context") d.context = { all: "ALL" };
+  else d.customerSelection = { all: true };
+  return d;
+}
+async function shopDiscountTest(env) {
+  const out = { at: nowIso(), ok: false, api: SHOP_API_V, tries: [] };
+  const run = newRun("shop-discount-test");
+  try {
+    const mc = await memSettings(env);
+    if (!mc.shopHost || !shopKeyKind(env)) { out.why = "Shopify の管理用ドメインか鍵がありません"; return out; }
+    const tk = await shopToken(env, run, mc.shopHost);
+    if (!tk.ok) { out.why = "通行証を取れませんでした（" + String(tk.why || "") + "）"; return out; }
+    out.scopes_known = !!String(SHOP_MEM.scope || "");
+    out.miss = out.scopes_known ? shopScopeMiss(SHOP_MEM.scope, ["write_discounts"]) : null;
+    if (out.miss && out.miss.length) {
+      out.why = "権限が足りません（" + out.miss.join("・") + "）。何も作っていません";
+      return out;
+    }
+    const vars = MEM_PAID.map((k) => String((mc.vars || {})[k] || "")).filter(Boolean);
+    out.variants = vars.length;
+    const code = "PJTEST-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+    let node = null;
+    for (const how of ["customerSelection", "context"]) {
+      const r = await shopGql(env, run, mc.shopHost, SHOP_DISC_Q,
+        { d: shopDiscInput(code, vars, Date.now(), how) });
+      const t = { how: how, ok: false, errors: [] };
+      if (!r.ok) t.errors.push(String(r.msg || r.why || "").slice(0, 300) + (r.status ? "（" + r.status + "）" : ""));
+      else {
+        const x = (r.data || {}).discountCodeBasicCreate || {};
+        for (const e of (x.userErrors || []))
+          t.errors.push(((e.field || []).join(".") + " " + String(e.message || "")).trim().slice(0, 300));
+        if (x.codeDiscountNode && x.codeDiscountNode.id) { t.ok = true; node = x.codeDiscountNode; }
+      }
+      out.tries.push(t);
+      if (node) break;
+    }
+    if (!node) { out.why = "作れませんでした（Shopify の返事は tries）"; return out; }
+    out.created = true;
+    const c = node.codeDiscount || {};
+    const g = c.customerGets || {};
+    out.read = { status: String(c.status || ""), usageLimit: c.usageLimit,
+      appliesOncePerCustomer: c.appliesOncePerCustomer, recurringCycleLimit: c.recurringCycleLimit,
+      endsAt: String(c.endsAt || ""), appliesOnSubscription: g.appliesOnSubscription,
+      appliesOnOneTimePurchase: g.appliesOnOneTimePurchase,
+      percentage: (g.value || {}).percentage };
+    /* 作ったものはすぐ消す。 */
+    const del = await shopGql(env, run, mc.shopHost, SHOP_DISC_DEL, { id: node.id });
+    const dx = (del.ok ? (del.data || {}).discountCodeDelete : null) || {};
+    out.deleted = !!dx.deletedCodeDiscountId;
+    if (!out.deleted) out.del_why = del.ok
+      ? (dx.userErrors || []).map((e) => String(e.message || "")).join(" / ").slice(0, 300)
+      : String(del.msg || del.why || "").slice(0, 300);
+    /* 判定：最初の3回だけ・定期購入に効く・50%・1回・1人1回・期限つき。 */
+    const rd = out.read;
+    out.first3 = Number(rd.recurringCycleLimit) === 3;
+    out.ok = out.first3 && rd.appliesOnSubscription === true && Number(rd.percentage) === 0.5
+      && Number(rd.usageLimit) === 1 && rd.appliesOncePerCustomer === true && !!rd.endsAt;
+    out.why = out.ok ? "作れます（最初の3回だけ50%引き・1回だけ・期限つき）"
+      : "作れましたが、頼んだ設定と違うところがあります（read を見てください）";
+    return out;
+  } catch (e) {
+    out.why = "例外：" + String((e && e.message) || e).slice(0, 200);
+    return out;
+  } finally {
+    try { await stateSet(env, SHOP_DISC_TEST, JSON.stringify(out)).run(); } catch (e) {}
+    try { await saveRun(env, run); } catch (e) {}
+  }
+}
+/* 15分ごとの回：印があれば1回だけ試す（印は始める前に消す）。 */
+async function jobShopDiscountKick(env) {
+  let k = "";
+  try { k = String(await stateGet(env, SHOP_DISC_KICK) || ""); } catch (e) { k = ""; }
+  if (!k) return { ok: true, skip: "no_kick" };
+  try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(SHOP_DISC_KICK).run(); } catch (e) {}
+  return await shopDiscountTest(env);
+}
 /* ===== 8.120（カジの方針）会員用の商品の注文を控えて、1週間の点数を数える =====
    「見るのは無料・買うのは有料、プランの差は買える数」の土台（段1）。
    ・Shopify の注文の webhook（/mem/hook）から、会員用の商品（SKU が SUB-<JAN>-…）の行を
@@ -24808,6 +24912,8 @@ export default {
       ctx.waitUntil((async () => {
         /* 8.116 Actions の「いますぐ配る」の印があれば（無ければ何もしない）。 */
         try { await jobSubKick(env, {}); } catch (e) { /* 止めない */ }
+        /* 8.121 Actions の「半額コードの試し」の印があれば（無ければ何もしない）。 */
+        try { await jobShopDiscountKick(env); } catch (e) { /* 止めない */ }
         await jobOrders(env, 0);
         await jobPhaseB(env, {});
         /* 在庫補充（数量を1に戻す）（7.53）。注文を取り込んだ直後に判定するので、
@@ -24993,6 +25099,8 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   /* 8.99 */
   /* 8.107 */
   subLastPostMs, subWeekTell,
+  /* 8.121 */
+  shopDiscountTest, jobShopDiscountKick, shopDiscInput,
   /* 8.120 */
   subBuyHook, subBuyCancel, subBuyRefund, subWeekOf, subWeekAll, subBuyPlan,
   /* 8.118 */

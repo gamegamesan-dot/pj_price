@@ -126,6 +126,27 @@ export const Q_SUB_KICK =
 export const Q_AMZ_CART_LOW =
   "SELECT COUNT(*) AS n FROM mw_amz WHERE basis='カート' AND COALESCE(low,0)>0 "
   + "AND COALESCE(price,0)>0 AND price < low * 0.9";
+/* 8.121 半額コードを API で作れるかの試し（印と結果）。 */
+export function discKickSql(at) {
+  const q = (x) => "'" + String(x).replace(/'/g, "''") + "'";
+  return "INSERT INTO sync_state (k,v,updated_at) VALUES ('shop.discount.kick'," + q(at) + ","
+    + q(at) + ") ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
+}
+export const Q_DISC_TEST =
+  "SELECT k, v, updated_at FROM sync_state WHERE k IN ('shop.discount.kick','shop.discount.test')";
+export function discTestText(v) {
+  let o = {};
+  try { o = JSON.parse(String(v || "{}")) || {}; } catch (e) { return ["（読めませんでした）"]; }
+  const out = ["試した時刻 " + clean(o.at, 30) + "　API の版 " + clean(o.api, 12),
+    "結果：" + (o.ok ? "✅ " : "⚠ ") + clean(o.why, 200)];
+  if (o.miss) out.push("足りない権限：" + ((o.miss || []).join("・") || "なし"));
+  for (const t of (o.tries || []))
+    out.push("　書き方 " + clean(t.how, 20) + "：" + (t.ok ? "作れた" : "だめ")
+      + ((t.errors || []).length ? "（" + t.errors.map((e) => clean(e, 200)).join(" / ") + "）" : ""));
+  if (o.read) out.push("読み返した中身：" + clean(JSON.stringify(o.read), 400));
+  if (o.created) out.push("試しのコードを消した：" + (o.deleted ? "はい" : ("いいえ（10分で切れます）" + clean(o.del_why, 200))));
+  return out;
+}
 /* 8.120 会員用の商品の注文の控え（週ごと・会員番号は下4桁・商品名は出さない）。 */
 export const Q_SUB_WEEK =
   "SELECT week, substr(cust,-4) AS c4, COALESCE(plan,'') AS plan, COUNT(DISTINCT order_id) AS orders, "
@@ -208,6 +229,27 @@ function main() {
       const last = (k.rows || []).filter((r) => r.k === "sub.kick.last")[0];
       if (!last) console.log("（まだ配っていません）");
       else for (const line of subKickText(last.v)) console.log(line);
+    }
+  }
+  if (args.includes("--discount-kick")) {
+    const now = new Date().toISOString();
+    const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+      local ? "--local" : "--remote", "--command", discKickSql(now)],
+      { encoding: "utf8", windowsHide: true });
+    console.log(r.status === 0
+      ? ("半額コードの試しの印を置きました（" + now + "）。pj-sync の15分ごとの回が拾います。")
+      : ("印を置けませんでした（終了コード " + r.status + "）"));
+    if (r.status !== 0) process.exit(1);
+  }
+  if (args.includes("--discount-test")) {
+    const k = q(Q_DISC_TEST);
+    console.log("\n=== 半額コードを API で作れるかの試し ===");
+    if (!k.ok) console.log("読めませんでした：" + clean(k.err, 200));
+    else {
+      if ((k.rows || []).some((r) => r.k === "shop.discount.kick")) console.log("印が残っています（まだ拾われていません）");
+      const last = (k.rows || []).filter((r) => r.k === "shop.discount.test")[0];
+      if (!last) console.log("（まだ試していません）");
+      else for (const line of discTestText(last.v)) console.log(line);
     }
   }
   if (args.includes("--sub-week")) {
