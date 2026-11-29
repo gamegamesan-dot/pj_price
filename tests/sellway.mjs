@@ -32,7 +32,9 @@ const NOW='2026-11-15T09:00:00.000Z';
 /* 会員価格 3,645／Amazon 9,000／率 8.8%／FBA 配送代行 410 */
 const ROW={ price:3645, amz_price:9000, fee_rate:0.088, fee_fba:410,
   fee_total:1200, rank:12000, rank_cat:'ゲーム', new_n:4, amz:0,
-  amz_at:'2026-11-15T06:00:00.000Z', size_g:110, kishu:'NS' };
+  /* 値段を取った日は「きのう」（日付を固定すると、日がたって「古い値段」扱いになり
+     「赤字にならない売値」が出なくなる・2026-11-29 に落ちた）。 */
+  amz_at:new Date(Date.now()-86400000).toISOString(), size_g:110, kishu:'NS' };
 const r0=(v)=>Math.round(v);
 
 console.log('=== ① 売り方ごとの売値 ===');
