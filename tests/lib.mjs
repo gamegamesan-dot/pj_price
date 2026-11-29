@@ -20,6 +20,49 @@ if(SHIFT_MS&&!globalThis.__pjClock){
   globalThis.Date=ShiftDate; globalThis.__pjClock=SHIFT_MS;
 }
 
+/* ===== 8.126 Discord に送る文の「URL のすぐ後ろ」を、どの試験でも見張る =====
+   URL のすぐ後ろに日本語や「。」「、」「）」が続くと、Discord はそこまでを1本のリンクとして扱い、押しても開けない
+   （「https://…/dp/B08…。Amazonで注文して…」）。URL の後ろは、空白か改行か文の終わりにする。
+   試験が fetch を差し替えても見張りが外れないように、globalThis.fetch に入れる関数をここで包む。
+   見るのは Discord に送る本文の content・description・value・text（リンクの書式 [文](URL)・<URL> の中は見ない）。
+   見つけたら、その試験の done() で ❌ にする。 */
+export const URL_TAIL_RE=/(?<![(<])https?:\/\/[!-~]+(?=[^\s!-~])/;
+export function urlTailBad(text){
+  const m=URL_TAIL_RE.exec(String(text||''));
+  if(!m)return '';
+  const i=m.index+m[0].length;
+  return String(text).slice(Math.max(0,m.index),i+8);
+}
+if(!globalThis.__pjUrlWatch){
+  globalThis.__pjUrlWatch={ bad:[] };
+  let cur=globalThis.fetch;
+  const walk=(o,hit)=>{
+    if(!o||typeof o!=='object')return;
+    for(const k of Object.keys(o)){
+      const v=o[k];
+      if(typeof v==='string'){ if(k==='content'||k==='description'||k==='value'||k==='text'){ const b=urlTailBad(v); if(b)hit(k,b); } }
+      else walk(v,hit);
+    }
+  };
+  const wrap=(f)=>{
+    if(typeof f!=='function'||f.__pjWrapped)return f;
+    const g=async function(u,i){
+      try{
+        const url=String((u&&u.url)||u);
+        if(/^https:\/\/discord(app)?\.com\/api\//.test(url)&&i&&typeof i.body==='string'){
+          let b=null; try{ b=JSON.parse(i.body); }catch(e){ b=null; }
+          walk(b,(k,t)=>{ if(globalThis.__pjUrlWatch.bad.length<20)globalThis.__pjUrlWatch.bad.push(k+'：'+t); });
+        }
+      }catch(e){}
+      return f.apply(this,arguments);
+    };
+    g.__pjWrapped=true;
+    return g;
+  };
+  Object.defineProperty(globalThis,'fetch',{ configurable:true, enumerable:true,
+    get(){ return cur; }, set(v){ cur=wrap(v); } });
+}
+
 export const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export const WORKER=path.join(ROOT,'proxy-sync/worker.js');
 export const SCHEMA=path.join(ROOT,'proxy-sync/schema.sql');
@@ -143,6 +186,9 @@ export function harness(title){
   let ng=0, okN=0;
   const ok=(b,l)=>{ if(b)okN++; else ng++; console.log('  '+(b?'✅':'❌')+' '+l); };
   const done=()=>{
+    /* 8.126 この試験のあいだに Discord に送った文で、URL のすぐ後ろに字が続いていたら落とす。 */
+    const bad=((globalThis.__pjUrlWatch||{}).bad||[]);
+    for(const b of bad){ ng++; console.log('  ❌ Discord に送る文：URL のすぐ後ろに字が続いています → '+b); }
     // まとめ実行（tests/run.sh）が読む行。✅❌の文字は数えさせないので入れない
     console.log('RESULT '+okN+' '+ng+' '+title);
     if(ng)process.exitCode=1;

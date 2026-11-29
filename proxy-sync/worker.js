@@ -1291,6 +1291,29 @@ async function ebayActive(env, run) {
 /* ---- Discord 通知 ----
    7.125：**埋め込み（embeds）も送れる**ようにした。
    文だけの知らせは今までどおり notify(env, run, text)。 */
+/* ===== 8.126（カジの報告）Discord に送る文の「URL のすぐ後ろ」=====
+   URL のすぐ後ろに日本語や「。」「、」「）」が続くと、Discord はそこまでを1本のリンクとして扱い、押しても開けない
+   （「https://www.amazon.co.jp/dp/B08…。Amazonで注文して発送してください」）。
+   **決まり：URL の後ろは、空白か改行か文の終わり。** 文を作る側でそう書く（URL は行の最後に置く）。
+   それでも、書き方のまちがいがそのまま外へ出ないように、**送る直前にここで半角の空白を1つ入れる**。
+   ・見るのは content・description・value・text（文として出る所）だけ。embed の url（リンクそのもの）は触らない
+   ・リンクの書式 [文](URL)・<URL> の中は触らない（かっこで区切られているので開ける）
+   ・pj が作る URL は ASCII だけ（検索語は encodeURIComponent する）。ASCII でない字は URL の外として扱う */
+const URL_GAP_RE = /(?<![(<])(https?:\/\/[!-~]+)(?=[^\s!-~])/g;
+function urlGap(t) {
+  return String(t == null ? "" : t).replace(URL_GAP_RE, "$1 ");
+}
+const DC_TEXT_KEYS = { content: 1, description: 1, value: 1, text: 1 };
+function dcTextSafe(o) {
+  if (Array.isArray(o)) return o.map(dcTextSafe);
+  if (!o || typeof o !== "object") return o;
+  const out = {};
+  for (const k of Object.keys(o)) {
+    const v = o[k];
+    out[k] = (typeof v === "string") ? (DC_TEXT_KEYS[k] ? urlGap(v) : v) : dcTextSafe(v);
+  }
+  return out;
+}
 async function notifyRaw(env, run, text, embeds, opt) {
   /* 8.80 会員向けの自動配信の報告は、**運営専用のチャンネル**に出す
      （opt.ops）。専用の宛先（DISCORD_OPS_WEBHOOK_URL）があればそこへ、
@@ -1303,9 +1326,9 @@ async function notifyRaw(env, run, text, embeds, opt) {
   const list = (embeds || []).filter(Boolean);
   if (!String(text || "") && !list.length) return false;
   /* 時刻は日本時間で出す（7.58）。D1 に入れるのは今までどおり UTC。 */
-  const body = { content: (String(text || "")
+  const body = { content: (urlGap(String(text || ""))
     + "\n（" + jstText(nowIso()) + " 日本時間）").slice(0, NOTIFY_MAX) };
-  if (list.length) body.embeds = list;
+  if (list.length) body.embeds = dcTextSafe(list);
   /* 7.126（【T】）詳しい一覧は**スレッドに流せる**ようにする。
      ⚙「知らせのスレッド」に Discord のスレッドID を入れると、
      そのスレッドへ送る（#一般 は1通目の要約だけになる）。
@@ -1724,10 +1747,12 @@ const EV_TEXT = {
        + (d.amz_drop
           ? (" / ASIN " + d.asin
              + "（" + (String(d.cond || "") === "new" ? "新品" : "中古（可を除く）")
-             + "以上）"
-             + " / https://www.amazon.co.jp/dp/" + d.asin)
+             + "以上）")
           : "")
-       + "。Amazonで注文して発送してください")
+       + "。Amazonで注文して発送してください"
+       /* 8.126（カジの報告）URL は**行の最後**に置く（すぐ後ろに「。Amazonで…」を続けていたので、
+          Discord がそこまでをリンクにして開けなかった）。 */
+       + (d.amz_drop ? ("\n　https://www.amazon.co.jp/dp/" + d.asin) : ""))
     : ("eBayで売れた：" + d.title + " / FBA販売可能 " + d.fba_available
        + "。MCFでの取り寄せが必要です")),
   EBAY_SOLD_UNMATCHED: (d) => "eBayで売れた（対応付けなし・自己発送）："
@@ -11878,7 +11903,8 @@ async function dcApi(env, run, method, path, body) {
       method: method,
       headers: { "authorization": "Bot " + env.DISCORD_BOT_TOKEN,
                  "content-type": "application/json" },
-      body: body ? JSON.stringify(body) : undefined,
+      /* 8.126 文の中の URL のすぐ後ろに字が続いていたら、空白を入れてから送る。 */
+      body: body ? JSON.stringify(dcTextSafe(body)) : undefined,
       write: true,          // 送る・書き換えるので（ALLOWED の write:true）
     });
     if (resp.ok) {
@@ -18016,7 +18042,7 @@ async function dcHook(env, request, ctx) {
   if (!it) return { status: 400, body: { error: "bad_body" } };
   if (Number(it.type) === 1) return { status: 200, body: { type: 1 } };      // 疎通の確認（PING）
   const say = (t) => ({ status: 200, body: { type: 4,
-    data: { content: String(t || "").slice(0, 1900), flags: 64, allowed_mentions: { parse: [] } } } });
+    data: { content: urlGap(String(t || "")).slice(0, 1900), flags: 64, allowed_mentions: { parse: [] } } } });
   if (Number(it.type) !== 3) return say("この操作は使えません。");
   const id = String((it.data || {}).custom_id || "");
   if (id === MON_BTN_STATE) {
@@ -25949,6 +25975,8 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   shipLive, shipList, shipSet, shipCats,
   /* 8.121 */
   shopDiscountTest, jobShopDiscountKick, shopDiscInput,
+  /* 8.126 Discord に送る文の URL のすぐ後ろ。 */
+  urlGap, dcTextSafe,
   /* 8.125 モニターをボタンで始める。 */
   monSettings, monOffWhy, monUrlOf, dcSigOk, dcBornMs, dcHook, monStart, monTextStart, monTextWarn, monTextEnd,
   monTextState, monCodeLine, monCodeNew, monDiscInput, monCodeMake, monEndOne, jobMonTick, monCodeUsed,
