@@ -174,6 +174,19 @@ export const Q_SUB_WEEK =
   "SELECT week, substr(cust,-4) AS c4, COALESCE(plan,'') AS plan, COUNT(DISTINCT order_id) AS orders, "
   + "SUM(MAX(0, qty - back)) AS n, SUM(CASE WHEN COALESCE(canceled_at,'')<>'' THEN 1 ELSE 0 END) AS canceled "
   + "FROM sub_buy GROUP BY week, cust ORDER BY week DESC, n DESC LIMIT 40";
+/* 8.125 モニター（ボタンで始める）の数（状態ごと・数だけ。Discord の番号・コードは出さない）。 */
+export const Q_MON_COUNT =
+  "SELECT COALESCE(state,'') AS state, COUNT(*) AS n, "
+  + "SUM(CASE WHEN COALESCE(code,'')<>'' THEN 1 ELSE 0 END) AS code, "
+  + "SUM(CASE WHEN COALESCE(used_order,'')<>'' THEN 1 ELSE 0 END) AS used, "
+  + "SUM(CASE WHEN dm_ok=0 THEN 1 ELSE 0 END) AS dm_ng FROM mon GROUP BY state ORDER BY state";
+export function monCountText(rows) {
+  const ja = { active: "モニター中", ended: "終了", joined: "入会した", retry: "やり直せる" };
+  if (!(rows || []).length) return ["（まだモニターを始めた人がいません）"];
+  return rows.map((r) => (ja[String(r.state || "")] || clean(r.state, 12) || "（状態なし）") + " " + (Number(r.n) || 0) + "人"
+    + " | コードあり " + (Number(r.code) || 0) + " | コードを使った " + (Number(r.used) || 0)
+    + " | DM が届かない " + (Number(r.dm_ng) || 0));
+}
 /* sub.kick.last の中身（数だけ）を1行ずつの文にする。 */
 export function subKickText(v) {
   let o = {};
@@ -283,6 +296,12 @@ function main() {
       if (!last) console.log("（まだ試していません）");
       else for (const line of discTestText(last.v)) console.log(line);
     }
+  }
+  if (args.includes("--mon-count")) {
+    const w = q(Q_MON_COUNT);
+    console.log("\n=== モニター（ボタンで始める）の数（状態ごと）===");
+    if (!w.ok) console.log("読めませんでした（表がまだ無いかもしれません）：" + clean(w.err, 200));
+    else for (const line of monCountText(w.rows)) console.log(line);
   }
   if (args.includes("--sub-week")) {
     const w = q(Q_SUB_WEEK);

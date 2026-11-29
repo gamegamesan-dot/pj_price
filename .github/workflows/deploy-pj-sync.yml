@@ -215,6 +215,9 @@ jobs:
           # 8.99（カジの依頼）MW 無在庫が売れたときの「どこで買うか」の送り先
           # （管理用）。空なら DISCORD_OPS_WEBHOOK_URL → 社内用の順に使う。
           DISCORD_BUY_WEBHOOK_URL: ${{ secrets.DISCORD_BUY_WEBHOOK_URL }}
+          # 8.125（段2）モニターのボタン：Discord のアプリの公開鍵（/dc/hook の署名を確かめる）。
+          # 空なら飛ばす（値は出さない）。
+          DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
         run: |
           set -o pipefail
           put() {
@@ -236,6 +239,7 @@ jobs:
           put SHOPIFY_CLIENT_SECRET
           put DISCORD_OPS_WEBHOOK_URL
           put DISCORD_BUY_WEBHOOK_URL
+          put DISCORD_PUBLIC_KEY
 
       # ---- 8.103 MW の在庫CSV：いますぐ取り込む印・取り込みの記録（読むだけ）----
       - name: MW の在庫CSV をいますぐ取り込む印を置く
@@ -266,7 +270,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           # 8.105 商品違いの疑いの数（ログは件数だけ）。例は社内用の Discord に送る。
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: node d1-diag.mjs --mw-csv --mw-match --title-len --mem-tags --sub-count --sub-week --discount-test --cfg-keys
+        run: node d1-diag.mjs --mw-csv --mw-match --title-len --mem-tags --sub-count --sub-week --discount-test --cfg-keys --mon-count
 
       - name: デプロイしない理由を出す
         if: inputs.deploy && inputs.dry_run

@@ -1928,6 +1928,24 @@ body.staff #syncOnHandFix{display:none !important}
         </div>
         <div class="note2" id="memNote" style="margin-top:2px"></div>
         <div id="memBox"></div>
+        <!-- 8.125（段2・カジの依頼）モニターを Discord のボタンで始める。
+             押した人にモニターのロールを付け、時間が過ぎたら pj-sync が外す（1人1回）。
+             **申し込みページの URL が入っていないあいだは、入にできない**（月額の商品が下書きのあいだは切のまま）。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>モニター（Discord のボタンで始める）</b></div>
+        <div class="note2" style="margin:0 0 6px">Discord のボタン「<b>モニターを始める</b>」を押した人に、モニターのロールを付けます。時間が過ぎたらロールを外します（<b>1人1回</b>・Discord の番号で数えます）。始めたときに、その人だけの<b>半額コード</b>（ライト・最初の3回の支払いが50%引き・1回だけ）を作って渡し、そのコードの注文が来たら<b>会員番号と Discord を自動でつなぎます</b>。終わる前と終わったときに DM で知らせます（DM を切っている人は「モニターの状態を見る」で確かめられます）。Shopify のアカウントは要りません（買えません）。</div>
+        <div class="chk cfgprice"><input type="checkbox" id="monBtnOn"><label for="monBtnOn" style="flex:1"><b>「モニターを始める」を受け付ける</b>（<b>申し込みページの URL を入れるまで入にできません</b>）</label></div>
+        <div class="note2" id="monBtnOnNote" style="margin:0 0 6px"></div>
+        <div class="rowv cfgprice"><label for="monBtnUrl">申し込みページの URL（月額の商品を公開してから入れます）</label><input type="text" id="monBtnUrl" value="" placeholder="https://…" inputmode="url" autocapitalize="off" spellcheck="false"></div>
+        <div class="row cfgprice"><label for="monBtnCh">ボタンを出すチャンネルID</label><input type="text" id="monBtnCh" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="row cfgprice"><label for="monBtnHours">モニターの時間／半額コードの期限（終了のあと）</label><input type="number" id="monBtnHours" value="72" step="1" min="1" max="720" inputmode="numeric"><span class="unit">時間</span><input type="number" id="monBtnCodeDays" value="3" step="1" min="0" max="60" inputmode="numeric"><span class="unit">日</span></div>
+        <div class="row cfgprice"><label for="monBtnMinAge">断るアカウントの古さ／終了の前の知らせ</label><input type="number" id="monBtnMinAge" value="7" step="1" min="0" max="3650" inputmode="numeric"><span class="unit">日未満</span><input type="number" id="monBtnWarnH" value="12" step="1" min="0" max="240" inputmode="numeric"><span class="unit">時間前</span></div>
+        <div class="note2" style="margin:0 0 6px">断るのは、<b>Discord のアカウントを作ってからこの日数に満たない人</b>と、<b>いま会員・前に会員だった人</b>です（0 にすると古さでは断りません）。知らせを 0 にすると、終了の前の DM は出しません（終了時の DM は出します）。試すときは、チャンネルID に<b>試し用のチャンネル</b>を入れてボタンを出し、下の一覧の「<b>いま終わらせる</b>」「<b>やり直しを許す</b>」で何度でも試せます。</div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn cfgprice" id="monBtnPost" onclick="monBtnPostGo();return false" style="flex:1">ボタンのメッセージを出す</button>
+          <button class="btn cfgprice" id="monBtnListBtn" onclick="monBtnListGo();return false" style="flex:1">モニターの一覧を見る</button>
+        </div>
+        <div class="note2" id="monBtnNote" style="margin-top:2px"></div>
+        <div id="monBtnBox"></div>
       </div>
     </details>
     <details class="cfgg" id="cfgMemSendBox" data-cfgg="memsend">
@@ -4072,6 +4090,8 @@ var ADV_SUB=['subHour','subDomain',
              'memGuild','memRoleMonitor','memRoleLight','memRoleStandard',
              'memRolePremium','memVarLight','memVarStandard','memVarPremium',
              'memGrace','memMonDays','memRefRate','memRefMonths',
+             /* 8.125 モニターをボタンで始める（pj-sync が読む）。 */
+             'monBtnUrl','monBtnCh','monBtnHours','monBtnCodeDays','monBtnMinAge','monBtnWarnH',
              /* 6.193 海外向け Shopify（os-）。osFixPct は pj-sync が読む
                 （値段が変わったとみなす割合）。 */
              /* 8.85 osVendor（販売元の代わりの名前）はやめた。 */
@@ -4116,7 +4136,9 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 /* 8.46 会員チャンネルの一覧（目次）。 */
                 'gdIdxOn','gdIdxAuto','gdIdxWeek','gdIdxYen',
                 /* 8.56 会員の月額課金（チェック欄）。 */
-                'memOn','memStack','memMonOff','memKeepName'];
+                'memOn','memStack','memMonOff','memKeepName',
+                /* 8.125 「モニターを始める」を受け付ける（既定は切）。 */
+                'monBtnOn'];
 var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 'csvMwAmzDup','csvMwAmzMis','csvMwAmzNoRank',
                 /* 取り込んだときに何を知らせるか（6.151／7.110）。 */
@@ -8465,6 +8487,8 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'memGuild','memRoleMonitor','memRoleLight','memRoleStandard',
                  'memRolePremium','memVarLight','memVarStandard',
                  'memVarPremium','memGrace','memMonDays','memRefRate','memRefMonths',
+                 /* 8.125 モニターをボタンで始める。 */
+                 'monBtnUrl','monBtnCh','monBtnHours','monBtnCodeDays','monBtnMinAge','monBtnWarnH',
                  /* 8.37 売り方ごとの「赤字にならない売値」。 */
                  'gdWays','gdFeeMercari','gdFeeYahoo','gdAmzClose','gdPack',
                  'gdPctMercari','gdPctYahoo',
@@ -22216,6 +22240,119 @@ function memTagSay(sy){
     +((+(sy||{}).tag_fail)?('・<b style="color:var(--bad)">付けられなかった '+mwN(+sy.tag_fail)+'</b>'):'')
     +(why.length?('<br><span class="note2">'+esc(why[0])+'</span>'):'');
 }
+/* ===== 8.125（段2・カジの依頼）モニターを Discord のボタンで始める =====
+   決まりは pj-sync の側（proxy-sync/worker.js の mon…）。ここは⚙の欄・一覧・ボタンだけ。
+   **申し込みページの URL が入っていないあいだは、入にできない**（pj-sync の側でも受け付けない）。 */
+var MONB_STATE_JA={ active:'モニター中', ended:'終了', joined:'入会した', retry:'やり直せる' };
+function monBtnUrlOk(v){
+  var s=String(v==null?'':v).trim();
+  return /^https:\/\/[A-Za-z0-9.-]+(\/[^\s<>"'`]*)?$/.test(s)&&s.length<=300;
+}
+function monBtnNote(t,bad){
+  var el=$('monBtnNote'); if(!el)return;
+  el.innerHTML=(bad?'<b style="color:var(--bad)">':'<b>')+t+'</b>';
+}
+/* 入にしようとしたとき・URL を消したときに確かめる。入にできなければ切に戻して理由を出す。 */
+function monBtnGate(){
+  var on=$('monBtnOn'), url=$('monBtnUrl'), note=$('monBtnOnNote');
+  if(!on||!url)return true;
+  if(on.checked&&!monBtnUrlOk(url.value)){
+    on.checked=false;
+    if(note)note.innerHTML='<b style="color:var(--bad)">入にできません：申し込みページの URL（https://…）が入っていません。</b>'
+      +'月額の商品を公開してから URL を入れ、そのあとで入にしてください。';
+    return false;
+  }
+  if(note)note.textContent='';
+  return true;
+}
+/* 保存の前に確かめる（保存の処理より先に走るように、いちばん外で受ける）。 */
+document.addEventListener('change',function(e){
+  var t=e.target; if(!t)return;
+  if(t.id!=='monBtnOn'&&t.id!=='monBtnUrl')return;
+  var was=!!($('monBtnOn')||{}).checked;
+  /* URL を消して切に戻したときは、切になったことも保存する（入のまま残さない）。 */
+  if(!monBtnGate()&&t.id==='monBtnUrl'&&was){ try{ cfgSaveNote(); }catch(e2){} }
+},true);
+function monBtnRowsHtml(d){
+  var x=d||{}, rows=x.rows||[], msg=x.msg||{};
+  var head='<div class="note2" style="margin:4px 0 0"><b>モニター '+mwN(rows.length)+'人</b>'
+    +'　受け付け：'+(x.on?'<b>入</b>':('<b style="color:var(--bad)">していません</b>（'+esc(String(x.why||''))+'）'))
+    +'<br>'+mwN(+x.hours||0)+'時間・半額コードは終了＋'+mwN(+x.code_days||0)+'日・アカウント '+mwN(+x.min_age||0)+'日未満は断る・知らせ '
+    +((+x.warn_h>0)?(mwN(+x.warn_h)+'時間前'):'なし')
+    +'<br>公開鍵（DISCORD_PUBLIC_KEY）：'+(x.key?'あり':'<b style="color:var(--bad)">なし</b>')
+    +'・ボタンのメッセージ：'+(String(msg.id||'')?('出してあります（'+esc(jstShort(msg.at))+'）'):'まだ出していません')
+    +'</div>';
+  if(!rows.length)return head+'<div class="note2">まだモニターを始めた人がいません。</div>';
+  return head+'<div class="note2" style="margin:4px 0 0">'+rows.map(function(r){
+    var st=String(r.state||''), dc=String(r.dc||'').replace(/\D/g,'');
+    var when=(st==='active')?('あと <b>'+esc(String(r.left_h))+'時間</b>（'+esc(jstShort(r.end_at))+' まで）')
+      :(st==='retry')?'（次に押したら始まります）'
+      :('終了 '+esc(jstShort(r.ended_at||r.end_at)));
+    var code=String(r.code||'')
+      ?('コード <code>'+esc(String(r.code))+'</code>（'+esc(jstShort(r.code_to))+' まで）'
+        +(r.used?('　<b>使用済み</b>'+(r.used_cust4?('（会員 '+esc(String(r.used_cust4))+'）'):'')):''))
+      :('<span style="color:var(--bad)">コードなし'+(String(r.code_err||'')?('（'+esc(String(r.code_err).slice(0,60))+'）'):'')+'</span>');
+    var dm=(r.dm_ok===null||r.dm_ok===undefined)?'':((+r.dm_ok===1)?'　DM：届いた':'　<span style="color:var(--bad)">DM：届かない</span>');
+    return '<div style="margin:6px 0">'
+      +'<b>'+esc(String(r.dc_name||'').slice(0,24)||'（名前なし）')+'</b>　Discord '+esc(dc)
+      +'　<span'+(st==='active'?'':' style="opacity:.75"')+'>'+esc(MONB_STATE_JA[st]||st||'—')+'</span>'
+      +((+r.n>1)?('（'+mwN(+r.n)+'回目）'):'')
+      +'　'+when+'<br>'+code+dm
+      +(String(r.err||'')?('<br><span style="color:var(--bad)">'+esc(String(r.err).slice(0,80))+'</span>'):'')
+      +'<br>'+(st==='active'
+        ?('<button class="btn" type="button" data-monb-end="'+esc(dc)+'" style="padding:4px 8px;font-size:12px">いま終わらせる</button>')
+        :(st==='retry'?''
+          :('<button class="btn" type="button" data-monb-retry="'+esc(dc)+'" style="padding:4px 8px;font-size:12px">やり直しを許す</button>')))
+      +'</div>';
+  }).join('')+'</div>';
+}
+function monBtnListGo(quiet){
+  if(roleDenyPrice('monBtnNote'))return;
+  if(!quiet)monBtnNote('見ています…');
+  return mwGet('/mon').then(function(d){
+    if(!d||d.error){
+      monBtnNote('⚠ 見られませんでした：'+esc(String((d||{}).detail||(d||{}).error||'')),1);
+      return;
+    }
+    $('monBtnBox').innerHTML=monBtnRowsHtml(d);
+    if(!quiet)monBtnNote('モニターの一覧（氏名・メールは持っていません）');
+  })['catch'](function(e){ monBtnNote('⚠ '+esc(e.message),1); });
+}
+function monBtnPostGo(){
+  if(roleDenyPrice('monBtnNote'))return;
+  monBtnNote('出しています…');
+  return mwPost('/mon/post',{}).then(function(r){
+    if(!r||r.error){
+      monBtnNote('⚠ 出せませんでした：'+esc(String((r||{}).detail||(r||{}).error||'')),1);
+      return;
+    }
+    monBtnNote('✓ ボタンのメッセージを'+(r.edited?'書き換えました':'出しました')
+      +(String(r.why||'')?('<br><span class="note2" style="color:var(--bad)">いまは押しても受け付けません：'+esc(String(r.why))+'</span>'):''));
+    return monBtnListGo(1);
+  })['catch'](function(e){ monBtnNote('⚠ '+esc(e.message),1); });
+}
+function monBtnDo(kind,dc){
+  if(roleDenyPrice('monBtnNote'))return;
+  var one=String(dc||'').replace(/\D/g,'');
+  if(!one)return;
+  monBtnNote(kind==='end'?'終わらせています…':'直しています…');
+  return mwPost('/mon/'+kind,{ dc:one }).then(function(r){
+    if(!r||r.error){
+      monBtnNote('⚠ できませんでした：'+esc(String((r||{}).detail||(r||{}).error||'')),1);
+      return monBtnListGo(1);
+    }
+    monBtnNote(kind==='end'
+      ?('✓ 終わらせました（ロールを外しました・終了の DM：'+(r.dm===true?'届いた':(r.dm===false?'届かない':'出していません'))+'）')
+      :'✓ やり直しを許しました（その人が「モニターを始める」を押すと、もう一度始まります）');
+    return monBtnListGo(1);
+  })['catch'](function(e){ monBtnNote('⚠ '+esc(e.message),1); });
+}
+document.addEventListener('click',function(e){
+  var t=e.target; if(!t||!t.getAttribute)return;
+  var a=t.getAttribute('data-monb-end'), b=t.getAttribute('data-monb-retry');
+  if(a){ if(e.preventDefault)e.preventDefault(); monBtnDo('end',a); return; }
+  if(b){ if(e.preventDefault)e.preventDefault(); monBtnDo('retry',b); return; }
+});
 /* quiet を渡すと、上の結果の文を**消さずに**表だけ出し直す
    （つないだ・付け直した結果が見えなくなるのを防ぐ）。 */
 function memListGo(quiet){
@@ -33750,7 +33887,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v375';   // sw.js の const V と必ず同じ値にする
+var APP_V='v376';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

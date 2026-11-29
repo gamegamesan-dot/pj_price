@@ -1322,6 +1322,33 @@ CREATE TABLE IF NOT EXISTS ship_cat (
   at         TEXT
 );
 
+/* ===== 8.125 モニターを Discord のボタンで始める（migrate-0082）=====
+   Discord の番号で控える（1人1回）。氏名・住所・メールは控えない。 */
+CREATE TABLE IF NOT EXISTS mon (
+  dc          TEXT PRIMARY KEY,
+  dc_name     TEXT,
+  state       TEXT,
+  from_at     TEXT,
+  end_at      TEXT,
+  ended_at    TEXT,
+  code        TEXT,
+  code_id     TEXT,
+  code_to     TEXT,
+  code_err    TEXT,
+  warn_at     TEXT,
+  end_note_at TEXT,
+  dm_ok       INTEGER,
+  used_order  TEXT,
+  used_cust   TEXT,
+  used_at     TEXT,
+  err         TEXT,
+  n           INTEGER NOT NULL DEFAULT 1,
+  at          TEXT,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mon_state ON mon(state, end_at);
+CREATE INDEX IF NOT EXISTS idx_mon_code  ON mon(code);
+
 /* ===== 8.120 会員用の商品の注文の控え（migrate-0080）=====
    「1週間に◯点まで」を数える元。氏名・住所・メール・金額は残さない。 */
 CREATE TABLE IF NOT EXISTS sub_buy (

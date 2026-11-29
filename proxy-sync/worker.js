@@ -21,6 +21,7 @@
  *   EBAY_CLIENT_ID / EBAY_CLIENT_SECRET / EBAY_USER_REFRESH_TOKEN
  *   DISCORD_WEBHOOK_URL
  *   DISCORD_OPS_WEBHOOK_URL  … 会員向けの自動配信の報告の送り先（8.80・無ければ上と同じ）
+ *   DISCORD_PUBLIC_KEY       … Discord のアプリの公開鍵（8.125・ボタンの口 /dc/hook の署名を確かめる）
  *   DISCORD_BUY_WEBHOOK_URL  … MW 無在庫が売れたときの「どこで買うか」の送り先（8.99・管理用。
  *                              無ければ DISCORD_OPS_WEBHOOK_URL → DISCORD_WEBHOOK_URL）
  *   SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET … Shopify の管理 API（8.80・
@@ -307,6 +308,14 @@ const ALLOWED = [
     re: /^https:\/\/discord(app)?\.com\/api\/v10\/guilds\/\d+\/members\/\d+\/roles\/\d+$/ },
   { m: "DELETE", write: true,
     re: /^https:\/\/discord(app)?\.com\/api\/v10\/guilds\/\d+\/members\/\d+\/roles\/\d+$/ },
+  /* 8.125（段2）モニターのボタン。
+     ・POST /users/@me/channels … その人との DM の口を開く（終了の前と終了時の知らせ）
+     ・PATCH /webhooks/<アプリ>/<押したときの合言葉>/messages/@original … 押した本人だけに見える返事を書き換える
+       （合言葉は押してから15分だけ有効。記録には出さない） */
+  { m: "POST", write: true,
+    re: /^https:\/\/discord(app)?\.com\/api\/v10\/users\/@me\/channels$/ },
+  { m: "PATCH", write: true,
+    re: /^https:\/\/discord(app)?\.com\/api\/v10\/webhooks\/\d+\/[A-Za-z0-9_.\-]+\/messages\/@original$/ },
   /* 8.28（カジの依頼1）**チャンネルの名前だけ**を読む。
      「全プランに配る」の確認の画面に「→ #リスト-プレミアム」と出して、
      ⚙に入れたチャンネルID が思っている先かどうかを配る前に確かめる。
@@ -17700,6 +17709,11 @@ async function memHook(env, request) {
   const run = newRun("mem-hook");
   const cfg = await memSettings(env);
   const r = await memPaid(env, o, { cfg: cfg, run: run });
+  /* 8.125 モニターの半額コードの注文なら、その人の Discord とつなぐ（失敗しても webhook は落とさない）。 */
+  if (r.ok && r.cust && r.plan) {
+    try { const mj = await monCodeUsed(env, run, o, cfg, r); if (mj) r.mon = { linked: !!mj.linked, same: !!mj.same, warn: (mj.warn || []).length }; }
+    catch (e) { run.errors++; run.notes.push("mon-join: " + String((e && e.message) || e).slice(0, 120)); }
+  }
   /* 期限が延びたら、その場でロールも合わせる（つないである会員だけ）。 */
   if (r.ok && !r.same && r.cust && cfg.on)
     r.sync = await jobMemSync(env, { cust: r.cust, cfg: cfg });
@@ -17707,6 +17721,553 @@ async function memHook(env, request) {
   if (overQ && overQ.n) r.over_qty = overQ.n;
   if (buy && buy.added) r.buy = { added: buy.added, week: buy.week, n: buy.n, cap: buy.cap, over: buy.over };
   return { status: 200, body: r };
+}
+/* ===== 8.125（段2・カジの依頼）モニターを Discord のボタンで始める =====
+   「見るのは無料・買うのは有料」の段2。
+     ・#はじめに のボタン「モニターを始める」を押すと、モニターのロールが付く（⚙の時間・既定 72時間）
+     ・時間が過ぎたら 15分ごとの回がロールを外す
+     ・1人1回（Discord の番号で控える。サーバーを出て入り直しても同じ）
+     ・アカウントを作ってから⚙の日数（既定7日）未満の人、いま会員・前に会員だった人は断る
+     ・始めたときに、その人だけの半額コード（50%引き・最初の3回の支払い・1回だけ・ライトだけ・
+       期限＝モニター終了＋⚙の日数）を Shopify に作って渡す
+     ・そのコードの注文が来たら、会員番号と Discord を自動でつなぐ（「手でつなぐ」が要らない）
+     ・終了の少し前（⚙・既定12時間前）と終了時に DM で知らせる。DM を切っている人には届かないので、
+       ボタン「モニターの状態を見る」でいつでも確かめられるようにする
+   口は POST /dc/hook（Discord の interactions）。pj の鍵は見ず、**Discord の署名（Ed25519）**を
+   env.DISCORD_PUBLIC_KEY で確かめる（合わなければ 401）。返事はどれも押した本人だけに見える。
+   控えるのは Discord の番号・開始と終了・状態・コード・知らせた時刻・使った注文の番号と会員番号だけ
+   （氏名・住所・メールは持たない。表示名は⚙「Discord の表示名も控える」に従う）。
+   **⚙で入にしても、申し込みページの URL が入っていないあいだは受け付けない。** */
+const MON_MSG_KEY = "mon.msg";          // ボタンのメッセージ（チャンネルとメッセージの番号）
+const MON_HOURS = 72, MON_CODE_DAYS = 3, MON_MIN_AGE = 7, MON_WARN_H = 12;
+const MON_BTN_START = "pj_mon_start", MON_BTN_STATE = "pj_mon_state";
+const MON_TICK_MAX = 20;                // 1回の見回りで見る人数
+const MON_CODE_RETRY = 3;               // 1回の見回りで作り直すコードの数
+const MON_ROWS_MAX = 300;               // 一覧に出す人数
+const DC_EPOCH_MS = 1420070400000;      // Discord の番号の起点（2015-01-01）
+const DC_NO_DM = 50007;                 // DM を受け取らない設定の人
+const DC_NO_MEMBER = 10007;             // サーバーにいない
+async function monOk(env) { return await colOk(env, "mon", "end_at"); }
+/* 申し込みページの URL（https だけ・空白や記号の入ったものは受けない）。 */
+function monUrlOf(v) {
+  const s = String(v == null ? "" : v).trim();
+  return (/^https:\/\/[A-Za-z0-9.-]+(\/[^\s<>"'`]*)?$/.test(s) && s.length <= 300) ? s : "";
+}
+async function monSettings(env) {
+  let st = {};
+  try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+  const mc = await memSettings(env);
+  const num = (v, d, lo, hi) => {
+    if (v === undefined || v === null || String(v).trim() === "") return d;
+    const n = Math.round(Number(v));
+    return (isFinite(n) && n >= lo && n <= hi) ? n : d;
+  };
+  const url = monUrlOf(st.monBtnUrl);
+  const want = !!st.monBtnOn;
+  return Object.assign({}, mc, {
+    want: want, url: url,
+    /* 申し込みページの URL が無いあいだは、入にしてあっても受け付けない。 */
+    monOn: want && !!url,
+    hours: num(st.monBtnHours, MON_HOURS, 1, 720),
+    codeDays: num(st.monBtnCodeDays, MON_CODE_DAYS, 0, 60),
+    minAge: num(st.monBtnMinAge, MON_MIN_AGE, 0, 3650),
+    warnH: num(st.monBtnWarnH, MON_WARN_H, 0, 240),
+    ch: String(st.monBtnCh == null ? "" : st.monBtnCh).replace(/\D/g, ""),
+  });
+}
+/* 受け付けない理由（画面と返事に出す）。受け付けるなら ''。 */
+function monOffWhy(cfg, env) {
+  const c = cfg || {};
+  if (!c.want) return "⚙で「モニターを始める」を切にしています";
+  if (!c.url) return "申し込みページの URL が⚙に入っていません（入れるまで受け付けません）";
+  if (!String(c.guild || "")) return "⚙にサーバーID がありません";
+  if (!String((c.roles || {}).monitor || "")) return "⚙にモニターのロールID がありません";
+  if (env && !env.DISCORD_PUBLIC_KEY) return "DISCORD_PUBLIC_KEY が登録されていません";
+  return "";
+}
+/* ---- Discord の署名（Ed25519）---- */
+function hexBytes(h) {
+  const s = String(h || "");
+  if (!s || s.length % 2 || /[^0-9a-fA-F]/.test(s)) return null;
+  const u = new Uint8Array(s.length / 2);
+  for (let i = 0; i < u.length; i++) u[i] = parseInt(s.substr(i * 2, 2), 16);
+  return u;
+}
+async function dcSigOk(env, raw, sig, ts) {
+  const pub = hexBytes(String(env.DISCORD_PUBLIC_KEY || "").trim());
+  const sg = hexBytes(String(sig || "").trim());
+  if (!pub || pub.length !== 32 || !sg || sg.length !== 64 || !String(ts || "")) return false;
+  const data = new TextEncoder().encode(String(ts) + String(raw || ""));
+  /* Workers の今の名前は Ed25519。古い実行環境の名前（NODE-ED25519）も試す。 */
+  const algs = [{ name: "Ed25519" }, { name: "NODE-ED25519", namedCurve: "NODE-ED25519" }];
+  for (const a of algs) {
+    let key = null;
+    try { key = await crypto.subtle.importKey("raw", pub, a, false, ["verify"]); }
+    catch (e) { key = null; }
+    if (!key) continue;
+    try { return !!(await crypto.subtle.verify(a.name, key, sg, data)); }
+    catch (e) { return false; }
+  }
+  return false;
+}
+/* Discord の番号から、アカウントを作った時刻（ms）。読めなければ 0。 */
+function dcBornMs(id) {
+  const s = String(id || "").replace(/\D/g, "");
+  if (!s) return 0;
+  try { return Number(BigInt(s) >> 22n) + DC_EPOCH_MS; } catch (e) { return 0; }
+}
+/* Discord の時刻の書き方（見る人の端末の時間で出る）。 */
+function dcT(ms, f) { return "<t:" + Math.floor(Number(ms) / 1000) + ":" + (f || "f") + ">"; }
+function monLast4(v) { const s = String(v || "").replace(/\D/g, ""); return "…" + s.slice(-4); }
+async function monRow(env, dc) {
+  return await env.DB.prepare(`SELECT * FROM mon WHERE dc=?`).bind(String(dc)).first();
+}
+/* ---- 会員に出す文（1か所）---- */
+function monCodeLine(row, cfg, now) {
+  const r = row || {}, t = Number(now || Date.now());
+  if (String(r.used_order || "")) return "半額のコードは使用済みです。ご入会ありがとうございます。";
+  const code = String(r.code || ""), to = Date.parse(String(r.code_to || ""));
+  if (!code) return "半額のコードは準備中です。少ししてから「モニターの状態を見る」を押してください。";
+  if (isFinite(to) && t > to) return "半額のコードの期限（" + dcT(to, "f") + "）は過ぎました。";
+  return "ライトプランを半額で始められるコード：`" + code + "`\n"
+    + "（最初の3回の支払いが50%引き・" + (isFinite(to) ? (dcT(to, "f") + " まで・") : "") + "1回だけ）"
+    + ((cfg || {}).url ? ("\nお申し込みはこちら：" + cfg.url) : "");
+}
+function monTextStart(row, cfg, now) {
+  const end = Date.parse(String((row || {}).end_at || ""));
+  return "モニターを始めました。" + dcT(end, "f") + "（" + dcT(end, "R") + "）まで、会員向けの商品リストを見られます"
+    + "（購入はできません）。\n"
+    + monCodeLine(row, cfg, now) + "\n"
+    + (Number((cfg || {}).warnH) > 0
+      ? "終了の前に DM でお知らせします。DM を切っている方は「モニターの状態を見る」でいつでも確かめられます。"
+      : "残りの時間とコードは「モニターの状態を見る」でいつでも確かめられます。");
+}
+function monTextWarn(row, cfg, now) {
+  const end = Date.parse(String((row || {}).end_at || ""));
+  return "Omakase Search のモニターは、" + dcT(end, "f") + "（" + dcT(end, "R") + "）までです。\n"
+    + monCodeLine(row, cfg, now);
+}
+function monTextEnd(row, cfg, now) {
+  return "Omakase Search のモニターが終わりました。ご利用ありがとうございました。\n"
+    + monCodeLine(row, cfg, now);
+}
+function monTextState(row, cfg, now) {
+  const r = row || null, t = Number(now || Date.now());
+  if (!r) return (cfg || {}).monOn
+    ? "まだモニターを始めていません。「モニターを始める」を押すと始められます（お一人1回）。"
+    : "いまはモニターを受け付けていません。";
+  const st = String(r.state || "");
+  if (st === "retry") return "もう一度「モニターを始める」を押せます。";
+  const end = Date.parse(String(r.end_at || ""));
+  if (st === "active" && isFinite(end) && t < end)
+    return "モニター中です。" + dcT(end, "f") + "（" + dcT(end, "R") + "）まで見られます。\n" + monCodeLine(r, cfg, t);
+  return "モニターは " + dcT(Date.parse(String(r.ended_at || r.end_at || "")) || end, "f") + " に終わりました"
+    + "（モニターはお一人1回です）。\n" + monCodeLine(r, cfg, t);
+}
+/* ---- 半額コード（その人だけ・1回だけ）---- */
+function monCodeNew() {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";       // 読み違えやすい字（0・O・1・I）は使わない
+  const u = new Uint8Array(8);
+  crypto.getRandomValues(u);
+  let s = "";
+  for (let i = 0; i < 8; i++) s += abc[u[i] % abc.length];
+  return "MON-" + s.slice(0, 4) + "-" + s.slice(4);
+}
+function monDiscInput(code, variantId, fromMs, toMs, how) {
+  const d = { title: "モニターの半額（pj） " + code, code: code,
+    startsAt: new Date(fromMs).toISOString(), endsAt: new Date(toMs).toISOString(),
+    usageLimit: 1, appliesOncePerCustomer: true, recurringCycleLimit: 3,
+    customerGets: { value: { percentage: 0.5 },
+      items: { products: { productVariantsToAdd: ["gid://shopify/ProductVariant/" + variantId] } },
+      appliesOnSubscription: true, appliesOnOneTimePurchase: false } };
+  if (how === "context") d.context = { all: "ALL" };
+  else d.customerSelection = { all: true };
+  return d;
+}
+/* コードを作って控える。作れなければ理由を控える（モニターは止めない）。
+   前のコードが残っていて使われていなければ、先に消す（やり直しのとき）。 */
+async function monCodeMake(env, run, cfg, row) {
+  const r = row || {}, dc = String(r.dc || "");
+  const out = { ok: false, code: "", why: "" };
+  const fail = async (why) => {
+    out.why = String(why || "").slice(0, 200);
+    await env.DB.prepare(`UPDATE mon SET code_err=?, at=? WHERE dc=?`).bind(out.why, nowIso(), dc).run();
+    /* 運営には最初の1回だけ知らせる。 */
+    if (!String(r.code_err || ""))
+      await notify(env, run, "⚠ モニターの半額コードを作れませんでした（Discord " + monLast4(dc) + "）\n理由：" + out.why
+        + "\nモニターは始まっています。15分ごとに作り直します。", { ops: true });
+    return out;
+  };
+  const vid = String(((cfg || {}).vars || {}).light || "");
+  if (!vid) return await fail("⚙にライトのバリアントの番号がありません");
+  if (!cfg.shopHost || !shopKeyKind(env)) return await fail("Shopify の管理用ドメインか鍵がありません");
+  if (String(r.code_id || "") && !String(r.used_order || "")) {
+    try { await shopGql(env, run, cfg.shopHost, SHOP_DISC_DEL, { id: String(r.code_id) }); } catch (e) {}
+  }
+  const end = Date.parse(String(r.end_at || "")) || Date.now();
+  const to = end + Math.max(0, Number(cfg.codeDays) || 0) * 86400000;
+  const code = monCodeNew();
+  let node = null, why = "";
+  for (const how of ["customerSelection", "context"]) {
+    const q = await shopGql(env, run, cfg.shopHost, SHOP_DISC_Q, { d: monDiscInput(code, vid, Date.now(), to, how) });
+    if (!q.ok) { why = String(q.msg || q.why || "").slice(0, 160) + (q.status ? ("（" + q.status + "）") : ""); continue; }
+    const x = (q.data || {}).discountCodeBasicCreate || {};
+    if (x.codeDiscountNode && x.codeDiscountNode.id) { node = x.codeDiscountNode; break; }
+    why = (x.userErrors || []).map((e) => String(e.message || "")).join(" / ").slice(0, 160);
+  }
+  if (!node) return await fail(why || "Shopify が作れませんでした");
+  await env.DB.prepare(`UPDATE mon SET code=?, code_id=?, code_to=?, code_err='', at=? WHERE dc=?`)
+    .bind(code, String(node.id), new Date(to).toISOString(), nowIso(), dc).run();
+  out.ok = true; out.code = code; out.code_to = new Date(to).toISOString();
+  return out;
+}
+/* ---- DM ---- */
+async function monDm(env, run, dc, text) {
+  const c = await dcApi(env, run, "POST", "/users/@me/channels", { recipient_id: String(dc) });
+  if (!c.ok || !c.data || !c.data.id) return { ok: false, code: c.code || 0, status: c.status || 0 };
+  const m = await dcApi(env, run, "POST", "/channels/" + String(c.data.id) + "/messages",
+    { content: String(text || "").slice(0, 1900), allowed_mentions: { parse: [] } });
+  return { ok: !!m.ok, code: m.code || 0, status: m.status || 0 };
+}
+/* ---- 押したとき：モニターを始める ---- */
+async function monStart(env, it) {
+  const run = newRun("mon-start");
+  try {
+    const cfg = await monSettings(env);
+    if (!(await monOk(env)) || monOffWhy(cfg, env)) return "いまはモニターを受け付けていません。";
+    const m = (it || {}).member || {}, u = m.user || {};
+    const dc = String(u.id || "").replace(/\D/g, "");
+    if (!dc || String((it || {}).guild_id || "") !== cfg.guild)
+      return "このボタンは Omakase Search のサーバーの中で押してください。";
+    const now = Date.now();
+    const row = await monRow(env, dc);
+    if (row && String(row.state || "") !== "retry") return monTextState(row, cfg, now);
+    /* いま会員・前に会員だった人は断る（やり直しを許した人は、運営が認めたので見ない）。 */
+    if (!row) {
+      const has = (Array.isArray(m.roles) ? m.roles : []).map(String);
+      const paid = MEM_PAID.map((k) => String(cfg.roles[k] || "")).filter(Boolean);
+      const mr = (await memOk(env))
+        ? await env.DB.prepare(`SELECT * FROM mem WHERE dc=? LIMIT 1`).bind(dc).first() : null;
+      if (mr && String(mr.plan || "") === "monitor" && memActive(mr, cfg, now))
+        return "すでにモニター中です。";
+      if (mr || paid.some((id) => has.indexOf(id) >= 0))
+        return "会員の方・以前に会員だった方は、モニターの対象外です。";
+      const born = dcBornMs(dc), need = Number(cfg.minAge) * 86400000;
+      if (need > 0 && (!born || now - born < need))
+        return "Discord のアカウントを作ってから" + cfg.minAge + "日たつと、モニターを始められます"
+          + (born ? ("（" + dcT(born + need, "D") + " から）") : "") + "。";
+    }
+    /* 席を取る（同時に2回押されても1回だけ）。 */
+    const from = new Date(now).toISOString(), end = new Date(now + cfg.hours * 3600000).toISOString();
+    const name = cfg.keepName ? String(m.nick || u.global_name || u.username || "").slice(0, 60) : "";
+    const w = row
+      ? await env.DB.prepare(
+          `UPDATE mon SET state='active', from_at=?, end_at=?, ended_at=NULL, warn_at=NULL, end_note_at=NULL,
+             dm_ok=NULL, used_order=NULL, used_cust=NULL, used_at=NULL, err='', dc_name=?, n=COALESCE(n,1)+1, at=?
+           WHERE dc=? AND state='retry'`).bind(from, end, name, from, dc).run()
+      : await env.DB.prepare(
+          `INSERT INTO mon (dc,dc_name,state,from_at,end_at,n,at,created_at) VALUES (?,?,'active',?,?,1,?,?)
+           ON CONFLICT(dc) DO NOTHING`).bind(dc, name, from, end, from, from).run();
+    if (Number(((w || {}).meta || {}).changes || 0) !== 1)
+      return monTextState(await monRow(env, dc), cfg, now);
+    /* ロールを付ける。付けられなければ押し直せる状態に戻して、運営に知らせる。 */
+    const q = await dcApi(env, run, "PUT",
+      "/guilds/" + cfg.guild + "/members/" + dc + "/roles/" + cfg.roles.monitor, null);
+    if (!q.ok) {
+      await env.DB.prepare(`UPDATE mon SET state='retry', err=?, at=? WHERE dc=?`)
+        .bind(memRoleWhy(q).slice(0, 200), nowIso(), dc).run();
+      await notify(env, run, "⚠ モニターのロールを付けられませんでした（Discord " + monLast4(dc) + "）\n理由："
+        + memRoleWhy(q), { ops: true });
+      return "うまく始められませんでした。運営に知らせました。少ししてから、もう一度押してください。";
+    }
+    await monCodeMake(env, run, cfg, await monRow(env, dc));
+    return monTextStart(await monRow(env, dc), cfg, Date.now());
+  } catch (e) {
+    run.errors++; run.notes.push("mon-start: " + String((e && e.message) || e).slice(0, 120));
+    return "うまく始められませんでした。少ししてから、もう一度押してください。";
+  } finally {
+    try { await saveRun(env, run); } catch (e) {}
+  }
+}
+/* 先に返した「受け付けました」を、結果の文に書き換える（押した本人だけに見える）。
+   返事が Discord に届く前に書き換えに行くと 404 になるので、少し待ってやり直す。 */
+async function dcReplyEdit(env, it, text) {
+  const app = String((it || {}).application_id || "").replace(/\D/g, "");
+  const tok = String((it || {}).token || "");
+  if (!app || !/^[A-Za-z0-9_.\-]+$/.test(tok)) return false;
+  const run = newRun("dc-reply");
+  for (let i = 0; i < 4; i++) {
+    const r = await dcApi(env, run, "PATCH", "/webhooks/" + app + "/" + tok + "/messages/@original",
+      { content: String(text || "").slice(0, 1900), allowed_mentions: { parse: [] } });
+    if (r.ok) return true;
+    if (Number(r.status) !== 404) break;
+    await sleep(600);
+  }
+  return false;
+}
+/* POST /dc/hook（Discord の interactions）。 */
+async function dcHook(env, request, ctx) {
+  const raw = await request.text();
+  const okSig = await dcSigOk(env, raw, request.headers.get("X-Signature-Ed25519"),
+    request.headers.get("X-Signature-Timestamp"));
+  if (!okSig) return { status: 401, body: { error: "bad_signature" } };
+  let it = null;
+  try { it = JSON.parse(raw); } catch (e) { it = null; }
+  if (!it) return { status: 400, body: { error: "bad_body" } };
+  if (Number(it.type) === 1) return { status: 200, body: { type: 1 } };      // 疎通の確認（PING）
+  const say = (t) => ({ status: 200, body: { type: 4,
+    data: { content: String(t || "").slice(0, 1900), flags: 64, allowed_mentions: { parse: [] } } } });
+  if (Number(it.type) !== 3) return say("この操作は使えません。");
+  const id = String((it.data || {}).custom_id || "");
+  if (id === MON_BTN_STATE) {
+    try {
+      if (!(await monOk(env))) return say("いまはモニターを受け付けていません。");
+      const cfg = await monSettings(env);
+      const dc = String((((it.member || {}).user || {}).id) || ((it.user || {}).id) || "").replace(/\D/g, "");
+      return say(monTextState(dc ? await monRow(env, dc) : null, cfg, Date.now()));
+    } catch (e) { return say("いまは確かめられません。少ししてからもう一度押してください。"); }
+  }
+  if (id === MON_BTN_START) {
+    /* ロールとコードの作業は3秒を超えることがあるので、先に「考え中」を返して、あとで書き換える。 */
+    const work = monStart(env, it).then((t) => dcReplyEdit(env, it, t)).catch(() => false);
+    if (ctx && ctx.waitUntil) ctx.waitUntil(work);
+    return { status: 200, body: { type: 5, data: { flags: 64 } }, work: work };
+  }
+  return say("この操作は使えません。");
+}
+/* ---- 終える（1人）。ロールを外し、終了の DM を出す。 ---- */
+async function monEndOne(env, run, cfg, row, now) {
+  const r = row || {}, dc = String(r.dc || ""), t = Number(now || Date.now());
+  const out = { dc: dc, ok: false, dm: null, why: "" };
+  const used = !!String(r.used_order || "");
+  if (!String(cfg.guild || "") || !String((cfg.roles || {}).monitor || "")) {
+    out.why = "⚙にサーバーID かモニターのロールID がありません";
+  } else {
+    const q = await dcApi(env, run, "DELETE",
+      "/guilds/" + cfg.guild + "/members/" + dc + "/roles/" + cfg.roles.monitor, null);
+    /* サーバーにいない人は、外すロールが無いので終わりにする。 */
+    if (!q.ok && !(Number(q.code) === DC_NO_MEMBER || Number(q.status) === 404)) out.why = memRoleWhy(q);
+  }
+  if (out.why) {
+    await env.DB.prepare(`UPDATE mon SET err=?, at=? WHERE dc=?`).bind(out.why.slice(0, 200), nowIso(), dc).run();
+    if (String(r.err || "") !== out.why.slice(0, 200))
+      await notify(env, run, "⚠ モニターのロールを外せませんでした（Discord " + monLast4(dc) + "）\n理由：" + out.why
+        + "\n次の見回りでもう一度外します。", { ops: true });
+    return out;
+  }
+  const iso = new Date(t).toISOString();
+  let dmOk = (r.dm_ok === undefined) ? null : r.dm_ok, noteAt = null;
+  if (!used) {
+    const d = await monDm(env, run, dc, monTextEnd(Object.assign({}, r, { ended_at: iso }), cfg, t));
+    out.dm = d.ok; dmOk = d.ok ? 1 : 0; noteAt = iso;
+  }
+  await env.DB.prepare(
+    `UPDATE mon SET state=?, ended_at=?, end_note_at=COALESCE(?,end_note_at), dm_ok=?, err='', at=? WHERE dc=?`)
+    .bind(used ? "joined" : "ended", iso, noteAt, dmOk, iso, dc).run();
+  out.ok = true;
+  return out;
+}
+/* 15分ごとの見回り：終わる人のロールを外す・終了の前の知らせ・作れなかったコードの作り直し。
+   ⚙を切にしても、始めた人の終わりは見る。 */
+async function jobMonTick(env, opt) {
+  const res = { ok: false, end: 0, warn: 0, code: 0, fail: 0 };
+  if (!(await monOk(env))) { res.ok = true; res.skip = "no_table"; return res; }
+  const now = Date.now();
+  const far = new Date(now + 240 * 3600000).toISOString();      // 知らせの時間の上限（240時間）より先は見ない
+  const q = await env.DB.prepare(
+    `SELECT * FROM mon WHERE state='active' AND (end_at<=?1 OR COALESCE(code,'')='')
+      ORDER BY end_at ASC LIMIT ${MON_TICK_MAX}`).bind(far).all();
+  const rows = (q && q.results) || [];
+  if (!rows.length) { res.ok = true; return res; }
+  const run = newRun("mon-tick");
+  try {
+    const cfg = await monSettings(env);
+    let made = 0;
+    for (const row of rows) {
+      const end = Date.parse(String(row.end_at || "")) || 0;
+      const used = !!String(row.used_order || "");
+      if (end <= now) {
+        const e = await monEndOne(env, run, cfg, row, now);
+        if (e.ok) res.end++; else res.fail++;
+        continue;
+      }
+      let cur = row;
+      if (!String(row.code || "") && !used && made < MON_CODE_RETRY) {
+        made++;
+        const c = await monCodeMake(env, run, cfg, row);
+        if (c.ok) { res.code++; cur = await monRow(env, row.dc); }
+      }
+      if (cfg.warnH > 0 && !used && !String(cur.warn_at || "") && end - now <= cfg.warnH * 3600000) {
+        const d = await monDm(env, run, cur.dc, monTextWarn(cur, cfg, now));
+        await env.DB.prepare(`UPDATE mon SET warn_at=?, dm_ok=?, at=? WHERE dc=?`)
+          .bind(nowIso(), d.ok ? 1 : 0, nowIso(), String(cur.dc)).run();
+        res.warn++;
+      }
+    }
+    res.ok = true;
+  } catch (e) {
+    run.errors++; run.notes.push("mon-tick: " + String((e && e.message) || e).slice(0, 120));
+    res.error = String((e && e.message) || e).slice(0, 200);
+  }
+  if (res.end || res.warn || res.code || res.fail || res.error) {
+    run.notes.push("モニター：終了 " + res.end + "・知らせ " + res.warn + "・コード " + res.code + "・失敗 " + res.fail);
+    await saveRun(env, run);
+  }
+  return res;
+}
+/* ---- 注文に半額コードが付いていたら、その人をつなぐ（/mem/hook から）。 ---- */
+async function monCodeUsed(env, run, order, cfg, paid) {
+  const o = order || {};
+  const codes = (Array.isArray(o.discount_codes) ? o.discount_codes : [])
+    .map((x) => String((x || {}).code || "").trim().toUpperCase()).filter((c) => /^MON-/.test(c));
+  if (!codes.length || !(await monOk(env))) return null;
+  const row = await env.DB.prepare(`SELECT * FROM mon WHERE code=? LIMIT 1`).bind(codes[0]).first();
+  if (!row) return null;
+  const oid = String(o.id || o.order_id || "").replace(/\D/g, "");
+  const cust = String(((o.customer || {}).id) || "").replace(/\D/g, "");
+  if (!oid || !cust) return null;
+  const dc = String(row.dc || "");
+  const res = { ok: true, dc4: monLast4(dc), linked: false, warn: [] };
+  if (String(row.used_order || "")) {
+    /* 同じ会員の2回目・3回目の支払い（同じコードが付いてくる）は何もしない。 */
+    if (String(row.used_cust || "") === cust) { res.same = true; return res; }
+    res.warn.push("このコードは別の会員（" + monLast4(row.used_cust) + "）がもう使っています");
+  } else {
+    const now = nowIso();
+    await env.DB.prepare(`UPDATE mon SET used_order=?, used_cust=?, used_at=?, at=? WHERE dc=?`)
+      .bind(oid, cust, now, now, dc).run();
+    /* 悪用の見張り：同じ会員の2つ目のモニターコード／前から会員だった人。止めはしない（知らせるだけ）。 */
+    const other = await env.DB.prepare(`SELECT COUNT(*) AS n FROM mon WHERE used_cust=? AND dc<>?`).bind(cust, dc).first();
+    if (Number((other || {}).n) > 0) res.warn.push("同じ会員が、別のモニターのコードも使っています（2つ目）");
+    const prior = await env.DB.prepare(`SELECT COUNT(*) AS n FROM mem_order WHERE cust=? AND order_id<>?`).bind(cust, oid).first();
+    if (Number((prior || {}).n) > 0) res.warn.push("この会員は、前にも支払いの注文があります（新しい入会ではありません）");
+    /* つなぐ（もう別の Discord とつないである会員は書き換えない）。 */
+    const mr = await memRow(env, cust);
+    const had = String((mr || {}).dc || "");
+    if (!had) {
+      await runBatch(env, run, [
+        env.DB.prepare(`UPDATE mem SET dc=?, dc_name=CASE WHEN COALESCE(dc_name,'')='' THEN ? ELSE dc_name END, at=? WHERE cust=?`)
+          .bind(dc, cfg.keepName ? String(row.dc_name || "") : "", now, cust),
+        memLog(env, cust, "mon_join", "Discord " + dc + "／注文 " + oid),
+      ]);
+      res.linked = true;
+    } else if (had === dc) res.linked = true;
+    else res.warn.push("この会員は、もう別の Discord（" + monLast4(had) + "）とつないであります（つなぎは変えていません）");
+    /* ロールの自動が入なら、このあとの付け直しでモニターのロールが外れて有料のロールが付く。 */
+    if (res.linked && cfg.on)
+      await env.DB.prepare(`UPDATE mon SET state='joined', ended_at=?, at=? WHERE dc=? AND state='active'`)
+        .bind(now, now, dc).run();
+  }
+  const planJa = { light: "ライト", standard: "スタンダード", premium: "プレミアム" }[String((paid || {}).plan || "")] || "";
+  await notify(env, run, "🎉 モニターから入会：会員 " + monLast4(cust) + "（Discord " + res.dc4 + "）"
+    + (planJa ? ("／" + planJa) : "")
+    + (res.linked ? (cfg.on ? "\nDiscord とつなぎました（ロールは自動で付け直します）"
+                            : "\nDiscord とつなぎました。**ロールの自動が切なので、ロールは手で付けてください**") : "")
+    + (res.warn.length ? ("\n⚠ " + res.warn.join("\n⚠ ")) : ""), { ops: true });
+  return res;
+}
+/* ---- ⚙の一覧と操作（管理者だけ）---- */
+async function monMsgState(env) {
+  let o = null;
+  try { o = JSON.parse(String(await stateGet(env, MON_MSG_KEY) || "") || "null"); } catch (e) { o = null; }
+  return (o && typeof o === "object") ? o : {};
+}
+async function monList(env) {
+  const res = { ok: false, rows: [], n: 0 };
+  if (!(await monOk(env))) { res.error = "no_table"; res.detail = "mon がありません（migrate-0082-mon.sql）"; return res; }
+  const cfg = await monSettings(env);
+  const why = monOffWhy(cfg, env);
+  res.on = !why; res.why = why; res.want = cfg.want; res.url = !!cfg.url; res.key = !!env.DISCORD_PUBLIC_KEY;
+  res.hours = cfg.hours; res.code_days = cfg.codeDays; res.min_age = cfg.minAge; res.warn_h = cfg.warnH;
+  const ms = await monMsgState(env);
+  res.msg = { ch: String(ms.ch || ""), id: String(ms.id || ""), at: String(ms.at || "") };
+  const q = await env.DB.prepare(`SELECT * FROM mon ORDER BY at DESC LIMIT ${MON_ROWS_MAX}`).all();
+  const now = Date.now();
+  res.rows = ((q && q.results) || []).map((r) => ({
+    dc: String(r.dc || ""), dc_name: String(r.dc_name || ""), state: String(r.state || ""),
+    from_at: String(r.from_at || ""), end_at: String(r.end_at || ""), ended_at: String(r.ended_at || ""),
+    left_h: (String(r.state || "") === "active")
+      ? Math.max(0, Math.round((Date.parse(String(r.end_at || "")) - now) / 360000) / 10) : 0,
+    code: String(r.code || ""), code_to: String(r.code_to || ""), code_err: String(r.code_err || ""),
+    warn_at: String(r.warn_at || ""), end_note_at: String(r.end_note_at || ""),
+    dm_ok: (r.dm_ok === null || r.dm_ok === undefined) ? null : Number(r.dm_ok),
+    used: !!String(r.used_order || ""), used_cust4: String(r.used_cust || "") ? monLast4(r.used_cust) : "",
+    err: String(r.err || ""), n: Number(r.n) || 1 }));
+  res.n = res.rows.length; res.ok = true;
+  return res;
+}
+/* ボタンのメッセージを出す（2回目からは同じメッセージを書き換える。消さない）。 */
+function monMsgBody(cfg) {
+  return { content: "**モニター（" + cfg.hours + "時間・無料）**\n"
+      + "ボタンを押すと、" + cfg.hours + "時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\n"
+      + "・お一人1回だけです\n"
+      + "・モニターの方は、ライトプランを半額（最初の3回の支払いが50%引き）で始められます\n"
+      + "・残りの時間と半額のコードは「モニターの状態を見る」でいつでも確かめられます",
+    allowed_mentions: { parse: [] },
+    components: [{ type: 1, components: [
+      { type: 2, style: 3, label: "モニターを始める", custom_id: MON_BTN_START },
+      { type: 2, style: 2, label: "モニターの状態を見る", custom_id: MON_BTN_STATE }] }] };
+}
+async function monPost(env) {
+  const res = { ok: false };
+  const cfg = await monSettings(env);
+  if (!cfg.ch) { res.error = "no_channel"; res.detail = "⚙に「ボタンを出すチャンネルID」を入れてください"; return res; }
+  const run = newRun("mon-post");
+  const ms = await monMsgState(env);
+  const body = monMsgBody(cfg);
+  let r = null, edited = false;
+  if (String(ms.ch || "") === cfg.ch && String(ms.id || "")) {
+    r = await dcApi(env, run, "PATCH", "/channels/" + cfg.ch + "/messages/" + String(ms.id), body);
+    edited = !!r.ok;
+  }
+  if (!r || !r.ok) r = await dcApi(env, run, "POST", "/channels/" + cfg.ch + "/messages", body);
+  if (!r.ok || !r.data || !r.data.id) {
+    const c = Number(r.code) || 0, st = Number(r.status) || 0;
+    res.error = "discord";
+    res.detail = (String(r.err || "") === "no_token") ? "DISCORD_BOT_TOKEN が登録されていません"
+      : (st === 403 || c === 50013 || c === 50001) ? "ボットがそのチャンネルに書けません（チャンネルを見る・メッセージを送る権限が要ります）"
+      : (st === 404) ? "そのチャンネルがありません（チャンネルID を確かめてください）"
+      : ("Discord が " + st + (c ? ("/" + c) : "") + " を返しました");
+    await saveRun(env, run);
+    return res;
+  }
+  await stateSet(env, MON_MSG_KEY, JSON.stringify({ ch: cfg.ch, id: String(r.data.id), at: nowIso() })).run();
+  await saveRun(env, run);
+  res.ok = true; res.edited = edited; res.ch = cfg.ch;
+  res.why = monOffWhy(cfg, env);          // いまは受け付けない理由（あれば画面に出す）
+  return res;
+}
+/* やり直しを許す（終わった人・入会した人）。次に押したら、もう一度始められる。 */
+async function monRetry(env, body) {
+  const res = { ok: false };
+  if (!(await monOk(env))) { res.error = "no_table"; return res; }
+  const dc = String((body || {}).dc || "").replace(/\D/g, "");
+  const row = dc ? await monRow(env, dc) : null;
+  if (!row) { res.error = "no_row"; res.detail = "その人の控えがありません"; return res; }
+  if (String(row.state || "") === "active") {
+    res.error = "active"; res.detail = "いまモニター中です。先に「いま終わらせる」を押してください"; return res;
+  }
+  await env.DB.prepare(`UPDATE mon SET state='retry', at=? WHERE dc=?`).bind(nowIso(), dc).run();
+  res.ok = true;
+  return res;
+}
+/* いま終わらせる（ロールを外し、終了の DM を出す）。 */
+async function monEndNow(env, body) {
+  const res = { ok: false };
+  if (!(await monOk(env))) { res.error = "no_table"; return res; }
+  const dc = String((body || {}).dc || "").replace(/\D/g, "");
+  const row = dc ? await monRow(env, dc) : null;
+  if (!row) { res.error = "no_row"; res.detail = "その人の控えがありません"; return res; }
+  if (String(row.state || "") !== "active") { res.error = "not_active"; res.detail = "モニター中ではありません"; return res; }
+  const run = newRun("mon-end");
+  const cfg = await monSettings(env);
+  const now = Date.now();
+  await env.DB.prepare(`UPDATE mon SET end_at=?, at=? WHERE dc=?`).bind(new Date(now).toISOString(), nowIso(), dc).run();
+  const e = await monEndOne(env, run, cfg, Object.assign({}, row, { end_at: new Date(now).toISOString() }), now);
+  await saveRun(env, run);
+  if (!e.ok) { res.error = "role"; res.detail = e.why; return res; }
+  res.ok = true; res.dm = e.dm;
+  return res;
 }
 /* ===== 8.46（カジの依頼）会員チャンネルの「今週の一覧（目次）」=====
    カードが増えるとスクロールが大変なので、各プランのチャンネルに
@@ -23747,7 +24308,7 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   "mw_csv_runs", "mw_move", "mw_stat",
   "mw_notify", "mw_pic_ng", "mw_rst_runs", "mw_runs", "mw_same", "mw_stock", "mw_sub", "one_item",
   "ebay_cat", "ebay_stat",
-  "mem", "mem_log", "mem_order",
+  "mem", "mem_log", "mem_order", "mon",
   "os_item", "os_pick", "sub_draft",
   "ship", "ship_cat", "sub_buy", "sub_del", "sub_post", "sub_order", "sub_stop",
   "order_queue", "orders",
@@ -23895,6 +24456,8 @@ const SCHEMA_FIX = [
   ["hand_qty", "migrate-0010-cart-hand.sql"],
   /* 8.123 発送待ちの表（ship）。名前が短く、ほかの「ship_…」（ship_way など）にも当たるので**いちばん後ろ**に置く。 */
   ["ship", "migrate-0081-ship.sql"],
+  /* 8.125 モニター（ボタンで始める）の表（mon）。名前が短いので後ろに置く。 */
+  ["mon", "migrate-0082-mon.sql"],
 ];
 function schemaFixOf(name) {
   const n = String(name || "");
@@ -24292,6 +24855,13 @@ export default {
       const h = await memHook(env, request);
       return json(h.body, h.status, origin);
     }
+    /* 8.125（段2）Discord のボタン（interactions）。Discord は pj の鍵を送れないので、
+       **この口も鍵を見ない**。代わりに Discord の署名（Ed25519）を env.DISCORD_PUBLIC_KEY で
+       確かめる（合わなければ 401）。 */
+    if (request.method === "POST" && url.pathname === "/dc/hook") {
+      const h = await dcHook(env, request, ctx);
+      return json(h.body, h.status, origin);
+    }
     const role = keyRole(request, env);
     if (!role) return json({ error: "unauthorized" }, 401, origin);
     /* 作業者用キー（STAFF_KEY）でできないこと（7.40）。
@@ -24333,6 +24903,13 @@ export default {
        （プランと期限が見え、Discord のロールが動くため）。 */
     if (role !== "admin" && url.pathname.indexOf("/mem") === 0)
       return forbidStaff("会員の月額課金は管理者用のキーが必要です", [], origin);
+    /* 8.123 発送待ちも**管理者だけ**（売値が出る・状態を書き換えられるため）。
+       v374 では口の側に「管理者だけ」と書きながら、ここで止めていなかった（8.125 で直した）。 */
+    if (role !== "admin" && url.pathname.indexOf("/ship/") === 0)
+      return forbidStaff("発送待ちは管理者用のキーが必要です", [], origin);
+    /* 8.125 モニター（ボタンで始める）の一覧と操作も**管理者だけ**（Discord の番号と半額コードが見えるため）。 */
+    if (role !== "admin" && (url.pathname === "/mon" || url.pathname.indexOf("/mon/") === 0))
+      return forbidStaff("モニターの一覧は管理者用のキーが必要です", [], origin);
     /* 8.80 /sub/auto（自動配信の様子）も管理者だけ。止めた行の商品名と
        手残りが出るため、見るだけの口でも作業者には返さない。 */
     if (role !== "admin"
@@ -24694,6 +25271,15 @@ export default {
       if (request.method === "POST" && /^\/ship\/(weight|start|done|hold|free)$/.test(url.pathname)) {
         const b = await request.json().catch(() => ({}));
         return json(await shipSet(env, url.pathname.slice(6), b), 200, origin);
+      }
+      /* 8.125（段2）モニター（ボタンで始める）の一覧と操作。 */
+      if (request.method === "GET" && url.pathname === "/mon")
+        return json(await monList(env), 200, origin);
+      if (request.method === "POST" && /^\/mon\/(post|retry|end)$/.test(url.pathname)) {
+        const b = await request.json().catch(() => ({}));
+        const k = url.pathname.slice(5);
+        return json(k === "post" ? await monPost(env) : k === "retry" ? await monRetry(env, b)
+          : await monEndNow(env, b), 200, origin);
       }
       if (request.method === "GET" && url.pathname === "/mem")
         return json(await memList(env), 200, origin);
@@ -25160,6 +25746,8 @@ export default {
         try { await jobSubKick(env, {}); } catch (e) { /* 止めない */ }
         /* 8.121 Actions の「半額コードの試し」の印があれば（無ければ何もしない）。 */
         try { await jobShopDiscountKick(env); } catch (e) { /* 止めない */ }
+        /* 8.125 モニターの見回り（終わる人のロールを外す・知らせ）。対象がいなければ何もしない。 */
+        try { await jobMonTick(env, {}); } catch (e) { /* 止めない */ }
         await jobOrders(env, 0);
         await jobPhaseB(env, {});
         /* 在庫補充（数量を1に戻す）（7.53）。注文を取り込んだ直後に判定するので、
@@ -25349,6 +25937,10 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   shipLive, shipList, shipSet, shipCats,
   /* 8.121 */
   shopDiscountTest, jobShopDiscountKick, shopDiscInput,
+  /* 8.125 モニターをボタンで始める。 */
+  monSettings, monOffWhy, monUrlOf, dcSigOk, dcBornMs, dcHook, monStart, monTextStart, monTextWarn, monTextEnd,
+  monTextState, monCodeLine, monCodeNew, monDiscInput, monCodeMake, monEndOne, jobMonTick, monCodeUsed,
+  monList, monPost, monRetry, monEndNow, monMsgBody, MON_BTN_START, MON_BTN_STATE,
   /* 8.120 */
   subBuyHook, subBuyCancel, subBuyRefund, subWeekOf, subWeekAll, subBuyPlan,
   /* 8.118 */

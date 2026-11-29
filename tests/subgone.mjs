@@ -218,7 +218,7 @@ console.log('=== ⑥ 消す処理は足していない ===');
   const src=fs.readFileSync(path.join(ROOT,'proxy-sync/worker.js'),'utf8');
   /* 8.56 ロールを外す DELETE が増えたので、**何を消す DELETE か**で数える。
      ・メッセージを消すのは「受付終了から◯日で消す」の1か所だけ
-     ・ロールを外すのは会員の付け外しの1か所だけ
+     ・ロールを外すのは会員の付け外し（8.56）と、モニターの終了（8.125・**モニターのロールだけ**）の2か所だけ
      ・それ以外の DELETE（メンバーの追い出し＝kick など）は**無い** */
   const dels=(src.match(/dcApi\([\s\S]{0,120}?"DELETE"[\s\S]{0,240}?\)/g)
     ||[]);
@@ -228,8 +228,11 @@ console.log('=== ⑥ 消す処理は足していない ===');
     +'か所（メッセージ '+msgN+'／ロール '+roleN+'）');
   ok(msgN===1,
      '★★★Discord のメッセージを消すのは「受付終了から◯日で消す」の1か所だけ');
-  ok(roleN===1,
-     '★★★ロールを外すのは会員の付け外しの1か所だけ（8.56）');
+  /* 8.125：モニターをボタンで始めた人の終了で、モニターのロールを外す場所が1つ増えた（カジの依頼）。
+     その場所は **⚙のモニターのロール（cfg.roles.monitor）だけ**を外す。 */
+  const monDel=dels.filter((x)=>/\/roles\//.test(x)&&/cfg\.roles\.monitor/.test(x)).length;
+  ok(roleN===2&&monDel===1,
+     '★★★ロールを外すのは、会員の付け外し（8.56）と、モニターの終了（8.125・モニターのロールだけ）の2か所だけ');
   ok(dels.every((x)=>/\/messages\/|\/roles\//.test(x)),
      '★★★ほかの DELETE は無い（メンバーの追い出し＝kick は作っていない）');
   ok(dc.every((x)=>x.method!=='DELETE'),

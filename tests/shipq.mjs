@@ -242,6 +242,11 @@ console.log('=== ⑤ D1 に残すもの・表・権限 ===');
      &&W.schemaFixOf('ship_way')==='migrate-0060-ship-way.sql','★★表が無いときに流すマイグレーション（ship_way と取り違えない）');
   const no=await asJson(await worker.fetch(new Request('https://x/ship/queue'),env,{}));
   ok(no.status===401,'★★★キーが無ければ読めない');
+  /* 8.125 で直した：作業者用の鍵では読めない・書けない（売値が出る・状態を書き換えられるため）。 */
+  const stf=async(m,p)=>(await asJson(await worker.fetch(new Request('https://x'+p,{ method:m,
+    headers:{ 'X-PJ-Key':'staff-key-123','content-type':'application/json' }, body:m==='POST'?'{}':undefined }),env,{}))).status;
+  ok(await stf('GET','/ship/queue')===403&&await stf('GET','/ship/queue?label=1')===403&&await stf('POST','/ship/weight')===403
+     &&await stf('POST','/ship/done')===403,'★★★作業者用の鍵では、発送待ちを読めない・書けない');
   const src=fs.readFileSync(new URL('../proxy-sync/worker.js',import.meta.url),'utf8');
   const blk=src.slice(src.indexOf('async function shipLive'),src.indexOf('async function shipCats'));
   ok(!/fullName|primaryPhone|email|city|stateOrProvince|addressLine2/.test(blk),'★★★氏名・電話・メール・市区町村は読まない');
