@@ -4,7 +4,7 @@
    ・「モニターを始める」→ ロールを付ける・72時間（⚙）で外す・1人1回（Discord の番号）
    ・断る人：アカウントを作って7日（⚙）未満／いま会員・前に会員だった人／いまのモニター
    ・⚙で入にしても、申し込みページの URL が無いあいだは受け付けない
-   ・始めたときに、その人だけの半額コード（50%・最初の3回・1回だけ・ライトだけ・終了＋3日）を作って渡す
+   ・始めたときに、その人だけの半額コード（50%・最初の1回〔8.135〕・1回だけ・ライトだけ・終了＋3日）を作って渡す
    ・終了の12時間前（⚙）と終了時に DM。届かなくても止めない（「モニターの状態を見る」で確かめられる）
    ・コードの注文が来たら、会員番号と Discord を自動でつなぐ。悪用は運営に知らせるだけ（止めない）
    ・⚙の一覧：「やり直しを許す」「いま終わらせる」「ボタンのメッセージを出す」（2回目からは書き換え）
@@ -191,8 +191,8 @@ const envA=await mkEnv();
   ok(m.state==='active'&&Math.abs(end-from-72*3600000)<5&&Math.abs(from-t0)<5000&&m.n===1,'★★★72時間ぶんを控える（state active）');
   const d=made[0]||{};
   ok(made.length===1&&d.code===m.code&&/^MON-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(m.code),'★★★半額コードを1つ作る（名前は乱数・Discord の番号は入れない）');
-  ok(d.usageLimit===1&&d.appliesOncePerCustomer===true&&d.recurringCycleLimit===3&&d.customerGets.value.percentage===0.5
-     &&d.customerGets.appliesOnSubscription===true&&d.customerGets.appliesOnOneTimePurchase===false,'★★★50%引き・最初の3回の支払い・1回だけ・定期購入だけ');
+  ok(d.usageLimit===1&&d.appliesOncePerCustomer===true&&d.recurringCycleLimit===1&&d.customerGets.value.percentage===0.5
+     &&d.customerGets.appliesOnSubscription===true&&d.customerGets.appliesOnOneTimePurchase===false,'★★★50%引き・最初の1回の支払いだけ（8.135）・1回だけ・定期購入だけ');
   ok(JSON.stringify(d.customerGets.items)==='{"products":{"productVariantsToAdd":["gid://shopify/ProductVariant/111"]}}','★★★効くのはライトだけ');
   ok(Math.abs(Date.parse(d.endsAt)-(end+3*86400000))<5&&m.code_to===d.endsAt&&/DiscountCodeNode/.test(m.code_id),'★★★期限はモニター終了＋3日');
   ok(m.code.indexOf(A.slice(-4))<0&&d.title.indexOf(A)<0,'★コードにも題にも Discord の番号を入れない');
@@ -200,7 +200,7 @@ const envA=await mkEnv();
   ok(e&&e.app==='777'&&e.tok===r.it.token&&JSON.stringify(e.body.allowed_mentions)==='{"parse":[]}','★★返事を書き換える（だれにも通知を鳴らさない）');
   const sec=Math.floor(end/1000);
   ok(r.text.indexOf('<t:'+sec+':f>')>=0&&r.text.indexOf('<t:'+sec+':R>')>=0,'★★★終わる時刻を出す（見る人の端末の時間で出る書き方）');
-  ok(r.text.indexOf('`'+m.code+'`')>=0&&/最初の3回の支払いが50%引き/.test(r.text)&&r.text.indexOf('<t:'+Math.floor(Date.parse(m.code_to)/1000)+':f>')>=0,'★★★半額コードと期限を出す');
+  ok(r.text.indexOf('`'+m.code+'`')>=0&&/最初の1か月が半額/.test(r.text)&&!/最初の3回/.test(r.text)&&r.text.indexOf('<t:'+Math.floor(Date.parse(m.code_to)/1000)+':f>')>=0,'★★★半額コードと期限を出す');
   ok(r.text.indexOf(URL0)>=0&&/購入はできません/.test(r.text)&&/DM でお知らせします/.test(r.text)&&/モニターの状態を見る/.test(r.text),'★★申し込みページ・買えないこと・DM と状態のボタンの案内');
   ok(m.dc_name==='表示名'+A.slice(-3),'★表示名は⚙が入なら控える');
   ok(told.length===0,'★うまくいったときは運営に知らせない');

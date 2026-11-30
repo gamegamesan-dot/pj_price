@@ -18155,7 +18155,7 @@ async function memHook(env, request) {
      ・時間が過ぎたら 15分ごとの回がロールを外す
      ・1人1回（Discord の番号で控える。サーバーを出て入り直しても同じ）
      ・アカウントを作ってから⚙の日数（既定7日）未満の人、いま会員・前に会員だった人は断る
-     ・始めたときに、その人だけの半額コード（50%引き・最初の3回の支払い・1回だけ・ライトだけ・
+     ・始めたときに、その人だけの半額コード（50%引き・最初の1回の支払いだけ〔8.135 で3回→1回〕・1回だけ・ライトだけ・
        期限＝モニター終了＋⚙の日数）を Shopify に作って渡す
      ・そのコードの注文が来たら、会員番号と Discord を自動でつなぐ（「手でつなぐ」が要らない）
      ・終了の少し前（⚙・既定12時間前）と終了時に DM で知らせる。DM を切っている人には届かないので、
@@ -18168,6 +18168,9 @@ async function memHook(env, request) {
 const MON_MSG_KEY = "mon.msg";          // ボタンのメッセージ（チャンネルとメッセージの番号）
 /* 8.133（段B・カジの決定）終了の前の知らせは「終わる前日」＝24時間前（前は12時間前）。 */
 const MON_HOURS = 72, MON_CODE_DAYS = 3, MON_MIN_AGE = 7, MON_WARN_H = 24;
+/* 8.135（カジの決定）モニターの半額コードは**最初の1回の支払いだけ**50%引き（前は最初の3回）。
+   試しのコード（8.121・PJTEST-）は3回のまま変えない。 */
+const MON_CODE_CYCLES = 1;
 const MON_BTN_START = "pj_mon_start", MON_BTN_STATE = "pj_mon_state";
 const MON_TICK_MAX = 40;                // 1回の見回りで手を入れる人数（終了・知らせ・コードの作り直し）
 const MON_CODE_RETRY = 3;               // 1回の見回りで作り直すコードの数
@@ -18262,7 +18265,7 @@ function monCodeLine(row, cfg, now) {
   if (!code) return "半額のコードは準備中です。少ししてから「モニターの状態を見る」を押してください。";
   if (isFinite(to) && t > to) return "半額のコードの期限（" + dcT(to, "f") + "）は過ぎました。";
   return "ライトプランを半額で始められるコード：`" + code + "`\n"
-    + "（最初の3回の支払いが50%引き・" + (isFinite(to) ? (dcT(to, "f") + " まで・") : "") + "1回だけ）"
+    + "（最初の1か月が半額・" + (isFinite(to) ? (dcT(to, "f") + " まで・") : "") + "1回だけ）"
     + ((cfg || {}).url ? ("\nお申し込みはこちら：" + cfg.url) : "");
 }
 function monTextStart(row, cfg, now) {
@@ -18325,7 +18328,7 @@ function monCodeNew() {
 function monDiscInput(code, variantId, fromMs, toMs, how) {
   const d = { title: "モニターの半額（pj） " + code, code: code,
     startsAt: new Date(fromMs).toISOString(), endsAt: new Date(toMs).toISOString(),
-    usageLimit: 1, appliesOncePerCustomer: true, recurringCycleLimit: 3,
+    usageLimit: 1, appliesOncePerCustomer: true, recurringCycleLimit: MON_CODE_CYCLES,
     customerGets: { value: { percentage: 0.5 },
       items: { products: { productVariantsToAdd: ["gid://shopify/ProductVariant/" + variantId] } },
       appliesOnSubscription: true, appliesOnOneTimePurchase: false } };
@@ -18820,7 +18823,7 @@ function monMsgBody(cfg) {
   return { content: "**モニター（" + cfg.hours + "時間・無料）**\n"
       + "ボタンを押すと、" + cfg.hours + "時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\n"
       + "・お一人1回だけです\n"
-      + "・モニターの方は、ライトプランを半額（最初の3回の支払いが50%引き）で始められます\n"
+      + "・モニターの方は、ライトプランの最初の1か月を半額で始められます\n"
       + "・残りの時間と半額のコードは「モニターの状態を見る」でいつでも確かめられます",
     allowed_mentions: { parse: [] },
     components: [{ type: 1, components: [

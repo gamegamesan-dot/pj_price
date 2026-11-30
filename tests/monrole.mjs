@@ -101,7 +101,7 @@ const A=userId(30,2);
   console.log('   '+JSON.stringify(r)+'　'+(told[0]||'').replace(/\n/g,' ／ '));
   ok(r.start===1&&m.state==='active','★★★カジがロールを付けたら始める');
   ok(Math.abs(Date.parse(m.from_at)-t0)<2000&&Math.abs(Date.parse(m.end_at)-(t0+72*3600000))<2000,'★★★始まりはロールを付けた時刻。そこから3日（72時間）');
-  ok(/^MON-/.test(m.code)&&made.length===1&&made[0].customerGets.value.percentage===0.5,'★★★その人だけの半額コードを作る');
+  ok(/^MON-/.test(m.code)&&made.length===1&&made[0].customerGets.value.percentage===0.5&&made[0].recurringCycleLimit===1,'★★★その人だけの半額コードを作る');
   ok(told.length===1&&/モニターを始めました（Discord …/.test(told[0])&&/半額コード：作りました/.test(told[0])&&told[0].indexOf(A)<0,'★★運営に知らせる（Discord の番号は下4桁だけ）');
   ok(m.dc_name==='表示名'+A.slice(-3),'★表示名は⚙が入なら控える');
   /* 8.134（カジの依頼）始めたときに本人にも DM（全件のチャンネルの場所・終わりの日時・購入には有料プランが要ること）。 */
@@ -154,7 +154,7 @@ console.log('=== ③ 終わる前日の知らせ・終わり ===');
   console.log('   '+(dms[0]||{}).content.replace(/\n/g,' ／ '));
   ok(t.warn===1&&dms.length===1&&m.warn_at,'★★★終わる前日（24時間前）に DM で知らせる');
   ok(/で終わります/.test(dms[0].content)&&/有料プランの会員になると、全部の商品を見続けられて、購入もできます/.test(dms[0].content)
-     &&dms[0].content.indexOf('`'+m.code+'`')>=0&&/最初の3回の支払いが50%引き/.test(dms[0].content)&&/omakase-search/.test(dms[0].content),
+     &&dms[0].content.indexOf('`'+m.code+'`')>=0&&/最初の1か月が半額/.test(dms[0].content)&&!/最初の3回/.test(dms[0].content)&&/omakase-search/.test(dms[0].content),
      '★★★前日の DM に、有料プランの案内・その人だけの半額コード・申し込みページ');
   await env.DB.prepare(`UPDATE mon SET end_at=? WHERE dc=?`).bind(new Date(Date.now()-1000).toISOString(),A).run();
   roles[A]=new Set([ROLE.monitor]);
