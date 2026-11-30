@@ -1931,14 +1931,19 @@ body.staff #syncOnHandFix{display:none !important}
         <!-- 8.125（段2・カジの依頼）モニターを Discord のボタンで始める。
              押した人にモニターのロールを付け、時間が過ぎたら pj-sync が外す（1人1回）。
              **申し込みページの URL が入っていないあいだは、入にできない**（月額の商品が下書きのあいだは切のまま）。 -->
-        <div class="note2" style="margin:10px 0 2px"><b>モニター（Discord のボタンで始める）</b></div>
+        <div class="note2" style="margin:10px 0 2px"><b>モニター（3日・カジがロールを付けたら始める）</b></div>
+        <!-- 8.133（段B・カジの依頼）DM で問い合わせた人に、カジが Discord でモニターのロールを付けたら始める。
+             pj-sync が15分ごとに Discord の監査ログを読む（ボットに「監査ログを表示」の権限が要る）。 -->
+        <div class="chk cfgprice"><input type="checkbox" id="monRoleOn"><label for="monRoleOn" style="flex:1"><b>モニターのロールを付けたら始める</b>（3日・1人1回・2回目のロールはすぐ外して知らせる）</label></div>
+        <div class="note2" style="margin:0 0 6px">DM で問い合わせた人に、Discord で<b>モニターのロール</b>を付けると、そこから下の時間（既定72時間＝3日）がモニターです。時間が来たら pj-sync がロールを外します。<b>終わる前日</b>に、有料プランの案内とその人だけの<b>半額コード</b>を DM で送ります（DM を受け取らない設定の人には届かないので、運営のチャンネルに送る文を出します）。pj-sync は15分ごとに Discord の<b>監査ログ</b>を読むので、ボットに<b>「監査ログを表示」</b>の権限を足してください。入にする前に付けたロールは数えません。モニターは<b>見るだけ</b>で、購入はできません。</div>
+        <div class="note2" style="margin:8px 0 2px;opacity:.85">下の「モニターを始める」ボタン（v376）は、ロールで始める形に変えたので使いません（切のまま）。時間・半額コードの期限・前日の知らせの欄は、ロールで始める形でも使います。</div>
         <div class="note2" style="margin:0 0 6px">Discord のボタン「<b>モニターを始める</b>」を押した人に、モニターのロールを付けます。時間が過ぎたらロールを外します（<b>1人1回</b>・Discord の番号で数えます）。始めたときに、その人だけの<b>半額コード</b>（ライト・最初の3回の支払いが50%引き・1回だけ）を作って渡し、そのコードの注文が来たら<b>会員番号と Discord を自動でつなぎます</b>。終わる前と終わったときに DM で知らせます（DM を切っている人は「モニターの状態を見る」で確かめられます）。Shopify のアカウントは要りません（買えません）。</div>
         <div class="chk cfgprice"><input type="checkbox" id="monBtnOn"><label for="monBtnOn" style="flex:1"><b>「モニターを始める」を受け付ける</b>（<b>申し込みページの URL を入れるまで入にできません</b>）</label></div>
         <div class="note2" id="monBtnOnNote" style="margin:0 0 6px"></div>
         <div class="rowv cfgprice"><label for="monBtnUrl">申し込みページの URL（月額の商品を公開してから入れます）</label><input type="text" id="monBtnUrl" value="" placeholder="https://…" inputmode="url" autocapitalize="off" spellcheck="false"></div>
         <div class="row cfgprice"><label for="monBtnCh">ボタンを出すチャンネルID</label><input type="text" id="monBtnCh" value="" inputmode="numeric" style="flex:1"></div>
         <div class="row cfgprice"><label for="monBtnHours">モニターの時間／半額コードの期限（終了のあと）</label><input type="number" id="monBtnHours" value="72" step="1" min="1" max="720" inputmode="numeric"><span class="unit">時間</span><input type="number" id="monBtnCodeDays" value="3" step="1" min="0" max="60" inputmode="numeric"><span class="unit">日</span></div>
-        <div class="row cfgprice"><label for="monBtnMinAge">断るアカウントの古さ／終了の前の知らせ</label><input type="number" id="monBtnMinAge" value="7" step="1" min="0" max="3650" inputmode="numeric"><span class="unit">日未満</span><input type="number" id="monBtnWarnH" value="12" step="1" min="0" max="240" inputmode="numeric"><span class="unit">時間前</span></div>
+        <div class="row cfgprice"><label for="monBtnMinAge">断るアカウントの古さ（ボットだけ）／終了の前の知らせ</label><input type="number" id="monBtnMinAge" value="7" step="1" min="0" max="3650" inputmode="numeric"><span class="unit">日未満</span><input type="number" id="monBtnWarnH" value="24" step="1" min="0" max="240" inputmode="numeric"><span class="unit">時間前</span></div>
         <div class="note2" style="margin:0 0 6px">断るのは、<b>Discord のアカウントを作ってからこの日数に満たない人</b>と、<b>いま会員・前に会員だった人</b>です（0 にすると古さでは断りません）。知らせを 0 にすると、終了の前の DM は出しません（終了時の DM は出します）。試すときは、チャンネルID に<b>試し用のチャンネル</b>を入れてボタンを出し、下の一覧の「<b>いま終わらせる</b>」「<b>やり直しを許す</b>」で何度でも試せます。</div>
         <div style="display:flex;gap:6px;margin-top:6px">
           <button class="btn cfgprice" id="monBtnPost" onclick="monBtnPostGo();return false" style="flex:1">ボタンのメッセージを出す</button>
@@ -4182,7 +4187,9 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 /* 8.125 「モニターを始める」を受け付ける（既定は切）。 */
                 'monBtnOn',
                 /* 8.132 無料のチャンネルを毎日入れ替える（既定は切）。 */
-                'subFreeOn'];
+                'subFreeOn',
+                /* 8.133 モニターのロールを付けたら始める（既定は切）。 */
+                'monRoleOn'];
 var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 'csvMwAmzDup','csvMwAmzMis','csvMwAmzNoRank',
                 /* 取り込んだときに何を知らせるか（6.151／7.110）。 */
@@ -22521,7 +22528,11 @@ document.addEventListener('change',function(e){
 function monBtnRowsHtml(d){
   var x=d||{}, rows=x.rows||[], msg=x.msg||{};
   var head='<div class="note2" style="margin:4px 0 0"><b>モニター '+mwN(rows.length)+'人</b>'
-    +'　受け付け：'+(x.on?'<b>入</b>':('<b style="color:var(--bad)">していません</b>（'+esc(String(x.why||''))+'）'))
+    +'　ボタンの受け付け：'+(x.on?'<b>入</b>':('<b style="color:var(--bad)">していません</b>（'+esc(String(x.why||''))+'）'))
+    /* 8.133 ロールで始める形。 */
+    +'<br>ロールを付けたら始める：'+(x.role_on?'<b>入</b>':'<b style="color:var(--bad)">切</b>')
+    +((x.role||{}).error?('　<b style="color:var(--bad)">監査ログを読めません：'+esc(String(x.role.error))+'</b>'):'')
+    +((x.role||{}).at?('（前に見た時刻 '+esc(jstShort(x.role.at))+'）'):'')
     +'<br>'+mwN(+x.hours||0)+'時間・半額コードは終了＋'+mwN(+x.code_days||0)+'日・アカウント '+mwN(+x.min_age||0)+'日未満は断る・知らせ '
     +((+x.warn_h>0)?(mwN(+x.warn_h)+'時間前'):'なし')
     +'<br>公開鍵（DISCORD_PUBLIC_KEY）：'+(x.key?'あり':'<b style="color:var(--bad)">なし</b>')
@@ -34132,7 +34143,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v383';   // sw.js の const V と必ず同じ値にする
+var APP_V='v384';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

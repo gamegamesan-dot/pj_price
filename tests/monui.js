@@ -56,16 +56,25 @@ console.log('=== ① ⚙の欄 ===');
       a:['monBtnOn','monBtnUrl','monBtnCh','monBtnHours','monBtnMinAge','monBtnPost','monBtnListBtn'].map((id)=>$(id).closest('[data-cfgu]').__a).join(),
       text:g.textContent }; });
   ok(t.on===false,'★★★「モニターを始める」は、はじめは切');
-  ok(t.h==='72'&&t.cd==='3'&&t.age==='7'&&t.warn==='12'&&t.url===''&&t.ch==='','★★★既定は 72時間・終了＋3日・7日未満は断る・12時間前に知らせる');
+  ok(t.h==='72'&&t.cd==='3'&&t.age==='7'&&t.warn==='24'&&t.url===''&&t.ch==='','★★★既定は 72時間・終了＋3日・7日未満は断る・24時間前（前日）に知らせる（8.133）');
   ok(t.grp==='mem'&&t.band,'★⚙「会員」→「会員とロール」に入れる');
   ok(t.a==='false,false,false,false,false,false,false','★★ぜんぶ「固定の設定」（ふだん使うには出さない）');
   ok(/1人1回/.test(t.text)&&/半額コード/.test(t.text)&&/自動でつなぎます/.test(t.text)&&/いま終わらせる/.test(t.text)&&/やり直しを許す/.test(t.text),
      '★説明に、1人1回・半額コード・自動のつなぎ・試し方');
   const src=await p.evaluate(()=>document.documentElement.outerHTML);
   ok((src.match(/'monBtnUrl','monBtnCh','monBtnHours','monBtnCodeDays','monBtnMinAge','monBtnWarnH'/g)||[]).length>=2
-     &&/'memKeepName',[\s\S]{0,120}'monBtnOn'\]/.test(src),'★★⚙を控える一覧と pj-sync に渡す一覧の両方に入れる');
+     &&/'memKeepName',[\s\S]{0,120}'monBtnOn',/.test(src),'★★⚙を控える一覧と pj-sync に渡す一覧の両方に入れる');
 }
 
+/* 8.133（段B）ロールで始める。 */
+{
+  const t=await p.evaluate(()=>({ on:$('monRoleOn').checked, a:$('monRoleOn').closest('[data-cfgu]').__a,
+    text:$('monRoleOn').closest('details[data-cfgg]').textContent, src:document.documentElement.outerHTML }));
+  ok(t.on===false&&t.a===false,'★★「モニターのロールを付けたら始める」の欄（既定 切・固定の設定）');
+  ok(/3日・1人1回・2回目のロールはすぐ外して知らせる/.test(t.text)&&/監査ログを表示/.test(t.text)&&/終わる前日/.test(t.text)&&/半額コード/.test(t.text),
+     '★★説明：3日・1人1回・監査ログの権限・前日の知らせと半額コード');
+  ok(/'subFreeOn',[\s\S]{0,120}'monRoleOn'\]/.test(t.src),'★⚙を控える一覧と pj-sync に渡す一覧に入れる');
+}
 console.log('=== ② 申し込みページの URL が無いあいだは、入にできない ===');
 {
   await p.click('#monBtnOn'); await p.waitForTimeout(150);
@@ -116,7 +125,7 @@ console.log('=== ④ モニターの一覧 ===');
     retry:[...document.querySelectorAll('[data-monb-retry]')].map((b)=>b.getAttribute('data-monb-retry')),
     note:$('monBtnNote').textContent }));
   console.log('   '+t.head); t.rows.forEach((r)=>console.log('   '+r));
-  ok(/モニター 4人/.test(t.head)&&/受け付け：していません（⚙で「モニターを始める」を切にしています）/.test(t.head),'★★★受け付けているか・していない理由を出す');
+  ok(/モニター 4人/.test(t.head)&&/ボタンの受け付け：していません（⚙で「モニターを始める」を切にしています）/.test(t.head),'★★★受け付けているか・していない理由を出す');
   ok(/72時間・半額コードは終了＋3日・アカウント 7日未満は断る・知らせ 12時間前/.test(t.head)&&/公開鍵（DISCORD_PUBLIC_KEY）：あり/.test(t.head)&&/まだ出していません/.test(t.head),
      '★★設定・公開鍵の有無・ボタンのメッセージを出したか');
   ok(/モニターA/.test(t.rows[0])&&/モニター中/.test(t.rows[0])&&/あと 71時間/.test(t.rows[0])&&/MON-ABCD-EFGH/.test(t.rows[0]),'★★★モニター中の行：残り時間とコード');

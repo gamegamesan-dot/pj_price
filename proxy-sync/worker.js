@@ -321,6 +321,9 @@ const ALLOWED = [
     re: /^https:\/\/discord(app)?\.com\/api\/v10\/users\/@me\/channels$/ },
   { m: "PATCH", write: true,
     re: /^https:\/\/discord(app)?\.com\/api\/v10\/webhooks\/\d+\/[A-Za-z0-9_.\-]+\/messages\/@original$/ },
+  /* 8.133（段B）モニターのロールの付け外しの記録（監査ログ）を**読むだけ**。ロールの付け外し（action_type=25）だけ。 */
+  { m: "GET",
+    re: /^https:\/\/discord(app)?\.com\/api\/v10\/guilds\/\d+\/audit-logs\?action_type=25&limit=\d+&after=\d+$/ },
   /* 8.28（カジの依頼1）**チャンネルの名前だけ**を読む。
      「全プランに配る」の確認の画面に「→ #リスト-プレミアム」と出して、
      ⚙に入れたチャンネルID が思っている先かどうかを配る前に確かめる。
@@ -18163,7 +18166,8 @@ async function memHook(env, request) {
    （氏名・住所・メールは持たない。表示名は⚙「Discord の表示名も控える」に従う）。
    **⚙で入にしても、申し込みページの URL が入っていないあいだは受け付けない。** */
 const MON_MSG_KEY = "mon.msg";          // ボタンのメッセージ（チャンネルとメッセージの番号）
-const MON_HOURS = 72, MON_CODE_DAYS = 3, MON_MIN_AGE = 7, MON_WARN_H = 12;
+/* 8.133（段B・カジの決定）終了の前の知らせは「終わる前日」＝24時間前（前は12時間前）。 */
+const MON_HOURS = 72, MON_CODE_DAYS = 3, MON_MIN_AGE = 7, MON_WARN_H = 24;
 const MON_BTN_START = "pj_mon_start", MON_BTN_STATE = "pj_mon_state";
 const MON_TICK_MAX = 40;                // 1回の見回りで手を入れる人数（終了・知らせ・コードの作り直し）
 const MON_CODE_RETRY = 3;               // 1回の見回りで作り直すコードの数
@@ -18197,6 +18201,8 @@ async function monSettings(env) {
     minAge: num(st.monBtnMinAge, MON_MIN_AGE, 0, 3650),
     warnH: num(st.monBtnWarnH, MON_WARN_H, 0, 240),
     ch: String(st.monBtnCh == null ? "" : st.monBtnCh).replace(/\D/g, ""),
+    /* 8.133（段B）カジが Discord でモニターのロールを付けたら始める（既定 切）。 */
+    roleOn: !!st.monRoleOn,
   });
 }
 /* 受け付けない理由（画面と返事に出す）。受け付けるなら ''。 */
@@ -18266,13 +18272,17 @@ function monTextStart(row, cfg, now) {
       ? "終了の前に DM でお知らせします。DM を切っている方は「モニターの状態を見る」でいつでも確かめられます。"
       : "残りの時間とコードは「モニターの状態を見る」でいつでも確かめられます。");
 }
+/* 8.133（段B・カジの依頼）終わる前日の知らせに、有料プランの案内と、その人だけの半額コードを入れる。 */
+const MON_PLAN_LINE = "有料プランの会員になると、全部の商品を見続けられて、購入もできます。";
 function monTextWarn(row, cfg, now) {
   const end = Date.parse(String((row || {}).end_at || ""));
-  return "Omakase Search のモニターは、" + dcT(end, "f") + "（" + dcT(end, "R") + "）までです。\n"
+  return "Omakase Search のモニターは、" + dcT(end, "f") + "（" + dcT(end, "R") + "）で終わります。\n"
+    + MON_PLAN_LINE + "\n"
     + monCodeLine(row, cfg, now);
 }
 function monTextEnd(row, cfg, now) {
   return "Omakase Search のモニターが終わりました。ご利用ありがとうございました。\n"
+    + MON_PLAN_LINE + "\n"
     + monCodeLine(row, cfg, now);
 }
 function monTextState(row, cfg, now) {
@@ -18531,10 +18541,16 @@ async function jobMonTick(env, opt) {
         if (c.ok) { res.code++; cur = await monRow(env, row.dc); }
       }
       if (cfg.warnH > 0 && !used && !String(cur.warn_at || "") && end - now <= cfg.warnH * 3600000) {
-        const d = await monDm(env, run, cur.dc, monTextWarn(cur, cfg, now));
+        const wtxt = monTextWarn(cur, cfg, now);
+        const d = await monDm(env, run, cur.dc, wtxt);
         await env.DB.prepare(`UPDATE mon SET warn_at=?, dm_ok=?, at=? WHERE dc=?`)
           .bind(nowIso(), d.ok ? 1 : 0, nowIso(), String(cur.dc)).run();
         res.warn++;
+        /* 8.133 DM を受け取らない設定の人には届かない。運営に知らせて、手で送れるようにする（送る文も添える）。 */
+        if (!d.ok)
+          await notify(env, run, "⚠ モニターの前日の知らせを DM で送れませんでした（Discord " + monLast4(cur.dc)
+            + "・" + (Number(d.code) === DC_NO_DM ? "DM を受け取らない設定" : ("Discord " + (d.status || 0) + (d.code ? ("/" + d.code) : "")))
+            + "）\n手で送るときの文：\n" + wtxt, { ops: true });
       }
     }
     res.ok = true;
@@ -18545,6 +18561,145 @@ async function jobMonTick(env, opt) {
   if (res.end || res.warn || res.code || res.fail || res.error) {
     run.notes.push("モニター：終了 " + res.end + "・知らせ " + res.warn + "・コード " + res.code + "・失敗 " + res.fail);
     await saveRun(env, run);
+  }
+  return res;
+}
+/* ===== 8.133（段B・カジの依頼）モニターを Discord のロールで始める =====
+   カジが Discord でモニターのロールを付けたら、そこから3日（⚙ monBtnHours・既定72時間）。
+     ・15分ごとの回が Discord の**監査ログ**（ロールの付け外しの記録）を読む。ボットに「監査ログを表示」の権限が要る
+     ・始まりの時刻は、ロールを付けた時刻そのもの（監査ログの記録の番号から出す）。15分の遅れは3日に含めない
+     ・**1人1回**（Discord の番号で控える・表 mon）。2回目にロールが付いたら**すぐ外して運営に知らせる**
+       （⚙の一覧の「やり直しを許す」を押した人は、もう一度始められる）
+     ・始めたら、その人だけの半額コードを作る（終わる前日と終了時の DM に入れる）。運営にも知らせる
+     ・カジがロールを手で外したら、そこで終わりにする（DM は出さない）
+     ・pj-sync 自身の付け外し（ボットが付けたロール）は数えない。⚙を入にする前の記録も数えない
+     ・手でつないだ前の形のモニター（mem・12/18・12/19 まで）は、この仕組みでは数えない
+   終わり・前日の知らせ・コードの作り直しは、今までの見回り（jobMonTick）がする。 */
+const MON_ROLE_KEY = "mon.role", MON_ROLE_PAGES = 5, DC_EPOCH_BI = 1420070400000n;
+/* ボットのユーザー番号（トークンの1つ目のかたまり＝番号を base64 にしたもの）。分からなければ ''。 */
+function dcBotId(env) {
+  const t = String((env || {}).DISCORD_BOT_TOKEN || "").split(".")[0] || "";
+  if (!t) return "";
+  try {
+    const b = t.replace(/-/g, "+").replace(/_/g, "/");
+    const id = atob(b + "===".slice((b.length + 3) % 4));
+    return /^\d{15,22}$/.test(id) ? id : "";
+  } catch (e) { return ""; }
+}
+function dcIdOfMs(ms) {
+  try { return ((BigInt(Math.max(0, Math.floor(Number(ms))) ) - DC_EPOCH_BI) << 22n).toString(); } catch (e) { return "0"; }
+}
+function dcIdGt(a, b) { try { return BigInt(String(a || "0")) > BigInt(String(b || "0")); } catch (e) { return false; } }
+async function monRoleState(env) {
+  let o = null;
+  try { o = JSON.parse(String(await stateGet(env, MON_ROLE_KEY) || "") || "null"); } catch (e) { o = null; }
+  return (o && typeof o === "object") ? o : {};
+}
+/* ロールが付いた（始める・2回目なら外す）。 */
+async function monRoleAdd(env, run, cfg, dc, ms, name, res) {
+  if (!dc) return;
+  /* 手でつないだ前の形のモニター（mem）は数えない。 */
+  if (await memOk(env)) {
+    const mr = await env.DB.prepare(`SELECT * FROM mem WHERE dc=? LIMIT 1`).bind(dc).first();
+    if (mr && String(mr.plan || "") === "monitor" && memActive(mr, cfg, Date.now())) { res.skip++; return; }
+  }
+  const row = await monRow(env, dc);
+  if (row && String(row.state || "") === "active") { res.skip++; return; }        // 同じ回の付け直し
+  if (row && String(row.state || "") !== "retry") {
+    /* 2回目：すぐ外して運営に知らせる。 */
+    const q = await dcApi(env, run, "DELETE", "/guilds/" + cfg.guild + "/members/" + dc + "/roles/" + cfg.roles.monitor, null);
+    res.again++;
+    await notify(env, run, "⚠ モニターは1人1回です。2回目のロールが付いたので" + (q.ok ? "外しました" : ("外そうとしましたができませんでした（" + memRoleWhy(q) + "）"))
+      + "（Discord " + monLast4(dc) + "・前のモニター " + jstText(String(row.from_at || "")) + " から）\n"
+      + "もう一度モニターにするときは、⚙「モニターの一覧」の「やり直しを許す」を押してから、ロールを付けてください。", { ops: true });
+    return;
+  }
+  const from = new Date(ms).toISOString(), end = new Date(ms + cfg.hours * 3600000).toISOString();
+  const nm = cfg.keepName ? String(name || "").slice(0, 60) : "";
+  const now = nowIso();
+  if (row) await env.DB.prepare(
+    `UPDATE mon SET state='active', from_at=?, end_at=?, ended_at=NULL, warn_at=NULL, end_note_at=NULL, dm_ok=NULL,
+       used_order=NULL, used_cust=NULL, used_at=NULL, err='', dc_name=?, n=COALESCE(n,1)+1, at=? WHERE dc=?`)
+    .bind(from, end, nm, now, dc).run();
+  else await env.DB.prepare(
+    `INSERT INTO mon (dc,dc_name,state,from_at,end_at,n,at,created_at) VALUES (?,?,'active',?,?,1,?,?)
+     ON CONFLICT(dc) DO NOTHING`).bind(dc, nm, from, end, now, now).run();
+  const c = await monCodeMake(env, run, cfg, await monRow(env, dc));
+  res.start++;
+  await notify(env, run, "🟢 モニターを始めました（Discord " + monLast4(dc) + "・" + jstText(end) + " まで）"
+    + "　半額コード：" + (c.ok ? "作りました" : "作れませんでした（15分ごとに作り直します）"), { ops: true });
+}
+/* ロールが外れた（カジが手で外した）：そこで終わりにする。 */
+async function monRoleRemove(env, cfg, dc, ms, res) {
+  const row = dc ? await monRow(env, dc) : null;
+  if (!row || String(row.state || "") !== "active") return;
+  const iso = new Date(ms).toISOString();
+  await env.DB.prepare(`UPDATE mon SET state=?, ended_at=?, end_at=?, at=? WHERE dc=? AND state='active'`)
+    .bind(String(row.used_order || "") ? "joined" : "ended", iso, iso, nowIso(), dc).run();
+  res.stop++;
+}
+async function jobMonRoleWatch(env, opt) {
+  const res = { ok: false, start: 0, again: 0, stop: 0, skip: 0, seen: 0 };
+  if (!(await monOk(env))) { res.ok = true; res.skip_why = "no_table"; return res; }
+  const cfg = await monSettings(env);
+  if (!cfg.roleOn) { res.ok = true; res.skip_why = "off"; return res; }
+  if (!String(cfg.guild || "") || !String((cfg.roles || {}).monitor || "")) { res.ok = true; res.skip_why = "no_role"; return res; }
+  const run = newRun("mon-role");
+  const st = await monRoleState(env);
+  const now = Number((opt || {}).now) || Date.now();
+  /* 入にしたときより前の記録は数えない（前からロールを持っている人を、新しいモニターにしない）。 */
+  if (!Number(st.since_ms)) { st.since_ms = now; st.last = dcIdOfMs(now); }
+  try {
+    const bot = dcBotId(env);
+    const role = String(cfg.roles.monitor);
+    const all = [], users = {};
+    let after = String(st.last || dcIdOfMs(st.since_ms));
+    for (let pg = 0; pg < MON_ROLE_PAGES; pg++) {
+      const r = await dcApi(env, run, "GET", "/guilds/" + cfg.guild + "/audit-logs?action_type=25&limit=100&after=" + after, null);
+      if (!r.ok) {
+        res.error = (Number(r.status) === 403 || Number(r.code) === 50013)
+          ? "ボットに「監査ログを表示」の権限がありません" : ("Discord が " + (r.status || 0) + (r.code ? ("/" + r.code) : "") + " を返しました");
+        break;
+      }
+      const d = r.data || {};
+      for (const u of (d.users || [])) users[String(u.id)] = String(u.global_name || u.username || "");
+      const es = (d.audit_log_entries || []).filter((e) => dcIdGt(e.id, after));
+      all.push(...es);
+      if (es.length < 100) break;
+      for (const e of es) if (dcIdGt(e.id, after)) after = String(e.id);
+    }
+    all.sort((a, b) => (dcIdGt(a.id, b.id) ? 1 : (dcIdGt(b.id, a.id) ? -1 : 0)));
+    for (const e of all) {
+      const id = String(e.id || "");
+      if (!dcIdGt(id, st.last)) continue;
+      st.last = id;
+      const ms = dcBornMs(id);
+      if (ms < Number(st.since_ms)) continue;
+      if (bot && String(e.user_id || "") === bot) continue;            // pj-sync 自身の付け外し
+      const has = (k) => (e.changes || []).some((c) => c && c.key === k
+        && (c.new_value || []).some((x) => String((x || {}).id || "") === role));
+      const dc = String(e.target_id || "").replace(/\D/g, "");
+      res.seen++;
+      if (has("$add")) await monRoleAdd(env, run, cfg, dc, ms, users[dc], res);
+      else if (has("$remove")) await monRoleRemove(env, cfg, dc, ms, res);
+    }
+    res.ok = !res.error;
+  } catch (e) {
+    run.errors++; run.notes.push("mon-role: " + String((e && e.message) || e).slice(0, 120));
+    res.error = String((e && e.message) || e).slice(0, 200);
+  }
+  try { await stateSet(env, MON_ROLE_KEY, JSON.stringify({ since_ms: st.since_ms, last: st.last, at: nowIso(), error: res.error || "" })).run(); } catch (e) {}
+  if (res.start || res.again || res.stop || res.error) {
+    run.notes.push("モニター（ロール）：始めた " + res.start + "・2回目を外した " + res.again + "・手で外した " + res.stop);
+    await saveRun(env, run);
+  }
+  /* 権限が無いなどで読めないときは、運営に1日1回だけ知らせる。 */
+  if (res.error) {
+    const day = subJst().day;
+    if (String(st.err_day || "") !== day) {
+      await notify(env, run, "⚠ モニターのロールの記録（監査ログ）を読めませんでした：" + res.error, { ops: true });
+      try { await stateSet(env, MON_ROLE_KEY, JSON.stringify({ since_ms: st.since_ms, last: st.last, at: nowIso(), error: res.error, err_day: day })).run(); } catch (e) {}
+    }
   }
   return res;
 }
@@ -18615,6 +18770,10 @@ async function monList(env) {
   const why = monOffWhy(cfg, env);
   res.on = !why; res.why = why; res.want = cfg.want; res.url = !!cfg.url; res.key = !!env.DISCORD_PUBLIC_KEY;
   res.hours = cfg.hours; res.code_days = cfg.codeDays; res.min_age = cfg.minAge; res.warn_h = cfg.warnH;
+  /* 8.133 ロールで始める（入／切・前の回の様子）。 */
+  res.role_on = cfg.roleOn;
+  const rs = await monRoleState(env);
+  res.role = { at: String(rs.at || ""), error: String(rs.error || "") };
   const ms = await monMsgState(env);
   res.msg = { ch: String(ms.ch || ""), id: String(ms.id || ""), at: String(ms.at || "") };
   const q = await env.DB.prepare(`SELECT * FROM mon ORDER BY at DESC LIMIT ${MON_ROWS_MAX}`).all();
@@ -26344,6 +26503,8 @@ export default {
         try { await jobShipPolicyKick(env); } catch (e) { /* 止めない */ }
         /* 8.130 Actions の「出品の様子を見る」の印があれば（無ければ何もしない）。 */
         try { await jobItemLookKick(env); } catch (e) { /* 止めない */ }
+        /* 8.133 カジが付けたモニターのロールを見つけて始める（⚙が切なら何もしない）。見回りより先に。 */
+        try { await jobMonRoleWatch(env, {}); } catch (e) { /* 止めない */ }
         /* 8.125 モニターの見回り（終わる人のロールを外す・知らせ）。対象がいなければ何もしない。 */
         try { await jobMonTick(env, {}); } catch (e) { /* 止めない */ }
         await jobOrders(env, 0);
@@ -26542,6 +26703,8 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   shipPolSet, jobShipPolicyKick, shipPolBody,
   /* 8.132 無料の人に見せる商品（10点）。 */
   subFreeCfg, subFreePlan, jobSubFree, jobSubFreeTick, subFreePeek, SUB_FREE_NOTE,
+  /* 8.133 モニターをロールで始める。 */
+  jobMonRoleWatch, dcBotId, dcIdOfMs, MON_PLAN_LINE,
   /* 8.125 モニターをボタンで始める。 */
   monSettings, monOffWhy, monUrlOf, dcSigOk, dcBornMs, dcHook, monStart, monTextStart, monTextWarn, monTextEnd,
   monTextState, monCodeLine, monCodeNew, monDiscInput, monCodeMake, monEndOne, jobMonTick, monCodeUsed,

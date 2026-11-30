@@ -171,7 +171,7 @@ console.log('=== ② 切・申し込みページの URL が無いあいだは受
      '★公開鍵が無いときも理由に出す。そろえば受け付ける');
   ok(/モニターのロールID/.test(W.monOffWhy(await W.monSettings(await mkEnv({ memRoleMonitor:'' })),{ DISCORD_PUBLIC_KEY:PUB })),'★モニターのロールID が無いときも受け付けない');
   c=await W.monSettings(await mkEnv());
-  ok(c.hours===72&&c.codeDays===3&&c.minAge===7&&c.warnH===12,'★★既定は 72時間・終了＋3日・7日未満は断る・12時間前に知らせる');
+  ok(c.hours===72&&c.codeDays===3&&c.minAge===7&&c.warnH===24,'★★既定は 72時間・終了＋3日・7日未満は断る・24時間前（前日）に知らせる（8.133）');
   c=await W.monSettings(await mkEnv({ monBtnHours:'48', monBtnCodeDays:'0', monBtnMinAge:'0', monBtnWarnH:'0' }));
   ok(c.hours===48&&c.codeDays===0&&c.minAge===0&&c.warnH===0,'★⚙で変えられる（0 も受ける）');
 }
@@ -314,7 +314,7 @@ const P=idOf(30,21), Q=idOf(30,22);
   t=await W.jobMonTick(envT,{});
   const p=await row(envT,P), q=await row(envT,Q);
   console.log('   '+(dmSent[0]||{}).content.replace(/\n/g,' ／ '));
-  ok(t.warn===2&&dmSent.length===1,'★★★終了の12時間前を切ったら DM を出す');
+  ok(t.warn===2&&dmSent.length===1,'★★★終了の24時間前（前日）を切ったら DM を出す');
   ok(dmSent[0].content.indexOf('<t:'+Math.floor(Date.parse(soon)/1000)+':f>')>=0&&dmSent[0].content.indexOf('`'+p.code+'`')>=0
      &&dmSent[0].content.indexOf(URL0)>=0&&JSON.stringify(dmSent[0].am)==='{"parse":[]}','★★★文に、終わる時刻・半額コード・期限・申し込みページ');
   ok(p.warn_at&&p.dm_ok===1&&q.warn_at&&q.dm_ok===0,'★★★DM が届かなかった人は印（dm_ok 0）。届かなくても止めない');
@@ -561,7 +561,7 @@ console.log('=== ⑬ 表が無い D1・行き先の許可・作り ===');
   ok(/"mon"/.test(/const SCHEMA_TABLES = \[[\s\S]*?\];/.exec(src)[0])&&/\["mon", "migrate-0082-mon\.sql"\]/.test(src),'★表の一覧と直し方に載せる');
   ok(/url\.pathname === "\/dc\/hook"[\s\S]{0,200}dcHook\(env, request, ctx\)/.test(src)
      &&src.indexOf('url.pathname === "/dc/hook"')<src.indexOf('const role = keyRole(request, env);'),'★/dc/hook は鍵を見る前に受ける（署名で確かめる）');
-  ok(/jobMonTick\(env, \{\}\)/.test(/if \(cron\.indexOf\("\*\/15"\) === 0\) \{[\s\S]{0,900}/.exec(src)[0]),'★★見回りは15分ごとの回');
+  ok(/jobMonTick\(env, \{\}\)/.test(/if \(cron\.indexOf\("\*\/15"\) === 0\) \{[\s\S]{0,2500}/.exec(src)[0]),'★★見回りは15分ごとの回');
   const wf=fs.readFileSync(ROOT+'/.github/workflows/deploy-pj-sync.yml','utf8');
   ok(/DISCORD_PUBLIC_KEY: \$\{\{ secrets\.DISCORD_PUBLIC_KEY \}\}/.test(wf)&&/put DISCORD_PUBLIC_KEY/.test(wf),'★★★公開鍵は GitHub Secrets → put_secrets で登録できる');
   /* 記録に、鍵・押したときの合言葉・コードを出さない。 */
