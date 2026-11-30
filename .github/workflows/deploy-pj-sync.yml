@@ -95,6 +95,16 @@ on:
         description: '様子を見る出品の ItemID（空白区切り・登録・数量・売値・配送ポリシー・pj-sync の判定は15分後）'
         type: string
         default: ''
+      # 8.131 関税の高い種類の出品の配送ポリシーを、その種類のポリシー（W2000-MW-POUCH）に書き換える。
+      # dry_run のときは下見だけ（eBay に書き込まない）。結果は15分後、ship_policy_look をオンにして流すと出る。
+      ship_policy:
+        description: '配送ポリシーを書き換える出品の ItemID（関税の高い種類だけ・dry_run なら下見）'
+        type: string
+        default: ''
+      ship_policy_look:
+        description: '配送ポリシーの書き換えの、前の回の結果を見る（読むだけ）'
+        type: boolean
+        default: false
 
 # 同時に2本走らせない（同じ D1 と同じ Worker を触るので）。
 # 走っている途中のものは止めない（D1 の作業を中断させない）。
@@ -281,6 +291,15 @@ jobs:
           HOLD_ADD: ${{ inputs.hold_add }}
           HOLD_NOTE: 'Actions から登録'
         run: node d1-diag.mjs --hold-add
+
+      - name: 関税の高い種類の出品の配送ポリシー（印を置く・前の回の結果を見る）
+        if: inputs.ship_policy != '' || inputs.ship_policy_look
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SHIP_POLICY: ${{ inputs.ship_policy }}
+          SHIP_POLICY_DRY: ${{ inputs.dry_run }}
+        run: node d1-diag.mjs --ship-policy
 
       - name: 出品の様子を見る（読むだけ）
         if: inputs.item_check != ''

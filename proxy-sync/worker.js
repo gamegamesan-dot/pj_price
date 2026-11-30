@@ -199,6 +199,7 @@ const COND_CODES = { N: "new", UM: "used", UVG: "used", UG: "used", UA: "used", 
 const EBAY_READ_CALLS = ["GetMyeBaySelling", "GetItem"];
 /* 書き込みはこの2つだけ。
    ReviseFixedPriceItem   … 自動値下げ（売値とベストオファーの自動拒否額）
+                            8.131 関税の高い種類の出品の配送ポリシー（Actions から手で頼んだときだけ）
    ReviseInventoryStatus  … 売値の見直しの自動反映（売値／数量0。4件ずつ送れる）
    どちらも net(..., {write:true}) を付けた呼び出しだけが通る。 */
 const EBAY_WRITE_CALLS = ["ReviseFixedPriceItem", "ReviseInventoryStatus"];
@@ -2843,6 +2844,8 @@ async function ebayGetOne(env, run, token, itemId) {
            watch: xmlTag(xml, "WatchCount") === "" ? null : (Number(xmlTag(xml, "WatchCount")) || 0),
            /* 8.130 出品の様子（一括編集で配送ポリシーを変えられなかった理由を探す）。読むだけ。 */
            ship_profile: String(xmlTag(xmlTag(xmlTag(xml, "SellerProfiles"), "SellerShippingProfile"), "ShippingProfileName") || "").trim(),
+           /* 8.131 配送ポリシーの番号（ポリシーを書き換えるときに使う）。 */
+           ship_profile_id: String(xmlTag(xmlTag(xmlTag(xml, "SellerProfiles"), "SellerShippingProfile"), "ShippingProfileID") || "").replace(/\D/g, ""),
            profiles: xml.indexOf("<SellerProfiles>") >= 0,
            oos: /^true$/i.test(String(xmlTag(xml, "OutOfStockControl") || "")),
            hide: /^true$/i.test(String(xmlTag(xml, "HideFromSearch") || "")),
@@ -12762,6 +12765,127 @@ async function jobItemLookKick(env) {
   if (!k) return { ok: true, skip: "no_kick" };
   try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(ITEM_LOOK_KICK).run(); } catch (e) {}
   return await itemLook(env, holdIdsOf(k));
+}
+/* ===== 8.131（カジの依頼）関税の高い種類の出品の配送ポリシーを書き換える（Actions から・手で頼んだときだけ）=====
+   eBay の一括編集で配送ポリシーを変えられなかった出品を、pj-sync から1件ずつ変える。
+     ・d1-diag.mjs --ship-policy が sync_state の ship.policy.kick に ItemID を置くと、15分ごとの回が1回だけ拾う
+       （Actions の dry_run のときは "dry:" を付ける＝下見だけ。eBay に書き込まない）
+     ・変えるのは**関税の高い種類（⚙ dutyKinds）のカテゴリの出品だけ**。行き先はその種類の配送ポリシー（W2000-MW-POUCH）
+     ・送るのは ReviseFixedPriceItem の SellerProfiles／SellerShippingProfile だけ（売値・数量・題名・写真は送らない）
+     ・ポリシーの番号は、そのポリシーで出ている自分の出品を GetItem で読んで知る（番号をコードに書かない）
+     ・結果（変えた／もう変わっている／変えなかった理由／eBay のエラー）を ship.policy.last に控える
+   **手で直した出品の登録（auto_hold）は変えない**（ポリシーを変えても、数量は戻らない）。 */
+const SHIP_POL_KICK = "ship.policy.kick", SHIP_POL_LAST = "ship.policy.last", SHIP_POL_MAX = 40;
+function shipPolBody(itemId, profId, profName) {
+  return '<?xml version="1.0" encoding="utf-8"?>'
+    + '<ReviseFixedPriceItemRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+    + "<Item><ItemID>" + esc(itemId) + "</ItemID>"
+    + "<SellerProfiles><SellerShippingProfile>"
+    + "<ShippingProfileID>" + esc(profId) + "</ShippingProfileID>"
+    + "<ShippingProfileName>" + esc(profName) + "</ShippingProfileName>"
+    + "</SellerShippingProfile></SellerProfiles>"
+    + "</Item></ReviseFixedPriceItemRequest>";
+}
+async function shipPolRevise(env, run, token, itemId, profId, profName) {
+  const resp = await net(run, EBAY_API + "/ws/api.dll", {
+    method: "POST",
+    write: true,
+    headers: {
+      "X-EBAY-API-CALL-NAME": "ReviseFixedPriceItem",
+      "X-EBAY-API-COMPATIBILITY-LEVEL": "1193",
+      "X-EBAY-API-SITEID": "0",
+      "X-EBAY-API-IAF-TOKEN": token,
+      "content-type": "text/xml",
+    },
+    body: shipPolBody(itemId, profId, profName),
+  });
+  const xml = await resp.text();
+  const ack = xmlTag(xml, "Ack");
+  const errs = [];
+  const re = /<Errors>([\s\S]*?)<\/Errors>/g;
+  let m;
+  while ((m = re.exec(xml))) {
+    const e = m[1];
+    errs.push({ sev: xmlTag(e, "SeverityCode"),
+      why: [xmlTag(e, "ErrorCode"), xmlTag(e, "ShortMessage"), xmlTag(e, "LongMessage")].filter(Boolean).join(" / ").slice(0, 240) });
+  }
+  const ok = resp.ok && /^(Success|Warning)$/i.test(ack);
+  return { ok: ok, ack: ack || ("HTTP " + resp.status),
+           why: ok ? "" : ((errs.filter((x) => !/^Warning$/i.test(x.sev))[0] || errs[0] || {}).why || ("HTTP " + resp.status)),
+           warn: errs.filter((x) => /^Warning$/i.test(x.sev)).map((x) => x.why).slice(0, 2) };
+}
+/* そのポリシー名の番号。そのポリシーで出ている自分の出品（D1 の控え）を GetItem で読んで知る。 */
+async function shipPolIdOf(env, run, token, name, cache) {
+  const key = String(name || "").trim().toLowerCase();
+  if (!key) return "";
+  if (cache[key] !== undefined) return cache[key];
+  cache[key] = "";
+  const q = await env.DB.prepare(
+    `SELECT ebay_item_id AS id FROM items WHERE LOWER(TRIM(COALESCE(ebay_ship_profile,'')))=?1
+       AND COALESCE(ebay_item_id,'')<>'' ORDER BY updated_at DESC LIMIT 5`).bind(key).all();
+  for (const r of ((q && q.results) || [])) {
+    let g = null;
+    try { g = await ebayGetOne(env, run, token, String(r.id)); } catch (e) { g = null; }
+    if (g && g.ok && g.ship_profile_id && String(g.ship_profile).trim().toLowerCase() === key) {
+      cache[key] = g.ship_profile_id;
+      break;
+    }
+  }
+  return cache[key];
+}
+async function shipPolSet(env, ids, dry) {
+  const out = { at: nowIso(), dry: !!dry, ok: false, rows: [], n: { done: 0, plan: 0, same: 0, skip: 0, fail: 0 } };
+  const run = newRun("ship-policy");
+  try {
+    let st = {};
+    try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+    const rules = DUTYRULE.parse(st.dutyKinds);
+    let token = "";
+    try { token = await ebayToken(env, run); } catch (e) { token = ""; }
+    if (!token) { out.err = "eBay の鍵がありません"; return out; }
+    const cache = {};
+    for (const id of (ids || []).slice(0, SHIP_POL_MAX)) {
+      const x = { id: id };
+      let g = null;
+      try { g = await ebayGetOne(env, run, token, id); } catch (e) { g = null; }
+      if (!g || !g.ok) { x.act = "fail"; x.why = "出品を読めませんでした（" + String((g && g.why) || "").slice(0, 120) + "）"; }
+      else {
+        x.from = g.ship_profile; x.cat = g.cat;
+        const rule = DUTYRULE.ofCat(rules, g.cat);
+        if (!rule || !rule.policy) { x.act = "skip"; x.why = "関税の高い種類のカテゴリではありません（カテゴリ " + (g.cat || "—") + "）"; }
+        else if (DUTYRULE.samePolicy(rule, g.ship_profile)) { x.act = "same"; x.to = rule.policy; x.why = "もう " + rule.policy + " です"; }
+        else {
+          x.to = rule.policy;
+          const pid = await shipPolIdOf(env, run, token, rule.policy, cache);
+          if (!pid) { x.act = "fail"; x.why = rule.policy + " の番号が分かりません（このポリシーで出ている出品が見つかりません）"; }
+          else if (dry) { x.act = "plan"; x.why = "変える予定（下見）"; }
+          else {
+            const r = await shipPolRevise(env, run, token, id, pid, rule.policy);
+            if (r.ok) {
+              x.act = "done"; x.why = "変えました" + (r.warn.length ? ("（eBay の注意：" + r.warn.join(" ／ ") + "）") : "");
+              await env.DB.prepare(`UPDATE items SET ebay_ship_profile=?1 WHERE ebay_item_id=?2`).bind(rule.policy, id).run();
+            } else { x.act = "fail"; x.why = "eBay が断りました：" + r.why; }
+          }
+        }
+      }
+      out.n[x.act] = (out.n[x.act] || 0) + 1;
+      out.rows.push(x);
+    }
+    out.ok = true;
+  } catch (e) {
+    out.err = String((e && e.message) || e).slice(0, 200);
+  } finally {
+    try { await stateSet(env, SHIP_POL_LAST, JSON.stringify(out)).run(); } catch (e) {}
+    try { await saveRun(env, run); } catch (e) {}
+  }
+  return out;
+}
+async function jobShipPolicyKick(env) {
+  let k = "";
+  try { k = String(await stateGet(env, SHIP_POL_KICK) || ""); } catch (e) { k = ""; }
+  if (!k) return { ok: true, skip: "no_kick" };
+  try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(SHIP_POL_KICK).run(); } catch (e) {}
+  return await shipPolSet(env, holdIdsOf(k), /^dry:/.test(k));
 }
 /* ===== 8.127（カジの依頼）手で直した出品（自動で触らない）=====
    eBay の側で手で直した出品（数量0にした・値上げした）を、自動の処理が元に戻さないようにする。
@@ -26068,6 +26192,8 @@ export default {
         try { await jobSubKick(env, {}); } catch (e) { /* 止めない */ }
         /* 8.121 Actions の「半額コードの試し」の印があれば（無ければ何もしない）。 */
         try { await jobShopDiscountKick(env); } catch (e) { /* 止めない */ }
+        /* 8.131 Actions の「配送ポリシーを書き換える」の印があれば（無ければ何もしない）。 */
+        try { await jobShipPolicyKick(env); } catch (e) { /* 止めない */ }
         /* 8.130 Actions の「出品の様子を見る」の印があれば（無ければ何もしない）。 */
         try { await jobItemLookKick(env); } catch (e) { /* 止めない */ }
         /* 8.125 モニターの見回り（終わる人のロールを外す・知らせ）。対象がいなければ何もしない。 */
@@ -26265,6 +26391,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   urlGap, dcTextSafe,
   /* 8.127 手で直した出品（自動で触らない）・関税の高い種類。 */
   holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats, dutyFeeOf, itemLook, jobItemLookKick, ebayGetOne,
+  shipPolSet, jobShipPolicyKick, shipPolBody,
   /* 8.125 モニターをボタンで始める。 */
   monSettings, monOffWhy, monUrlOf, dcSigOk, dcBornMs, dcHook, monStart, monTextStart, monTextWarn, monTextEnd,
   monTextState, monCodeLine, monCodeNew, monDiscInput, monCodeMake, monEndOne, jobMonTick, monCodeUsed,

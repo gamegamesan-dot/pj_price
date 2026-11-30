@@ -235,6 +235,27 @@ export function itemLookKickSql(ids, now) {
   return "INSERT INTO sync_state (k,v,updated_at) VALUES ('item.look.kick','" + ids.join(" ") + "','" + t + "') "
     + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
 }
+/* 8.131 関税の高い種類の出品の配送ポリシーを書き換える印（dry なら下見だけ）。 */
+export function shipPolKickSql(ids, dry, now) {
+  const t = String(now).replace(/[^0-9TZ:.\-]/g, "");
+  return "INSERT INTO sync_state (k,v,updated_at) VALUES ('ship.policy.kick','" + (dry ? "dry:" : "") + ids.join(" ") + "','" + t + "') "
+    + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
+}
+export const Q_SHIP_POL = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('ship.policy.kick','ship.policy.last')";
+export function shipPolText(v) {
+  let o = {};
+  try { o = JSON.parse(String(v || "{}")) || {}; } catch (e) { return ["（読めませんでした）"]; }
+  const n = o.n || {};
+  const ja = { done: "変えた", plan: "変える予定", same: "もう変わっている", skip: "対象外", fail: "変えられなかった" };
+  const out = ["見た時刻 " + clean(o.at, 30) + (o.dry ? "　**下見（eBay に書き込んでいません）**" : "　eBay に書き込みました")
+    + "　変えた " + (Number(n.done) || 0) + "・予定 " + (Number(n.plan) || 0) + "・もう " + (Number(n.same) || 0)
+    + "・対象外 " + (Number(n.skip) || 0) + "・変えられなかった " + (Number(n.fail) || 0)
+    + (o.err ? ("　エラー " + clean(o.err, 120)) : "")];
+  for (const x of (o.rows || []))
+    out.push(clean(x.id, 14) + " | " + (ja[x.act] || clean(x.act, 10)) + " | " + (clean(x.from, 40) || "—") + " → " + (clean(x.to, 40) || "—")
+      + " | " + clean(x.why, 260));
+  return out;
+}
 export const Q_ITEM_LOOK = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('item.look.kick','item.look.last')";
 const ACT_JA = { "": "何もしない", zero: "数量0", up: "値上げ", relist: "数量1に戻す", restock: "売値を直して数量1に戻す",
                  hold: "手で直した出品なので触らない" };
@@ -375,6 +396,29 @@ function main() {
         console.log(r.status === 0 ? "\n出品の様子を見る印を置きました。pj-sync の15分ごとの回が拾います（次に item_check を流すと出ます）。"
           : ("\n印を置けませんでした（終了コード " + r.status + "）"));
       }
+    }
+  }
+  if (args.includes("--ship-policy")) {
+    console.log("\n=== 関税の高い種類の出品の配送ポリシー（前の回の結果）===");
+    const l = q(Q_SHIP_POL);
+    if (!l.ok) console.log("読めませんでした：" + clean(l.err, 200));
+    else {
+      const wait = (l.rows || []).filter((r) => r.k === "ship.policy.kick")[0];
+      const last = (l.rows || []).filter((r) => r.k === "ship.policy.last")[0];
+      if (wait) console.log("（前に頼んだぶんを、まだ見ていません：" + clean(wait.updated_at, 30) + "）");
+      if (!last) console.log("（まだありません）");
+      else for (const line of shipPolText(last.v)) console.log(line);
+    }
+    const ids = itemIdsOf(process.env.SHIP_POLICY || at("--ship-policy")).slice(0, 40);
+    if (ids.length) {
+      const dry = process.env.SHIP_POLICY_DRY === "true";
+      const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+        local ? "--local" : "--remote", "--command", shipPolKickSql(ids, dry, new Date().toISOString())],
+        { encoding: "utf8", windowsHide: true });
+      console.log(r.status === 0
+        ? ("\n" + ids.length + "件の配送ポリシーを" + (dry ? "下見する" : "書き換える") + "印を置きました。pj-sync の15分ごとの回が拾います"
+          + "（次に ship_policy を空のまま流すと、結果が出ます）。")
+        : ("\n印を置けませんでした（終了コード " + r.status + "）"));
     }
   }
   if (args.includes("--sub-count")) {
