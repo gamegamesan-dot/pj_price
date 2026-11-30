@@ -251,6 +251,8 @@ console.log('\n=== ⑨ ⚙のほかの欄も残る（4）===');
          'memLinkCust','memLinkDc','memLinkPlan','memLinkName',
          /* 8.118 つなぐときの紹介者（その回だけ。紹介者は pj-sync の会員の行に控える）。 */
          'memLinkRef',
+         /* 8.127 自動で触らない出品の ItemID を貼る欄（その回だけ。登録先は pj-sync の auto_hold）。 */
+         'holdIn','holdNote',
          /* 8.60 ⚙を探す検索欄（その回だけ・控える意味がない）。 */
          'cfgFind',
          /* 8.65 eBayカテゴリを足すときの入れ物（その回だけ）。

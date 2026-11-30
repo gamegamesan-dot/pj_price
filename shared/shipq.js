@@ -6,7 +6,7 @@
    pj が持つのは「一覧」と「読む口・書く口」まで。**買い手の氏名・住所・電話・メールは持たない。**
 
    ここに置くもの
-     KINDS_DEF      … 内容品の表の初期値（⚙ shipKinds が空のときに使う）
+     KINDS_DEF      … 内容品の表の初期値（⚙ shipKinds の行は、これに重ねる。8.127）
      kindsOf(text)  … 内容品の表（1行＝ 種類|内容品名|HSコード|原産国|電池|規制の質問の答え）
      kindKey(sku, cat) … その品の種類の鍵（SKU が「カートリッジのみ」なら cart、ほかは eBay のカテゴリ番号）
      wayOf(country, cfg) … 送り方（アメリカ＝Zonos／それ以外＝国際郵便マイページ。⚙で変えられる）
@@ -72,20 +72,32 @@
     return "";
   }
 
-  /* 内容品の表。空・読めないときは初期値。返り：{ 鍵: { key, name, hs, origin, battery, answer } } */
+  /* 内容品の表。返り：{ 鍵: { key, name, hs, origin, battery, answer } }
+     **初期値に、⚙に書いた行を重ねる**（8.127・カジの報告）。
+     前は「⚙に1行でも書くと、初期値をぜんぶ捨てて⚙の行だけ」にしていたので、ポーチの行を足したら
+     ゲームソフト・カートリッジ・フィギュアの行が消えて「内容品の表が未登録」になっていた。
+       ・同じ種類の行は⚙が勝つ（初期値を書き換えられる）
+       ・⚙に書いていない初期値の種類は残る
+       ・内容品名を空にした行（例 `261068|`）は、その種類を「未登録」に戻す（初期値を止めたいとき） */
   function kindsOf(text) {
-    var t = s(text).trim() ? s(text) : KINDS_DEF;
-    var out = {}, lines = t.split(/\r?\n/);
-    for (var i = 0; i < lines.length; i++) {
-      var a = lines[i].split("|");
-      var k = s(a[0]).trim().toLowerCase();
-      if (!k || k.charAt(0) === "#") continue;
-      if (!/^(cart|\d{2,12})$/.test(k)) continue;
-      out[k] = { key: k, name: s(a[1]).trim().slice(0, 120), hs: s(a[2]).trim().slice(0, 20),
-                 origin: s(a[3]).trim().slice(0, 40),
-                 battery: /^(1|y|yes|あり|有)$/i.test(s(a[4]).trim()),
-                 answer: s(a[5]).trim().slice(0, 200) };
-    }
+    var out = {};
+    var read = function (t) {
+      var lines = s(t).split(/\r?\n/);
+      for (var i = 0; i < lines.length; i++) {
+        var a = lines[i].split("|");
+        var k = s(a[0]).trim().toLowerCase();
+        if (!k || k.charAt(0) === "#") continue;
+        if (!/^(cart|\d{2,12})$/.test(k)) continue;
+        var name = s(a[1]).trim().slice(0, 120);
+        if (!name) { delete out[k]; continue; }
+        out[k] = { key: k, name: name, hs: s(a[2]).trim().slice(0, 20),
+                   origin: s(a[3]).trim().slice(0, 40),
+                   battery: /^(1|y|yes|あり|有)$/i.test(s(a[4]).trim()),
+                   answer: s(a[5]).trim().slice(0, 200) };
+      }
+    };
+    read(KINDS_DEF);
+    read(text);
     return out;
   }
   function isCartSku(sku) { return /-C$/i.test(s(sku).trim()); }

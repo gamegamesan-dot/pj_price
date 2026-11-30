@@ -14,12 +14,22 @@ const env=makeEnv({ STAFF_KEY:'staff-key-123',
   EBAY_CLIENT_ID:'ci', EBAY_CLIENT_SECRET:'cs', EBAY_REFRESH_TOKEN:'rt',
   LWA_CLIENT_ID:'a', LWA_CLIENT_SECRET:'b', LWA_REFRESH_TOKEN:'c' });
 let sent=[], notes=[];
+let reads=[];
 globalThis.fetch=async(u,i)=>{
   const url=String(u);
   if(/identity\/v1\/oauth2\/token/.test(url))
     return new Response(JSON.stringify({access_token:'tok',expires_in:7200}),{status:200});
   if(/ws\/api\.dll/.test(url)){
     const call=(i.headers||{})['X-EBAY-API-CALL-NAME'];
+    /* 8.127：数量を戻す・売値を変える前に、出品のカテゴリを1件ずつ読む（GetItem・読むだけ）。
+       ここの出品はゲーム（139973）＝関税の高い種類ではない。 */
+    if(call==='GetItem'){
+      reads.push(String(i.body||''));
+      return new Response('<?xml version="1.0"?><GetItemResponse><Ack>Success</Ack><Item>'
+        +'<PrimaryCategory><CategoryID>139973</CategoryID></PrimaryCategory><SKU>W-X</SKU><Quantity>1</Quantity>'
+        +'<SellingStatus><QuantitySold>0</QuantitySold><ListingStatus>Active</ListingStatus>'
+        +'<CurrentPrice currencyID="USD">10</CurrentPrice></SellingStatus></Item></GetItemResponse>',{status:200});
+    }
     sent.push({ call:call, body:String(i.body||'') });
     return new Response('<?xml version="1.0"?><ReviseInventoryStatusResponse>'
       +'<Ack>Success</Ack></ReviseInventoryStatusResponse>',{status:200});

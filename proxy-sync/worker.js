@@ -79,6 +79,8 @@ import RANKSPD from "../shared/rankspd.js";
    運営への報告の文はこの1か所だけ（画面の「試しに作る」も同じものを読む）。 */
 import SUBAUTO from "../shared/subauto.js";
 import SHIPQ from "../shared/shipq.js";
+/* 8.127 アメリカの関税が高い種類の決まり（配送ポリシー・値上げ分）。 */
+import DUTYRULE from "../shared/dutyrule.js";
 
 const ALLOW_ORIGIN = "https://gamegamesan-dot.github.io";
 const MP_FE = "A1VC38T7YXB528";                      // amazon.co.jp
@@ -10086,7 +10088,7 @@ function mwCostText(c) {
         + "／Amazon ¥" + c.amz.toLocaleString("en-US") + "）") : "");
 }
 /* 1行ぶんの判定。値付けの式は shared/pricing.js のものだけを使う。 */
-function mwDropPlan(S, r, mw, mk, over, amz, st) {
+function mwDropPlan(S, r, mw, mk, over, amz, st, duty) {
   const o = { act: "", why: "", to: 0, qty: 0 };
   const qty = Number(r.ebay_qty) || 0;
   const now = Number(r.ebay_price) || 0;
@@ -10112,9 +10114,24 @@ function mwDropPlan(S, r, mw, mk, over, amz, st) {
   const w = Number(r.weight_g)
     || (Number(amz && amz.amz_g) > 0 ? Number(amz.amz_g) : 0)
     || (skuCatOf(r.prefix) === "game" ? 150 : 400);
-  const p = PRICING.priceFor(S, cost, w, 0);
+  const p0 = PRICING.priceFor(S, cost, w, 0);
   const ship = PRICING.model(S, { cost: cost, weight: w, flat: 0 });
-  const g = ship.zoneShipCharge(ship.basisZone);
+  /* 8.127（カジの依頼）アメリカの関税が高い種類（ポーチ類など）。
+     ・専用の配送ポリシーで出している行 … 売値と下限を「送料＋値上げ分 ≧ 売値×率＋手数料」を満たす額にし、
+       相場と比べる送料もそのポリシーのアメリカの送料にする
+     ・ほかのポリシーで出している行 … 自動では数量も売値も変えない（欠品の数量0だけは上で済ませている） */
+  const rule = (duty && duty.rule) || null;
+  if (rule && !DUTYRULE.samePolicy(rule, duty.prof)) {
+    o.duty = "policy";
+    o.why = "関税の高い種類（カテゴリ " + rule.cat + "）：配送ポリシーが " + (rule.policy || "（未設定）")
+      + " ではないので、自動では数量・売値を変えません";
+    return o;
+  }
+  const p = rule
+    ? { price: DUTYRULE.priceOf(rule, p0.price), floor: DUTYRULE.priceOf(rule, p0.floor) }
+    : p0;
+  const g = rule ? rule.ship : ship.zoneShipCharge(ship.basisZone);
+  if (rule) o.duty = "rule";
   /* 相場の上限（総額）。超える売値では出さない。 */
   const low = (mk && Number(mk.low) > 0) ? Number(mk.low)
             : ((mk && Number(mk.low_any) > 0) ? Number(mk.low_any) : 0);
@@ -10175,11 +10192,11 @@ async function jobMwDrop(env, opt) {
     /* W- の SKU を持つ出品だけ。 */
     const q = await env.DB.prepare(
       `SELECT asin, cond, title, ebay_item_id, ebay_sku, ebay_qty, ebay_price,
-              weight_g, prefix_x AS prefix
+              weight_g, prof, prefix_x AS prefix
          FROM (SELECT i.asin AS asin, i.cond AS cond, i.title AS title,
                       i.ebay_item_id AS ebay_item_id, i.ebay_sku AS ebay_sku,
                       i.ebay_qty AS ebay_qty, i.ebay_price AS ebay_price,
-                      i.weight_g AS weight_g,
+                      i.weight_g AS weight_g, i.ebay_ship_profile AS prof,
                       (SELECT s.prefix FROM skus s
                         WHERE s.asin=i.asin AND s.cond=i.cond LIMIT 1) AS prefix_x
                  FROM items i
@@ -10223,8 +10240,12 @@ async function jobMwDrop(env, opt) {
            FROM mw_amz WHERE jan IN (${marks})`).bind(...part).all();
       for (const x of (c && c.results) || []) azBy[x.jan] = x;
     }
+    /* 8.127 手で直した出品（自動で触らない）。数量を戻す・売値を変えることはしない。
+       **欠品の数量0だけは続ける**（売れてから仕入れられない、を防ぐため）。 */
+    const held = await holdSet(env);
+    res.hold = 0;
     /* 判定。 */
-    const todo = [];
+    let todo = [];
     for (const r of rows) {
       const j = mwJanOfSku(r.ebay_sku);
       if (!j) { res.skipped++; continue; }
@@ -10235,6 +10256,11 @@ async function jobMwDrop(env, opt) {
         continue;
       }
       if (only === "zero" && pl.act !== "zero") continue;   // 7.73
+      if (pl.act !== "zero" && held[String(r.ebay_item_id)]) {
+        res.hold++;
+        res.plan.push({ jan: j, why: "手で直した出品（自動で触らない）：" + pl.why, hold: true });
+        continue;
+      }
       /* 8.97 上限を超えたぶんも数える（次の回に回す件数を出すため）。 */
       res.need = (Number(res.need) || 0) + 1;
       if (todo.length >= limit) { res.left = (Number(res.left) || 0) + 1; continue; }
@@ -10245,8 +10271,43 @@ async function jobMwDrop(env, opt) {
                   cost_src: pl.cost_src || "", cost_text: pl.cost_text || "",
                   title: String(r.title || r.ebay_sku || ""),
                   asin: r.asin, cond: r.cond,
-                  sha: (mwBy[j] && mwBy[j].sha) || "" });
+                  sha: (mwBy[j] && mwBy[j].sha) || "", row: r });
     }
+    /* 8.127 アメリカの関税が高い種類（⚙ dutyKinds）。数量を戻す・売値を変える行だけ、eBay のカテゴリを確かめる。
+       ・カテゴリは1回調べたら控える（ship_cat）。確認の回は控えだけを見る（eBay を呼ばない）
+       ・実行の回でカテゴリが分からなかった行は、数量を戻さない（次の回に回す）。値上げは止めない */
+    const dRules = DUTYRULE.parse(ps.st.dutyKinds);
+    res.duty = 0; res.cat_wait = 0;
+    const chg = todo.filter((x) => x.act !== "zero");
+    if (Object.keys(dRules).length && chg.length) {
+      const cats = await itemCats(env, run, chg.map((x) => x.item_id), mode === "auto" && !res.guard);
+      todo = todo.filter((x) => {
+        if (x.act === "zero") return true;
+        const cat = cats[x.item_id];
+        if (cat === undefined) {
+          if (mode === "auto" && x.act !== "up") {
+            res.cat_wait++;
+            res.plan.push({ jan: x.jan, why: "eBay のカテゴリを確かめられなかったので、数量を戻すのは次の回に回します" });
+            return false;
+          }
+          return true;
+        }
+        const rule = DUTYRULE.ofCat(dRules, cat);
+        if (!rule) return true;
+        const pl2 = mwDropPlan(S, x.row, mwBy[x.jan], mkBy[x.jan], over, azBy[x.jan], ps.st,
+          { rule: rule, prof: String(x.row.prof || "") });
+        if (!pl2.act) {
+          res.duty++;
+          res.plan.push({ jan: x.jan, why: pl2.why || ("関税の高い種類（カテゴリ " + rule.cat + "）：変えるものはありません"), duty: true });
+          return false;
+        }
+        x.act = pl2.act; x.kind = (pl2.act === "up") ? "price" : pl2.act;
+        x.to = pl2.to; x.qty = pl2.qty;
+        x.why = pl2.why + "（関税の高い種類：" + DUTYRULE.text(rule) + "）";
+        return true;
+      });
+    }
+    for (const x of todo) delete x.row;
     /* 8.97 取り込みのたびの数量0（guard）：数量0にする出品が多すぎる回は、
        CSV の取得ミスなどで「ほとんどが欠品に見える」とみなし書き込まない。 */
     res.live = rows.filter((r) => (Number(r.ebay_qty) || 0) > 0).length;
@@ -12567,6 +12628,112 @@ async function shipCats(env, run, itemIds) {
     }
   }
   return by;
+}
+/* 8.127 出品の eBay のカテゴリ番号（控えを見て、無いぶんは fetch が真のときだけ GetItem で調べて控える）。
+   返り：{ ItemID: カテゴリ番号 }（分からなかった ItemID は入らない）。 */
+const ITEM_CAT_MAX = 60;               // 1回に新しく調べる数（MW 無在庫の1回の上限と同じ）
+async function itemCats(env, run, itemIds, fetchNew) {
+  const by = {};
+  if (!(await colOk(env, "ship_cat", "cat"))) return by;
+  const ids = Array.from(new Set((itemIds || []).map((x) => String(x || "")).filter(Boolean)));
+  for (let i = 0; i < ids.length; i += 50) {
+    const part = ids.slice(i, i + 50);
+    const q = await env.DB.prepare(
+      `SELECT item_id, cat FROM ship_cat WHERE item_id IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+    for (const r of ((q && q.results) || [])) if (String(r.cat || "")) by[String(r.item_id)] = String(r.cat);
+  }
+  if (!fetchNew) return by;
+  const miss = ids.filter((x) => by[x] === undefined).slice(0, ITEM_CAT_MAX);
+  if (!miss.length) return by;
+  let token = "";
+  try { token = await ebayToken(env, run); } catch (e) { token = ""; }
+  for (const id of (token ? miss : [])) {
+    let got = null;
+    try { got = await ebayGetOne(env, run, token, id); } catch (e) { got = null; }
+    if (!got || !got.ok || !got.cat) continue;
+    by[id] = got.cat;
+    await env.DB.prepare(
+      `INSERT INTO ship_cat (item_id,cat,at) VALUES (?1,?2,?3)
+       ON CONFLICT(item_id) DO UPDATE SET cat=excluded.cat, at=excluded.at`).bind(id, got.cat, nowIso()).run();
+  }
+  return by;
+}
+/* ===== 8.127（カジの依頼）手で直した出品（自動で触らない）=====
+   eBay の側で手で直した出品（数量0にした・値上げした）を、自動の処理が元に戻さないようにする。
+   ItemID で控える（auto_hold）。控えた出品には、**数量を戻すこと・売値を変えること**をしない
+   （MW 無在庫の「数量1に戻す」「売値を直して戻す」「値上げ」）。
+   **欠品の数量0だけは続ける**（MW に在庫が無いのに売れる、を防ぐため）。 */
+const HOLD_MAX = 500;                  // 1回に登録できる数
+async function holdOk(env) { return await colOk(env, "auto_hold", "item_id"); }
+async function holdSet(env) {
+  const by = {};
+  if (!(await holdOk(env))) return by;
+  const q = await env.DB.prepare(`SELECT item_id FROM auto_hold LIMIT 5000`).all();
+  for (const r of ((q && q.results) || [])) by[String(r.item_id)] = 1;
+  return by;
+}
+/* 文の中から ItemID（9〜14桁の数字）を拾う。 */
+function holdIdsOf(v) {
+  const src = Array.isArray(v) ? v.join(" ") : String(v == null ? "" : v);
+  const out = [];
+  for (const m of (src.match(/\d{9,14}/g) || [])) if (out.indexOf(m) < 0) out.push(m);
+  return out;
+}
+async function holdList(env) {
+  const res = { ok: false, rows: [], n: 0 };
+  if (!(await holdOk(env))) { res.error = "no_table"; res.detail = "auto_hold がありません（migrate-0083-auto-hold.sql）"; return res; }
+  const q = await env.DB.prepare(
+    `SELECT h.item_id AS item_id, h.note AS note, h.at AS at,
+            i.ebay_sku AS sku, i.ebay_qty AS qty, i.ebay_price AS price, i.title AS title,
+            i.ebay_ship_profile AS prof
+       FROM auto_hold h LEFT JOIN items i ON i.ebay_item_id = h.item_id
+      ORDER BY h.at DESC, h.item_id ASC LIMIT 2000`).all();
+  res.rows = ((q && q.results) || []).map((r) => ({
+    item_id: String(r.item_id || ""), note: String(r.note || ""), at: String(r.at || ""),
+    known: r.sku !== null && r.sku !== undefined, sku: String(r.sku || ""),
+    qty: (r.qty === null || r.qty === undefined) ? null : Number(r.qty),
+    price: (r.price === null || r.price === undefined) ? null : Number(r.price),
+    title: String(r.title || "").slice(0, 80), prof: String(r.prof || "") }));
+  res.n = res.rows.length; res.ok = true;
+  return res;
+}
+async function holdAdd(env, body) {
+  const res = { ok: false, added: 0, same: 0 };
+  if (!(await holdOk(env))) { res.error = "no_table"; res.detail = "auto_hold がありません（migrate-0083-auto-hold.sql）"; return res; }
+  const ids = holdIdsOf((body || {}).ids);
+  if (!ids.length) { res.error = "no_ids"; res.detail = "ItemID（9〜14桁の数字）が見つかりません"; return res; }
+  if (ids.length > HOLD_MAX) { res.error = "too_many"; res.detail = "1回に登録できるのは " + HOLD_MAX + "件までです"; return res; }
+  const note = String((body || {}).note == null ? "" : (body || {}).note).trim().slice(0, 80);
+  const now = nowIso();
+  for (const id of ids) {
+    const r = await env.DB.prepare(
+      `INSERT INTO auto_hold (item_id,note,at,created_at) VALUES (?1,?2,?3,?3)
+       ON CONFLICT(item_id) DO NOTHING`).bind(id, note, now).run();
+    if (Number(((r || {}).meta || {}).changes || 0) === 1) res.added++; else res.same++;
+  }
+  /* pj が知らない ItemID（出品の取り込みにまだ無い）は、数だけ返す（登録はする）。 */
+  let known = 0;
+  for (let i = 0; i < ids.length; i += 50) {
+    const part = ids.slice(i, i + 50);
+    const k = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM items WHERE ebay_item_id IN (${part.map(() => "?").join(",")})`).bind(...part).first();
+    known += Number((k || {}).n) || 0;
+  }
+  res.n = ids.length; res.unknown = Math.max(0, ids.length - known);
+  res.ok = true;
+  return res;
+}
+async function holdDel(env, body) {
+  const res = { ok: false, removed: 0 };
+  if (!(await holdOk(env))) { res.error = "no_table"; return res; }
+  const ids = holdIdsOf((body || {}).ids);
+  if (!ids.length) { res.error = "no_ids"; res.detail = "ItemID が見つかりません"; return res; }
+  for (const id of ids) {
+    const r = await env.DB.prepare(`DELETE FROM auto_hold WHERE item_id=?1`).bind(id).run();
+    res.removed += Number(((r || {}).meta || {}).changes || 0);
+  }
+  res.ok = true;
+  return res;
 }
 /* 発送待ちの一覧（画面と Claude の両方が読む）。 */
 async function shipList(env, opt) {
@@ -24346,7 +24513,7 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   "mw_csv_runs", "mw_move", "mw_stat",
   "mw_notify", "mw_pic_ng", "mw_rst_runs", "mw_runs", "mw_same", "mw_stock", "mw_sub", "one_item",
   "ebay_cat", "ebay_stat",
-  "mem", "mem_log", "mem_order", "mon",
+  "auto_hold", "mem", "mem_log", "mem_order", "mon",
   "os_item", "os_pick", "sub_draft",
   "ship", "ship_cat", "sub_buy", "sub_del", "sub_post", "sub_order", "sub_stop",
   "order_queue", "orders",
@@ -24496,6 +24663,8 @@ const SCHEMA_FIX = [
   ["ship", "migrate-0081-ship.sql"],
   /* 8.125 モニター（ボタンで始める）の表（mon）。名前が短いので後ろに置く。 */
   ["mon", "migrate-0082-mon.sql"],
+  /* 8.127 手で直した出品（自動で触らない）。 */
+  ["auto_hold", "migrate-0083-auto-hold.sql"],
 ];
 function schemaFixOf(name) {
   const n = String(name || "");
@@ -24945,6 +25114,9 @@ export default {
        v374 では口の側に「管理者だけ」と書きながら、ここで止めていなかった（8.125 で直した）。 */
     if (role !== "admin" && url.pathname.indexOf("/ship/") === 0)
       return forbidStaff("発送待ちは管理者用のキーが必要です", [], origin);
+    /* 8.127 手で直した出品（自動で触らない）の登録も**管理者だけ**（自動の動きを変えるため）。 */
+    if (role !== "admin" && (url.pathname === "/hold" || url.pathname.indexOf("/hold/") === 0))
+      return forbidStaff("自動で触らない出品の登録は管理者用のキーが必要です", [], origin);
     /* 8.125 モニター（ボタンで始める）の一覧と操作も**管理者だけ**（Discord の番号と半額コードが見えるため）。 */
     if (role !== "admin" && (url.pathname === "/mon" || url.pathname.indexOf("/mon/") === 0))
       return forbidStaff("モニターの一覧は管理者用のキーが必要です", [], origin);
@@ -25309,6 +25481,13 @@ export default {
       if (request.method === "POST" && /^\/ship\/(weight|start|done|hold|free)$/.test(url.pathname)) {
         const b = await request.json().catch(() => ({}));
         return json(await shipSet(env, url.pathname.slice(6), b), 200, origin);
+      }
+      /* 8.127 手で直した出品（自動で触らない）の一覧・登録・外す。 */
+      if (request.method === "GET" && url.pathname === "/hold")
+        return json(await holdList(env), 200, origin);
+      if (request.method === "POST" && (url.pathname === "/hold/add" || url.pathname === "/hold/del")) {
+        const b = await request.json().catch(() => ({}));
+        return json(url.pathname === "/hold/add" ? await holdAdd(env, b) : await holdDel(env, b), 200, origin);
       }
       /* 8.125（段2）モニター（ボタンで始める）の一覧と操作。 */
       if (request.method === "GET" && url.pathname === "/mon")
@@ -25977,6 +26156,8 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   shopDiscountTest, jobShopDiscountKick, shopDiscInput,
   /* 8.126 Discord に送る文の URL のすぐ後ろ。 */
   urlGap, dcTextSafe,
+  /* 8.127 手で直した出品（自動で触らない）・関税の高い種類。 */
+  holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats,
   /* 8.125 モニターをボタンで始める。 */
   monSettings, monOffWhy, monUrlOf, dcSigOk, dcBornMs, dcHook, monStart, monTextStart, monTextWarn, monTextEnd,
   monTextState, monCodeLine, monCodeNew, monDiscInput, monCodeMake, monEndOne, jobMonTick, monCodeUsed,

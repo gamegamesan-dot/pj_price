@@ -2362,6 +2362,9 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="row"><label>為替・入金コスト</label><input type="number" id="fxc" value="2" step="0.1" inputmode="decimal"><span class="unit">%</span></div>
       <div class="row"><label>米国関税・通関手数料</label><input type="number" id="duty" value="13.74" step="0.5" inputmode="decimal" readonly><span class="unit">% + ¥562</span></div>
       <div class="chk"><input type="checkbox" id="dutyShip"><label for="dutyShip" style="flex:1">関税の課税ベースに送料を含む</label></div>
+      <!-- 8.127（カジの依頼）アメリカの関税が高い種類（ポーチ類など）。決まりは shared/dutyrule.js の1か所。 -->
+      <div class="rowv"><label for="dutyKinds">アメリカの関税が高い種類（専用の配送ポリシーと値上げ）</label><textarea id="dutyKinds" rows="3" placeholder="171831|W2000-MW-POUCH|25|55|3" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
+      <div class="note2" style="margin-top:0">1行に <code>eBay のカテゴリ番号|配送ポリシー名|アメリカの送料($)|関税率(%)|手数料($)</code>。<b>初期値</b>は <code>171831|W2000-MW-POUCH|25|55|3</code>（ポーチ類・中国製の布製ケース）で、<b>ここに書いた行は初期値に重ねます</b>（同じカテゴリ番号の行はここが勝ち、書いていない初期値は残ります。関税率を 0 にした行は「その種類は決まりなし」）。この種類は、<b>アメリカの送料＋値上げ分 ≧ 売値×関税率＋手数料</b>を満たす売値にします（値上げ分＝いつもの売値に足すぶん）。満たす売値が相場の上限を超える商品は出しません。pj-sync は、この種類の出品が<b>専用の配送ポリシーで出ているときだけ</b>、数量を戻す・売値を直すことをします（ほかのポリシーで出ている行は、自動では変えません）。</div>
       <div class="chk"><input type="checkbox" id="taxRefund"><label for="taxRefund" style="flex:1">輸出免税で仕入の消費税を控除</label></div>
       <div class="chk"><input type="checkbox" id="stampDisc"><label for="stampDisc" id="stampDiscLabel" style="flex:1"></label></div>
       <div class="row"><label>米国向け送料の建て方</label>
@@ -2466,6 +2469,18 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" style="margin-top:0">売れてから仕入れる出品（CustomLabel が M-、または行のボタンで印を付けた出品）の上限です。超えると警告を出します。0 で上限なし。</div>
       <div class="chk" style="margin-top:8px"><input type="checkbox" id="syncOnHand" checked><label for="syncOnHand" style="flex:1">名簿を送るとき、FBA在庫が未確認の行に「手元在庫あり」を付ける</label></div>
       <div class="note2" style="margin-top:0">仕入れてすぐeBayに出し、FBA納品はその後になる運用のためです。印が付いた行はFBAが0でも売り越しの警告を出しません。</div>
+      <!-- 8.127（カジの依頼）手で直した出品（自動で触らない）。eBay の側で数量0にした・値上げした出品を、
+           自動の処理（MW 無在庫の「数量1に戻す」「売値を直す」）が元に戻さないように、ItemID で控える。 -->
+      <div class="note2" style="margin:10px 0 2px"><b>手で直した出品（自動で触らない）</b></div>
+      <div class="note2" style="margin:0 0 6px">eBay の側で<b>手で数量0にした・値上げした出品</b>を、自動の処理が元に戻さないようにします。<b>ItemID</b> を貼って登録すると、その出品には<b>数量を戻すこと・売値を変えること</b>をしません（MW 無在庫の「数量1に戻す」「売値を直して戻す」「値上げ」）。<b>欠品の数量0だけは続けます</b>（MW に在庫が無いのに売れる、を防ぐため）。</div>
+      <div class="rowv"><label for="holdIn">ItemID（何件でも・改行や空白で区切る）</label><textarea id="holdIn" rows="4" placeholder="236012345678&#10;236012345679" inputmode="numeric" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
+      <div class="row"><label for="holdNote">覚え書き（任意）</label><input type="text" id="holdNote" value="" maxlength="80" placeholder="例：ポーチ 関税55%" style="flex:1"></div>
+      <div style="display:flex;gap:6px;margin-top:6px">
+        <button class="btn cfgprice" id="holdAddBtn" onclick="holdAddGo();return false" style="flex:1">登録する</button>
+        <button class="btn cfgprice" id="holdListBtn" onclick="holdListGo();return false" style="flex:1">登録した出品を見る</button>
+      </div>
+      <div class="note2" id="holdMsg" style="margin-top:2px"></div>
+      <div id="holdBox"></div>
       </div>
     </details>
   </section>
@@ -2973,7 +2988,7 @@ body.staff #syncOnHandFix{display:none !important}
       <!-- 8.123 発送待ち（ラベル作成）の決まり。8.124 で「販売連携の上限と印」からここ（固定の設定）へ移した。
            決まりは shared/shipq.js の1か所（pj-sync も同じものを読む）。欄の id は変えていない。 -->
       <div class="rowv"><label for="shipKinds">内容品の表（種類ごと）</label><textarea id="shipKinds" rows="5" placeholder="139973|Video game software (No battery)|||0|" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
-      <div class="note2" style="margin-top:0">1行に <code>種類|内容品名（英語）|HSコード|原産国|電池（0／1）|Zonos の規制の質問の答え</code>。種類は <b>eBay のカテゴリ番号</b>（例 139973＝ゲーム）か、<code>cart</code>（カートリッジのみ＝SKU の末尾が -C）。<b>空なら初期値</b>（ゲームソフト・カートリッジのみ・フィギュア）を使います。表に無い種類と、電池が 1 の種類の注文は「要確認」になります。HS コードは空でもかまいません（アメリカあてで空のときは一覧に印が出ます）。</div>
+      <div class="note2" style="margin-top:0">1行に <code>種類|内容品名（英語）|HSコード|原産国|電池（0／1）|Zonos の規制の質問の答え</code>。種類は <b>eBay のカテゴリ番号</b>（例 139973＝ゲーム）か、<code>cart</code>（カートリッジのみ＝SKU の末尾が -C）。<b>ここに書いた行は初期値（ゲームソフト・カートリッジのみ・フィギュア）に重ねます</b>（同じ種類の行はここが勝ち、書いていない初期値は残ります。内容品名を空にした行は、その種類を未登録に戻します）を使います。表に無い種類と、電池が 1 の種類の注文は「要確認」になります。HS コードは空でもかまいません（アメリカあてで空のときは一覧に印が出ます）。</div>
       <div class="row"><label for="shipWayUs">送り方：アメリカ／それ以外</label><select id="shipWayUs"><option value="zonos" selected>Zonos</option><option value="jppost">国際郵便マイページ</option></select><select id="shipWayOther"><option value="jppost" selected>国際郵便マイページ</option><option value="zonos">Zonos</option></select></div>
       <div class="row"><label for="shipEmsG">「要確認（EMS）」にする重さ／3辺の合計</label><input type="number" id="shipEmsG" value="2000" step="100" min="100" max="30000" inputmode="numeric"><input type="number" id="shipEmsCm" value="90" step="5" min="30" max="300" inputmode="numeric"><span class="unit">g／cm 超</span></div>
       <div class="row"><label for="shipSvcEco">配送の種類の言葉：エコノミー／スタンダード</label><input type="text" id="shipSvcEco" value="Economy" inputmode="text"><input type="text" id="shipSvcStd" value="Standard" inputmode="text"></div>
@@ -3234,6 +3249,7 @@ body.staff #syncOnHandFix{display:none !important}
 <!-- 8.108 eBay の英題の決まり（種類の語・宣伝の言葉・全部大文字・80字）。 -->
 <script src="./shared/titlefit.js"></script>
 <script src="./shared/shipq.js"></script>
+<script src="./shared/dutyrule.js"></script>
 <!-- 会員向け Discord のプランとカード（8.11）。pj-sync も同じこれを読む。 -->
 <script src="./shared/subplan.js"></script>
 <!-- 8.37 売り方ごとの「赤字にならない売値」（Amazon 自己配送・FBA・
@@ -3300,6 +3316,9 @@ if(typeof PJ_TITLEFIT==='undefined')
 /* 8.123 eBay の「発送待ち」の決まり（内容品の表・送り方・状態）。 */
 if(typeof PJ_SHIPQ==='undefined')
   throw new Error('shared/shipq.js が読み込めていません（発送待ちの決まり）');
+/* 8.127 アメリカの関税が高い種類の決まり（pj-sync も同じこれを読む）。 */
+if(typeof PJ_DUTYRULE==='undefined')
+  throw new Error('shared/dutyrule.js が読み込めていません（関税の高い種類の決まり）');
 /* 8.11（【Y】）会員向け Discord のプランの表とカードの作り方。
    pj-sync（配信）も同じこれを読む。 */
 if(typeof PJ_SUBPLAN==='undefined')
@@ -4041,6 +4060,8 @@ var ADV_SUB=['subHour','subDomain',
              /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
              'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
+             /* 8.127 アメリカの関税が高い種類（pj-sync も読む）。 */
+             'dutyKinds',
              /* 8.18 今日の配信の案（振り分けの決まり）。
                 8.21 通常版でない言葉（足す分）。pj-sync も同じ判定を使う。 */
              'subStockPct','subWantQty','subQtyDays','subNormalNg',
@@ -8450,6 +8471,8 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
                  'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
+                 /* 8.127 アメリカの関税が高い種類。 */
+                 'dutyKinds',
                  /* 8.18 今日の配信の案（振り分けの決まり）。
                     8.21 通常版でない言葉（足す分）。 */
                  'subStockPct','subWantQty','subQtyDays','subNormalNg',
@@ -22240,6 +22263,75 @@ function memTagSay(sy){
     +((+(sy||{}).tag_fail)?('・<b style="color:var(--bad)">付けられなかった '+mwN(+sy.tag_fail)+'</b>'):'')
     +(why.length?('<br><span class="note2">'+esc(why[0])+'</span>'):'');
 }
+/* ===== 8.127（カジの依頼）手で直した出品（自動で触らない）=====
+   eBay の側で手で直した出品を、ItemID で pj-sync に控える（GET /hold・POST /hold/add・/hold/del）。
+   控えた出品には、pj-sync が数量を戻すこと・売値を変えることをしない（欠品の数量0だけは続ける）。 */
+function holdMsg(t,bad){
+  var el=$('holdMsg'); if(!el)return;
+  el.innerHTML=(bad?'<b style="color:var(--bad)">':'<b>')+t+'</b>';
+}
+function holdIdsOf(v){
+  var out=[], m=String(v==null?'':v).match(/\d{9,14}/g)||[];
+  m.forEach(function(x){ if(out.indexOf(x)<0)out.push(x); });
+  return out;
+}
+function holdRowsHtml(d){
+  var rows=(d||{}).rows||[];
+  var head='<div class="note2" style="margin:4px 0 0"><b>自動で触らない出品 '+mwN(rows.length)+'件</b></div>';
+  if(!rows.length)return head+'<div class="note2">まだ登録がありません。</div>';
+  return head+'<div class="note2" style="margin:4px 0 0">'+rows.map(function(r){
+    var id=String(r.item_id||'').replace(/\D/g,'');
+    return '<div style="margin:5px 0">'
+      +'<b>'+esc(id)+'</b>'
+      +(r.known
+        ?('　'+esc(String(r.sku||''))+'　数量 '+((r.qty===null||r.qty===undefined)?'—':mwN(+r.qty))
+          +'　$'+((r.price===null||r.price===undefined)?'—':(+r.price).toFixed(2))
+          +(String(r.prof||'')?('　'+esc(String(r.prof))):''))
+        :'　<span style="color:var(--bad)">pj の出品の取り込みにまだありません（登録はしてあります）</span>')
+      +(String(r.note||'')?('　〔'+esc(String(r.note))+'〕'):'')
+      +(String(r.title||'')?('<br><span style="opacity:.8">'+esc(String(r.title).slice(0,60))+'</span>'):'')
+      +'　<button class="btn" type="button" data-hold-del="'+esc(id)+'" style="padding:3px 8px;font-size:12px">外す</button>'
+      +'</div>';
+  }).join('')+'</div>';
+}
+function holdListGo(quiet){
+  if(roleDenyPrice('holdMsg'))return;
+  if(!quiet)holdMsg('見ています…');
+  return mwGet('/hold').then(function(d){
+    if(!d||d.error){ holdMsg('⚠ 見られませんでした：'+esc(String((d||{}).detail||(d||{}).error||'')),1); return; }
+    $('holdBox').innerHTML=holdRowsHtml(d);
+    if(!quiet)holdMsg('登録した出品（数量を戻す・売値を変えることを、自動ではしません）');
+  })['catch'](function(e){ holdMsg('⚠ '+esc(e.message),1); });
+}
+function holdAddGo(){
+  if(roleDenyPrice('holdMsg'))return;
+  var ids=holdIdsOf(($('holdIn')||{}).value);
+  if(!ids.length){ holdMsg('⚠ ItemID（9〜14桁の数字）を貼ってください',1); return; }
+  var note=String(($('holdNote')||{}).value||'').trim().slice(0,80);
+  holdMsg(mwN(ids.length)+'件を登録しています…');
+  return mwPost('/hold/add',{ ids:ids, note:note }).then(function(r){
+    holdMsg('✓ '+mwN(+r.n||0)+'件を受け取りました（新しく登録 '+mwN(+r.added||0)+'・登録済み '+mwN(+r.same||0)+'）'
+      +((+r.unknown>0)?('<br><span class="note2" style="color:var(--bad)">pj の出品の取り込みにまだ無い ItemID が '
+        +mwN(+r.unknown)+'件あります（番号を確かめてください。登録はしてあります）</span>'):''));
+    $('holdIn').value='';
+    return holdListGo(1);
+  })['catch'](function(e){ holdMsg('⚠ 登録できませんでした：'+esc(e.message),1); });
+}
+function holdDelGo(id){
+  if(roleDenyPrice('holdMsg'))return;
+  var one=String(id||'').replace(/\D/g,'');
+  if(!one)return;
+  holdMsg('外しています…');
+  return mwPost('/hold/del',{ ids:[one] }).then(function(r){
+    holdMsg('✓ 外しました（'+esc(one)+'）。これからは自動の処理の対象に戻ります');
+    return holdListGo(1);
+  })['catch'](function(e){ holdMsg('⚠ 外せませんでした：'+esc(e.message),1); });
+}
+document.addEventListener('click',function(e){
+  var t=e.target; if(!t||!t.getAttribute)return;
+  var a=t.getAttribute('data-hold-del');
+  if(a){ if(e.preventDefault)e.preventDefault(); holdDelGo(a); }
+});
 /* ===== 8.125（段2・カジの依頼）モニターを Discord のボタンで始める =====
    決まりは pj-sync の側（proxy-sync/worker.js の mon…）。ここは⚙の欄・一覧・ボタンだけ。
    **申し込みページの URL が入っていないあいだは、入にできない**（pj-sync の側でも受け付けない）。 */
@@ -33887,7 +33979,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v377';   // sw.js の const V と必ず同じ値にする
+var APP_V='v378';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

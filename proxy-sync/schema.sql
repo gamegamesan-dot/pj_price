@@ -1322,6 +1322,15 @@ CREATE TABLE IF NOT EXISTS ship_cat (
   at         TEXT
 );
 
+/* ===== 8.127 手で直した出品（自動で触らない・migrate-0083）=====
+   ItemID で控える。控えた出品には、数量を戻すこと・売値を変えることをしない。 */
+CREATE TABLE IF NOT EXISTS auto_hold (
+  item_id    TEXT PRIMARY KEY,
+  note       TEXT,
+  at         TEXT,
+  created_at TEXT NOT NULL
+);
+
 /* ===== 8.125 モニターを Discord のボタンで始める（migrate-0082）=====
    Discord の番号で控える（1人1回）。氏名・住所・メールは控えない。 */
 CREATE TABLE IF NOT EXISTS mon (
