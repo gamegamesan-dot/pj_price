@@ -18203,6 +18203,8 @@ async function monSettings(env) {
     ch: String(st.monBtnCh == null ? "" : st.monBtnCh).replace(/\D/g, ""),
     /* 8.133（段B）カジが Discord でモニターのロールを付けたら始める（既定 切）。 */
     roleOn: !!st.monRoleOn,
+    /* 8.134（カジの依頼）全件のチャンネル（始めたときの DM にリンクを入れる）。 */
+    allCh: String(st.monAllCh == null ? "" : st.monAllCh).replace(/\D/g, "").slice(0, 25),
   });
 }
 /* 受け付けない理由（画面と返事に出す）。受け付けるなら ''。 */
@@ -18271,6 +18273,19 @@ function monTextStart(row, cfg, now) {
     + (Number((cfg || {}).warnH) > 0
       ? "終了の前に DM でお知らせします。DM を切っている方は「モニターの状態を見る」でいつでも確かめられます。"
       : "残りの時間とコードは「モニターの状態を見る」でいつでも確かめられます。");
+}
+/* 8.134（カジの依頼）ロールで始めたときに本人へ送る DM：全件のチャンネルの場所（リンク）・終わりの日時・
+   購入には有料プランが要ること。半額コードは今までどおり前日の知らせで渡す。
+   リンクは行の最後に1つだけ置く（後ろに字を続けない・8.126）。 */
+function monTextRoleStart(row, cfg, now) {
+  const c = cfg || {}, end = Date.parse(String((row || {}).end_at || ""));
+  const link = (String(c.guild || "") && String(c.allCh || ""))
+    ? ("https://discord.com/channels/" + c.guild + "/" + c.allCh) : "";
+  return "Omakase Search のモニターを始めました。" + dcT(end, "f") + "（" + dcT(end, "R") + "）まで、全部の商品を見られます。\n"
+    + (link ? ("全部の商品はこちらのチャンネルです：\n" + link + "\n") : "")
+    + "購入には有料プランの会員になる必要があります（モニターのあいだは買えません）。\n"
+    + (c.url ? ("お申し込みはこちら：\n" + c.url + "\n") : "")
+    + "終わる前日に、有料プランを半額で始められるコードを DM でお送りします。";
 }
 /* 8.133（段B・カジの依頼）終わる前日の知らせに、有料プランの案内と、その人だけの半額コードを入れる。 */
 const MON_PLAN_LINE = "有料プランの会員になると、全部の商品を見続けられて、購入もできます。";
@@ -18626,8 +18641,17 @@ async function monRoleAdd(env, run, cfg, dc, ms, name, res) {
      ON CONFLICT(dc) DO NOTHING`).bind(dc, nm, from, end, now, now).run();
   const c = await monCodeMake(env, run, cfg, await monRow(env, dc));
   res.start++;
+  /* 8.134（カジの依頼）本人にも DM で知らせる。DM を受け取らない設定の人には、前日の知らせと同じく運営に文を出す。 */
+  const stxt = monTextRoleStart(await monRow(env, dc), cfg, Date.now());
+  const d = await monDm(env, run, dc, stxt);
+  if (d.ok) res.dm = (res.dm || 0) + 1;
   await notify(env, run, "🟢 モニターを始めました（Discord " + monLast4(dc) + "・" + jstText(end) + " まで）"
-    + "　半額コード：" + (c.ok ? "作りました" : "作れませんでした（15分ごとに作り直します）"), { ops: true });
+    + "　半額コード：" + (c.ok ? "作りました" : "作れませんでした（15分ごとに作り直します）")
+    + "　始めたときの DM：" + (d.ok ? "送りました" : "送れませんでした"), { ops: true });
+  if (!d.ok)
+    await notify(env, run, "⚠ モニターを始めたときの DM を送れませんでした（Discord " + monLast4(dc)
+      + "・" + (Number(d.code) === DC_NO_DM ? "DM を受け取らない設定" : ("Discord " + (d.status || 0) + (d.code ? ("/" + d.code) : "")))
+      + "）\n手で送るときの文：\n" + stxt, { ops: true });
 }
 /* ロールが外れた（カジが手で外した）：そこで終わりにする。 */
 async function monRoleRemove(env, cfg, dc, ms, res) {
@@ -18900,9 +18924,12 @@ async function subFreeState(env) {
 async function subFreePlan(env, fc, day) {
   const rows = await subRows(env, fc.cfg);
   const use = [];
+  let few = 0;
   for (const r of rows) {
     const left = Math.max(0, (Number(r.qty) || 0) - (Number(r.sold) || 0));
     if (r.gone || !(Number(r.stock) > 0) || left <= 0) continue;
+    /* 8.134（カジの依頼）残りが少ない品は出さない（見に来たころには売り切れていることが多い）。 */
+    if (left < fc.opt.leftMin) { few++; continue; }
     const net = subNetOf(r, fc.cfg);
     use.push(Object.assign({}, r, { left: left, profit: (net === null || net === undefined) ? null : Number(net) }));
   }
@@ -18910,7 +18937,7 @@ async function subFreePlan(env, fc, day) {
   const pk = SUBFREE.pick(use.map((r) => ({ key: r.jan, profit: r.profit })), fc.opt, day, st.hist);
   const by = {};
   for (const r of use) by[r.jan] = r;
-  return { pick: pk, rows: pk.picked.map((k) => by[k]).filter(Boolean), cand: use.length,
+  return { pick: pk, rows: pk.picked.map((k) => by[k]).filter(Boolean), cand: use.length, few: few,
            no_profit: use.filter((r) => r.profit === null).length, state: st };
 }
 function subFreeHead(fc, n, day) {
@@ -18929,10 +18956,11 @@ async function jobSubFree(env, opt) {
     if (!fc.ch) { res.error = "no_channel"; res.detail = "⚙に「無料のチャンネルID」を入れてください"; return res; }
     if (!fc.on && !o.force) { res.ok = true; res.skip = "off"; return res; }
     const plan = await subFreePlan(env, fc, res.day);
-    const lp = (fc.cfg.plans || []).filter((p) => p.key === "light")[0] || { key: "light", q: 1 };
+    /* 8.134（カジの依頼）「購入できる数」は「残り◯点」だけ（お一人◯点までは出さない）、
+       送料は「会員便 ¥200〜¥1,200」の1行だけ（重さごとの段は出さない）。 */
     const cards = plan.rows.map((x) => SUBCARD.card(x, {
-      domain: fc.cfg.domain, maxQty: lp.q, free: true,
-      shipFixed: SHOPCSV.planShipText("light", fc.cfg.tiers), gameG: fc.cfg.gameG, addG: fc.cfg.addG,
+      domain: fc.cfg.domain, maxQty: 0, free: true,
+      shipFixed: SHOPCSV.planShipRange(fc.cfg.tiers), gameG: fc.cfg.gameG, addG: fc.cfg.addG,
       thinKishu: fc.cfg.thinKishu, tiers: fc.cfg.tiers, boxOn: fc.cfg.boxOn, slim: true,
       guide: fc.cfg.guide, planKey: "light" }));
     const head = subFreeHead(fc, cards.length, res.day);
@@ -18996,7 +19024,7 @@ async function subFreePeek(env) {
   const plan = await subFreePlan(env, fc, day);
   const last = await (async () => { try { return JSON.parse(String(await stateGet(env, SUB_FREE_LAST) || "") || "null"); } catch (e) { return null; } })();
   return { ok: true, day: day, on: fc.on, ch: fc.ch, at: SUBFREE.hm(fc.at), base: fc.base, opt: fc.opt,
-           cand: plan.cand, no_profit: plan.no_profit, total: plan.pick.total, top: plan.pick.top, low: plan.pick.low,
+           cand: plan.cand, few: plan.few, no_profit: plan.no_profit, total: plan.pick.total, top: plan.pick.top, low: plan.pick.low,
            band: plan.pick.band, recent: plan.pick.recent, from: plan.pick.from, to: plan.pick.to,
            rows: plan.rows.map((r) => ({ jan: r.jan, name: String(r.name || "").slice(0, 40), price: r.price, profit: r.profit, left: r.left })),
            head: subFreeHead(fc, plan.rows.length, day), last: last, done_day: String(plan.state.day || "") };
@@ -26706,7 +26734,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   /* 8.133 モニターをロールで始める。 */
   jobMonRoleWatch, dcBotId, dcIdOfMs, MON_PLAN_LINE,
   /* 8.125 モニターをボタンで始める。 */
-  monSettings, monOffWhy, monUrlOf, dcSigOk, dcBornMs, dcHook, monStart, monTextStart, monTextWarn, monTextEnd,
+  monSettings, monOffWhy, monUrlOf, dcSigOk, dcBornMs, dcHook, monStart, monTextStart, monTextRoleStart, monTextWarn, monTextEnd,
   monTextState, monCodeLine, monCodeNew, monDiscInput, monCodeMake, monEndOne, jobMonTick, monCodeUsed,
   monList, monPost, monRetry, monEndNow, monMsgBody, MON_BTN_START, MON_BTN_STATE,
   /* 8.120 */

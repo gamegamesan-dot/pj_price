@@ -12,7 +12,7 @@ const p=await T.open();
 await p.evaluate(()=>{
   $('syncApi').value='https://sync.example'; $('syncKey').value='k';
   window.__post=[]; window.__sent=[];
-  window.__peek={ ok:true, day:'2026-12-01', on:false, ch:'600', at:'8:30', base:9, opt:{ n:10 }, cand:42, no_profit:2, total:40,
+  window.__peek={ ok:true, day:'2026-12-01', on:false, ch:'600', at:'8:30', base:9, opt:{ n:10, leftMin:2 }, cand:42, few:5, no_profit:2, total:40,
     top:8, low:8, band:24, recent:6, from:850, to:2400, done_day:'',
     head:'**今日の商品**（無料でご覧いただける2点・12/1）\n会員用の商品の一部を…\nhttps://example.com/pages/omakase-search',
     rows:[ { jan:'4902370551001', name:'ゲーム001', price:3000, profit:1200, left:2 },
@@ -37,18 +37,20 @@ await p.waitForTimeout(150);
 console.log('=== ① ⚙の欄 ===');
 {
   const t=await p.evaluate(()=>({ on:$('subFreeOn').checked, ch:$('subFreeCh').value, n:$('subFreeN').value, gap:$('subFreeGapDays').value,
-    top:$('subFreeTopPct').value, low:$('subFreeLowPct').value, note:$('subFreeNote').value,
+    top:$('subFreeTopPct').value, low:$('subFreeLowPct').value, note:$('subFreeNote').value, lm:$('subFreeLeftMin').value,
+    lmA:$('subFreeLeftMin').closest('[data-cfgu]').__a, lmG:$('subFreeLeftMin').closest('details[data-cfgg]').getAttribute('data-cfgg'),
     grp:$('subFreeOn').closest('details[data-cfgg]').getAttribute('data-cfgg'),
     text:$('subFreeOn').closest('details[data-cfgg]').textContent,
     a:['subFreeOn','subFreeCh','subFreeN','subFreeTopPct','subFreeNote','subFreePeekBtn','subFreeRunBtn'].map((id)=>$(id).closest('[data-cfgu]').__a).join(),
     lib:typeof PJ_SUBFREE==='object'&&PJ_SUBFREE.DEF.n===10 }));
   ok(t.on===false&&t.ch===''&&t.n==='10'&&t.gap==='2'&&t.top==='20'&&t.low==='20'&&t.note==='','★★★既定は 切・10点・上位20%・下位20%・2日出さない');
+  ok(t.lm==='2'&&t.lmA===false&&t.lmG==='memsend','★★★8.134「残りがこの数以上の品だけ見せる」（既定2・固定の設定）');
   ok(t.grp==='memsend'&&/毎日10点だけ/.test(t.text)&&/買えません/.test(t.text)&&/毎朝の配信の30分前/.test(t.text)&&/JAN・購入リンクを出しません/.test(t.text),
      '★★⚙「会員」→「配信」に、何をするかの説明');
   ok(t.a==='false,false,false,false,false,false,false','★ぜんぶ「固定の設定」');
   ok(t.lib,'★★画面も同じ決まり（shared/subfree.js）を読む');
   const src=await p.evaluate(()=>document.documentElement.outerHTML);
-  ok((src.match(/'subFreeCh','subFreeN','subFreeGapDays','subFreeTopPct','subFreeLowPct','subFreeNote'/g)||[]).length>=2
+  ok((src.match(/'subFreeCh','subFreeN','subFreeGapDays','subFreeTopPct','subFreeLowPct','subFreeNote','subFreeLeftMin'/g)||[]).length>=2
      &&/'monBtnOn',[\s\S]{0,120}'subFreeOn',/.test(src),'★★⚙の控えと pj-sync に渡す一覧の両方に入れる');
 }
 
@@ -58,6 +60,7 @@ console.log('=== ② 今日の10点を見る ===');
   const t=await p.evaluate(()=>({ box:$('subFreeBox').textContent.replace(/\s+/g,' '), msg:$('subFreeMsg').textContent }));
   console.log('   '+t.box.slice(0,240));
   ok(/2026-12-01 の2点/.test(t.box)&&/自動の入れ替え：切/.test(t.box)&&/毎朝 8:30・毎朝の配信 9時の30分前/.test(t.box),'★★★日付・入／切・入れ替えの時刻');
+  ok(/残りが 2点未満で外した 5件/.test(t.box),'★★8.134 残りが少なくて外した数');
   ok(/候補 42件/.test(t.box)&&/上位 8件・下位 8件を外して 24件/.test(t.box)&&/前に出したので外した 6件/.test(t.box),'★★選び方の数（候補・外した数・残り）');
   ok(/ゲーム001 販売 ¥3,000 利益 ¥1,200 残り 2/.test(t.box),'★★品ごとに販売価格・利益・残り');
   ok(/今日の商品/.test(t.box)&&/omakase-search/.test(t.box),'★案内の文の見本');

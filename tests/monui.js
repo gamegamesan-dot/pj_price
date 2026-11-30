@@ -64,6 +64,12 @@ console.log('=== ① ⚙の欄 ===');
   const src=await p.evaluate(()=>document.documentElement.outerHTML);
   ok((src.match(/'monBtnUrl','monBtnCh','monBtnHours','monBtnCodeDays','monBtnMinAge','monBtnWarnH'/g)||[]).length>=2
      &&/'memKeepName',[\s\S]{0,120}'monBtnOn',/.test(src),'★★⚙を控える一覧と pj-sync に渡す一覧の両方に入れる');
+  /* 8.134（カジの依頼）始めたときの DM に入れる全件のチャンネルID。 */
+  const a=await p.evaluate(()=>({ v:$('monAllCh').value, a:$('monAllCh').closest('[data-cfgu]').__a, g:$('monAllCh').closest('details[data-cfgg]').getAttribute('data-cfgg'),
+    note:$('monAllCh').closest('.row').nextElementSibling.textContent }));
+  ok(a.v===''&&a.a===false&&a.g==='mem'&&/全件のチャンネルのリンク/.test(a.note)&&/終わりの日時/.test(a.note)&&/購入には有料プランが要る/.test(a.note)&&/運営のチャンネルに送る文/.test(a.note),
+     '★★★8.134「全件のチャンネルID」（始めたときの DM にリンクを入れる・何を送るかの説明）');
+  ok((src.match(/'monBtnWarnH','monAllCh',/g)||[]).length>=2,'★★⚙を控える一覧と pj-sync に渡す一覧の両方に入れる');
 }
 
 /* 8.133（段B）ロールで始める。 */

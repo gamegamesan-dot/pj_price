@@ -104,10 +104,45 @@ const A=userId(30,2);
   ok(/^MON-/.test(m.code)&&made.length===1&&made[0].customerGets.value.percentage===0.5,'★★★その人だけの半額コードを作る');
   ok(told.length===1&&/モニターを始めました（Discord …/.test(told[0])&&/半額コード：作りました/.test(told[0])&&told[0].indexOf(A)<0,'★★運営に知らせる（Discord の番号は下4桁だけ）');
   ok(m.dc_name==='表示名'+A.slice(-3),'★表示名は⚙が入なら控える');
-  ok(dms.length===0&&!calls.some((c)=>c.m==='PUT'),'★始めたときは DM を出さない・ロールは付け直さない（カジが付けたまま）');
+  /* 8.134（カジの依頼）始めたときに本人にも DM（全件のチャンネルの場所・終わりの日時・購入には有料プランが要ること）。 */
+  console.log('   '+((dms[0]||{}).content||'').replace(/\n/g,' ／ '));
+  ok(dms.length===1&&/モニターを始めました/.test(dms[0].content)&&dms[0].content.indexOf('<t:'+Math.floor(Date.parse(m.end_at)/1000)+':f>')>=0
+     &&/購入には有料プランの会員になる必要があります/.test(dms[0].content)&&/omakase-search/.test(dms[0].content),
+     '★★★8.134 始めたときに本人へ DM：終わりの日時・購入には有料プランが要ること・申し込みページ');
+  ok(!/discord\.com\/channels/.test(dms[0].content)&&dms[0].content.indexOf(m.code)<0,'★全件のチャンネルID が空ならリンクの行は入れない・コードは前日の知らせで渡す');
+  ok(/始めたときの DM：送りました/.test(told[0]),'★運営への知らせに、DM を送れたか');
+  ok(!calls.some((c)=>c.m==='PUT'),'★ロールは付け直さない（カジが付けたまま）');
   reset();
   const r2=await W.jobMonRoleWatch(env,{});
   ok(r2.start===0&&calls.length===1,'★★同じ記録を2回数えない（前に読んだところから読む）');
+}
+
+console.log('=== ②b 全件のチャンネルのリンク・DM が届かないとき（8.134）===');
+{
+  const env2=await mkEnv({ monAllCh:'5550001' });
+  const a0=audit.length;                                           // 試しの記録は、あとの段（もとの env）に見せない
+  reset();
+  await W.jobMonRoleWatch(env2,{});                                 // 入にした時刻を控える
+  const s30=Date.now()-30*60000;
+  await env2.DB.prepare(`UPDATE sync_state SET v=?1 WHERE k='mon.role'`).bind(JSON.stringify({ since_ms:s30, last:W.dcIdOfMs(s30) })).run();
+  const G=userId(30,8), H=userId(30,9);
+  ev(Date.now()-4000,G,'add');
+  reset();
+  await W.jobMonRoleWatch(env2,{});
+  const c=(dms[0]||{}).content||'';
+  ok(/全部の商品はこちらのチャンネルです：\nhttps:\/\/discord\.com\/channels\/900\/5550001\n/.test(c),'★★★⚙の全件のチャンネルID から、チャンネルのリンクを入れる（行の最後に単独）');
+  ok(W.urlGap(c)===c,'★★リンクの直後に字を続けない（8.126）');
+  dmFail[H]=1;
+  ev(Date.now()-3000,H,'add');
+  reset();
+  const r=await W.jobMonRoleWatch(env2,{});
+  console.log('   '+(told[1]||'').split('\n')[0]);
+  ok(r.start===1&&dms.length===0&&told.length===2&&/始めたときの DM：送れませんでした/.test(told[0])
+     &&/モニターを始めたときの DM を送れませんでした（Discord …/.test(told[1])&&/DM を受け取らない設定/.test(told[1])
+     &&/手で送るときの文：\n[\s\S]*discord\.com\/channels\/900\/5550001/.test(told[1])&&told[1].indexOf(H)<0,
+     '★★★DM を受け取らない設定の人には、運営のチャンネルに送る文を出す（Discord の番号は下4桁だけ）');
+  delete dmFail[H];
+  audit.length=a0;
 }
 
 console.log('=== ③ 終わる前日の知らせ・終わり ===');

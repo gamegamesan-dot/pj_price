@@ -700,6 +700,19 @@
     var range = (lo === hi) ? yenJa(lo) : (yenJa(lo) + "〜" + yenJa(hi));
     return "会員便・重さで " + range + "（" + parts.join("／") + "）";
   }
+  /* 8.134（カジの依頼）無料の人に見せるカードの送料は、重さごとの段を出さずに「会員便 ¥200〜¥1,200」の1行だけ。
+     段の表は planShipText と同じ（⚙ mwSubTiers・無ければ既定）。 */
+  function planShipRange(tiers) {
+    var a = (tiers && tiers.length) ? tiers : SHIP_TIERS;
+    var lo = Infinity, hi = 0;
+    for (var i = 0; i < a.length; i++) {
+      var y = Math.round(num(a[i].yen));
+      if (!(y >= 0)) continue;
+      lo = Math.min(lo, y); hi = Math.max(hi, y);
+    }
+    if (!isFinite(lo)) return SHIP_UNSURE;
+    return "会員便 " + ((lo === hi) ? yenJa(lo) : (yenJa(lo) + "〜" + yenJa(hi)));
+  }
   /* Shopify に入れる重さ。箱もの（⚙オン）は「送料用の重さ」、
      それ以外は今までどおり（realG）。 */
   function weightOf(r, opt) {
@@ -1347,7 +1360,7 @@
     realG: realG, tiersBox: tiersBox, tiersText: tiersText,
     tiersRows: tiersRows,
     /* 8.119 カードの送料はプランごとに1つの書き方。 */
-    planShipText: planShipText, SHIP_FREE_TEXT: SHIP_FREE_TEXT, SHIP_FREE_PLANS: SHIP_FREE_PLANS,
+    planShipText: planShipText, planShipRange: planShipRange, SHIP_FREE_TEXT: SHIP_FREE_TEXT, SHIP_FREE_PLANS: SHIP_FREE_PLANS,
     COLS: COLS, INV_COLS: INV_COLS, OPT1: OPT1, GRADES: GRADES,
     COL_OLD: COL_OLD, colName: colName, headers: headers,
     TAG_MEMBER: TAG_MEMBER, SHIP_SMALL: SHIP_SMALL, SHIP_BOX: SHIP_BOX,

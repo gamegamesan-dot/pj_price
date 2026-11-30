@@ -4,6 +4,7 @@
    「見るのは無料・買うのは有料」の無料の段。Discord に入った人なら誰でも見られる無料のチャンネルに、
    会員用の商品から**毎日10点**だけ見せる（買えない）。
      ① 候補 … いま会員に配っている商品（残りがあり・MW に在庫がある）で、1点の利益が分かるもの
+        8.134（カジの依頼）**残りが◯点以上**の品だけ（⚙ subFreeLeftMin・既定2）。残り1の品は、見に来たころには売り切れていることが多いため
      ② 利益で並べ、**上位◯%を外す**（いちばん利益の大きい品は見せない・⚙ subFreeTopPct・既定20%）
      ③ **下位◯%も外す**（利益の薄すぎる品は見せない・⚙ subFreeLowPct・既定20%）
      ④ 前の日までに出した品は**◯日出さない**（⚙ subFreeGapDays・既定2日）
@@ -14,7 +15,7 @@
   "use strict";
   function s(v) { return (v === null || v === undefined) ? "" : String(v); }
   function num(v) { var n = Number(v); return isFinite(n) ? n : 0; }
-  var DEF = { n: 10, topPct: 20, lowPct: 20, gapDays: 2 };
+  var DEF = { n: 10, topPct: 20, lowPct: 20, gapDays: 2, leftMin: 2 };
   function intIn(v, d, lo, hi) {
     if (v === undefined || v === null || s(v).trim() === "") return d;
     var n = Math.round(Number(v));
@@ -24,7 +25,8 @@
   function optOf(st) {
     var o = st || {};
     return { n: intIn(o.subFreeN, DEF.n, 1, 20), topPct: intIn(o.subFreeTopPct, DEF.topPct, 0, 90),
-             lowPct: intIn(o.subFreeLowPct, DEF.lowPct, 0, 90), gapDays: intIn(o.subFreeGapDays, DEF.gapDays, 0, 30) };
+             lowPct: intIn(o.subFreeLowPct, DEF.lowPct, 0, 90), gapDays: intIn(o.subFreeGapDays, DEF.gapDays, 0, 30),
+             leftMin: intIn(o.subFreeLeftMin, DEF.leftMin, 1, 99) };
   }
   /* 日付の文字（YYYY-MM-DD）から決まる乱数（同じ日なら同じ並び）。 */
   function seedOf(day) {

@@ -72,6 +72,8 @@ console.log('=== ① 選び方（shared/subfree.js）===');
   ok(F.atMin(9)===510&&F.hm(F.atMin(9))==='8:30'&&F.atMin(12)===690&&F.atMin(0)===1410,'★★★入れ替えは毎朝の配信の30分前（9時 → 8:30）');
   const op=F.optOf({ subFreeN:'15', subFreeTopPct:'30', subFreeLowPct:'', subFreeGapDays:'0' });
   ok(op.n===15&&op.topPct===30&&op.lowPct===20&&op.gapDays===0&&F.optOf({ subFreeN:'99' }).n===10,'★⚙で変えられる（空は初期値・おかしな値は初期値）');
+  ok(F.DEF.leftMin===2&&F.optOf({}).leftMin===2&&F.optOf({ subFreeLeftMin:'3' }).leftMin===3&&F.optOf({ subFreeLeftMin:'0' }).leftMin===2,
+     '★★8.134 残りが◯点以上の品だけ（初期値2・⚙で変えられる）');
 }
 
 console.log('=== ② 出す（無料のチャンネルの1通を書き換える）===');
@@ -91,6 +93,11 @@ let env;
   ok(embeds.every((e)=>(e.fields||[]).some((f)=>f.name==='購入'&&/有料プランの会員になると購入できます/.test(f.value))),'★★購入の欄は「有料プランの会員になると購入できます」');
   ok(/今日の商品/.test(body.content)&&/無料でご覧いただける10点/.test(body.content)&&/モニター希望/.test(body.content)&&/3日間・お一人1回/.test(body.content)
      &&/有料プランの会員/.test(body.content)&&/\nhttps:\/\/example\.com\/pages\/omakase-search$/.test(body.content),'★★★1通目に案内（全件を見るには DM・買うには有料プラン・申し込みページ）');
+  /* 8.134（カジの依頼）購入できる数は「残り◯点」だけ・送料は「会員便 ¥200〜¥1,200」の1行だけ。 */
+  const fv=(e,n)=>((e.fields||[]).filter((f)=>f.name===n)[0]||{}).value||'';
+  console.log('   購入できる数：'+fv(embeds[0],'購入できる数')+'／送料：'+fv(embeds[0],'送料'));
+  ok(embeds.every((e)=>fv(e,'購入できる数')==='残り 2点'),'★★★8.134 無料のカードの「購入できる数」は「残り◯点」だけ（お一人◯点までは出さない）');
+  ok(embeds.every((e)=>/^会員便 ¥\d[\d,]*〜¥\d[\d,]*$/.test(fv(e,'送料'))),'★★★8.134 無料のカードの送料は「会員便 ¥◯〜¥◯」の1行だけ（重さごとの段は出さない）');
   ok(!/@everyone|@here/.test(txt)&&JSON.stringify(body.allowed_mentions)==='{"parse":[]}','★@everyone は使わない・通知を鳴らさない');
   ok(!/卸値|wholesale|いろは|MW/.test(txt),'★★卸値・仕入れ元は出さない');
   const st=await stateOf(env);
@@ -143,9 +150,15 @@ console.log('=== ④ 候補（残り・在庫）と⚙の数 ===');
   await add(e,JAN(50),3000,9000,{ stock:0 });                // MW の在庫0
   await add(e,JAN(51),3000,9000,{ gone:'2026-11-29T00:00:00Z' });   // MW が欠品
   await add(e,JAN(52),3000,9000,{ qty:0 });                  // 出せる数0
+  await add(e,JAN(53),3000,9000,{ qty:1 });                  // 8.134 残り1（見に来たころには売り切れていることが多い）
   const pk=await api(e,'/sub/free');
   console.log('   '+JSON.stringify({ cand:pk.cand, total:pk.total, top:pk.top, low:pk.low, band:pk.band, n:pk.rows.length, at:pk.at }));
   ok(pk.cand===10&&pk.rows.length===5,'★★★在庫0・欠品・出せる数0の品は候補にしない。⚙の数（5点）だけ選ぶ');
+  ok(pk.few===1&&pk.rows.every((r)=>r.jan!==JAN(53))&&pk.opt.leftMin===2,'★★★8.134 残りが2点未満の品は出さない（外した数も返す）');
+  await setCfg(e,{ subFreeN:'20', subFreeTopPct:'0', subFreeLowPct:'0', subFreeLeftMin:'1' });
+  const pk1=await api(e,'/sub/free');
+  ok(pk1.few===0&&pk1.rows.some((r)=>r.jan===JAN(53)),'★★⚙で1にすれば、残り1の品も出す');
+  await setCfg(e,{ subFreeN:'5' });
   ok(pk.rows.every((r)=>typeof r.profit==='number'&&r.name&&r.price===3000&&r.left===2),'★⚙の「今日の10点を見る」：品・販売価格・利益・残り');
   ok(/無料でご覧いただける5点/.test(pk.head)&&pk.at==='8:30','★案内の文と入れ替えの時刻も返す');
   const st=await asJson(await worker.fetch(new Request('https://x/sub/free',{ headers:{ 'X-PJ-Key':'staff-key-123' } }),Object.assign(e,{ STAFF_KEY:'staff-key-123' }),{}));

@@ -1936,6 +1936,9 @@ body.staff #syncOnHandFix{display:none !important}
              pj-sync が15分ごとに Discord の監査ログを読む（ボットに「監査ログを表示」の権限が要る）。 -->
         <div class="chk cfgprice"><input type="checkbox" id="monRoleOn"><label for="monRoleOn" style="flex:1"><b>モニターのロールを付けたら始める</b>（3日・1人1回・2回目のロールはすぐ外して知らせる）</label></div>
         <div class="note2" style="margin:0 0 6px">DM で問い合わせた人に、Discord で<b>モニターのロール</b>を付けると、そこから下の時間（既定72時間＝3日）がモニターです。時間が来たら pj-sync がロールを外します。<b>終わる前日</b>に、有料プランの案内とその人だけの<b>半額コード</b>を DM で送ります（DM を受け取らない設定の人には届かないので、運営のチャンネルに送る文を出します）。pj-sync は15分ごとに Discord の<b>監査ログ</b>を読むので、ボットに<b>「監査ログを表示」</b>の権限を足してください。入にする前に付けたロールは数えません。モニターは<b>見るだけ</b>で、購入はできません。</div>
+        <!-- 8.134（カジの依頼）モニターを始めたとき、本人に DM で全件のチャンネルの場所・終わりの日時・購入には有料プランが要ることを送る。 -->
+        <div class="row cfgprice"><label for="monAllCh">全件のチャンネルID（始めたときの DM にリンクを入れる）</label><input type="text" id="monAllCh" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="note2" style="margin:0 0 6px">始めたときに、本人へ DM で<b>全件のチャンネルのリンク</b>・<b>終わりの日時</b>・<b>購入には有料プランが要ること</b>を送ります。DM を受け取らない設定の人には届かないので、運営のチャンネルに送る文を出します。チャンネルID が空のあいだは、リンクの行を入れません。</div>
         <div class="note2" style="margin:8px 0 2px;opacity:.85">下の「モニターを始める」ボタン（v376）は、ロールで始める形に変えたので使いません（切のまま）。時間・半額コードの期限・前日の知らせの欄は、ロールで始める形でも使います。</div>
         <div class="note2" style="margin:0 0 6px">Discord のボタン「<b>モニターを始める</b>」を押した人に、モニターのロールを付けます。時間が過ぎたらロールを外します（<b>1人1回</b>・Discord の番号で数えます）。始めたときに、その人だけの<b>半額コード</b>（ライト・最初の3回の支払いが50%引き・1回だけ）を作って渡し、そのコードの注文が来たら<b>会員番号と Discord を自動でつなぎます</b>。終わる前と終わったときに DM で知らせます（DM を切っている人は「モニターの状態を見る」で確かめられます）。Shopify のアカウントは要りません（買えません）。</div>
         <div class="chk cfgprice"><input type="checkbox" id="monBtnOn"><label for="monBtnOn" style="flex:1"><b>「モニターを始める」を受け付ける</b>（<b>申し込みページの URL を入れるまで入にできません</b>）</label></div>
@@ -1962,6 +1965,8 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="chk cfgprice"><input type="checkbox" id="subFreeOn"><label for="subFreeOn" style="flex:1"><b>無料のチャンネルを毎日入れ替える</b>（切のあいだは自動では出しません）</label></div>
         <div class="row cfgprice"><label for="subFreeCh">無料のチャンネルID</label><input type="text" id="subFreeCh" value="" inputmode="numeric" style="flex:1"></div>
         <div class="row cfgprice"><label for="subFreeN">見せる数／前に出した品を出さない日数</label><input type="number" id="subFreeN" value="10" step="1" min="1" max="20" inputmode="numeric"><span class="unit">点</span><input type="number" id="subFreeGapDays" value="2" step="1" min="0" max="30" inputmode="numeric"><span class="unit">日</span></div>
+        <!-- 8.134（カジの依頼）残り1の品は、見に来たころには売り切れていることが多いので出さない。 -->
+        <div class="row cfgprice"><label for="subFreeLeftMin">残りがこの数以上の品だけ見せる</label><input type="number" id="subFreeLeftMin" value="2" step="1" min="1" max="99" inputmode="numeric"><span class="unit">点以上</span></div>
         <div class="row cfgprice"><label for="subFreeTopPct">外す割合：利益の上位／下位</label><input type="number" id="subFreeTopPct" value="20" step="5" min="0" max="90" inputmode="numeric"><span class="unit">%</span><input type="number" id="subFreeLowPct" value="20" step="5" min="0" max="90" inputmode="numeric"><span class="unit">%</span></div>
         <div class="rowv cfgprice"><label for="subFreeNote">案内の文（空なら既定の文）</label><textarea id="subFreeNote" rows="4" placeholder="既定の文を使います（下の「今日の10点を見る」で確かめられます）" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
         <div class="note2" style="margin:0 0 6px">案内の文には <code>{n}</code>（見せる数）・<code>{date}</code>（日付）・<code>{url}</code>（申し込みページの URL。下の「モニター」の欄の URL）を入れられます。</div>
@@ -4136,9 +4141,9 @@ var ADV_SUB=['subHour','subDomain',
              'memRolePremium','memVarLight','memVarStandard','memVarPremium',
              'memGrace','memMonDays','memRefRate','memRefMonths',
              /* 8.125 モニターをボタンで始める（pj-sync が読む）。 */
-             'monBtnUrl','monBtnCh','monBtnHours','monBtnCodeDays','monBtnMinAge','monBtnWarnH',
+             'monBtnUrl','monBtnCh','monBtnHours','monBtnCodeDays','monBtnMinAge','monBtnWarnH','monAllCh',
              /* 8.132 無料のチャンネル（毎日10点・pj-sync が読む）。 */
-             'subFreeCh','subFreeN','subFreeGapDays','subFreeTopPct','subFreeLowPct','subFreeNote',
+             'subFreeCh','subFreeN','subFreeGapDays','subFreeTopPct','subFreeLowPct','subFreeNote','subFreeLeftMin',
              /* 6.193 海外向け Shopify（os-）。osFixPct は pj-sync が読む
                 （値段が変わったとみなす割合）。 */
              /* 8.85 osVendor（販売元の代わりの名前）はやめた。 */
@@ -8541,9 +8546,9 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'memRolePremium','memVarLight','memVarStandard',
                  'memVarPremium','memGrace','memMonDays','memRefRate','memRefMonths',
                  /* 8.125 モニターをボタンで始める。 */
-                 'monBtnUrl','monBtnCh','monBtnHours','monBtnCodeDays','monBtnMinAge','monBtnWarnH',
+                 'monBtnUrl','monBtnCh','monBtnHours','monBtnCodeDays','monBtnMinAge','monBtnWarnH','monAllCh',
                  /* 8.132 無料のチャンネル（毎日10点）。 */
-                 'subFreeCh','subFreeN','subFreeGapDays','subFreeTopPct','subFreeLowPct','subFreeNote',
+                 'subFreeCh','subFreeN','subFreeGapDays','subFreeTopPct','subFreeLowPct','subFreeNote','subFreeLeftMin',
                  /* 8.37 売り方ごとの「赤字にならない売値」。 */
                  'gdWays','gdFeeMercari','gdFeeYahoo','gdAmzClose','gdPack',
                  'gdPctMercari','gdPctYahoo',
@@ -22393,6 +22398,7 @@ function subFreeHtml(d){
     +'（毎朝 '+esc(String(x.at||''))+'・毎朝の配信 '+mwN(+x.base||0)+'時の30分前）'
     +(String(x.done_day||'')===String(x.day||'')?'　<b>今日はもう出してあります</b>':'')
     +'<br>候補 '+mwN(+x.cand||0)+'件（利益が分からない品 '+mwN(+x.no_profit||0)+'件は外す）'
+    +'　残りが '+mwN(+((x.opt||{}).leftMin)||2)+'点未満で外した '+mwN(+x.few||0)+'件'
     +'　上位 '+mwN(+x.top||0)+'件・下位 '+mwN(+x.low||0)+'件を外して '+mwN(+x.band||0)+'件'
     +((x.from!==null&&x.from!==undefined)?('（利益 '+yen(+x.from)+'〜'+yen(+x.to)+'）'):'')
     +'　前に出したので外した '+mwN(+x.recent||0)+'件'
@@ -34143,7 +34149,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v384';   // sw.js の const V と必ず同じ値にする
+var APP_V='v385';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
