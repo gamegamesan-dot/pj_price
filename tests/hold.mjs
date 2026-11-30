@@ -26,7 +26,7 @@ const ok=T.ok;
 const { worker, T:W }=await loadWorker('hold');
 
 /* ---- 偽の eBay ---- */
-let sent=[], reads=[], notes=[], catOf={}, getFail=false;
+let sent=[], reads=[], notes=[], catOf={}, getFail=false, extraOf={};
 globalThis.fetch=async(u,i)=>{
   const url=String(u);
   if(/identity\/v1\/oauth2\/token/.test(url))return new Response(JSON.stringify({ access_token:'tok', expires_in:7200 }),{status:200});
@@ -39,7 +39,7 @@ globalThis.fetch=async(u,i)=>{
       return new Response('<?xml version="1.0"?><GetItemResponse><Ack>Success</Ack><Item>'
         +'<PrimaryCategory><CategoryID>'+(catOf[id]||'139973')+'</CategoryID></PrimaryCategory><SKU>W-X</SKU><Quantity>1</Quantity>'
         +'<SellingStatus><QuantitySold>0</QuantitySold><ListingStatus>Active</ListingStatus>'
-        +'<CurrentPrice currencyID="USD">10</CurrentPrice></SellingStatus></Item></GetItemResponse>',{status:200});
+        +'<CurrentPrice currencyID="USD">10</CurrentPrice></SellingStatus>'+(extraOf[id]||'')+'</Item></GetItemResponse>',{status:200});
     }
     sent.push({ call, body });
     return new Response('<?xml version="1.0"?><ReviseInventoryStatusResponse><Ack>Success</Ack></ReviseInventoryStatusResponse>',{status:200});
@@ -324,5 +324,45 @@ console.log('=== ⑧ Actions から登録する・様子を見る（d1-diag）==
   const wf=fs.readFileSync(ROOT+'/.github/workflows/deploy-pj-sync.yml','utf8');
   ok(/hold_add:/.test(wf)&&/item_check:/.test(wf)&&/HOLD_ADD: \$\{\{ inputs\.hold_add \}\}/.test(wf)&&/node d1-diag\.mjs --hold-add$/m.test(wf)
      &&/node d1-diag\.mjs --item-check$/m.test(wf),'★★Actions の入力（hold_add・item_check）から、環境変数で渡す（コマンドの文に直に入れない）');
+}
+console.log('=== ⑨ 出品の様子を見る（Actions の印 → 15分ごとの回・読むだけ）===');
+{
+  const e=await mkEnv();
+  /* 61：配送ポリシーを変えた6件の形（W2000-MW-POUCH・数量1・売値が決まりの下限を割る）
+     62：一括編集で変えられなかった7件の形（ビジネスポリシーを使っていない・数量0・在庫切れでも残す・検索から隠す）
+     63：登録済み・数量0 */
+  for(const n of [61,62,63]){ await mw(e,JAN(n),{ whole:3000, stock:5 }); await mkt(e,JAN(n),400); }
+  await item(e,61,JAN(61),{ qty:1, price:base.price, prof:'W2000-MW-POUCH' });
+  await item(e,62,JAN(62),{ qty:0, price:base.price, prof:'' });
+  await item(e,63,JAN(63),{ qty:0, price:base.price, prof:'W2000-MW' });
+  await api(e,'/hold/add',{ ids:[ID(63)] });
+  catOf[ID(61)]='171831'; catOf[ID(62)]='171831'; catOf[ID(63)]='171831';
+  extraOf[ID(61)]='<SellerProfiles><SellerShippingProfile><ShippingProfileName>W2000-MW-POUCH</ShippingProfileName></SellerShippingProfile></SellerProfiles><ListingType>FixedPriceItem</ListingType><BestOfferDetails><BestOfferEnabled>true</BestOfferEnabled></BestOfferDetails>';
+  extraOf[ID(62)]='<OutOfStockControl>true</OutOfStockControl><HideFromSearch>true</HideFromSearch><ReasonHideFromSearch>OutOfStock</ReasonHideFromSearch><ListingType>FixedPriceItem</ListingType>';
+  /* 印を置く（d1-diag と同じ文）→ 15分ごとの回が拾う。 */
+  e.DB._db.exec(DIAG.itemLookKickSql([ID(61),ID(62),ID(63),'999999999'],'2026-11-30T06:00:00.000Z'));
+  sent=[]; reads=[];
+  const o=await W.jobItemLookKick(e);
+  const again=await W.jobItemLookKick(e);
+  ok(o.ok&&o.rows.length===4&&again.skip==='no_kick','★★印があれば1回だけ見る（印は消す）');
+  ok(sent.length===0,'★★★eBay に書き込まない（読むだけ）');
+  const need=DUTY.priceOf(DUTY.parse('')['171831'],base.price,EF), needF=DUTY.priceOf(DUTY.parse('')['171831'],base.floor,EF);
+  const r61=o.rows[0], r62=o.rows[1], r63=o.rows[2];
+  ok(r61.eb.prof==='W2000-MW-POUCH'&&r61.eb.profiles&&r61.eb.bo&&r61.pj.p0===base.price&&r61.pj.pr===need&&r61.pj.pf===needF
+     &&r61.pj.act==='up'&&r61.pj.to===need,'★★★ポリシーを変えた出品：いつもの売値・決まりの売値と下限・次の回は値上げ（→ 決まりの売値）');
+  ok(r62.eb.profiles===false&&r62.eb.prof===''&&r62.eb.oos&&r62.eb.hide&&r62.eb.hide_why==='OutOfStock'&&r62.pj.act===''&&r62.pj.duty==='policy',
+     '★★★変えられなかった出品：ビジネスポリシーを使っていない・在庫切れでも残す・検索から隠す。次の回は何もしない（ポリシーが専用のものではない）');
+  ok(r63.held&&r63.pj.act==='',`★登録済みの出品も、決まりで何もしない（ポリシーが専用のものではない）`);
+  ok(r62.pj.p0===base.price&&r62.pj.pr===need&&r62.pj.pf===needF,'★★ポリシーが専用のものでない出品にも、いつもの売値と決まりの売値を出す（ポリシーを変えたときの目安）');
+  ok(!o.rows[3].known&&o.rows[3].eb,'★pj が知らない出品も、eBay の様子は出す');
+  const saved=(await e.DB.prepare(`SELECT v FROM sync_state WHERE k='item.look.last'`).first()).v;
+  const lines=DIAG.itemLookText(saved);
+  lines.forEach((l)=>console.log('   '+l));
+  ok(/ポリシー W2000-MW-POUCH/.test(lines[1])&&/次の回：値上げ → \$/.test(lines[1])&&/決まりの売値 \$/.test(lines[1]),'★★出す文：ポリシー・決まりの売値・次の回の動き');
+  ok(/ビジネスポリシーを使っていない/.test(lines[2])&&/在庫切れでも残す/.test(lines[2])&&/検索から隠す（OutOfStock）/.test(lines[2])&&/何もしない（ポリシーが専用のものではない）/.test(lines[2]),
+     '★★★出す文：変えられなかった理由の手がかり（ビジネスポリシー・在庫切れでも残す・検索から隠す）');
+  ok(!/W-4902|MWの出品|wholesale|卸値|¥/.test(saved+lines.join('')),'★★★控え・ログに、SKU・商品名・仕入れ値を出さない');
+  ok(/'item\.look\.kick'/.test(DIAG.itemLookKickSql(['1234567890'],'x'))&&/ITEM_KICK: \$\{\{ !inputs\.dry_run \}\}/.test(fs.readFileSync(ROOT+'/.github/workflows/deploy-pj-sync.yml','utf8'))
+     &&/jobItemLookKick\(env\)/.test(fs.readFileSync(ROOT+'/proxy-sync/worker.js','utf8')),'★印は Actions（dry_run でないとき）が置き、15分ごとの回が拾う');
 }
 T.done();

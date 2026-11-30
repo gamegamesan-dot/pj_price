@@ -210,6 +210,43 @@ export function itemCheckSql(ids) {
     + "FROM (" + ids.map((id) => "SELECT '" + id + "' AS id").join(" UNION ALL ") + ") x "
     + "LEFT JOIN items i ON i.ebay_item_id = x.id";
 }
+/* 8.130 pj-sync に「出品の様子を見る」を頼む印（15分ごとの回が1回だけ拾う）。 */
+export function itemLookKickSql(ids, now) {
+  const t = String(now).replace(/[^0-9TZ:.\-]/g, "");
+  return "INSERT INTO sync_state (k,v,updated_at) VALUES ('item.look.kick','" + ids.join(" ") + "','" + t + "') "
+    + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
+}
+export const Q_ITEM_LOOK = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('item.look.kick','item.look.last')";
+const ACT_JA = { "": "何もしない", zero: "数量0", up: "値上げ", relist: "数量1に戻す", restock: "売値を直して数量1に戻す",
+                 hold: "手で直した出品なので触らない" };
+export function itemLookText(v) {
+  let o = {};
+  try { o = JSON.parse(String(v || "{}")) || {}; } catch (e) { return ["（読めませんでした）"]; }
+  const usd = (x) => (Number(x) > 0) ? ("$" + Number(x).toFixed(2)) : "—";
+  const out = ["見た時刻 " + clean(o.at, 30) + "　eBay の手数料率（決まりの式）" + clean(o.fee, 8) + "%"
+    + (o.err ? ("　エラー " + clean(o.err, 120)) : "")];
+  for (const x of (o.rows || [])) {
+    const t = [clean(x.id, 14), x.held ? "登録あり" : "登録なし"];
+    if (x.eb) {
+      const e = x.eb;
+      t.push("eBay：" + clean(e.status, 12) + "・数量 " + (Number(e.qty) || 0) + "・" + usd(e.price)
+        + "・ポリシー " + (clean(e.prof, 40) || (e.profiles ? "（名前なし）" : "（ビジネスポリシーを使っていない）"))
+        + "・カテゴリ " + (clean(e.cat, 12) || "—")
+        + (e.oos ? "・在庫切れでも残す" : "") + (e.hide ? ("・検索から隠す（" + (clean(e.hide_why, 40) || "理由なし") + "）") : "")
+        + (e.vars ? "・バリエーションあり" : "") + (e.type ? ("・" + clean(e.type, 20)) : "")
+        + (e.bo ? "・Best Offer" : "") + (e.end ? ("・終了 " + clean(e.end, 20)) : ""));
+    } else t.push("eBay：" + clean(x.eb_err, 80));
+    if (x.pj) {
+      const p = x.pj;
+      t.push("pj：いつもの売値 " + usd(p.p0) + (p.rule ? ("・決まりの売値 " + usd(p.pr) + "（下限 " + usd(p.pf) + "）") : "")
+        + "・相場の上限 " + usd(p.cap) + "・MW " + ({ ok: "在庫あり", zero: "在庫0", gone: "欠品", none: "なし" }[p.mw] || "—")
+        + "・次の回：" + (ACT_JA[p.act] || clean(p.act, 12)) + (p.to > 0 ? (" → " + usd(p.to)) : "")
+        + (p.duty === "policy" ? "（ポリシーが専用のものではない）" : ""));
+    } else if (!x.known) t.push("pj：出品の取り込みにありません");
+    out.push(t.join(" | "));
+  }
+  return out;
+}
 export function itemCheckText(rows) {
   const n = (x) => (x === null || x === undefined || x === "") ? "—" : x;
   return (rows || []).map((r) => clean(r.id, 14) + " | " + (Number(r.held) ? "自動で触らない" : "登録なし")
@@ -301,6 +338,24 @@ function main() {
       else for (const line of itemCheckText(c.rows)) console.log(line);
       const h = q("SELECT COUNT(*) AS n FROM auto_hold");
       if (h.ok) console.log("自動で触らない出品の登録：全部で " + (Number(((h.rows || [])[0] || {}).n) || 0) + "件");
+      /* 8.130 前の回に頼んだ「出品の様子」（eBay の様子・pj の判定）。 */
+      const l = q(Q_ITEM_LOOK);
+      console.log("\n=== 出品の様子（eBay・pj-sync の判定）===");
+      if (!l.ok) console.log("読めませんでした：" + clean(l.err, 200));
+      else {
+        const wait = (l.rows || []).filter((r) => r.k === "item.look.kick")[0];
+        const last = (l.rows || []).filter((r) => r.k === "item.look.last")[0];
+        if (wait) console.log("（前に頼んだぶんを、まだ見ていません：" + clean(wait.updated_at, 30) + "）");
+        if (!last) console.log("（まだ見ていません）");
+        else for (const line of itemLookText(last.v)) console.log(line);
+      }
+      if (process.env.ITEM_KICK === "true") {
+        const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+          local ? "--local" : "--remote", "--command", itemLookKickSql(ids, new Date().toISOString())],
+          { encoding: "utf8", windowsHide: true });
+        console.log(r.status === 0 ? "\n出品の様子を見る印を置きました。pj-sync の15分ごとの回が拾います（次に item_check を流すと出ます）。"
+          : ("\n印を置けませんでした（終了コード " + r.status + "）"));
+      }
     }
   }
   if (args.includes("--sub-count")) {

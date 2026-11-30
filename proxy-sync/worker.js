@@ -2840,7 +2840,17 @@ async function ebayGetOne(env, run, token, itemId) {
            /* 8.123 出品のカテゴリ番号（発送待ちの内容品の表を引く）。 */
            cat: String(xmlTag(xmlTag(xml, "PrimaryCategory"), "CategoryID") || "").replace(/\D/g, ""),
            views: xmlTag(xml, "HitCount") === "" ? null : (Number(xmlTag(xml, "HitCount")) || 0),
-           watch: xmlTag(xml, "WatchCount") === "" ? null : (Number(xmlTag(xml, "WatchCount")) || 0) };
+           watch: xmlTag(xml, "WatchCount") === "" ? null : (Number(xmlTag(xml, "WatchCount")) || 0),
+           /* 8.130 出品の様子（一括編集で配送ポリシーを変えられなかった理由を探す）。読むだけ。 */
+           ship_profile: String(xmlTag(xmlTag(xmlTag(xml, "SellerProfiles"), "SellerShippingProfile"), "ShippingProfileName") || "").trim(),
+           profiles: xml.indexOf("<SellerProfiles>") >= 0,
+           oos: /^true$/i.test(String(xmlTag(xml, "OutOfStockControl") || "")),
+           hide: /^true$/i.test(String(xmlTag(xml, "HideFromSearch") || "")),
+           hide_why: String(xmlTag(xml, "ReasonHideFromSearch") || "").trim(),
+           vars: xml.indexOf("<Variations>") >= 0,
+           type: String(xmlTag(xml, "ListingType") || "").trim(),
+           end: String(xmlTag(xml, "EndTime") || "").trim(),
+           bo: /^true$/i.test(String(xmlTag(xmlTag(xml, "BestOfferDetails"), "BestOfferEnabled") || "")) };
 }
 
 /* 日次。Amazon最安値（参考表示用）。eBayに出ている行だけ。 */
@@ -10122,6 +10132,8 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty) {
     || (skuCatOf(r.prefix) === "game" ? 150 : 400);
   const p0 = PRICING.priceFor(S, cost, w, 0);
   const ship = PRICING.model(S, { cost: cost, weight: w, flat: 0 });
+  /* 8.130 様子を見る口（itemLook）が読む：いつもの売値（仕入れ値は入れない）。 */
+  o.p0 = p0.price; o.f0 = p0.floor;
   /* 8.127（カジの依頼）アメリカの関税が高い種類（ポーチ類など）。
      ・専用の配送ポリシーで出している行 … 売値と下限を「送料＋値上げ分 ≧ 売値×率＋手数料」を満たす額にし、
        相場と比べる送料もそのポリシーのアメリカの送料にする
@@ -10129,6 +10141,8 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty) {
   const rule = (duty && duty.rule) || null;
   if (rule && !DUTYRULE.samePolicy(rule, duty.prof)) {
     o.duty = "policy";
+    /* 様子を見る口のために、決まりの売値も控える（この行では使わない）。 */
+    o.pr = DUTYRULE.priceOf(rule, p0.price, dutyFeeOf(S)); o.pf = DUTYRULE.priceOf(rule, p0.floor, dutyFeeOf(S));
     o.why = "関税の高い種類（カテゴリ " + rule.cat + "）：配送ポリシーが " + (rule.policy || "（未設定）")
       + " ではないので、自動では数量・売値を変えません";
     return o;
@@ -10146,10 +10160,12 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty) {
     : p0;
   const g = rule ? rule.ship : ship.zoneShipCharge(ship.basisZone);
   if (rule) o.duty = "rule";
+  o.pr = p.price; o.pf = p.floor;
   /* 相場の上限（総額）。超える売値では出さない。 */
   const low = (mk && Number(mk.low) > 0) ? Number(mk.low)
             : ((mk && Number(mk.low_any) > 0) ? Number(mk.low_any) : 0);
   const cap = low > 0 ? (low * (over || MW_D_OVER) - g) : 0;
+  o.cap = cap > 0 ? Math.round(cap * 100) / 100 : 0;
   /* 欠品から戻った（数量0で、MW に在庫があり、利益も出る）。 */
   if (qty <= 0) {
     if (now >= p.floor && (!cap || now <= cap)) {
@@ -12671,6 +12687,81 @@ async function itemCats(env, run, itemIds, fetchNew) {
        ON CONFLICT(item_id) DO UPDATE SET cat=excluded.cat, at=excluded.at`).bind(id, got.cat, nowIso()).run();
   }
   return by;
+}
+/* ===== 8.130（カジの依頼）出品の様子を見る（Actions から・読むだけ）=====
+   d1-diag.mjs --item-check が sync_state の item.look.kick に ItemID を置くと、15分ごとの回が1回だけ拾って、
+   出品ごとに次を控える（item.look.last）。**eBay にも D1 にも書き込まない**（カテゴリの控え ship_cat だけ足す）。
+     ・eBay（GetItem・読むだけ）：状態・数量・売値・配送ポリシー名・ビジネスポリシーを使っているか・
+       在庫切れでも残す設定・検索から隠しているか（理由）・バリエーション・出品の形・終了日時・Best Offer
+     ・pj-sync の判定（MW 無在庫の出品）：いつもの売値・決まりの売値と下限・相場の上限・次の回にすること（act・to）
+   **仕入れ値・卸値・商品名・SKU は控えない**（Actions のログは公開のため）。 */
+const ITEM_LOOK_KICK = "item.look.kick", ITEM_LOOK_LAST = "item.look.last", ITEM_LOOK_MAX = 40;
+async function itemLook(env, ids) {
+  const out = { at: nowIso(), rows: [] };
+  const run = newRun("item-look");
+  try {
+    const ps = await pricingSettings(env, run);
+    const S = ps.S;
+    S.mwShipFee = Number(ps.st.mwShipFee) || 176;
+    const rules = DUTYRULE.parse(ps.st.dutyKinds);
+    out.fee = Math.round(dutyFeeOf(S) * 10000) / 100;
+    const held = await holdSet(env);
+    let token = "";
+    try { token = await ebayToken(env, run); } catch (e) { token = ""; }
+    const catOk = await colOk(env, "ship_cat", "cat");
+    for (const id of (ids || []).slice(0, ITEM_LOOK_MAX)) {
+      const x = { id: id, held: !!held[id] };
+      let got = null;
+      if (token) { try { got = await ebayGetOne(env, run, token, id); } catch (e) { got = null; } }
+      if (got && got.ok) {
+        x.eb = { status: got.status, qty: got.qty, price: got.price, cat: got.cat, prof: got.ship_profile,
+                 profiles: got.profiles, oos: got.oos, hide: got.hide, hide_why: got.hide_why.slice(0, 60),
+                 vars: got.vars, type: got.type, end: got.end, bo: got.bo };
+        if (got.cat && catOk)
+          await env.DB.prepare(`INSERT INTO ship_cat (item_id,cat,at) VALUES (?1,?2,?3)
+            ON CONFLICT(item_id) DO UPDATE SET cat=excluded.cat, at=excluded.at`).bind(id, got.cat, nowIso()).run();
+      } else x.eb_err = String((got && got.why) || (token ? "読めませんでした" : "eBay の鍵がありません")).slice(0, 120);
+      const r = await env.DB.prepare(
+        `SELECT asin, cond, ebay_item_id, ebay_sku, ebay_qty, ebay_price, weight_g, ebay_ship_profile AS prof,
+                (SELECT s.prefix FROM skus s WHERE s.asin=items.asin AND s.cond=items.cond LIMIT 1) AS prefix
+           FROM items WHERE ebay_item_id=?1 LIMIT 1`).bind(id).first();
+      x.known = !!r;
+      const j = r ? mwJanOfSku(r.ebay_sku) : "";
+      if (r && j) {
+        const mw = await env.DB.prepare(`SELECT jan, sha, name, wholesale, stock, ship_days, gone_at, list_price
+          FROM mw_stock WHERE pick=1 AND jan=?1 LIMIT 1`).bind(j).first();
+        const mk = await env.DB.prepare(`SELECT jan, low, low_any, n FROM mw_market WHERE jan=?1`).bind(j).first();
+        const sameCol = (await mwSameOk(env))
+          ? ", (SELECT ms.asin FROM mw_same ms WHERE ms.jan = mw_amz.jan) AS same_asin" : "";
+        const az = await env.DB.prepare(`SELECT jan, asin, low AS amz_low, price_at AS amz_at, size_g AS amz_g,
+          size_src AS amz_g_src, name AS amz_name, price AS amz_price${sameCol} FROM mw_amz WHERE jan=?1`).bind(j).first();
+        const cat = (x.eb && x.eb.cat) || "";
+        const rule = DUTYRULE.ofCat(rules, cat);
+        const prof = String(r.prof || (x.eb && x.eb.prof) || "");
+        const pl = mwDropPlan(S, r, mw, mk, MW_D_OVER, az, ps.st, rule ? { rule: rule, prof: prof } : undefined);
+        x.pj = { qty: Number(r.ebay_qty) || 0, now: Number(r.ebay_price) || 0, prof: String(r.prof || ""),
+                 rule: rule ? rule.cat : "", duty: pl.duty || "",
+                 p0: pl.p0 || 0, pr: pl.pr || 0, pf: pl.pf || 0, cap: pl.cap || 0,
+                 act: (x.held && pl.act && pl.act !== "zero") ? "hold" : (pl.act || ""), to: pl.to || 0,
+                 mw: !mw ? "none" : (mw.gone_at ? "gone" : ((Number(mw.stock) || 0) > 0 ? "ok" : "zero")) };
+      }
+      out.rows.push(x);
+    }
+    out.ok = true;
+  } catch (e) {
+    out.err = String((e && e.message) || e).slice(0, 200);
+  } finally {
+    try { await stateSet(env, ITEM_LOOK_LAST, JSON.stringify(out)).run(); } catch (e) {}
+    try { await saveRun(env, run); } catch (e) {}
+  }
+  return out;
+}
+async function jobItemLookKick(env) {
+  let k = "";
+  try { k = String(await stateGet(env, ITEM_LOOK_KICK) || ""); } catch (e) { k = ""; }
+  if (!k) return { ok: true, skip: "no_kick" };
+  try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(ITEM_LOOK_KICK).run(); } catch (e) {}
+  return await itemLook(env, holdIdsOf(k));
 }
 /* ===== 8.127（カジの依頼）手で直した出品（自動で触らない）=====
    eBay の側で手で直した出品（数量0にした・値上げした）を、自動の処理が元に戻さないようにする。
@@ -25977,6 +26068,8 @@ export default {
         try { await jobSubKick(env, {}); } catch (e) { /* 止めない */ }
         /* 8.121 Actions の「半額コードの試し」の印があれば（無ければ何もしない）。 */
         try { await jobShopDiscountKick(env); } catch (e) { /* 止めない */ }
+        /* 8.130 Actions の「出品の様子を見る」の印があれば（無ければ何もしない）。 */
+        try { await jobItemLookKick(env); } catch (e) { /* 止めない */ }
         /* 8.125 モニターの見回り（終わる人のロールを外す・知らせ）。対象がいなければ何もしない。 */
         try { await jobMonTick(env, {}); } catch (e) { /* 止めない */ }
         await jobOrders(env, 0);
@@ -26171,7 +26264,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   /* 8.126 Discord に送る文の URL のすぐ後ろ。 */
   urlGap, dcTextSafe,
   /* 8.127 手で直した出品（自動で触らない）・関税の高い種類。 */
-  holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats, dutyFeeOf,
+  holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats, dutyFeeOf, itemLook, jobItemLookKick, ebayGetOne,
   /* 8.125 モニターをボタンで始める。 */
   monSettings, monOffWhy, monUrlOf, dcSigOk, dcBornMs, dcHook, monStart, monTextStart, monTextWarn, monTextEnd,
   monTextState, monCodeLine, monCodeNew, monDiscInput, monCodeMake, monEndOne, jobMonTick, monCodeUsed,
