@@ -20,6 +20,7 @@ import { harness, loadWorker, makeEnv, asJson, get, post, ROOT } from './lib.mjs
 import DUTY from '../shared/dutyrule.js';
 import SHIPQ from '../shared/shipq.js';
 import PR from '../shared/pricing.js';
+import * as DIAG from '../proxy-sync/d1-diag.mjs';
 const T=harness('Worker：手で直した出品と、関税の高い種類（8.127）');
 const ok=T.ok;
 const { worker, T:W }=await loadWorker('hold');
@@ -75,6 +76,7 @@ const S=PR.settings({ fx:160, fxc:2, fee:13.6, intlFee:1.35, adRate:6, feeTax:10
   baseProfit:1000, linkRate:30, saleRate:15, targetMode:'auto' });
 S.mwShipFee=176;
 const base=PR.priceFor(S,Math.round(3000*1.1)+176,150,0);       // 卸値3000円の、いつもの売値と下限
+const EF=(13.6+1.35)/100;                                       // 8.129 eBay の手数料率（落札手数料＋国際手数料）
 
 console.log('=== ① 関税の高い種類の決まり（shared/dutyrule.js）===');
 {
@@ -89,6 +91,16 @@ console.log('=== ① 関税の高い種類の決まり（shared/dutyrule.js）==
   ok(!DUTY.check(r,48.81,48.81).ok&&!DUTY.check(r,p-0.05,48.81).ok,'★★★値上げしない売値・1セントでも足りない売値は満たさない');
   ok(DUTY.priceOf(r,30)===30&&DUTY.upOf(r,30)===0&&DUTY.check(r,30,30).ok,'★★安い品（$30）は送料 $25 で足りるので値上げなし');
   ok(DUTY.priceOf(null,48.81)===48.81&&DUTY.check(null,10,10).ok,'★決まりの無い種類はそのまま');
+  /* 8.129（カジの依頼）送料と値上げ分にも eBay の手数料がかかる：（25＋値上げ分）×（1−手数料率）≧ 売値×55%＋3 */
+  const pe=DUTY.priceOf(r,48.81,EF), ce=DUTY.check(r,pe,48.81,EF);
+  console.log('   手数料 14.95%：値上げ分 $'+ce.up+'・売値 $'+pe+'（（送料＋値上げ分）×0.8505 ＝ $'+ce.have+' ≧ $'+ce.need+'）');
+  ok(pe===77.38&&ce.ok&&Math.abs(ce.up-28.57)<0.011,'★★★手数料 14.95%（13.6%＋1.35%）：$48.81 → 値上げ分 $28.57・売値 $77.38');
+  ok(DUTY.priceOf(r,48.81,0.15)===77.47,'★★★手数料 15%（カジの計算）：売値 $77.47（約 $77.5・値上げ分 約 $28.7）');
+  ok((25+(pe-48.81))*(1-EF)+0.005>=pe*0.55+3&&!DUTY.check(r,pe-0.05,48.81,EF).ok,'★★★式を満たす（1セントでも下げると満たさない）');
+  ok(!DUTY.check(r,59.58,48.81,EF).ok,'★★手数料を入れない売値（$59.58）は満たさない');
+  ok(DUTY.priceOf(r,33,EF)===33&&DUTY.priceOf(r,34,EF)>34,'★安い品（$33 まで）は、送料 $25 だけで足りる');
+  ok(DUTY.never(r,0.45)&&DUTY.priceOf(r,40,0.45)===0&&!DUTY.check(r,999,40,0.45).ok,'★率と手数料率の合計が 99%以上なら、どんな売値でも満たせない');
+  ok(/1−eBay の手数料 14\.95%/.test(DUTY.text(r,EF)),'★文にも手数料率を出す');
   const R2=DUTY.parse('999999|W2000-X|20|40|2\n# メモ\n171831|W2000-MW-POUCH|25|60|3');
   ok(R2['999999'].rate===0.4&&R2['171831'].rate===0.6&&Object.keys(R2).length===2,'★★★⚙の行は初期値に重ねる（足した行が増え、同じカテゴリは⚙が勝つ）');
   ok(Object.keys(DUTY.parse('999999|W2000-X|20|40|2')).sort().join()==='171831,999999','★★★行を足しても、初期値（171831）は消えない');
@@ -102,7 +114,7 @@ console.log('=== ② 判定（mwDropPlan）：関税の高い種類 ===');
 {
   const r=DUTY.parse('')['171831'];
   const MW={ stock:5, wholesale:3000, gone_at:null }, MK={ low:400, low_any:400, n:3 };
-  const need=DUTY.priceOf(r,base.price), needF=DUTY.priceOf(r,base.floor);
+  const need=DUTY.priceOf(r,base.price,EF), needF=DUTY.priceOf(r,base.floor,EF);
   console.log('   いつもの売値 $'+base.price+'（下限 $'+base.floor+'）→ 決まりの売値 $'+need+'（下限 $'+needF+'）');
   /* 専用のポリシーではない行：数量0からは戻さない・売値も変えない。 */
   let p=W.mwDropPlan(S,{ ebay_qty:0, ebay_price:base.price, weight_g:150 },MW,MK,0,null,{},{ rule:r, prof:'W2000-MW' });
@@ -194,7 +206,7 @@ console.log('=== ④ 登録した出品は、数量を戻さない・売値を�
 console.log('=== ⑤ 関税の高い種類は、数量を戻す前にカテゴリを確かめる ===');
 {
   const e=await mkEnv();
-  const need=DUTY.priceOf(DUTY.parse('')['171831'],base.price);
+  const need=DUTY.priceOf(DUTY.parse('')['171831'],base.price,EF);
   /* 11：ポーチ・ほかのポリシー・数量0（戻さない）
      12：ポーチ・専用のポリシー・数量0・いつもの売値（決まりの売値に直して戻す）
      13：ゲーム・数量0（今までどおり戻す）
@@ -288,5 +300,29 @@ console.log('=== ⑦ 表が無い D1・作り ===');
   ok(/import DUTYRULE from "\.\.\/shared\/dutyrule\.js"/.test(src),'★決まりは shared/dutyrule.js の1か所を読む');
   const sw=fs.readFileSync(ROOT+'/sw.js','utf8'), html=fs.readFileSync(ROOT+'/index.html','utf8');
   ok(/'\.\/shared\/dutyrule\.js'/.test(sw)&&/<script src="\.\/shared\/dutyrule\.js"><\/script>/.test(html),'★画面も同じファイルを読む（オフラインの控えにも入れる）');
+}
+console.log('=== ⑧ Actions から登録する・様子を見る（d1-diag）===');
+{
+  const e=await mkEnv();
+  const ids=DIAG.itemIdsOf('960227517156 960221082059\n880150570230、960221082059 12345 abc');
+  ok(ids.join()==='960227517156,960221082059,880150570230','★★ItemID（9〜14桁）だけを拾う（重なり・短い数字は捨てる）');
+  const sql=DIAG.holdAddSql(ids,"Actions から登録';DROP TABLE x",'2026-11-30T05:00:00.000Z');
+  ok(!/;|DROP TABLE x'/.test(sql.replace(/ ON CONFLICT.*$/,'').replace(/'[^']*'/g,'')),'★★★覚え書きに記号を入れても、文を壊さない');
+  e.DB._db.exec(sql); e.DB._db.exec(sql);
+  const n=(await e.DB.prepare(`SELECT COUNT(*) AS n FROM auto_hold`).first()).n;
+  ok(n===3,'★★★登録できる（2回流しても増えない）');
+  await mw(e,JAN(51),{ whole:3000, stock:5 });
+  await e.DB.prepare(`INSERT INTO items (asin,cond,scope,title,ebay_item_id,ebay_sku,ebay_qty,ebay_price,weight_g,ebay_ship_profile,updated_at)
+    VALUES ('W1','new','ebay','秘密の商品名','880156309277','W-1',1,32.5,150,'W2000-MW-POUCH','x')`).run();
+  await e.DB.prepare(`INSERT INTO ship_cat (item_id,cat,at) VALUES ('880156309277','171831','x')`).run();
+  const rows=e.DB._db.prepare(DIAG.itemCheckSql(['880156309277','960227517156','111111111'])).all();
+  const lines=DIAG.itemCheckText(rows);
+  lines.forEach((l)=>console.log('   '+l));
+  ok(/^880156309277 \| 登録なし \| 数量 1 \| \$32\.50 \| W2000-MW-POUCH \| カテゴリ 171831$/.test(lines[0]),'★★★出品の様子：登録・数量・売値・配送ポリシー・カテゴリ');
+  ok(/^960227517156 \| 自動で触らない \| pj の出品の取り込みにありません/.test(lines[1])&&/登録なし/.test(lines[2]),'★★登録した出品・pj が知らない出品もそう出す');
+  ok(!/秘密の商品名/.test(lines.join('')),'★★★商品名は出さない（公開のログ）');
+  const wf=fs.readFileSync(ROOT+'/.github/workflows/deploy-pj-sync.yml','utf8');
+  ok(/hold_add:/.test(wf)&&/item_check:/.test(wf)&&/HOLD_ADD: \$\{\{ inputs\.hold_add \}\}/.test(wf)&&/node d1-diag\.mjs --hold-add$/m.test(wf)
+     &&/node d1-diag\.mjs --item-check$/m.test(wf),'★★Actions の入力（hold_add・item_check）から、環境変数で渡す（コマンドの文に直に入れない）');
 }
 T.done();

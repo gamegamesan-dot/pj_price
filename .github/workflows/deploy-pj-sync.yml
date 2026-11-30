@@ -85,6 +85,16 @@ on:
         description: '会員のカードをいますぐ配る（モニター＝ライトと同じ品・一覧の書き換え・15分以内）'
         type: boolean
         default: false
+      # 8.129（カジの依頼）手で直した出品（自動で触らない）を登録する／出品の様子を見る。
+      # ItemID（9〜14桁の数字）だけを拾う。ログに出すのは ItemID・数量・売値・配送ポリシー・カテゴリ番号だけ。
+      hold_add:
+        description: '手で直した出品（自動で触らない）に登録する ItemID（空白区切り）'
+        type: string
+        default: ''
+      item_check:
+        description: '様子を見る出品の ItemID（空白区切り・登録・数量・売値・配送ポリシー）'
+        type: string
+        default: ''
 
 # 同時に2本走らせない（同じ D1 と同じ Worker を触るので）。
 # 走っている途中のものは止めない（D1 の作業を中断させない）。
@@ -262,6 +272,23 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node d1-diag.mjs --sub-kick
+
+      - name: 手で直した出品（自動で触らない）を登録する
+        if: inputs.hold_add != '' && !inputs.dry_run
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HOLD_ADD: ${{ inputs.hold_add }}
+          HOLD_NOTE: 'Actions から登録'
+        run: node d1-diag.mjs --hold-add
+
+      - name: 出品の様子を見る（読むだけ）
+        if: inputs.item_check != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ITEM_CHECK: ${{ inputs.item_check }}
+        run: node d1-diag.mjs --item-check
 
       - name: MW の在庫CSV の取り込みの記録を見る
         if: inputs.mw_csv_diag

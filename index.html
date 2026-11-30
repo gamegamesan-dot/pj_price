@@ -2364,7 +2364,7 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="chk"><input type="checkbox" id="dutyShip"><label for="dutyShip" style="flex:1">関税の課税ベースに送料を含む</label></div>
       <!-- 8.127（カジの依頼）アメリカの関税が高い種類（ポーチ類など）。決まりは shared/dutyrule.js の1か所。 -->
       <div class="rowv"><label for="dutyKinds">アメリカの関税が高い種類（専用の配送ポリシーと値上げ）</label><textarea id="dutyKinds" rows="3" placeholder="171831|W2000-MW-POUCH|25|55|3" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
-      <div class="note2" style="margin-top:0">1行に <code>eBay のカテゴリ番号|配送ポリシー名|アメリカの送料($)|関税率(%)|手数料($)</code>。<b>初期値</b>は <code>171831|W2000-MW-POUCH|25|55|3</code>（ポーチ類・中国製の布製ケース）で、<b>ここに書いた行は初期値に重ねます</b>（同じカテゴリ番号の行はここが勝ち、書いていない初期値は残ります。関税率を 0 にした行は「その種類は決まりなし」）。この種類は、<b>アメリカの送料＋値上げ分 ≧ 売値×関税率＋手数料</b>を満たす売値にします（値上げ分＝いつもの売値に足すぶん）。満たす売値が相場の上限を超える商品は出しません。pj-sync は、この種類の出品が<b>専用の配送ポリシーで出ているときだけ</b>、数量を戻す・売値を直すことをします（ほかのポリシーで出ている行は、自動では変えません）。</div>
+      <div class="note2" style="margin-top:0">1行に <code>eBay のカテゴリ番号|配送ポリシー名|アメリカの送料($)|関税率(%)|手数料($)</code>。<b>初期値</b>は <code>171831|W2000-MW-POUCH|25|55|3</code>（ポーチ類・中国製の布製ケース）で、<b>ここに書いた行は初期値に重ねます</b>（同じカテゴリ番号の行はここが勝ち、書いていない初期値は残ります。関税率を 0 にした行は「その種類は決まりなし」）。この種類は、<b>（アメリカの送料＋値上げ分）×（1−eBay の手数料率）≧ 売値×関税率＋手数料</b>を満たす売値にします（値上げ分＝いつもの売値に足すぶん。eBay の手数料率は上の「落札手数料」＋「国際手数料」）。満たす売値が相場の上限を超える商品は出しません。pj-sync は、この種類の出品が<b>専用の配送ポリシーで出ているときだけ</b>、数量を戻す・売値を直すことをします（ほかのポリシーで出ている行は、自動では変えません）。</div>
       <div class="chk"><input type="checkbox" id="taxRefund"><label for="taxRefund" style="flex:1">輸出免税で仕入の消費税を控除</label></div>
       <div class="chk"><input type="checkbox" id="stampDisc"><label for="stampDisc" id="stampDiscLabel" style="flex:1"></label></div>
       <div class="row"><label>米国向け送料の建て方</label>
@@ -9170,6 +9170,11 @@ function csvWeightFor(r){
      ・推奨売値・最低売値 … 「アメリカの送料＋値上げ分 ≧ 売値×関税率＋手数料」を満たす額（ここ）
      ・満たせない行 … 書き出さない（csvIssues）
    いつもの売値・最低売値は dutyP0・dutyF0 に控える（値上げ分を出すため）。 */
+/* 8.129 決まりの式で使う eBay の手数料率（0〜1）。pj の値付けの「落札手数料＋国際手数料」と同じ値
+   （⚙ fee・intlFee。既定 13.6%＋1.35%＝14.95%）。pj-sync の dutyFeeOf と同じ。 */
+function csvDutyFee(){
+  try{ var S=pricingSettings(); return Math.max(0,(+S.fee||0)+(+S.intlFee||0))/100; }catch(e){ return 0; }
+}
 function csvDutyRuleOf(r){
   if(!r||String(r.buySource||'')!=='mw')return null;
   try{ return PJ_DUTYRULE.ofCat(PJ_DUTYRULE.parse(($('dutyKinds')||{}).value),r.cat); }
@@ -9181,8 +9186,9 @@ function csvRecalc(r){
   var dr=csvDutyRuleOf(r);
   if(dr){
     r.dutyP0=p.price; r.dutyF0=p.floor; r.dutyCat=dr.cat;
-    r.price=PJ_DUTYRULE.priceOf(dr,p.price);
-    r.floor=PJ_DUTYRULE.priceOf(dr,p.floor);
+    var ef=csvDutyFee();
+    r.price=PJ_DUTYRULE.priceOf(dr,p.price,ef);
+    r.floor=PJ_DUTYRULE.priceOf(dr,p.floor,ef);
   }else if(r.dutyCat!==undefined){ delete r.dutyP0; delete r.dutyF0; delete r.dutyCat; }
   return r;
 }
@@ -9196,10 +9202,10 @@ function csvDutyP0(r){
    { rule, p0, price, ok, up, need, have, over（相場の上限を超える）, total, sold } */
 function csvDutyCheck(r){
   var dr=csvDutyRuleOf(r); if(!dr)return null;
-  var p0=csvDutyP0(r), st=csvStartPrice(r);
-  var ck=PJ_DUTYRULE.check(dr,st,p0);
+  var p0=csvDutyP0(r), st=csvStartPrice(r), ef=csvDutyFee();
+  var ck=PJ_DUTYRULE.check(dr,st,p0,ef);
   var sold=+r.sold||0, total=Math.round((st+dr.ship)*100)/100;
-  return { rule:dr, p0:p0, price:st, ok:ck.ok, up:ck.up, need:ck.need, have:ck.have,
+  return { rule:dr, p0:p0, price:st, ok:ck.ok, up:ck.up, need:ck.need, have:ck.have, fee:ef, never:ck.never,
            sold:sold, total:total, over:(sold>0&&total>sold*MW_OVER+0.005) };
 }
 /* 行に出す案内。 */
@@ -9212,7 +9218,9 @@ function csvDutyHtml(r){
     +'カテゴリ '+esc(c.rule.cat)+'：アメリカの関税 '+(Math.round(c.rule.rate*1000)/10)+'%。'
     +'配送ポリシー <b>'+esc(c.rule.policy||'（未設定）')+'</b>（アメリカの送料 '+usd(c.rule.ship)+'）で出します。'
     +'<br>いつもの売値 '+usd(c.p0)+' ＋ 値上げ分 <b>'+usd(c.up)+'</b> ＝ 売値 <b>'+usd(c.price)+'</b>'
-    +'（送料＋値上げ分 '+usd(c.have)+' '+(c.ok?'≧':'＜')+' 売値×'+(Math.round(c.rule.rate*1000)/10)+'%＋'+usd(c.rule.fee)+' ＝ '+usd(c.need)+'）'
+    +'（（送料＋値上げ分）×（1−eBay の手数料 '+(Math.round(c.fee*10000)/100)+'%）＝ '+usd(c.have)+' '+(c.ok?'≧':'＜')
+    +' 売値×'+(Math.round(c.rule.rate*1000)/10)+'%＋'+usd(c.rule.fee)+' ＝ '+usd(c.need)+'）'
+    +(c.never?'<br>この率では、どんな売値でも決まりを満たせません。':'')
     +(!c.ok?'<br>決まりを満たしていないので、書き出しません。':'')
     +(c.over?('<br>総額 '+usd(c.total)+' が相場 '+usd(c.sold)+' の'+Math.round(MW_OVER*100)+'%を超えるので、出品しません。'):'')
     +'</div>';
@@ -9590,7 +9598,7 @@ function csvIssues(r){
   if(!String(r.itemId||'').trim()){
     var dc=csvDutyCheck(r);
     if(dc&&!dc.ok)a.push('関税の高い種類（カテゴリ '+dc.rule.cat+'）：売値が決まりを満たしません（'
-      +PJ_DUTYRULE.text(dc.rule)+'）');
+      +PJ_DUTYRULE.text(dc.rule,dc.fee)+'）');
     if(dc&&dc.over)a.push('関税の高い種類（カテゴリ '+dc.rule.cat+'）：決まりの売値では相場の'
       +Math.round(MW_OVER*100)+'%を超えるので出品しません');
   }
@@ -10680,7 +10688,7 @@ function csvStartPrice(r){
   /* 8.127 関税の高い種類は、決まりの売値を下回らせない（推奨売値を csvRecalc で上げてあるが、
      古い控えの行でも下回らないように、ここでも確かめる）。 */
   var dr=csvDutyRuleOf(r);
-  if(dr){ var dn=PJ_DUTYRULE.priceOf(dr,csvDutyP0(r)); if(dn>base)base=dn; }
+  if(dr){ var dn=PJ_DUTYRULE.priceOf(dr,csvDutyP0(r),csvDutyFee()); if(dn>base)base=dn; }
   return Math.round(base*100)/100;
 }
 // 開始価格が推奨売値と違う行か（行の表示に出す）
@@ -34055,7 +34063,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v379';   // sw.js の const V と必ず同じ値にする
+var APP_V='v380';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

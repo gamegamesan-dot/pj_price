@@ -10087,6 +10087,12 @@ function mwCostText(c) {
     + ((c.mw && c.amz) ? ("（MW ¥" + c.mw.toLocaleString("en-US")
         + "／Amazon ¥" + c.amz.toLocaleString("en-US") + "）") : "");
 }
+/* 8.129 関税の高い種類の決まりで使う eBay の手数料率（0〜1）。
+   pj の値付けの「落札手数料＋国際手数料」と同じ値（⚙ fee・intlFee。既定 13.6%＋1.35%＝14.95%）。 */
+function dutyFeeOf(S) {
+  const o = S || {};
+  return Math.max(0, (Number(o.fee) || 0) + (Number(o.intlFee) || 0)) / 100;
+}
 /* 1行ぶんの判定。値付けの式は shared/pricing.js のものだけを使う。 */
 function mwDropPlan(S, r, mw, mk, over, amz, st, duty) {
   const o = { act: "", why: "", to: 0, qty: 0 };
@@ -10127,8 +10133,16 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty) {
       + " ではないので、自動では数量・売値を変えません";
     return o;
   }
+  /* 8.129 決まりの式に eBay の手数料率（落札手数料＋国際手数料・pj の値付けと同じ値）を入れる。 */
+  const dFee = dutyFeeOf(S);
+  if (rule && DUTYRULE.never(rule, dFee)) {
+    o.duty = "never";
+    if (qty > 0) { o.act = "zero"; o.why = "関税の高い種類（カテゴリ " + rule.cat + "）：どんな売値でも決まりを満たせないので数量0"; }
+    else o.why = "関税の高い種類（カテゴリ " + rule.cat + "）：どんな売値でも決まりを満たせないので戻しません";
+    return o;
+  }
   const p = rule
-    ? { price: DUTYRULE.priceOf(rule, p0.price), floor: DUTYRULE.priceOf(rule, p0.floor) }
+    ? { price: DUTYRULE.priceOf(rule, p0.price, dFee), floor: DUTYRULE.priceOf(rule, p0.floor, dFee) }
     : p0;
   const g = rule ? rule.ship : ship.zoneShipCharge(ship.basisZone);
   if (rule) o.duty = "rule";
@@ -10303,7 +10317,7 @@ async function jobMwDrop(env, opt) {
         }
         x.act = pl2.act; x.kind = (pl2.act === "up") ? "price" : pl2.act;
         x.to = pl2.to; x.qty = pl2.qty;
-        x.why = pl2.why + "（関税の高い種類：" + DUTYRULE.text(rule) + "）";
+        x.why = pl2.why + "（関税の高い種類：" + DUTYRULE.text(rule, dutyFeeOf(S)) + "）";
         return true;
       });
     }
@@ -26157,7 +26171,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   /* 8.126 Discord に送る文の URL のすぐ後ろ。 */
   urlGap, dcTextSafe,
   /* 8.127 手で直した出品（自動で触らない）・関税の高い種類。 */
-  holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats,
+  holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats, dutyFeeOf,
   /* 8.125 モニターをボタンで始める。 */
   monSettings, monOffWhy, monUrlOf, dcSigOk, dcBornMs, dcHook, monStart, monTextStart, monTextWarn, monTextEnd,
   monTextState, monCodeLine, monCodeNew, monDiscInput, monCodeMake, monEndOne, jobMonTick, monCodeUsed,

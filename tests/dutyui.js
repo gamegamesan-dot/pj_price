@@ -47,13 +47,13 @@ let g=await setup();
 console.log('   前：'+JSON.stringify(g.before));
 console.log('   後：'+JSON.stringify({ price:g.row.price, floor:g.row.floor, p0:g.row.p0, f0:g.row.f0, prof:g.row.prof, start:g.row.start }));
 {
-  const p0=g.before.price, need=await p.evaluate((p0)=>PJ_DUTYRULE.priceOf(PJ_DUTYRULE.parse('')['171831'],p0),p0);
+  const p0=g.before.price, need=await p.evaluate((p0)=>PJ_DUTYRULE.priceOf(PJ_DUTYRULE.parse('')['171831'],p0,(13.6+1.35)/100),p0);
   ok(g.row.cat==='171831'&&g.row.dutyCat==='171831','★カテゴリを 171831 にした行');
   ok(g.row.prof==='W2000-MW-POUCH'&&g.before.prof!=='W2000-MW-POUCH','★★★配送ポリシーは「W2000-MW-POUCH」（カテゴリを変える前は MW 用のポリシー）');
   ok(g.row.p0===p0&&g.row.price===need&&g.row.price>p0,'★★★推奨売値は、いつもの売値（$'+p0+'）に値上げ分を足した額（$'+need+'）');
   ok(g.row.start===need,'★★★書き出す売値も同じ');
   const c=g.chk;
-  ok(c.ok&&Math.abs(c.up-(need-p0))<0.011&&25+c.up+0.005>=need*0.55+3,'★★★「送料25ドル＋値上げ分 ≧ 売値×55%＋3ドル」を満たす（値上げ分 $'+c.up+'）');
+  ok(c.ok&&Math.abs(c.up-(need-p0))<0.011&&(25+c.up)*(1-0.1495)+0.005>=need*0.55+3&&Math.abs(c.fee-0.1495)<1e-9,'★★★「（送料25ドル＋値上げ分）×（1−eBay の手数料 14.95%）≧ 売値×55%＋3ドル」を満たす（値上げ分 $'+c.up+'）');
   ok(g.row.floor>g.before.floor&&g.row.f0===g.before.floor,'★★最低売値も同じ決まりで上げる（値下げ・Best Offer で決まりを割らない）');
   ok(g.row.issues.length===0,'★満たしている行は書き出せる');
   ok(/関税の高い種類/.test(g.row.html)&&/W2000-MW-POUCH/.test(g.row.html)&&/値上げ分/.test(g.row.html)&&/55%/.test(g.row.html)&&!/書き出しません/.test(g.row.html),
@@ -87,7 +87,7 @@ console.log('=== ③ 満たせない商品は出品しない ===');
   ok(/出品しません/.test(h.row.html)&&/color:var\(--bad\)/.test(h.row.html),'★★行に赤で理由を出す');
   h=await setup({ sold:Math.ceil((need+25)/1.15)+5 });
   ok(h.chk.over===false&&h.row.issues.length===0,'★相場の115%以内なら出せる');
-  /* 相場に合わせて出す行（売値をいつもの売値より下げる）：値上げ分が無いので、$40 より高い売値は満たせない。 */
+  /* 相場に合わせて出す行（売値をいつもの売値より下げる）：値上げ分が無いので、$33 より高い売値は満たせない（手数料 14.95% を入れたとき）。 */
   const t=await p.evaluate(()=>{ const r=csvList[0]; r.sold=75; r.priceMode='sold'; r.mktAuto=true;
     const st=csvStartPrice(r), c=csvDutyCheck(r);
     return { st, ok:c.ok, need:c.need, have:c.have, issues:csvIssues(r).filter((x)=>/関税/.test(x)), html:csvDutyHtml(r) }; });
@@ -96,7 +96,7 @@ console.log('=== ③ 満たせない商品は出品しない ===');
   ok(t.ok===false&&t.issues.some((x)=>/売値が決まりを満たしません/.test(x))&&/書き出しません/.test(t.html),'★★★相場に合わせて下げた売値が決まりを満たさない行は、書き出さない（$50：送料 $25 ＜ $50×55%＋$3）');
   const t2=await p.evaluate(()=>{ const r=csvList[0]; r.sold=64; const st=csvStartPrice(r), c=csvDutyCheck(r);
     return { st, ok:c.ok, issues:csvIssues(r).filter((x)=>/関税/.test(x)).length }; });
-  ok(t2.st>=39&&t2.st<=56.69&&(t2.ok?t2.issues===0:t2.issues>0),'★売値が $40 以下に収まる相場なら満たす／最低売値で止まった行は、満たさなければ止める（$'+t2.st+'）');
+  ok(t2.st>=39&&t2.st<=g.row.floor+0.001&&(t2.ok?t2.issues===0:t2.issues>0),'★売値が $40 以下に収まる相場なら満たす／最低売値で止まった行は、満たさなければ止める（$'+t2.st+'）');
   /* すでに出品済みの行（ItemID あり）は、書き出しを止める理由にはしない（手で直した出品の見直しは別）。 */
   const d=await p.evaluate(()=>{ const r=csvList[0]; r.itemId='236000000001'; return csvIssues(r).filter((x)=>/関税/.test(x)).length; });
   ok(d===0,'★出品済みの行は、この理由では止めない');

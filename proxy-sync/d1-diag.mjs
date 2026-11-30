@@ -187,6 +187,36 @@ export function monCountText(rows) {
     + " | コードあり " + (Number(r.code) || 0) + " | コードを使った " + (Number(r.used) || 0)
     + " | DM が届かない " + (Number(r.dm_ng) || 0));
 }
+/* 8.129（カジの依頼）手で直した出品（自動で触らない）を Actions から登録する・出品の様子を見る。
+   ItemID は 9〜14桁の数字だけを拾う（文に埋め込むので、数字以外は通さない）。
+   出すのは ItemID・登録の有無・数量・eBay の売値・配送ポリシー・カテゴリ番号だけ（商品名・卸値は出さない）。 */
+export function itemIdsOf(v) {
+  const out = [];
+  for (const m of (String(v == null ? "" : v).match(/\d{9,14}/g) || [])) if (out.indexOf(m) < 0) out.push(m);
+  return out;
+}
+export function holdAddSql(ids, note, now) {
+  const n = String(note == null ? "" : note).replace(/[^0-9A-Za-z\u3000-\u30ff\u4e00-\u9fff\uff01-\uff5e /._-]/g, "").slice(0, 60);
+  const t = String(now).replace(/[^0-9TZ:.\-]/g, "");
+  return "INSERT INTO auto_hold (item_id,note,at,created_at) VALUES "
+    + ids.map((id) => "('" + id + "','" + n + "','" + t + "','" + t + "')").join(",")
+    + " ON CONFLICT(item_id) DO NOTHING";
+}
+export function itemCheckSql(ids) {
+  const inl = ids.map((id) => "'" + id + "'").join(",");
+  return "SELECT x.id AS id, (SELECT COUNT(*) FROM auto_hold h WHERE h.item_id = x.id) AS held, "
+    + "i.ebay_qty AS qty, i.ebay_price AS price, COALESCE(i.ebay_ship_profile,'') AS prof, "
+    + "(SELECT c.cat FROM ship_cat c WHERE c.item_id = x.id) AS cat, (i.ebay_item_id IS NOT NULL) AS known "
+    + "FROM (" + ids.map((id) => "SELECT '" + id + "' AS id").join(" UNION ALL ") + ") x "
+    + "LEFT JOIN items i ON i.ebay_item_id = x.id";
+}
+export function itemCheckText(rows) {
+  const n = (x) => (x === null || x === undefined || x === "") ? "—" : x;
+  return (rows || []).map((r) => clean(r.id, 14) + " | " + (Number(r.held) ? "自動で触らない" : "登録なし")
+    + " | " + (Number(r.known) ? ("数量 " + n(r.qty) + " | $" + (r.price === null || r.price === undefined ? "—" : Number(r.price).toFixed(2))
+      + " | " + (clean(r.prof, 40) || "（ポリシー名なし）")) : "pj の出品の取り込みにありません")
+    + " | カテゴリ " + (clean(r.cat, 12) || "未確認"));
+}
 /* sub.kick.last の中身（数だけ）を1行ずつの文にする。 */
 export function subKickText(v) {
   let o = {};
@@ -246,6 +276,32 @@ function main() {
       ? ("会員のカードをいますぐ配る印を置きました（" + now + "）。pj-sync の15分ごとの回が拾います。")
       : ("印を置けませんでした（終了コード " + r.status + "）"));
     if (r.status !== 0) process.exit(1);
+  }
+  if (args.includes("--hold-add")) {
+    const ids = itemIdsOf(process.env.HOLD_ADD || at("--hold-add"));
+    console.log("\n=== 手で直した出品（自動で触らない）を登録する ===");
+    if (!ids.length) console.log("ItemID がありません（9〜14桁の数字）");
+    else if (ids.length > 500) { console.log("1回に登録できるのは500件までです"); process.exit(1); }
+    else {
+      const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+        local ? "--local" : "--remote", "--command", holdAddSql(ids, process.env.HOLD_NOTE || "", new Date().toISOString())],
+        { encoding: "utf8", windowsHide: true });
+      if (r.status !== 0) { console.log("登録できませんでした（終了コード " + r.status + "・表 auto_hold が無いかもしれません）"); process.exit(1); }
+      const c = q("SELECT COUNT(*) AS n FROM auto_hold WHERE item_id IN (" + ids.map((id) => "'" + id + "'").join(",") + ")");
+      console.log("受け取った ItemID " + ids.length + "件 → 登録済み " + (c.ok ? (Number(((c.rows || [])[0] || {}).n) || 0) : "?") + "件");
+    }
+  }
+  if (args.includes("--item-check")) {
+    const ids = itemIdsOf(process.env.ITEM_CHECK || at("--item-check")).slice(0, 200);
+    console.log("\n=== 出品の様子（ItemID・登録・数量・売値・配送ポリシー・カテゴリ）===");
+    if (!ids.length) console.log("ItemID がありません");
+    else {
+      const c = q(itemCheckSql(ids));
+      if (!c.ok) console.log("読めませんでした：" + clean(c.err, 200));
+      else for (const line of itemCheckText(c.rows)) console.log(line);
+      const h = q("SELECT COUNT(*) AS n FROM auto_hold");
+      if (h.ok) console.log("自動で触らない出品の登録：全部で " + (Number(((h.rows || [])[0] || {}).n) || 0) + "件");
+    }
   }
   if (args.includes("--sub-count")) {
     console.log("\n=== 会員のカード（出ている数・チャンネルは下4桁）===");
