@@ -315,7 +315,10 @@ console.log('=== ⑧ Actions から登録する・様子を見る（d1-diag）==
   await e.DB.prepare(`INSERT INTO items (asin,cond,scope,title,ebay_item_id,ebay_sku,ebay_qty,ebay_price,weight_g,ebay_ship_profile,updated_at)
     VALUES ('W1','new','ebay','秘密の商品名','880156309277','W-1',1,32.5,150,'W2000-MW-POUCH','x')`).run();
   await e.DB.prepare(`INSERT INTO ship_cat (item_id,cat,at) VALUES ('880156309277','171831','x')`).run();
-  const rows=e.DB._db.prepare(DIAG.itemCheckSql(['880156309277','960227517156','111111111'])).all();
+  const q=(sql)=>{ try{ return { ok:true, rows:e.DB._db.prepare(sql).all() }; }catch(err){ return { ok:false, rows:[], err:String(err.message) }; } };
+  const ck=DIAG.itemCheckRows(q,['880156309277','960227517156','111111111']);
+  const rows=ck.rows;
+  ok(ck.ok&&!Object.values(DIAG.itemCheckSqls(['1','2'])).some((x)=>/UNION|SELECT '1' AS id/.test(x)),'★★★D1 の「並べられる数」の制限に当たらない形（UNION ALL を使わない・表ごとに IN で読む）');
   const lines=DIAG.itemCheckText(rows);
   lines.forEach((l)=>console.log('   '+l));
   ok(/^880156309277 \| 登録なし \| 数量 1 \| \$32\.50 \| W2000-MW-POUCH \| カテゴリ 171831$/.test(lines[0]),'★★★出品の様子：登録・数量・売値・配送ポリシー・カテゴリ');

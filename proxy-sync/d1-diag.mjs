@@ -202,13 +202,32 @@ export function holdAddSql(ids, note, now) {
     + ids.map((id) => "('" + id + "','" + n + "','" + t + "','" + t + "')").join(",")
     + " ON CONFLICT(item_id) DO NOTHING";
 }
-export function itemCheckSql(ids) {
+/* 8.130 直し：前は ItemID を UNION ALL で並べていたが、D1 は並べられる数が少なく
+   「too many terms in compound SELECT」で落ちた。表ごとに IN で読んで、ここで突き合わせる。 */
+export function itemCheckSqls(ids) {
   const inl = ids.map((id) => "'" + id + "'").join(",");
-  return "SELECT x.id AS id, (SELECT COUNT(*) FROM auto_hold h WHERE h.item_id = x.id) AS held, "
-    + "i.ebay_qty AS qty, i.ebay_price AS price, COALESCE(i.ebay_ship_profile,'') AS prof, "
-    + "(SELECT c.cat FROM ship_cat c WHERE c.item_id = x.id) AS cat, (i.ebay_item_id IS NOT NULL) AS known "
-    + "FROM (" + ids.map((id) => "SELECT '" + id + "' AS id").join(" UNION ALL ") + ") x "
-    + "LEFT JOIN items i ON i.ebay_item_id = x.id";
+  return {
+    items: "SELECT ebay_item_id AS id, ebay_qty AS qty, ebay_price AS price, COALESCE(ebay_ship_profile,'') AS prof "
+      + "FROM items WHERE ebay_item_id IN (" + inl + ")",
+    hold: "SELECT item_id AS id FROM auto_hold WHERE item_id IN (" + inl + ")",
+    cat: "SELECT item_id AS id, cat FROM ship_cat WHERE item_id IN (" + inl + ")",
+  };
+}
+/* q(sql) → { ok, rows, err }。返り：{ ok, rows:[{ id, held, qty, price, prof, cat, known }], err } */
+export function itemCheckRows(q, ids) {
+  const s = itemCheckSqls(ids);
+  const a = q(s.items), h = q(s.hold), c = q(s.cat);
+  const bad = [a, h, c].filter((x) => !x.ok)[0];
+  if (bad) return { ok: false, rows: [], err: bad.err };
+  const it = {}, hd = {}, ct = {};
+  for (const r of a.rows || []) it[String(r.id)] = r;
+  for (const r of h.rows || []) hd[String(r.id)] = 1;
+  for (const r of c.rows || []) ct[String(r.id)] = String(r.cat || "");
+  return { ok: true, rows: ids.map((id) => {
+    const r = it[id];
+    return { id: id, held: hd[id] ? 1 : 0, known: r ? 1 : 0, qty: r ? r.qty : null, price: r ? r.price : null,
+             prof: r ? r.prof : "", cat: ct[id] || "" };
+  }) };
 }
 /* 8.130 pj-sync に「出品の様子を見る」を頼む印（15分ごとの回が1回だけ拾う）。 */
 export function itemLookKickSql(ids, now) {
@@ -333,7 +352,7 @@ function main() {
     console.log("\n=== 出品の様子（ItemID・登録・数量・売値・配送ポリシー・カテゴリ）===");
     if (!ids.length) console.log("ItemID がありません");
     else {
-      const c = q(itemCheckSql(ids));
+      const c = itemCheckRows(q, ids);
       if (!c.ok) console.log("読めませんでした：" + clean(c.err, 200));
       else for (const line of itemCheckText(c.rows)) console.log(line);
       const h = q("SELECT COUNT(*) AS n FROM auto_hold");
