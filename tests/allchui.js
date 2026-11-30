@@ -1,0 +1,47 @@
+/* 画面：全件のチャンネル1本（8.136・段C・カジの決定）
+
+   ・⚙「会員」→「配信」に「全件のチャンネルに1本化する」（既定 切）・全件のチャンネルID・1回に新しく出す件数（既定20）
+   ・欄は⚙の控えと pj-sync に渡す一覧の両方に入れる（チェック欄は ADV_SUBCHK）
+   ・プランの表（SUBPLAN.list(subCfgAll())）も⚙の値で「全件」が足される
+   ・Shopify 用 CSV のタグも、入のあいだは grade-◯ を付けない（pj-sync と同じ） */
+const { harness } = require('./lib');
+const T = harness('画面：全件のチャンネル1本（8.136）');
+const ok = T.ok;
+(async()=>{
+const p=await T.open();
+await p.evaluate(()=>{ switchTab('G'); syncRole='admin'; roleApply(); });
+await p.waitForTimeout(100);
+
+console.log('=== ① ⚙の欄 ===');
+{
+  const t=await p.evaluate(()=>{ const g=$('subAllOn').closest('details[data-cfgg]');
+    return { on:$('subAllOn').checked, ch:$('subChAll').value, n:$('subLimNAll').value, grp:g.getAttribute('data-cfgg'),
+      note:$('subAllChNote').textContent,
+      a:['subAllOn','subChAll','subLimNAll'].map((id)=>$(id).closest('[data-cfgu]').__a).join(),
+      chk:ADV_SUBCHK.indexOf('subAllOn')>=0 }; });
+  ok(t.on===false&&t.ch===''&&t.n==='20','★★★既定は 切・チャンネルID は空・1回に新しく20件');
+  ok(t.grp==='memsend','★⚙「会員」→「配信」に入れる');
+  ok(/全件のチャンネルだけ/.test(t.note)&&/新しく出しません/.test(t.note)&&/お一人 ライト1点・スタンダード2点・プレミアム5点まで／残り◯点/.test(t.note)
+     &&/#目玉商品-先行/.test(t.note)&&/grade-◯ を外します/.test(t.note),'★★何をするかの説明（ほかのチャンネルには出さない・上限の書き方・1点もの・grade を外す）');
+  ok(t.a==='false,false,false','★ぜんぶ「固定の設定」');
+  const src=await p.evaluate(()=>document.documentElement.outerHTML);
+  ok((src.match(/'subChAll','subLimNAll',/g)||[]).length>=2&&t.chk,'★★★⚙の控えと pj-sync に渡す一覧の両方に入れる');
+}
+
+console.log('=== ② プランの表・CSV のタグ ===');
+{
+  const t=await p.evaluate(()=>{
+    const off=SUBPLAN.list(subCfgAll()).map((x)=>x.key).join();
+    $('subAllOn').checked=true; $('subChAll').value='5550001'; $('subLimNAll').value='30';
+    const l=SUBPLAN.list(subCfgAll());
+    const a=l.filter((x)=>x.key==='all')[0]||{};
+    const opt=mwSubOpt();
+    $('subAllOn').checked=false;
+    return { off, keys:l.map((x)=>x.key).join(), ch:a.ch, n:a.n, noGrade:opt.noGrade, noGradeOff:mwSubOpt().noGrade };
+  });
+  ok(t.off==='monitor,light,standard,premium'&&t.keys==='monitor,light,standard,premium,all'&&t.ch==='5550001'&&t.n===30,
+     '★★★⚙の値でプランの表に「全件」が足される（切なら今までの4つ）');
+  ok(t.noGrade===true&&t.noGradeOff===false,'★★入のあいだは Shopify 用 CSV にも grade-◯ を付けない');
+}
+await T.done();
+})();

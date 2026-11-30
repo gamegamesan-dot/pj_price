@@ -680,6 +680,11 @@
   function yenJa(y) { return "\u00a5" + Math.round(num(y)).toLocaleString("en-US"); }
   function planShipText(planKey, tiers) {
     if (SHIP_FREE_PLANS[s(planKey)] === 1) return SHIP_FREE_TEXT;
+    /* 8.136 全件のチャンネル（どのプランも同じカード）：会員便の段＋プレミアムは送料無料。 */
+    if (s(planKey) === "all") {
+      var tx = planShipText("light", tiers);
+      return (tx === SHIP_UNSURE) ? tx : (tx + "・プレミアム会員は送料無料");
+    }
     var a = (tiers && tiers.length) ? tiers : SHIP_TIERS;
     /* 同じ金額が続く段は1つにまとめる（「〜1,999g ¥600」のように上の重さで出す）。 */
     var rows = [], i;
@@ -793,7 +798,8 @@
   function qtyTags(it, opt) {
     var by = (opt || {}).qtyBy;
     if (!by) return [];
-    var gs = gradeTags((it || {}).grades), out = [];
+    /* 8.136 全件のチャンネル（opt.noGrade）：商品は grade を持たないので、上限は**全プランぶん**付ける。 */
+    var gs = (opt || {}).noGrade ? gradeTags("") : gradeTags((it || {}).grades), out = [];
     for (var i = 0; i < gs.length; i++) {
       var k = gs[i].slice("grade-".length);
       var n = Math.round(num(by[k]));
@@ -815,7 +821,9 @@
   function tagsOf(it, opt) {
     var o = opt || {};
     var t = [TAG_MEMBER];
-    t = t.concat(gradeTags((it || {}).grades));
+    /* 8.136（段C）全件のチャンネルに1本化しているあいだ（opt.noGrade）は、grade-◯ を付けない
+       （テーマの鍵は「grade が1つも無ければ、会員ならだれでも見られる」）。上限のタグ（qty-）は残す。 */
+    if (!o.noGrade) t = t.concat(gradeTags((it || {}).grades));
     t.push(shipTag(it, o));
     t = t.concat(qtyTags(it, o));
     for (var i = 0; i < (o.tags || []).length; i++) {

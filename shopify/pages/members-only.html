@@ -3,30 +3,41 @@
      「ページを追加」→ タイトル「会員向けのご案内」、
      ハンドルを members-only にして、この中身を <> （HTML）で貼ってください。
      JavaScript は**文だけ**を切り替えるために使っています
-     （商品の中身はテーマ側で最初から出していません）。 -->
+     （商品の中身はテーマ側で最初から出していません）。
+     8.136（段C）無料・モニター・有料の3段階に合わせて文を直した（公開のときに貼り直す）。
+     申し込みページの URL はここに書かない（Discord の案内から開いてもらう）。 -->
 <div style="max-width:680px;margin:0 auto;line-height:1.8">
-  <h2 id="mo-h">会員向けの商品です</h2>
+  <h2 id="mo-h">有料プランの会員向けの商品です</h2>
   <p id="mo-p">
-    この商品は<strong>会員向け</strong>です。ご購入には会員のご登録が必要です。
+    この商品は<strong>Omakase Search の有料プランの会員</strong>向けです。
+    ご購入には、有料プラン（月額）へのご登録が必要です。
   </p>
   <p>
     すでに会員の方は、<a href="/account/login">ログイン</a>してからもう一度
     お開きください。
   </p>
+  <ul id="mo-tiers">
+    <li><strong>無料</strong>：Discord の無料チャンネルで、会員向けの商品から毎日10点をご覧いただけます（購入はできません）。</li>
+    <li><strong>モニター（3日間・お一人1回）</strong>：全部の商品をご覧いただけます（購入はできません）。Discord で運営に DM でお問い合わせください。</li>
+    <li><strong>有料プラン</strong>：全部の商品をご覧いただけて、ご購入もできます。お申し込みは Discord の案内からどうぞ。</li>
+  </ul>
   <p id="mo-plan" style="display:none">
     <strong>このプランではご覧いただけません。</strong><br>
-    上のプランにお切り替えいただくと、この商品もご覧いただけます。
+    この商品は、いまはプレミアムの会員の方に先にご案内しています。
+    少し時間がたつと、ほかのプランの方もご覧いただけます。
     くわしくは Discord の案内をご覧ください。
   </p>
   <p><a href="/">トップへ戻る</a></p>
 </div>
 <script>
-  /* ?why=plan のときだけ「このプランではご覧いただけません」を出す。 */
+  /* ?why=plan のときだけ「このプランではご覧いただけません」を出す
+     （全件のチャンネルに1本化したあとは、1点ものの先行（プレミアム）のあいだだけ出る）。 */
   try {
     if (location.search.indexOf('why=plan') >= 0) {
       document.getElementById('mo-h').textContent = 'このプランではご覧いただけません';
       document.getElementById('mo-p').innerHTML =
         'この商品は<strong>別のプランの会員向け</strong>です。';
+      document.getElementById('mo-tiers').style.display = 'none';
       document.getElementById('mo-plan').style.display = '';
     }
   } catch (e) {}

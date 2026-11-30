@@ -2052,6 +2052,12 @@ body.staff #syncOnHandFix{display:none !important}
         </div>
         <div class="note2" id="subTopicNote" style="margin:0 0 2px"></div>
         <div id="subTopicBox" style="margin:0 0 6px"></div>
+        <!-- 8.136（段C・カジの決定）会員の配信を「全件のチャンネル」1つにまとめる。決まりは shared/subplan.js の allPlan。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>全件のチャンネル（会員の配信を1つにまとめる）</b></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subAllOn"><label for="subAllOn" style="flex:1"><b>全件のチャンネルに1本化する</b>（既定 切）</label></div>
+        <div class="note2" id="subAllChNote" style="margin:0 0 6px">入にすると、会員の配信は<b>全件のチャンネルだけ</b>になります。モニター・ライト・スタンダード・プレミアムのチャンネルには<b>新しく出しません</b>（出ているカードはそのまま・pj は消しません）。全件のチャンネルには、配れる商品を<b>どのプランにも同じ</b>に出し、カードの上限は「<b>お一人 ライト1点・スタンダード2点・プレミアム5点まで／残り◯点</b>」（下のプランの上限から作ります）。1点ものは今までどおり <b>#目玉商品-先行</b>（プレミアム）に先に出し、時間が来たら全件のチャンネルに出します（#目玉商品のチャンネルID は使いません）。Shopify の会員用の商品からは <b>grade-◯ を外します</b>（「Shopify の商品を直す」で入れ直し・お一人の上限のタグは残します）。</div>
+        <div class="row cfgprice"><label for="subChAll">全件のチャンネルID</label><input type="text" id="subChAll" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="row cfgprice"><label for="subLimNAll">全件：1回に新しく出す件数</label><input type="number" id="subLimNAll" value="20" step="1" min="1" max="200" inputmode="numeric"><span class="unit">件</span></div>
         <div class="row cfgprice"><label for="subChMonitor">モニター：チャンネルID</label><input type="text" id="subChMonitor" value="" inputmode="numeric" style="flex:1"></div>
         <!-- 8.53（カジの確認）モニターの「1回に新しく出す件数」の箱は、
              上の「モニターだけは別の選び方です」の囲みに**1つだけ**にした
@@ -4086,6 +4092,8 @@ var ADV_SUB=['subHour','subDomain',
              'subChPremium','subLimNPremium','subLimQPremium',
              /* 8.120 1週間に買える数（プランごと）。 */
              'subLimWLight','subLimWStandard','subLimWPremium',
+             /* 8.136（段C）全件のチャンネル（pj-sync が読む）。 */
+             'subChAll','subLimNAll',
              /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
              'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
@@ -4194,7 +4202,9 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 /* 8.132 無料のチャンネルを毎日入れ替える（既定は切）。 */
                 'subFreeOn',
                 /* 8.133 モニターのロールを付けたら始める（既定は切）。 */
-                'monRoleOn'];
+                'monRoleOn',
+                /* 8.136（段C）全件のチャンネルに1本化（既定 切）。 */
+                'subAllOn'];
 var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 'csvMwAmzDup','csvMwAmzMis','csvMwAmzNoRank',
                 /* 取り込んだときに何を知らせるか（6.151／7.110）。 */
@@ -8503,6 +8513,8 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'subLimNPremium','subLimQPremium','subChPremium',
                  /* 8.120 1週間に買える数（プランごと）。 */
                  'subLimWLight','subLimWStandard','subLimWPremium',
+             /* 8.136（段C）全件のチャンネル（pj-sync が読む）。 */
+             'subChAll','subLimNAll',
                  /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
                  'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
@@ -20026,6 +20038,8 @@ function mwSubOpt(){
            /* 8.83 お一人の上限のタグ（⚙がオンのとき。数は⚙の上限。
               出ているカードの数に合わせるのは pj-sync の「商品を直す」）。 */
            qtyBy:subShopQtyBy(),
+           /* 8.136（段C）全件のチャンネルに1本化しているあいだは grade-◯ を付けない（pj-sync と同じ）。 */
+           noGrade:!!(($('subAllOn')||{}).checked),
            /* 6.176：列名の形（既定はストアの書き出しに合わせる）。 */
            style:mwSubColStyle(),
            /* 8.24：検索・サイトマップから隠す（seo.hidden）の列名。
@@ -20107,6 +20121,10 @@ function subCfgAll(){
     });
   });
   o.subQFix=!!($('subQFix')||{}).checked;
+  /* 8.136（段C）全件のチャンネルに1本化（shared/subplan.js の allOn・allPlan が読む）。 */
+  o.subAllOn=!!($('subAllOn')||{}).checked;
+  o.subChAll=String(($('subChAll')||{}).value||'');
+  o.subLimNAll=String(($('subLimNAll')||{}).value||'');
   return o;
 }
 /* 案に当てる行（候補1件ぶん）。 */
@@ -21669,6 +21687,8 @@ function subLimHtml(d,pre,list){
   var ID=(pre||'sub');
   var a=ps.map(function(p){
     /* 見出し（「ライト　3件」）と紛れない書き方にする。 */
+    /* 8.136 全件のチャンネルは、プランごとの上限を1行で（q_text）。 */
+    if(p.q_text)return esc(String(p.name||p.key))+'：1回 '+mwN(+p.n||0)+'件・'+esc(String(p.q_text));
     return esc(String(p.name||p.key))+'：1回 '+mwN(+p.n||0)+'件・お一人 '
       +mwN(+p.q||0)+'点'+((p.on||list)?'':'（止めています）');
   });
@@ -24360,7 +24380,8 @@ function oneListGo(){
     oneRowsData=d.rows||[];
     oneVisOn=(d.vis_on!==false);   // 8.89 確かめた品だけ配る（鍵が無い・⚙ オフなら止めない）
     oneGrades={ pre:String(d.pre_grades||'premium'),
-                open:String(d.open_grades||'standard,premium'),
+                /* 8.136 全件のチャンネルに1本化しているあいだは ''（全プラン）が返る。空を既定に戻さない。 */
+                open:(d.open_grades===undefined||d.open_grades===null)?'standard,premium':String(d.open_grades),
                 hours:+d.hours||24 };
     if(!oneRowsData.length){
       box.innerHTML='<div class="note2">まだ1点ものがありません。</div>';
@@ -24736,7 +24757,7 @@ function oneCsvGo(){
         var t=Date.parse(String(x.pre_at||''));
         var open=isFinite(t)&&((now-t)/3600000>=hours);
         return Object.assign({},x,{ id:x.one_id,
-          grades:open?String(d.open_grades||'standard,premium')
+          grades:open?((d.open_grades===undefined||d.open_grades===null)?'standard,premium':String(d.open_grades))
                      :String(d.pre_grades||'premium') });
       });
     var sp=PJ_SHOPCSV.oneSplit(items,{});
@@ -34149,7 +34170,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v385';   // sw.js の const V と必ず同じ値にする
+var APP_V='v386';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

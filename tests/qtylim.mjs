@@ -62,7 +62,10 @@ globalThis.fetch=async(u,i)=>{
     return J({ data:{} });
   }
   if(/\/api\/webhooks\/7\//.test(url)){
-    ops.push(JSON.parse(String(o.body||'{}')).content||'');
+    /* 8.136 会員でない人の注文の知らせ（別の試験 allch.mjs で見る）は、ここでは数えない。 */
+    const c0=JSON.parse(String(o.body||'{}')).content||'';
+    if(/会員でない人の注文/.test(c0))return new Response(null,{status:204});
+    ops.push(c0);
     return new Response(null,{status:204});
   }
   if(/\/api\/webhooks\//.test(url)){

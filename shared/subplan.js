@@ -126,7 +126,45 @@
     return null;
   }
   /* ⚙（settings）を当てたプランの表。cfg は画面の⚙の値をそのまま渡す。 */
+  /* ===== 8.136（段C・カジの決定）全件のチャンネル1本 =====
+     ⚙「全件のチャンネルに1本化」（subAllOn）を入にすると、会員の配信は**全件のチャンネル**（⚙ subChAll）
+     だけになる。モニター・ライト・スタンダード・プレミアムのチャンネルには**新しく出さない**（on を切にする）。
+       ・全件のチャンネルには、配れる商品を**どのプランにも同じ**に出す（grades は見ない・1点ものは出さない）
+       ・1回に新しく出す件数は ⚙ subLimNAll（既定20・1〜200）
+       ・カードの上限は「お一人 ライト1点・スタンダード2点・プレミアム5点まで／残り◯点」（qText）
+       ・1点ものは今までどおり #目玉商品-先行（プレミアム）に先に出し、時間が来たら全件のチャンネルに出す
+     切のあいだは今までと同じ（表は4つのプランのまま）。 */
+  var ALL = { key: "all", name: "全件", kinds: "all", n: 20,
+              note: "配れる商品の全部（どのプランも同じチャンネル）" };
+  var PAID = ["light", "standard", "premium"];
+  function allOn(cfg) { return bool((cfg || {}).subAllOn, false); }
+  /* 「お一人 ライト1点・スタンダード2点・プレミアム5点まで」（プランの表の上限から）。 */
+  function qAllText(plans) {
+    var a = [];
+    for (var i = 0; i < PAID.length; i++) {
+      var h = (plans || []).filter(function (p) { return p.key === PAID[i]; })[0];
+      if (h && num(h.q) > 0) a.push(s(h.name) + Math.round(num(h.q)) + "点");
+    }
+    return a.length ? ("お一人 " + a.join("・") + "まで") : "";
+  }
+  function allPlan(cfg, plans) {
+    var o = cfg || {};
+    var n = Math.round(num(o.subLimNAll));
+    return { key: ALL.key, name: ALL.name, kinds: ALL.kinds, note: ALL.note,
+             w: 0, q: 0, on: true, all: true,
+             n: (n > 0) ? Math.min(N_MAX, n) : ALL.n,
+             qText: qAllText(plans || list4(o)),
+             ship: "", normal: false, ng: ngWords(o),
+             ch: s(o.subChAll).replace(/\D/g, "") };
+  }
   function list(cfg) {
+    var base = list4(cfg);
+    if (!allOn(cfg)) return base;
+    for (var i = 0; i < base.length; i++) base[i].on = false;
+    base.push(allPlan(cfg, base));
+    return base;
+  }
+  function list4(cfg) {
     var o = cfg || {};
     return PLANS.map(function (p) {
       var U = keyUp(p.key);
@@ -322,6 +360,8 @@
     var p = plan || {}, r = row || {};
     var g = s(r.grades).split(",").map(function (x) { return x.trim(); })
       .filter(Boolean);
+    /* 8.136 全件のチャンネルは、出すプラン（grades）を見ない（どのプランにも同じに出す）。 */
+    if (p.key === ALL.key) g = [];
     if (g.length && g.indexOf(p.key) < 0) {
       /* 8.35 積み上げ型：下のプランに出す商品は上にも出る。
          ここに来るのは「このプランより上から出す」か「◯◯だけ」の行。 */
@@ -387,13 +427,23 @@
      先行のあいだは premium だけ、あいたら ⚙ の分（既定 standard・premium）。 */
   function oneGrades(cfg, open) {
     if (!open) return "premium";
+    /* 8.136 全件のチャンネルに1本化しているあいだは、先行のあとは**ぜんぶのプラン**（'' ＝ 全プランのタグ）。 */
+    if (allOn(cfg)) return "";
     var v = s((cfg || {}).subOneOpenGrades).trim();
     return v || ONE_OPEN_GRADES;
   }
   function oneList(cfg) {
     var o = cfg || {};
+    var all = allOn(o);
     return ONE_PLANS.map(function (p) {
       var ch = s(o[p.cfgCh]).replace(/\D/g, "");
+      /* 8.136 全件のチャンネルに1本化しているあいだは、先行のあとは全件のチャンネルに出す
+         （⚙ subChHot は見ない。先行（subChPre）は今までどおり）。 */
+      if (all && !p.pre) {
+        return { key: p.key, name: "全件（1点もの・先行のあと）", note: p.note, grade: "",
+                 pre: p.pre, ch: s(o.subChAll).replace(/\D/g, ""), on: !!s(o.subChAll).replace(/\D/g, ""),
+                 hours: oneHours(o), one: true };
+      }
       return { key: p.key, name: p.name, note: p.note, grade: p.grade,
                pre: p.pre, ch: ch, on: !!ch, hours: oneHours(o),
                one: true };
@@ -932,6 +982,8 @@
               speedMix: speedMix, monCount: monCount,
               MON_TRY: MON_TRY, monTable: monTable, cpJa: cpJa,
               plan: plan, list: list, active: active, fits: fits,
+              /* 8.136 全件のチャンネル1本。 */
+              ALL: ALL, PAID: PAID, allOn: allOn, allPlan: allPlan, qAllText: qAllText, list4: list4,
     fitWhy: fitWhy, whyNone: whyNone,
     NORMAL_NG: NORMAL_NG, ngWords: ngWords, normalOf: normalOf,
     cleanName: cleanName,

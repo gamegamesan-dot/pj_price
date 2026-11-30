@@ -11850,6 +11850,8 @@ async function subSettings(env) {
     guide: gdOf(st),
     plans: SUBPLAN.list(st),
     active: SUBPLAN.active(st),
+    /* 8.136（段C）全件のチャンネルに1本化（⚙ subAllOn）。Shopify の商品から grade-◯ を外す。 */
+    allOn: SUBPLAN.allOn(st),
     /* 8.82（カジの依頼）上限を下げたとき、**出ているカードの「お一人◯点まで」は
        カジが決めるまで書き換えない**。
        ・qFix    … ⚙「出ているカードも新しい上限に書き換える」（既定オフ）
@@ -13332,6 +13334,52 @@ async function subBuyHook(env, run, order) {
   if (run) run.notes.push("今週の上限を超えた注文 1件" + (res.told ? "を知らせました" : "（知らせの宛先がありません）"));
   return res;
 }
+/* ===== 8.136（段C・カジの決定）会員でない人の注文を運営に知らせる =====
+   商品ページはテーマの鍵で止まるが、「/products/<handle>.js」で種類の番号を読み、カートの URL を直接組むと
+   レジまで進める（Shopify Basic では止められない）。会員用の商品（SUB-・ONE-）の注文が、
+   **会員の印（member-list）の無いお客さん**か**ゲスト**から来たら、運営のチャンネルに知らせる。
+   ・見るのは 注文番号・SKU・数量・顧客のタグ・顧客の番号（下4桁だけ出す）。氏名・住所・メールは読まない
+   ・member-staff（社内の確認用）は知らせない
+   ・同じ注文は1回だけ（orders/create と orders/paid の両方が来る。知らせた注文の番号を 200件まで控える）
+   ・取り消し・返金は手で（pj は注文を止めない） */
+const SUB_NOMEM_KEY = "sub.nomem.seen", SUB_NOMEM_KEEP = 200;
+async function subNoMemHook(env, run, order) {
+  const res = { n: 0, told: false };
+  const o = order || {};
+  const oid = String(o.id || "").replace(/\D/g, "");
+  const no = String(o.name || o.order_number || "").trim().slice(0, 40);
+  if (!oid && !no) { res.skip = "no_id"; return res; }
+  const lines = [];
+  for (const li of (Array.isArray(o.line_items) ? o.line_items : [])) {
+    const jan = subSkuJan(String((li || {}).sku || ""));
+    if (!jan) continue;                                     // 会員用の商品（SUB-・ONE-）だけ
+    lines.push({ jan: jan, qty: Math.max(0, Math.round(Number((li || {}).quantity) || 0)) });
+  }
+  if (!lines.length) { res.skip = "no_sub"; return res; }
+  const c = o.customer || null;
+  const ct = c ? c.tags : null;
+  const tags = (ct === undefined || ct === null) ? [] : MGATE.tags(Array.isArray(ct) ? ct : String(ct));
+  const has = (x) => tags.some((y) => String(y).toLowerCase() === x);
+  if (has("member-staff") || has("member-list")) { res.skip = "member"; return res; }
+  res.n = lines.length;
+  const key = oid || no;
+  let seen = [];
+  try { seen = JSON.parse(String(await stateGet(env, SUB_NOMEM_KEY) || "[]")); } catch (e) { seen = []; }
+  if (!Array.isArray(seen)) seen = [];
+  if (seen.indexOf(key) >= 0) { res.skip = "seen"; return res; }
+  const cust = c ? String(c.id || "").replace(/\D/g, "") : "";
+  const t = ["⚠️ **会員でない人の注文（会員用の商品）**",
+    "・注文 " + (no || oid) + "　" + (cust ? ("お客さん …" + cust.slice(-4) + "（会員の印がありません）") : "ゲスト（ログインなし）"),
+    "　" + lines.slice(0, 10).map((l) => l.jan + " ×" + l.qty).join("／") + (lines.length > 10 ? ("　ほか " + (lines.length - 10) + "行") : ""),
+    "カートの URL を直接組んで買われた可能性があります。取り消し・返金は手でお願いします（pj は注文を止めません）。"];
+  res.told = !!(await notify(env, run, t.join("\n"), { ops: true }));
+  if (res.told) {
+    try { await stateSet(env, SUB_NOMEM_KEY, JSON.stringify(seen.concat([key]).slice(-SUB_NOMEM_KEEP))).run(); }
+    catch (e) { /* 控えが書けなくても止めない */ }
+  }
+  if (run) run.notes.push("会員でない人の注文 1件" + (res.told ? "を知らせました" : "（知らせの宛先がありません）"));
+  return res;
+}
 /* 取り消し（orders/cancelled）：その注文の行に印を付ける（今週の合計から外れる）。 */
 async function subBuyCancel(env, order) {
   const res = { ok: false, n: 0 };
@@ -13573,6 +13621,8 @@ async function subPlanBuild(env) {
       /* 8.28（カジの依頼1）確認の画面に「どのチャンネルに出すか」を出す。 */
       ch_name: (p.on && p.ch) ? await dcChName(env, planRun, p.ch, chCache) : "",
       n: p.n, q: p.q, kinds: p.kinds, why: why,
+      /* 8.136 全件のチャンネルの上限（「お一人 ライト1点・スタンダード2点・プレミアム5点まで」）。 */
+      q_text: String(p.qText || ""),
       items: pick.map((x) => {
         /* 8.27（カジの依頼3）配る前に送料の区分が見えるように返す。 */
         const sh = subShipInfo(x, cfg);
@@ -13701,6 +13751,8 @@ function subCardOf(x, p, cfg, note) {
                            /* 8.82 呼ぶ側が決めた数（出ているカードは前の数）。
                               無ければいまの上限。 */
                            maxQty: (x && x.card_q) ? x.card_q : p.q,
+                           /* 8.136 全件のチャンネルは「お一人 ライト1点・スタンダード2点・プレミアム5点まで」。 */
+                           maxText: (p && p.key === "all") ? String(p.qText || "") : "",
                            note: note,
                            /* 8.119（カジの依頼）送料はプランごとに1つの書き方
                               （Shopify の会員便の段・プレミアムは送料無料）。
@@ -14667,6 +14719,8 @@ function subShopOpt(st, cfg, date) {
            thinKishu: (cfg || {}).thinKishu,
            /* 8.81 箱ものは「送料用の重さ」を Shopify に入れる。 */
            boxOn: !!(cfg || {}).boxOn,
+           /* 8.136 全件のチャンネルに1本化しているあいだは grade-◯ を付けない（上限のタグは全プランぶん）。 */
+           noGrade: !!(cfg || {}).allOn,
            date: date ? new Date(date) : new Date() };
 }
 /* migrate-0067 の列（Shopify の控え）があるか。 */
@@ -14695,6 +14749,11 @@ async function subBoxColsOk(env) {
    subBoxRun  … 上から順に直す（持ち時間と件数の上限つき） */
 /* 8.116 Shopify の商品に grade-monitor を足して入れたことの印（mw_sub.shop_q の後ろに付ける）。 */
 const SUB_MON_SAME_MARK = "|m";
+/* 8.136 全件のチャンネルに1本化して grade-◯ を外して入れたことの印（切に戻したら、付け直す）。 */
+const SUB_ALL_MARK = "|a";
+function subShopMark(r, cfg) {
+  return ((r || {}).mon_same ? SUB_MON_SAME_MARK : "") + ((cfg || {}).allOn ? SUB_ALL_MARK : "");
+}
 async function subBoxPlan(env, cfg, st, rdy) {
   const out = { on: !!cfg.boxOn, cols: await subBoxColsOk(env), rows: [],
                 all: 0, box_n: 0,
@@ -14734,8 +14793,8 @@ async function subBoxPlan(env, cfg, st, rdy) {
     /* 8.116 ライトに出す品をモニターにも出す（grade-monitor を足した）品は、控えに印を付けて、
        まだ付けていない品を1回だけ Shopify で付け直す。 */
     const wantQ = !doQty ? "" : (SHOPCSV.qtyText(SHOPCSV.qtyTags(
-      { grades: r.grades }, subShopOptQ({}, cfg, r.jan, sentBy)))
-      + (r.mon_same ? SUB_MON_SAME_MARK : ""));
+      { grades: r.grades }, subShopOptQ({ noGrade: !!cfg.allOn }, cfg, r.jan, sentBy)))
+      + subShopMark(r, cfg));
     const qOk = !doQty || wantQ === String(m.shop_q || "");
     if (!qOk) out.qty_n++;
     if (gOk && ovOk && qOk) continue;
@@ -14782,7 +14841,7 @@ async function subBoxRun(env, run, rdy, cfg, st, list, deadline, max) {
         .bind(String(r.jan), z.g, z.ov).run();
     if (qCol)
       await env.DB.prepare(`UPDATE mw_sub SET shop_q=?2 WHERE jan=?1`)
-        .bind(String(r.jan), String(z.q || "") + (r.mon_same ? SUB_MON_SAME_MARK : "")).run();
+        .bind(String(r.jan), String(z.q || "") + subShopMark(r, cfg)).run();
     res.done++;
   }
   for (const k of Object.keys(why).slice(0, 5))
@@ -15385,7 +15444,8 @@ async function jobSubAuto(env, opt) {
           if (qtyCol) {
             try {
               await env.DB.prepare(`UPDATE mw_sub SET shop_q=?2 WHERE jan=?1`)
-                .bind(x.jan, String(r.q || "") + (gEff !== String(t.grades || "") ? SUB_MON_SAME_MARK : "")).run();
+                .bind(x.jan, String(r.q || "") + (gEff !== String(t.grades || "") ? SUB_MON_SAME_MARK : "")
+                  + (cfg.allOn ? SUB_ALL_MARK : "")).run();
             } catch (e) { /* 控えが書けなくても止めない */ }
           }
           continue;
@@ -18112,6 +18172,15 @@ async function memHook(env, request) {
       if (overQ.n) await saveRun(env, run2);
     } catch (e) { overQ = null; }
   }
+  /* 8.136 会員でない人（会員の印が無い・ゲスト）の会員用の商品の注文を運営に知らせる（失敗しても webhook は落とさない）。 */
+  let noMem = null;
+  if (["orders/paid", "orders/create"].indexOf(topic) >= 0) {
+    try {
+      const run4 = newRun("sub-nomem");
+      noMem = await subNoMemHook(env, run4, JSON.parse(raw));
+      if (noMem.told) await saveRun(env, run4);
+    } catch (e) { noMem = null; }
+  }
   /* 8.120 会員用の商品の注文を控えて、1週間の点数を数える（失敗しても webhook は落とさない）。 */
   let buy = null;
   try {
@@ -19450,14 +19519,19 @@ async function subIndexAll(env, run, cfg, rows, plan) {
                 pin: 0, pin_fail: 0, pin_why: "" };
   const only = String(plan || "").trim();
   const ones = await oneRows(env, {});
+  const done = {};
   for (const p of ((cfg || {}).plans || [])) {
     if (!p.on || !p.ch) continue;
     if (only && p.key !== only) continue;
+    done[String(p.ch)] = 1;
     res.chs.push(await subIdxOne(env, run, cfg, p, rows, ones, res));
   }
-  /* 1点もののチャンネル（先行・みんな）も同じ形で出す。 */
+  /* 1点もののチャンネル（先行・みんな）も同じ形で出す。
+     8.136 全件のチャンネルに1本化しているときは、先行のあとの1点ものも全件のチャンネルに出るので、
+     そのチャンネルの一覧は上で1回だけ作る（同じチャンネルの一覧を2回書かない）。 */
   for (const g of ((cfg || {}).one || [])) {
     if (!g.on || !g.ch) continue;
+    if (done[String(g.ch)]) continue;
     if (only && g.key !== only) continue;
     res.chs.push(await subIdxOne(env, run, cfg,
       { key: g.key, name: g.name, ch: g.ch, kinds: "one", q: g.q || 1 },
@@ -19481,8 +19555,9 @@ async function subIndexPlan(env) {
     res.week = !!cfg.idxWeek;
     const rows = await subRows(env, cfg);
     const ones = await oneRows(env, {});
-    const list = (cfg.plans || []).filter((p) => p.on && p.ch)
-      .concat((cfg.one || []).filter((g) => g.on && g.ch)
+    const pl = (cfg.plans || []).filter((p) => p.on && p.ch);
+    const list = pl
+      .concat((cfg.one || []).filter((g) => g.on && g.ch && !pl.some((p) => p.ch === g.ch))
         .map((g) => ({ key: g.key, name: g.name, ch: g.ch, kinds: "one",
                        q: g.q || 1 })));
     for (const p of list) {
@@ -20759,6 +20834,10 @@ async function subOffPlan(env, rows) {
   const out = { n: 0, rows: [], seen: 0, no_tag: 0 };
   const list = (rows || []).filter((r) => r && r.jan);
   if (!list.length) return out;
+  /* 8.136 全件のチャンネルに1本化しているあいだは、商品にプランの区別が無い（だれが買ってもプラン外ではない）。 */
+  let st0 = {};
+  try { st0 = (await settingsGet(env)).settings || {}; } catch (e) { st0 = {}; }
+  if (SUBPLAN.allOn(st0)) { out.all = true; return out; }
   /* 会員用（sub-）の商品のプラン。grades が空なら「ぜんぶのプラン」。 */
   const want = {};
   const jans = [];
@@ -26728,7 +26807,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   /* 8.121 */
   shopDiscountTest, jobShopDiscountKick, shopDiscInput,
   /* 8.126 Discord に送る文の URL のすぐ後ろ。 */
-  urlGap, dcTextSafe,
+  urlGap, dcTextSafe, subNoMemHook,
   /* 8.127 手で直した出品（自動で触らない）・関税の高い種類。 */
   holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats, dutyFeeOf, itemLook, jobItemLookKick, ebayGetOne,
   shipPolSet, jobShipPolicyKick, shipPolBody,

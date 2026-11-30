@@ -204,9 +204,11 @@
     return "https://" + d + "/products/one-" + i;
   }
   /* 残りの文。0 なら「完売」。 */
-  function leftText(left, qty, maxQty) {
+  /* 8.136（段C）全件のチャンネルは、プランごとの上限を1行で（maxText＝「お一人 ライト1点・スタンダード2点・プレミアム5点まで」）。 */
+  function leftText(left, qty, maxQty, maxText) {
     var n = Math.max(0, Math.round(num(left)));
     if (!n) return "**完売しました**";
+    if (s(maxText).trim()) return s(maxText).trim().slice(0, 200) + "／残り " + n + "点";
     return (num(maxQty) > 0 ? ("お一人 " + Math.round(num(maxQty)) + "点まで／") : "")
       + "残り " + n + "点";
   }
@@ -290,7 +292,7 @@
       f.push({ name: gd.lines[gi].name,
                value: s(gd.lines[gi].value).slice(0, 300), inline: false });
     f.push({ name: "購入できる数",
-             value: leftText(left, x.qty, opt.maxQty), inline: true });
+             value: leftText(left, x.qty, opt.maxQty, opt.maxText), inline: true });
     f.push({ name: "送料", value: shipText(x, opt), inline: true });
     /* 8.22（【2】）メモ（カジが書いた一言）。 */
     if (s(x.note).trim())

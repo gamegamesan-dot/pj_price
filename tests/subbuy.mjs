@@ -33,7 +33,8 @@ const SECRET='shpss-test-secret';
 let told=[];
 globalThis.fetch=async(u,i)=>{
   const url=String(u);
-  if(/\/api\/webhooks\//.test(url)){ told.push(JSON.parse(String((i||{}).body||'{}')).content||''); return new Response(null,{status:204}); }
+  /* 8.136 会員でない人の注文の知らせ（別の試験 allch.mjs で見る）は、ここでは数えない。 */
+  if(/\/api\/webhooks\//.test(url)){ const c0=JSON.parse(String((i||{}).body||'{}')).content||''; if(!/会員でない人の注文/.test(c0))told.push(c0); return new Response(null,{status:204}); }
   return new Response('{}',{status:200});
 };
 const env=makeEnv({ STAFF_KEY:'staff-key-123', SHOPIFY_WEBHOOK_SECRET:SECRET,

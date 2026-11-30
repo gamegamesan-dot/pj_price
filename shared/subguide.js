@@ -500,7 +500,9 @@
      モニターは「1回◯件」ではなく「毎週 新しく◯件」（8.43）。 */
   function limitJa(p) {
     var x = p || {}, a = [];
-    if (num(x.q) > 0) a.push("お一人" + Math.round(num(x.q)) + "点まで");
+    /* 8.136 全件のチャンネルは、プランごとの上限を1行で（qText）。 */
+    if (s(x.qText).trim()) a.push(s(x.qText).trim());
+    else if (num(x.q) > 0) a.push("お一人" + Math.round(num(x.q)) + "点まで");
     if (num(x.n) > 0)
       a.push(s(x.key) === "monitor"
         ? ("毎週 新しく" + Math.round(num(x.n)) + "件")
