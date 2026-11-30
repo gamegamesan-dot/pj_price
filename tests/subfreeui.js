@@ -49,7 +49,7 @@ console.log('=== ① ⚙の欄 ===');
   ok(t.lib,'★★画面も同じ決まり（shared/subfree.js）を読む');
   const src=await p.evaluate(()=>document.documentElement.outerHTML);
   ok((src.match(/'subFreeCh','subFreeN','subFreeGapDays','subFreeTopPct','subFreeLowPct','subFreeNote'/g)||[]).length>=2
-     &&/'monBtnOn',[\s\S]{0,120}'subFreeOn'\]/.test(src),'★★⚙の控えと pj-sync に渡す一覧の両方に入れる');
+     &&/'monBtnOn',[\s\S]{0,120}'subFreeOn',/.test(src),'★★⚙の控えと pj-sync に渡す一覧の両方に入れる');
 }
 
 console.log('=== ② 今日の10点を見る ===');

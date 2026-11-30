@@ -90,7 +90,9 @@ console.log('   はじめ: '+JSON.stringify(b));
 ok(b.syncPriceBox===true,'★★値下げの時期が来ていれば「価格の操作」は自動で開く');
 /* 人が閉じる → 描き直しても閉じたまま */
 await p.evaluate(()=>{ $('syncPriceBox').open=false; });
-await p.waitForTimeout(60);
+/* 閉じた出来事（toggle）は遅れて届く。全件テストで重いときは 60ms では届かず落ちたので、
+   端末に「閉じた」が控えられるまで待ってから描き直す。 */
+await p.waitForFunction(()=>JSON.parse(localStorage.getItem('pj:boxopen:v1')||'{}').syncPriceBox===false,null,{ timeout:5000 }).catch(()=>{});
 await p.evaluate(()=>{ syncRender(); });
 b=await boxes();
 console.log('   閉じたあと: '+JSON.stringify({price:b.syncPriceBox,saved:b.saved}));
