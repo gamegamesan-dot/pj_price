@@ -81,6 +81,8 @@ import SUBAUTO from "../shared/subauto.js";
 import SHIPQ from "../shared/shipq.js";
 /* 8.127 アメリカの関税が高い種類の決まり（配送ポリシー・値上げ分）。 */
 import DUTYRULE from "../shared/dutyrule.js";
+/* 8.132 無料の人に見せる商品（10点）の選び方。 */
+import SUBFREE from "../shared/subfree.js";
 
 const ALLOW_ORIGIN = "https://gamegamesan-dot.github.io";
 const MP_FE = "A1VC38T7YXB528";                      // amazon.co.jp
@@ -18703,6 +18705,143 @@ async function monEndNow(env, body) {
   res.ok = true; res.dm = e.dm;
   return res;
 }
+/* ===== 8.132（段A・カジの依頼）無料の人に見せる商品（10点）=====
+   「見るのは無料・買うのは有料」の無料の段。誰でも入れる無料のチャンネルに、会員用の商品から毎日10点だけ見せる。
+     ・選び方は shared/subfree.js の1か所（上位20%・下位20%を外し、前の日までに出した品は2日出さない・⚙で変えられる）
+     ・入れ替えは**毎朝の配信の30分前**（日本時間）。15分ごとの回が、その時刻を過ぎて、まだその日に出していなければ出す
+     ・出し方：無料のチャンネルの**同じメッセージを毎日書き換える**（消さない・増やさない・通知は鳴らない）
+     ・カードは見るだけ：JAN・購入リンク・見出しのリンク（Amazon）は出さない（会員用の商品の住所が分かるため）
+     ・案内の文（⚙ subFreeNote）を1通目に出す。空なら既定の文
+   ⚙を切（subFreeOn）にしているあいだは自動では出さない。⚙の「いま出す（試し）」は切でも出せる。 */
+const SUB_FREE_KEY = "sub.free", SUB_FREE_LAST = "sub.free.last", SUB_FREE_HIST_DAYS = 10;
+const SUB_FREE_NOTE = "**今日の商品**（無料でご覧いただける{n}点・{date}）\n"
+  + "会員用の商品の一部を、毎朝入れ替えてお見せしています。\n"
+  + "・**全部の商品を見るには**：運営に DM で「モニター希望」とお送りください（3日間・お一人1回）\n"
+  + "・**購入するには**：有料プランの会員になってください{url}";
+async function subFreeCfg(env) {
+  let st = {};
+  try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+  const cfg = await subSettings(env);
+  const sc = cfg.autoSched || {};
+  /* 毎朝の配信の時：自動配信なら「毎日」の最初の時刻（週1なら その時刻）、手の配信なら ⚙ subHour。 */
+  const base = cfg.autoOn ? (sc.every === "week" ? sc.hour : ((sc.hours || [])[0] !== undefined ? sc.hours[0] : cfg.hour)) : cfg.hour;
+  return { st: st, cfg: cfg, on: !!st.subFreeOn, ch: String(st.subFreeCh == null ? "" : st.subFreeCh).replace(/\D/g, ""),
+           opt: SUBFREE.optOf(st), base: base, at: SUBFREE.atMin(base, 30),
+           url: monUrlOf(st.monBtnUrl), note: String(st.subFreeNote == null ? "" : st.subFreeNote).trim().slice(0, 1500) };
+}
+async function subFreeState(env) {
+  let o = null;
+  try { o = JSON.parse(String(await stateGet(env, SUB_FREE_KEY) || "") || "null"); } catch (e) { o = null; }
+  if (!o || typeof o !== "object") o = {};
+  if (!Array.isArray(o.msgs)) o.msgs = [];
+  if (!o.hist || typeof o.hist !== "object") o.hist = {};
+  return o;
+}
+/* 候補と、その日の10点（出さずに選ぶだけ）。 */
+async function subFreePlan(env, fc, day) {
+  const rows = await subRows(env, fc.cfg);
+  const use = [];
+  for (const r of rows) {
+    const left = Math.max(0, (Number(r.qty) || 0) - (Number(r.sold) || 0));
+    if (r.gone || !(Number(r.stock) > 0) || left <= 0) continue;
+    const net = subNetOf(r, fc.cfg);
+    use.push(Object.assign({}, r, { left: left, profit: (net === null || net === undefined) ? null : Number(net) }));
+  }
+  const st = await subFreeState(env);
+  const pk = SUBFREE.pick(use.map((r) => ({ key: r.jan, profit: r.profit })), fc.opt, day, st.hist);
+  const by = {};
+  for (const r of use) by[r.jan] = r;
+  return { pick: pk, rows: pk.picked.map((k) => by[k]).filter(Boolean), cand: use.length,
+           no_profit: use.filter((r) => r.profit === null).length, state: st };
+}
+function subFreeHead(fc, n, day) {
+  const d = String(day || "").slice(5).replace("-", "/").replace(/^0/, "").replace("/0", "/");
+  const t = (fc.note || SUB_FREE_NOTE);
+  return t.replace(/\{n\}/g, String(n)).replace(/\{date\}/g, d)
+    .replace(/\{url\}/g, fc.url ? ("\n" + fc.url) : "").slice(0, 1800);
+}
+async function jobSubFree(env, opt) {
+  const o = opt || {};
+  const res = { ok: false, day: (/^\d{4}-\d{2}-\d{2}$/.test(String(o.day || "")) ? String(o.day) : subJst().day),
+                n: 0, posted: 0, edited: 0, blank: 0, fail: 0 };
+  const run = newRun("sub-free");
+  try {
+    const fc = await subFreeCfg(env);
+    if (!fc.ch) { res.error = "no_channel"; res.detail = "⚙に「無料のチャンネルID」を入れてください"; return res; }
+    if (!fc.on && !o.force) { res.ok = true; res.skip = "off"; return res; }
+    const plan = await subFreePlan(env, fc, res.day);
+    const lp = (fc.cfg.plans || []).filter((p) => p.key === "light")[0] || { key: "light", q: 1 };
+    const cards = plan.rows.map((x) => SUBCARD.card(x, {
+      domain: fc.cfg.domain, maxQty: lp.q, free: true,
+      shipFixed: SHOPCSV.planShipText("light", fc.cfg.tiers), gameG: fc.cfg.gameG, addG: fc.cfg.addG,
+      thinKishu: fc.cfg.thinKishu, tiers: fc.cfg.tiers, boxOn: fc.cfg.boxOn, slim: true,
+      guide: fc.cfg.guide, planKey: "light" }));
+    const head = subFreeHead(fc, cards.length, res.day);
+    const msgs = cards.length ? SUBCARD.split(cards, head)
+      : [{ content: head + "\n（今日お見せできる商品はありません）", embeds: [] }];
+    const st = plan.state;
+    if (String(st.ch || "") !== fc.ch) st.msgs = [];
+    const ids = [];
+    for (let i = 0; i < Math.max(msgs.length, st.msgs.length); i++) {
+      const body = (i < msgs.length)
+        ? Object.assign({ allowed_mentions: { parse: [] } }, msgs[i])
+        : { content: "（このメッセージは使っていません）", embeds: [], allowed_mentions: { parse: [] } };
+      const was = String(st.msgs[i] || "");
+      let r = null;
+      if (was) {
+        r = await dcApi(env, run, "PATCH", "/channels/" + fc.ch + "/messages/" + was, body);
+        if (r.ok) { ids.push(was); if (i < msgs.length) res.edited++; else res.blank++; continue; }
+      }
+      if (i >= msgs.length) { ids.push(was); continue; }        // 余った枠は書き換えられなくても新しくは出さない
+      r = await dcApi(env, run, "POST", "/channels/" + fc.ch + "/messages", body);
+      if (r.ok && r.data && r.data.id) { ids.push(String(r.data.id)); res.posted++; }
+      else { res.fail++; ids.push(""); res.why = "Discord が " + (r.status || 0) + (r.code ? ("/" + r.code) : "") + " を返しました"; }
+    }
+    /* 出した品を控える（前の日までの品を出さない決まりのため）。 */
+    const hist = {};
+    const keep = SUBFREE.dayAdd(res.day, -SUB_FREE_HIST_DAYS);
+    for (const k of Object.keys(st.hist)) if (k > keep && k !== res.day) hist[k] = st.hist[k];
+    if (!res.fail) hist[res.day] = plan.pick.picked;
+    await stateSet(env, SUB_FREE_KEY, JSON.stringify({ ch: fc.ch, msgs: ids, day: res.fail ? String(st.day || "") : res.day,
+      hist: hist, at: nowIso() })).run();
+    res.n = cards.length; res.cand = plan.cand; res.band = plan.pick.band; res.recent = plan.pick.recent;
+    res.ok = !res.fail;
+    run.notes.push("無料の" + res.n + "点：新しく " + res.posted + "・書き換え " + res.edited + "・失敗 " + res.fail);
+  } catch (e) {
+    run.errors++; run.notes.push("sub-free: " + String((e && e.message) || e).slice(0, 120));
+    res.error = String((e && e.message) || e).slice(0, 200);
+  } finally {
+    try { await stateSet(env, SUB_FREE_LAST, JSON.stringify(res)).run(); } catch (e) {}
+    try { await saveRun(env, run); } catch (e) {}
+  }
+  if (res.fail) await notify(env, run, "⚠ 無料のチャンネルの商品を出せませんでした（" + (res.why || "") + "）", { ops: true });
+  return res;
+}
+/* 15分ごとの回：入れ替えの時刻（毎朝の配信の30分前）を過ぎて、まだその日に出していなければ出す。 */
+async function jobSubFreeTick(env, nowMs) {
+  const fc = await subFreeCfg(env);
+  if (!fc.on || !fc.ch) return { ok: true, skip: "off" };
+  const t = Number(nowMs || Date.now());
+  const j = new Date(t + JST_MS);
+  const min = j.getUTCHours() * 60 + j.getUTCMinutes();
+  const day = subJst(new Date(t).toISOString()).day;
+  if (min < fc.at) return { ok: true, skip: "early" };
+  const st = await subFreeState(env);
+  if (String(st.day || "") === day && String(st.ch || "") === fc.ch) return { ok: true, skip: "done" };
+  return await jobSubFree(env, { day: day });
+}
+/* ⚙「今日の10点を見る」（出さずに選ぶだけ・管理者だけ）。利益と販売価格を返す（商品名は短く）。 */
+async function subFreePeek(env) {
+  const fc = await subFreeCfg(env);
+  const day = subJst().day;
+  const plan = await subFreePlan(env, fc, day);
+  const last = await (async () => { try { return JSON.parse(String(await stateGet(env, SUB_FREE_LAST) || "") || "null"); } catch (e) { return null; } })();
+  return { ok: true, day: day, on: fc.on, ch: fc.ch, at: SUBFREE.hm(fc.at), base: fc.base, opt: fc.opt,
+           cand: plan.cand, no_profit: plan.no_profit, total: plan.pick.total, top: plan.pick.top, low: plan.pick.low,
+           band: plan.pick.band, recent: plan.pick.recent, from: plan.pick.from, to: plan.pick.to,
+           rows: plan.rows.map((r) => ({ jan: r.jan, name: String(r.name || "").slice(0, 40), price: r.price, profit: r.profit, left: r.left })),
+           head: subFreeHead(fc, plan.rows.length, day), last: last, done_day: String(plan.state.day || "") };
+}
 /* ===== 8.46（カジの依頼）会員チャンネルの「今週の一覧（目次）」=====
    カードが増えるとスクロールが大変なので、各プランのチャンネルに
    **いま買える品の一覧**を出す。
@@ -25353,7 +25492,9 @@ export default {
        手残りが出るため、見るだけの口でも作業者には返さない。 */
     if (role !== "admin"
         && (request.method === "POST" || url.pathname === "/sub/draft"
-            || url.pathname === "/sub/auto" || url.pathname === "/sub/prune")
+            || url.pathname === "/sub/auto" || url.pathname === "/sub/prune"
+            /* 8.132 無料の10点（利益が出る）も管理者だけ。 */
+            || url.pathname === "/sub/free")
         && url.pathname.indexOf("/sub/") === 0)
       return forbidStaff("会員向けの配信は管理者用のキーが必要です", [], origin);
     /* 8.22（【2】）1点ものは管理者だけ（仕入原価・販売価格が出るため）。 */
@@ -25711,6 +25852,11 @@ export default {
         const b = await request.json().catch(() => ({}));
         return json(await shipSet(env, url.pathname.slice(6), b), 200, origin);
       }
+      /* 8.132 無料のチャンネルの10点（見る・いま出す）。 */
+      if (request.method === "GET" && url.pathname === "/sub/free")
+        return json(await subFreePeek(env), 200, origin);
+      if (request.method === "POST" && url.pathname === "/sub/free/run")
+        return json(await jobSubFree(env, { force: true }), 200, origin);
       /* 8.127 手で直した出品（自動で触らない）の一覧・登録・外す。 */
       if (request.method === "GET" && url.pathname === "/hold")
         return json(await holdList(env), 200, origin);
@@ -26192,6 +26338,8 @@ export default {
         try { await jobSubKick(env, {}); } catch (e) { /* 止めない */ }
         /* 8.121 Actions の「半額コードの試し」の印があれば（無ければ何もしない）。 */
         try { await jobShopDiscountKick(env); } catch (e) { /* 止めない */ }
+        /* 8.132 無料のチャンネルの10点（毎朝の配信の30分前に入れ替える・⚙が切なら何もしない）。 */
+        try { await jobSubFreeTick(env); } catch (e) { /* 止めない */ }
         /* 8.131 Actions の「配送ポリシーを書き換える」の印があれば（無ければ何もしない）。 */
         try { await jobShipPolicyKick(env); } catch (e) { /* 止めない */ }
         /* 8.130 Actions の「出品の様子を見る」の印があれば（無ければ何もしない）。 */
@@ -26392,6 +26540,8 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   /* 8.127 手で直した出品（自動で触らない）・関税の高い種類。 */
   holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats, dutyFeeOf, itemLook, jobItemLookKick, ebayGetOne,
   shipPolSet, jobShipPolicyKick, shipPolBody,
+  /* 8.132 無料の人に見せる商品（10点）。 */
+  subFreeCfg, subFreePlan, jobSubFree, jobSubFreeTick, subFreePeek, SUB_FREE_NOTE,
   /* 8.125 モニターをボタンで始める。 */
   monSettings, monOffWhy, monUrlOf, dcSigOk, dcBornMs, dcHook, monStart, monTextStart, monTextWarn, monTextEnd,
   monTextState, monCodeLine, monCodeNew, monDiscInput, monCodeMake, monEndOne, jobMonTick, monCodeUsed,

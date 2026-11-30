@@ -222,7 +222,9 @@
     var f = [];
     /* JAN は**コードの書式で1行に単独**（長押しでコピーできる形・§8.2）。
        8.22（【2】）1点ものは JAN が無いことがあるので、そのときは出さない。 */
-    if (jan) f.push({ name: "JAN", value: "```\n" + jan + "\n```",
+    /* 8.132 無料の人に見せるカード（opt.free）は JAN を出さない
+       （会員用の商品の住所が JAN から分かるため。カードは見るだけ）。 */
+    if (jan && !opt.free) f.push({ name: "JAN", value: "```\n" + jan + "\n```",
                       inline: false });
     /* 8.22（【2】）1点ものは**状態**を先に出す（中古が混ざるため）。 */
     if (s(x.cond).trim())
@@ -295,6 +297,11 @@
       f.push({ name: "メモ", value: s(x.note).trim().slice(0, 300),
                inline: false });
     var u = x.one_id ? oneUrl(opt.domain, x.one_id) : buyUrl(opt.domain, jan);
+    /* 8.132 無料の人に見せるカードは、購入リンクの代わりに案内だけ（住所は出さない）。 */
+    if (opt.free)
+      f.push({ name: "購入", value: s(opt.freeBuy || "有料プランの会員になると購入できます").slice(0, 300),
+               inline: false });
+    else
     f.push({ name: "購入リンク",
              value: left
                ? (u ? ("[購入する](" + u + ")")
@@ -309,7 +316,8 @@
     var e = {
       title: ((mark ? (mark + "｜") : "") + nameJa(x.name) || jan).slice(0, 200),
       description: bt ? bt.slice(0, 400) : undefined,
-      url: (jan || x.asin) ? amzUrl(jan, x.asin) : undefined,
+      /* 8.132 無料の人に見せるカードは見出しのリンクも付けない（JAN が URL に入るため）。 */
+      url: (!opt.free && (jan || x.asin)) ? amzUrl(jan, x.asin) : undefined,
       color: left ? (num(opt.color) || COLOR) : SOLD_COLOR,
       fields: f.slice(0, 25),
       footer: opt.note ? { text: s(opt.note).slice(0, 2048) } : undefined
