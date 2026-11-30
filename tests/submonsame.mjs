@@ -131,7 +131,7 @@ console.log('=== ④ 控えの行：ライトに出す品にはモニターの�
   ok(rows.length===8&&rows.every((r)=>/^monitor,light/.test(r.grades)&&r.mon_same===1),
      '★★★ライトに出す品は grades に monitor が入る（Shopify に grade-monitor を付ける）');
   const src=fs.readFileSync(new URL('../proxy-sync/worker.js',import.meta.url),'utf8');
-  ok(/r\.mon_same \? SUB_MON_SAME_MARK/.test(src)&&/cfg\.boxOn \|\| cfg\.qtyOn \|\| \(cfg\.pick \|\| \{\}\)\.monSame/.test(src),
+  ok(/\(r \|\| \{\}\)\.mon_same \? SUB_MON_SAME_MARK/.test(src)&&/subShopMark\(r, cfg\)/.test(src)&&/cfg\.boxOn \|\| cfg\.qtyOn \|\| \(cfg\.pick \|\| \{\}\)\.monSame/.test(src),
      '★★★まだ付けていない品は1回だけ Shopify で付け直す（控えに印）');
   await setCfg({ subMonSame:false });
   const rows2=await W.subRows(env,await W.subSettings(env));

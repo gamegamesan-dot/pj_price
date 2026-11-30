@@ -79,7 +79,7 @@ console.log('=== ① ⚙の欄 ===');
   ok(t.on===false&&t.a===false,'★★「モニターのロールを付けたら始める」の欄（既定 切・固定の設定）');
   ok(/3日・1人1回・2回目のロールはすぐ外して知らせる/.test(t.text)&&/監査ログを表示/.test(t.text)&&/終わる前日/.test(t.text)&&/半額コード/.test(t.text),
      '★★説明：3日・1人1回・監査ログの権限・前日の知らせと半額コード');
-  ok(/'subFreeOn',[\s\S]{0,120}'monRoleOn'\]/.test(t.src),'★⚙を控える一覧と pj-sync に渡す一覧に入れる');
+  ok(/'subFreeOn',[\s\S]{0,120}'monRoleOn'[,\]]/.test(t.src),'★⚙を控える一覧と pj-sync に渡す一覧に入れる');
 }
 console.log('=== ② 申し込みページの URL が無いあいだは、入にできない ===');
 {
