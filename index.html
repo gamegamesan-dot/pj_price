@@ -9163,10 +9163,59 @@ function csvWeightFor(r){
   if(!base&&r.cartOnly)base=+$('csvWeightCart').value||50;
   return Math.ceil(base+csvPackMarginFor(r.cat));
 }
+/* ===== 8.127（カジの依頼）アメリカの関税が高い種類（ポーチ類など）=====
+   決まりは shared/dutyrule.js の1か所（pj-sync も同じ）。表は⚙ dutyKinds（初期値 171831|W2000-MW-POUCH|25|55|3）。
+   **MW 無在庫の行**で、カテゴリがこの表にある行は
+     ・配送ポリシー … その種類の専用のもの（csvShipProfileFor）
+     ・推奨売値・最低売値 … 「アメリカの送料＋値上げ分 ≧ 売値×関税率＋手数料」を満たす額（ここ）
+     ・満たせない行 … 書き出さない（csvIssues）
+   いつもの売値・最低売値は dutyP0・dutyF0 に控える（値上げ分を出すため）。 */
+function csvDutyRuleOf(r){
+  if(!r||String(r.buySource||'')!=='mw')return null;
+  try{ return PJ_DUTYRULE.ofCat(PJ_DUTYRULE.parse(($('dutyKinds')||{}).value),r.cat); }
+  catch(e){ return null; }
+}
 function csvRecalc(r){
   var p=csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r));
   r.price=p.price; r.floor=p.floor; r.profit=p.profit; r.zone=p.zone;
+  var dr=csvDutyRuleOf(r);
+  if(dr){
+    r.dutyP0=p.price; r.dutyF0=p.floor; r.dutyCat=dr.cat;
+    r.price=PJ_DUTYRULE.priceOf(dr,p.price);
+    r.floor=PJ_DUTYRULE.priceOf(dr,p.floor);
+  }else if(r.dutyCat!==undefined){ delete r.dutyP0; delete r.dutyF0; delete r.dutyCat; }
   return r;
+}
+/* その行の「いつもの売値」（決まりを入れる前）。 */
+function csvDutyP0(r){
+  var p0=+(r||{}).dutyP0||0;
+  if(p0>0)return p0;
+  try{ return +csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r)).price||0; }catch(e){ return 0; }
+}
+/* 決まりを満たしているか。決まりの無い行は null。
+   { rule, p0, price, ok, up, need, have, over（相場の上限を超える）, total, sold } */
+function csvDutyCheck(r){
+  var dr=csvDutyRuleOf(r); if(!dr)return null;
+  var p0=csvDutyP0(r), st=csvStartPrice(r);
+  var ck=PJ_DUTYRULE.check(dr,st,p0);
+  var sold=+r.sold||0, total=Math.round((st+dr.ship)*100)/100;
+  return { rule:dr, p0:p0, price:st, ok:ck.ok, up:ck.up, need:ck.need, have:ck.have,
+           sold:sold, total:total, over:(sold>0&&total>sold*MW_OVER+0.005) };
+}
+/* 行に出す案内。 */
+function csvDutyHtml(r){
+  var c=csvDutyCheck(r); if(!c)return '';
+  var bad=!c.ok||c.over;
+  return '<div class="note2" data-duty="1" style="margin-top:4px'+(bad?';color:var(--bad);font-weight:700':'')+'">'
+    +'<span style="display:inline-block;background:'+(bad?'var(--bad)':'#7a5c1f')+';color:#fff;'
+    +'border-radius:2px;padding:1px 5px;font-size:11px">関税の高い種類</span>　'
+    +'カテゴリ '+esc(c.rule.cat)+'：アメリカの関税 '+(Math.round(c.rule.rate*1000)/10)+'%。'
+    +'配送ポリシー <b>'+esc(c.rule.policy||'（未設定）')+'</b>（アメリカの送料 '+usd(c.rule.ship)+'）で出します。'
+    +'<br>いつもの売値 '+usd(c.p0)+' ＋ 値上げ分 <b>'+usd(c.up)+'</b> ＝ 売値 <b>'+usd(c.price)+'</b>'
+    +'（送料＋値上げ分 '+usd(c.have)+' '+(c.ok?'≧':'＜')+' 売値×'+(Math.round(c.rule.rate*1000)/10)+'%＋'+usd(c.rule.fee)+' ＝ '+usd(c.need)+'）'
+    +(!c.ok?'<br>決まりを満たしていないので、書き出しません。':'')
+    +(c.over?('<br>総額 '+usd(c.total)+' が相場 '+usd(c.sold)+' の'+Math.round(MW_OVER*100)+'%を超えるので、出品しません。'):'')
+    +'</div>';
 }
 /* ---- 行き来しやすくする（6.144）----
    出品CSVタブは MW の候補一覧が長いので、
@@ -9537,6 +9586,14 @@ function csvIssues(r){
   }
   if(String(r.buySource||'')==='mw'&&!csvShipMwProfile()&&!csvShipMwProfile2())
     a.push('MW用の配送ポリシー名が未設定');
+  /* 8.127 関税の高い種類：決まりを満たせない行は出さない（まだ出していない行だけ止める）。 */
+  if(!String(r.itemId||'').trim()){
+    var dc=csvDutyCheck(r);
+    if(dc&&!dc.ok)a.push('関税の高い種類（カテゴリ '+dc.rule.cat+'）：売値が決まりを満たしません（'
+      +PJ_DUTYRULE.text(dc.rule)+'）');
+    if(dc&&dc.over)a.push('関税の高い種類（カテゴリ '+dc.rule.cat+'）：決まりの売値では相場の'
+      +Math.round(MW_OVER*100)+'%を超えるので出品しません');
+  }
   /* アップロード失敗は、**失敗したときの中身のまま**なら書き出しを止める
      （同じものを送っても同じ失敗になるため）。
      行を直して中身が変わったら止めない（注意として csvNotes に出す）。
@@ -10568,6 +10625,9 @@ function csvAmzRecOf(r){
    相場が未入力の行は選べない。最低売値（floor）を下回るときは最低売値で出す。 */
 function csvSoldPrice(r){
   var sold=+(r||{}).sold||0; if(!(sold>0))return 0;
+  /* 8.127 関税の高い種類は、専用の配送ポリシーのアメリカの送料（$25）を引く。 */
+  var dr=csvDutyRuleOf(r);
+  if(dr){ var vd=Math.round((sold-dr.ship)*100)/100; return (vd>0)?vd:0; }
   var m=priceModelFor(csvCostOf(r),r.weight,csvFlatOf(r));
   var v=Math.round((sold-m.zoneShipCharge(csvSoldZone(r,m)))*100)/100;
   return (v>0)?v:0;
@@ -10577,6 +10637,8 @@ function csvSoldPrice(r){
 function csvSoldZone(r,m){ return (r&&r.mktAuto)?USA_ZONE:m.basisZone; }
 // この行の請求送料（相場から引く額）。画面の案内に出す
 function csvShipCharge(r){
+  var dr=csvDutyRuleOf(r);
+  if(dr)return Math.round(dr.ship*100)/100||0;      // 8.127 関税の高い種類の専用の送料
   var m=priceModelFor(csvCostOf(r),(r||{}).weight,csvFlatOf(r));
   return Math.round(m.zoneShipCharge(csvSoldZone(r,m))*100)/100||0;
 }
@@ -10615,6 +10677,10 @@ function csvStartPrice(r){
     if(a>base)base=a;
   }
   if(base<fl)base=fl;
+  /* 8.127 関税の高い種類は、決まりの売値を下回らせない（推奨売値を csvRecalc で上げてあるが、
+     古い控えの行でも下回らないように、ここでも確かめる）。 */
+  var dr=csvDutyRuleOf(r);
+  if(dr){ var dn=PJ_DUTYRULE.priceOf(dr,csvDutyP0(r)); if(dn>base)base=dn; }
   return Math.round(base*100)/100;
 }
 // 開始価格が推奨売値と違う行か（行の表示に出す）
@@ -11136,6 +11202,8 @@ function csvRender(){
       +'font-size:14px;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></div>'
       /* 無在庫（MW）の行に、どのポリシーで出すかを出す（6.134）。 */
       +csvShipMwHtml(r)
+      /* 8.127 関税の高い種類（専用の配送ポリシー・値上げ分）。 */
+      +csvDutyHtml(r)
       /* 出品時の開始価格（Amazon基準から始める行） */
       +csvStartHtml(r)
       /* 値下げ（3日ごと）の案内 */
@@ -12743,6 +12811,9 @@ function csvShipMwHtml(r){
     +'<br><span style="opacity:.75">'+esc(pk.why)+'</span></div>';
 }
 function csvShipProfileFor(r){
+  /* 8.127 関税の高い種類（ポーチ類など）は、その種類の専用のポリシー（アメリカの送料を高くしてある）。 */
+  var dr0=csvDutyRuleOf(r);
+  if(dr0&&dr0.policy)return dr0.policy;
   /* 無在庫（MW）の行は MW 用のポリシー（6.96／6.134）。
      MW に注文してから届くまでの日数が要るので、出荷日数で振り分ける。 */
   if(r&&String(r.buySource||'')==='mw'&&(csvShipMwProfile()||csvShipMwProfile2())){
@@ -22263,6 +22334,11 @@ function memTagSay(sy){
     +((+(sy||{}).tag_fail)?('・<b style="color:var(--bad)">付けられなかった '+mwN(+sy.tag_fail)+'</b>'):'')
     +(why.length?('<br><span class="note2">'+esc(why[0])+'</span>'):'');
 }
+/* 8.127 ⚙「アメリカの関税が高い種類」を変えたら、出品リストの売値を計算し直す。 */
+document.addEventListener('change',function(e){
+  var t=e.target; if(!t||t.id!=='dutyKinds')return;
+  try{ csvList.forEach(csvRecalc); csvSaveList(); csvRender(); }catch(e2){}
+});
 /* ===== 8.127（カジの依頼）手で直した出品（自動で触らない）=====
    eBay の側で手で直した出品を、ItemID で pj-sync に控える（GET /hold・POST /hold/add・/hold/del）。
    控えた出品には、pj-sync が数量を戻すこと・売値を変えることをしない（欠品の数量0だけは続ける）。 */
@@ -33979,7 +34055,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v378';   // sw.js の const V と必ず同じ値にする
+var APP_V='v379';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
