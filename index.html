@@ -2057,7 +2057,15 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="chk cfgprice"><input type="checkbox" id="subAllOn"><label for="subAllOn" style="flex:1"><b>全件のチャンネルに1本化する</b>（既定 切）</label></div>
         <div class="note2" id="subAllChNote" style="margin:0 0 6px">入にすると、会員の配信は<b>全件のチャンネルだけ</b>になります。モニター・ライト・スタンダード・プレミアムのチャンネルには<b>新しく出しません</b>（出ているカードはそのまま・pj は消しません）。全件のチャンネルには、配れる商品を<b>どのプランにも同じ</b>に出し、カードの上限は「<b>お一人 ライト1点・スタンダード2点・プレミアム5点まで／残り◯点</b>」（下のプランの上限から作ります）。1点ものは今までどおり <b>#目玉商品-先行</b>（プレミアム）に先に出し、時間が来たら全件のチャンネルに出します（#目玉商品のチャンネルID は使いません）。Shopify の会員用の商品からは <b>grade-◯ を外します</b>（「Shopify の商品を直す」で入れ直し・お一人の上限のタグは残します）。</div>
         <div class="row cfgprice"><label for="subChAll">全件のチャンネルID</label><input type="text" id="subChAll" value="" inputmode="numeric" style="flex:1"></div>
-        <div class="row cfgprice"><label for="subLimNAll">全件：1回に新しく出す件数</label><input type="number" id="subLimNAll" value="20" step="1" min="1" max="200" inputmode="numeric"><span class="unit">件</span></div>
+        <div class="row cfgprice"><label for="subLimNAll">全件：1回に新しく出す件数（0＝全部）</label><input type="number" id="subLimNAll" value="20" step="1" min="0" max="200" inputmode="numeric"><span class="unit">件</span></div>
+        <!-- 8.139（カジの決定）全件をジャンル別のチャンネルに分ける。決まりは shared/subplan.js の genreOf・genrePlans。 -->
+        <div class="note2" style="margin:8px 0 2px"><b>ジャンル別のチャンネル</b></div>
+        <div class="note2" id="subGenreNote" style="margin:0 0 6px">ゲーム・フィギュア・グッズのチャンネルID を<b>1つでも入れると</b>、全件のチャンネル1本の代わりに<b>ジャンルごとのチャンネル</b>に出します（カードの中身・上限・粗利の下限・並びは全件と同じ）。ジャンルは <b>①機種の記号（下の表）→ ②商品名の言葉 → ③Amazon の商品の種類</b> の順に決め、どれにも当たらない品は<b>グッズ</b>に入れます（その他のチャンネルID を入れたときだけ、その他に分けます）。1点ものは、先行のあと<b>商品名の言葉</b>でジャンルのチャンネルに出します（分からなければグッズ）。</div>
+        <div class="row cfgprice"><label for="subChAllGame">ゲーム：チャンネルID</label><input type="text" id="subChAllGame" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="row cfgprice"><label for="subChAllFigure">フィギュア：チャンネルID</label><input type="text" id="subChAllFigure" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="row cfgprice"><label for="subChAllGoods">グッズ：チャンネルID</label><input type="text" id="subChAllGoods" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="row cfgprice"><label for="subChAllOther">その他：チャンネルID（空ならグッズに入れる）</label><input type="text" id="subChAllOther" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="rowv cfgprice"><label for="subGenreMap">機種の記号 → ジャンルの表（1行に「記号=ゲーム」。空なら既定の表）</label><textarea id="subGenreMap" rows="4" placeholder="空なら既定の表を使います（NS=ゲーム・figure=フィギュア・b2cchara_goods=グッズ など）" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
         <!-- 8.137（カジの依頼）粗利の目安が低い品・マイナスの品を全件のチャンネルに新しく出さない。並びは粗利の大きい順。 -->
         <div class="row cfgprice"><label for="subAllGrossMin">全件：新しく出す品の粗利の目安（この額以上）</label><input type="number" id="subAllGrossMin" value="300" step="50" min="0" max="99999" inputmode="numeric"><span class="unit">円以上</span></div>
         <div class="note2" id="subAllGrossNote" style="margin:0 0 6px">全件のチャンネルに<b>新しく出す</b>のは、カードの「見込みの Amazon 粗利」（Amazon の実売 − 手数料 − 会員価格）が<b>この額以上</b>の品だけです。粗利が分からない品も新しくは出しません。<b>粗利の大きい順</b>に⚙の件数まで出します。出ているカードは今までどおり書き換えます。配る直前に Amazon の値段を取り直すので、予定と少し変わることがあります。</div>
@@ -4097,6 +4105,8 @@ var ADV_SUB=['subHour','subDomain',
              'subLimWLight','subLimWStandard','subLimWPremium',
              /* 8.136（段C）全件のチャンネル（pj-sync が読む）。 */
              'subChAll','subLimNAll','subAllGrossMin',
+             /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
+             'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap',
              /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
              'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
@@ -8518,6 +8528,8 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'subLimWLight','subLimWStandard','subLimWPremium',
              /* 8.136（段C）全件のチャンネル（pj-sync が読む）。 */
              'subChAll','subLimNAll','subAllGrossMin',
+             /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
+             'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap',
                  /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
                  'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
@@ -20128,6 +20140,9 @@ function subCfgAll(){
   o.subAllOn=!!($('subAllOn')||{}).checked;
   o.subChAll=String(($('subChAll')||{}).value||'');
   o.subLimNAll=String(($('subLimNAll')||{}).value||'');
+  /* 8.139 ジャンル別のチャンネル。 */
+  ['subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap'].forEach(function(k){
+    o[k]=String(($(k)||{}).value||''); });
   return o;
 }
 /* 案に当てる行（候補1件ぶん）。 */
@@ -20902,7 +20917,8 @@ function subTabHit(planKey,tab){
   if(t==='all')return true;
   if(t==='one')return k.indexOf('one_')===0;
   /* 8.136 全件のチャンネルのタブ（プランのキーは 'all'）。 */
-  if(t==='allch')return k==='all';
+  /* 8.139 ジャンル別のチャンネル（all_game など）も「全件」のタブに入れる。 */
+  if(t==='allch')return k==='all'||k.indexOf('all_')===0;
   return k===t;
 }
 function subTabName(tab){
@@ -21707,7 +21723,7 @@ function subLimHtml(d,pre,list){
   var a=ps.map(function(p){
     /* 見出し（「ライト　3件」）と紛れない書き方にする。 */
     /* 8.136 全件のチャンネルは、プランごとの上限を1行で（q_text）。 */
-    if(p.q_text)return esc(String(p.name||p.key))+'：1回 '+mwN(+p.n||0)+'件・'+esc(String(p.q_text));
+    if(p.q_text)return esc(String(p.name||p.key))+'：'+(p.n_all?'新しい品は全部':('1回 '+mwN(+p.n||0)+'件'))+'・'+esc(String(p.q_text));
     return esc(String(p.name||p.key))+'：1回 '+mwN(+p.n||0)+'件・お一人 '
       +mwN(+p.q||0)+'点'+((p.on||list)?'':'（止めています）');
   });
@@ -34194,7 +34210,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v389';   // sw.js の const V と必ず同じ値にする
+var APP_V='v390';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

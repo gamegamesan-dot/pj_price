@@ -681,7 +681,7 @@
   function planShipText(planKey, tiers) {
     if (SHIP_FREE_PLANS[s(planKey)] === 1) return SHIP_FREE_TEXT;
     /* 8.136 全件のチャンネル（どのプランも同じカード）：会員便の段＋プレミアムは送料無料。 */
-    if (s(planKey) === "all") {
+    if (s(planKey) === "all" || s(planKey).indexOf("all_") === 0) {
       var tx = planShipText("light", tiers);
       return (tx === SHIP_UNSURE) ? tx : (tx + "・プレミアム会員は送料無料");
     }

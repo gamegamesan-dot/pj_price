@@ -156,20 +156,137 @@
     }
     return a.length ? ("お一人 " + a.join("・") + "まで") : "";
   }
+  /* 8.139（カジの依頼）「1回に新しく出す件数」の 0 は**全部**（まだ出していない品を全部出す）。 */
+  var N_ALL = 9999;
+  function allN(cfg) {
+    var v = s((cfg || {}).subLimNAll).trim();
+    if (v === "") return ALL.n;
+    var n = Math.round(Number(v));
+    if (!isFinite(n) || n < 0) return ALL.n;
+    return (n === 0) ? N_ALL : Math.min(N_MAX, n);
+  }
   function allPlan(cfg, plans) {
     var o = cfg || {};
-    var n = Math.round(num(o.subLimNAll));
+    var n = allN(o);
     return { key: ALL.key, name: ALL.name, kinds: ALL.kinds, note: ALL.note,
              w: 0, q: 0, on: true, all: true, grossMin: allGrossMin(o),
-             n: (n > 0) ? Math.min(N_MAX, n) : ALL.n,
+             n: n, nAll: n === N_ALL,
              qText: qAllText(plans || list4(o)),
              ship: "", normal: false, ng: ngWords(o),
              ch: s(o.subChAll).replace(/\D/g, "") };
   }
+  /* ===== 8.139（カジの決定）全件をジャンル別のチャンネルに分ける =====
+     ⚙のゲーム・フィギュア・グッズのチャンネルID（subChAllGame／subChAllFigure／subChAllGoods）が1つでも入っていれば、
+     全件のチャンネル1本の代わりに**ジャンルごとのチャンネル**に出す（中身・上限・下限・並びは全件と同じ）。
+     ジャンルの決め方（ここ1か所・pj-sync と画面が同じものを読む）
+       ① MW の機種の記号（⚙ subGenreMap「記号=ゲーム」の表。大文字小文字は見ない）
+       ② 商品名の言葉（shared/shipguess.js の種類の表。フィギュア → フィギュア、ほかの種類 → グッズ）
+       ③ Amazon の商品の種類（FIGURE → フィギュア・VIDEO_GAME → ゲーム）
+       ④ どれにも当たらない → 「その他」。⚙ subChAllOther が空ならグッズ（カジの決定）
+     ACCE・accessory などの記号は表に入れない（アクリルペンスタンドのようなグッズも入っているため・カジの決定）。
+     1点ものは機種が無いので、②からで決める（分からなければグッズ）。 */
+  var GENRES = [
+    { g: "game", key: "all_game", name: "ゲーム", cfgCh: "subChAllGame" },
+    { g: "figure", key: "all_figure", name: "フィギュア", cfgCh: "subChAllFigure" },
+    { g: "goods", key: "all_goods", name: "グッズ", cfgCh: "subChAllGoods" },
+    { g: "other", key: "all_other", name: "その他", cfgCh: "subChAllOther" }
+  ];
+  var GENRE_JA = { game: "ゲーム", figure: "フィギュア", goods: "グッズ", other: "その他" };
+  function feeMod() {
+    var g = (typeof globalThis !== "undefined") ? globalThis : root;
+    if (g && g.PJ_MWFEE) return g.PJ_MWFEE;
+    if (typeof require === "function") { try { return require("./mwfee.js"); } catch (e) { return null; } }
+    return null;
+  }
+  function sgMod() {
+    var g = (typeof globalThis !== "undefined") ? globalThis : root;
+    if (g && g.PJ_SHIPGUESS) return g.PJ_SHIPGUESS;
+    if (typeof require === "function") { try { return require("./shipguess.js"); } catch (e) { return null; } }
+    return null;
+  }
+  /* 機種の記号 → ジャンルの表の既定（⚙ subGenreMap が空のとき）。 */
+  function genreMapDef() {
+    var F = feeMod(), out = [];
+    if (F) {
+      Object.keys(F.GAME || {}).forEach(function (k) { out.push(k + "=ゲーム"); });
+      Object.keys(F.HOBBY || {}).forEach(function (k) { out.push(k + "=フィギュア"); });
+    }
+    out.push("b2cchara_goods=グッズ");
+    out.push("character goods=グッズ");
+    return out.join("\n");
+  }
+  function genreWord(v) {
+    var x = s(v).trim().toLowerCase();
+    if (x === "ゲーム" || x === "game") return "game";
+    if (x === "フィギュア" || x === "figure") return "figure";
+    if (x === "グッズ" || x === "goods") return "goods";
+    if (x === "その他" || x === "other") return "other";
+    return "";
+  }
+  /* 「記号=ジャンル」の表（1行1つ・# で始まる行は飛ばす）→ { 小文字の記号: ジャンル }。 */
+  function genreMap(cfg) {
+    var raw = s((cfg || {}).subGenreMap);
+    if (!raw.trim()) raw = genreMapDef();
+    var m = {};
+    raw.split(/[\n\r]+/).forEach(function (line) {
+      var l = line.trim();
+      if (!l || l.charAt(0) === "#") return;
+      var i = l.indexOf("=");
+      if (i < 0) return;
+      var k = l.slice(0, i).trim().toLowerCase(), g = genreWord(l.slice(i + 1));
+      if (k && g) m[k] = g;
+    });
+    return m;
+  }
+  /* その品のジャンル（{ g, by }）。map … genreMap の返り。 */
+  function genreOf(row, map) {
+    var r = row || {};
+    var m = map || genreMap({});
+    var k = s(r.kishu).trim().toLowerCase();
+    if (k && m[k]) return { g: m[k], by: "機種" };
+    var S = sgMod();
+    var kd = (S && typeof S.kindOf === "function") ? S.kindOf(s(r.name), {}) : null;
+    if (kd && kd.ja === "フィギュア") return { g: "figure", by: "商品名" };
+    if (kd) return { g: "goods", by: "商品名" };
+    var pt = s(r.ptype).toUpperCase();
+    if (/FIGURE|STATUE/.test(pt)) return { g: "figure", by: "商品の種類" };
+    if (/VIDEO_GAME/.test(pt)) return { g: "game", by: "商品の種類" };
+    return { g: "other", by: "" };
+  }
+  /* 行き先のジャンル（その他のチャンネルが無ければグッズ）。 */
+  function genreTo(row, plan) {
+    var p = plan || {};
+    var g = genreOf(row, p.gmap).g;
+    if (g === "other" && !p.otherOn) return "goods";
+    return g;
+  }
+  function genreOn(cfg) {
+    var o = cfg || {};
+    if (!allOn(o)) return false;
+    return ["subChAllGame", "subChAllFigure", "subChAllGoods"].some(function (k) {
+      return !!s(o[k]).replace(/\D/g, ""); });
+  }
+  function genrePlans(cfg, plans) {
+    var o = cfg || {};
+    var base = allPlan(o, plans);
+    var gm = genreMap(o);
+    var otherOn = !!s(o.subChAllOther).replace(/\D/g, "");
+    return GENRES.map(function (x) {
+      var p = {};
+      for (var k in base) if (Object.prototype.hasOwnProperty.call(base, k)) p[k] = base[k];
+      p.key = x.key; p.name = x.name; p.genre = x.g; p.gmap = gm; p.otherOn = otherOn;
+      p.note = x.name + "（全件のジャンル別）";
+      p.ch = s(o[x.cfgCh]).replace(/\D/g, "");
+      return p;
+    }).filter(function (p) { return p.genre !== "other" || p.otherOn; });
+  }
+  /* 全件のチャンネル（1本・ジャンル別）のプランか。 */
+  function isAll(key) { var k = s(key); return k === ALL.key || k.indexOf(ALL.key + "_") === 0; }
   function list(cfg) {
     var base = list4(cfg);
     if (!allOn(cfg)) return base;
     for (var i = 0; i < base.length; i++) base[i].on = false;
+    if (genreOn(cfg)) return base.concat(genrePlans(cfg, base));
     base.push(allPlan(cfg, base));
     return base;
   }
@@ -370,7 +487,10 @@
     var g = s(r.grades).split(",").map(function (x) { return x.trim(); })
       .filter(Boolean);
     /* 8.136 全件のチャンネルは、出すプラン（grades）を見ない（どのプランにも同じに出す）。 */
-    if (p.key === ALL.key) g = [];
+    if (isAll(p.key)) g = [];
+    /* 8.139 ジャンル別のチャンネルは、そのジャンルの品だけ。 */
+    if (p.genre && !r.one_off && genreTo(r, p) !== p.genre)
+      return "ほかのジャンルの品です（" + GENRE_JA[genreTo(r, p)] + "）";
     if (g.length && g.indexOf(p.key) < 0) {
       /* 8.35 積み上げ型：下のプランに出す商品は上にも出る。
          ここに来るのは「このプランより上から出す」か「◯◯だけ」の行。 */
@@ -442,6 +562,19 @@
     return v || ONE_OPEN_GRADES;
   }
   function oneList(cfg) {
+    var o0 = cfg || {};
+    var base0 = oneList1(o0);
+    if (!genreOn(o0)) return base0;
+    /* 8.139 ジャンル別：先行のあとは、商品名の言葉でジャンルのチャンネルに出す（分からなければグッズ）。 */
+    var out = base0.filter(function (p) { return p.pre; });
+    genrePlans(o0, null).forEach(function (g) {
+      out.push({ key: "one_open_" + g.genre, name: g.name + "（1点もの・先行のあと）", note: "先行から⚙の時間がたった商品を出す",
+                 grade: "", pre: false, ch: g.ch, on: !!g.ch, hours: oneHours(o0), one: true,
+                 genre: g.genre, gmap: g.gmap, otherOn: g.otherOn });
+    });
+    return out;
+  }
+  function oneList1(cfg) {
     var o = cfg || {};
     var all = allOn(o);
     return ONE_PLANS.map(function (p) {
@@ -464,6 +597,8 @@
   function oneWhy(plan, row, now) {
     var p = plan || {}, r = row || {};
     if (num(r.off)) return "取り下げています";
+    /* 8.139 ジャンル別：そのジャンルの1点ものだけ（商品名の言葉で決める）。 */
+    if (p.genre && genreTo(r, p) !== p.genre) return "ほかのジャンルの品です";
     if (!s(r.loaded_at).trim())
       return "Shopify に読み込みました の印がありません";
     if (p.pre) return "";
@@ -913,7 +1048,7 @@
   }
   function sortPick(list, key, opt) {
     var o = opt || {};
-    if (key === ALL.key) {
+    if (isAll(key)) {
       (list || []).sort(function (a, b) {
         var ga = grossOfCand(a), gb = grossOfCand(b);
         if ((ga === null) !== (gb === null)) return ga === null ? 1 : -1;
@@ -1007,7 +1142,10 @@
               MON_TRY: MON_TRY, monTable: monTable, cpJa: cpJa,
               plan: plan, list: list, active: active, fits: fits,
               /* 8.136 全件のチャンネル1本。 */
-              ALL: ALL, PAID: PAID, allOn: allOn, ALL_GROSS_MIN: ALL_GROSS_MIN, allGrossMin: allGrossMin, allPlan: allPlan, qAllText: qAllText, list4: list4,
+              ALL: ALL, PAID: PAID, allOn: allOn, N_ALL: N_ALL, allN: allN,
+              /* 8.139 ジャンル別のチャンネル。 */
+              GENRES: GENRES, GENRE_JA: GENRE_JA, genreMapDef: genreMapDef, genreMap: genreMap, genreOf: genreOf,
+              genreTo: genreTo, genreOn: genreOn, genrePlans: genrePlans, isAll: isAll, ALL_GROSS_MIN: ALL_GROSS_MIN, allGrossMin: allGrossMin, allPlan: allPlan, qAllText: qAllText, list4: list4,
     fitWhy: fitWhy, whyNone: whyNone,
     NORMAL_NG: NORMAL_NG, ngWords: ngWords, normalOf: normalOf,
     cleanName: cleanName,

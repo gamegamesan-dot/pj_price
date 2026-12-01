@@ -37,6 +37,27 @@ console.log('=== ① ⚙の欄 ===');
      '★★★8.137「全件：新しく出す品の粗利の目安」（既定 ¥300・粗利の大きい順の説明・保存の一覧）');
 }
 
+{
+  /* 8.139 ジャンル別のチャンネルの欄（既定は空・固定の設定・保存の一覧）と 0＝全部。 */
+  const t=await p.evaluate(()=>{
+    const ids=['subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap'];
+    const src=document.documentElement.outerHTML;
+    $('subAllOn').checked=true; $('subChAllGame').value='1'; $('subChAllGoods').value='3'; $('subLimNAll').value='0';
+    const keys=SUBPLAN.list(subCfgAll()).filter((x)=>x.on).map((x)=>x.key+':'+x.n).join();
+    const tabHit=subTabHit('all_game','allch')&&subTabHit('all_goods','allch')&&!subTabHit('monitor','allch');
+    const lim=subLimHtml({ plans:[{ key:'all_game', name:'ゲーム', n:9999, n_all:true, q_text:'お一人 ライト1点まで', on:true }] }).replace(/<[^>]+>/g,'');
+    $('subAllOn').checked=false; $('subChAllGame').value=''; $('subChAllGoods').value=''; $('subLimNAll').value='20';
+    return { empty:ids.every((id)=>$(id).value===''), a:ids.map((id)=>$(id).closest('[data-cfgu]').__a).join(),
+      min:$('subLimNAll').min, note:$('subGenreNote').textContent,
+      saved:(src.match(/'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap',/g)||[]).length, keys, tabHit, lim };
+  });
+  console.log('   '+JSON.stringify({ keys:t.keys, lim:t.lim }));
+  ok(t.empty&&t.a==='false,false,false,false,false'&&t.saved>=2,'★★★8.139 ジャンルのチャンネルID・記号の表の欄（既定は空・固定の設定・保存の一覧）');
+  ok(t.min==='0'&&/グッズ/.test(t.note)&&/商品名の言葉/.test(t.note)&&/1点もの/.test(t.note),'★★0＝全部を入れられる・何をするかの説明');
+  ok(t.keys==='all_game:9999,all_figure:9999,all_goods:9999','★★★画面のプランの表もジャンル別（0＝全部）');
+  ok(t.tabHit&&/ゲーム：新しい品は全部・お一人 ライト1点まで/.test(t.lim),'★★「全件」のタブにジャンルの行・上限の行は「新しい品は全部」');
+}
+
 console.log('=== ② プランの表・CSV のタグ ===');
 {
   const t=await p.evaluate(()=>{

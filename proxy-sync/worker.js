@@ -13529,7 +13529,7 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
     const goneCard = !!(was && !mid);
     /* 8.137（カジの依頼）全件のチャンネルは、粗利の目安が⚙の下限（既定 ¥300）に満たない品・分からない品を
        **新しく出さない**（出ているカードは書き換える）。 */
-    if (!old && plan.key === "all") {
+    if (!old && SUBPLAN.isAll(plan.key)) {
       const g = r.gross;
       if (g === null || g === undefined || !isFinite(Number(g)) || Number(g) < (Number(plan.grossMin) || 0)) {
         lowGross++; continue;
@@ -13641,7 +13641,9 @@ async function subPlanBuild(env) {
       /* 8.136 全件のチャンネルの上限（「お一人 ライト1点・スタンダード2点・プレミアム5点まで」）。 */
       q_text: String(p.qText || ""),
       /* 8.137 全件：粗利の目安の下限と、それに満たなくて新しく出さない品の数。 */
-      gross_min: (p.key === "all") ? (Number(p.grossMin) || 0) : null,
+      gross_min: SUBPLAN.isAll(p.key) ? (Number(p.grossMin) || 0) : null,
+      /* 8.139 「1回に新しく出す件数」が 0（全部）。 */
+      n_all: !!p.nAll,
       low_gross: Number(pick.lowGross) || 0,
       ship_short: Number(pick.shipShort) || 0,
       items: pick.map((x) => {
@@ -13773,7 +13775,7 @@ function subCardOf(x, p, cfg, note) {
                               無ければいまの上限。 */
                            maxQty: (x && x.card_q) ? x.card_q : p.q,
                            /* 8.136 全件のチャンネルは「お一人 ライト1点・スタンダード2点・プレミアム5点まで」。 */
-                           maxText: (p && p.key === "all") ? String(p.qText || "") : "",
+                           maxText: (p && SUBPLAN.isAll(p.key)) ? String(p.qText || "") : "",
                            note: note,
                            /* 8.119（カジの依頼）送料はプランごとに1つの書き方
                               （Shopify の会員便の段・プレミアムは送料無料）。
@@ -16230,7 +16232,9 @@ async function oneAmzPut(env, body) {
 }
 /* 1点ものの1枚のカード。 */
 /* planKey … どのプランに出すカードか（8.29 の「出す項目」に使う）。 */
-function oneCardOf(x, cfg, picUrl, planKey) {
+function oneCardOf(x, cfg, picUrl, planKey0) {
+  /* 8.139 ジャンル別の「先行のあと」（one_open_game など）は、カードの中身は one_open と同じ。 */
+  const planKey = /^one_open_/.test(String(planKey0 || "")) ? "one_open" : planKey0;
   /* カードに出す JAN は**本当の JAN**（配信のキー 'one-<連番>' は出さない）。
      JAN が無い1点ものでは JAN の欄そのものを出さない（8.22）。 */
   const y = Object.assign({}, x, { jan: String(x.real_jan || "") });

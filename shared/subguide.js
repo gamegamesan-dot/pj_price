@@ -503,7 +503,8 @@
     /* 8.136 全件のチャンネルは、プランごとの上限を1行で（qText）。 */
     if (s(x.qText).trim()) a.push(s(x.qText).trim());
     else if (num(x.q) > 0) a.push("お一人" + Math.round(num(x.q)) + "点まで");
-    if (num(x.n) > 0)
+    /* 8.139 0＝全部（件数の上限を書かない）。 */
+    if (!x.nAll && num(x.n) > 0)
       a.push(s(x.key) === "monitor"
         ? ("毎週 新しく" + Math.round(num(x.n)) + "件")
         : ("1回" + Math.round(num(x.n)) + "件まで"));
