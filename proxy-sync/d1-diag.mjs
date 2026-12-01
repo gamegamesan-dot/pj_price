@@ -244,6 +244,93 @@ export function shipShortText(x) {
   if (nos.length > 60) out.push("ほか " + (nos.length - 60) + "件");
   return out;
 }
+/* ===== 8.139（カジの依頼・設計のための数）全件の候補をジャンルで分けたときの件数 =====
+   会員に配れる品（mw_sub の印あり・読み込み済み）を、分け方の元ごとに数える（読むだけ）。
+   ・元の候補：MW の機種の記号（kishu）／Amazon の大分類（rank_cat）／Amazon の商品の種類（ptype）／商品名の言葉（shared/shipguess.js）
+   ・ログに出すのは 記号・分類の名前・件数だけ（商品名・JAN は出さない） */
+const MWFEE_D = REQ("../shared/mwfee.js");
+const SHIPGUESS_D = REQ("../shared/shipguess.js");
+export const Q_GENRE_ROWS =
+  "SELECT b.jan AS jan, COALESCE(b.ship_way,'') AS ship_way, b.price AS price, "
+  + "s.kishu AS kishu, s.stock AS stock, s.gone_at AS gone_at, COALESCE(a.name, s.name, '') AS name, "
+  + "a.price AS amz_price, a.fee_total AS fee_total, COALESCE(a.rank_cat,'') AS rank_cat, COALESCE(a.ptype,'') AS ptype, "
+  + "a.size_tier AS size_tier, a.size_cm3 AS size_cm3, a.size_long AS size_long, a.size_wid AS size_wid, a.size_hei AS size_hei, a.size_g AS size_g "
+  + "FROM mw_sub b LEFT JOIN mw_stock s ON s.id = (SELECT t.id FROM mw_stock t WHERE t.jan = b.jan "
+  + "ORDER BY CASE WHEN t.pick=1 AND t.gone_at IS NULL THEN 0 WHEN t.gone_at IS NULL THEN 1 ELSE 2 END, t.id ASC LIMIT 1) "
+  + "LEFT JOIN mw_amz a ON a.jan = b.jan "
+  + "WHERE COALESCE(b.on_sale,0)=1 AND COALESCE(b.loaded_at,'') <> '' AND COALESCE(b.price,0) > 0 AND COALESCE(b.max_qty,0) > 0";
+/* 案：機種の記号 → 商品名の言葉 → Amazon の商品の種類 の順に見る。 */
+export function genreProp(r) {
+  const k = String((r || {}).kishu || "");
+  const up = {};
+  for (const x of Object.keys(MWFEE_D.GAME)) up[x.toLowerCase()] = "game";
+  for (const x of Object.keys(MWFEE_D.HOBBY)) up[x.toLowerCase()] = "figure";
+  if (up[k.toLowerCase()]) return { g: up[k.toLowerCase()], by: "機種" };
+  const kd = SHIPGUESS_D.kindOf(String((r || {}).name || ""), {});
+  if (kd && kd.ja === "フィギュア") return { g: "figure", by: "商品名" };
+  if (kd) return { g: "goods", by: "商品名" };
+  const pt = String((r || {}).ptype || "").toUpperCase();
+  if (/FIGURE|STATUE|DOLL/.test(pt)) return { g: "figure", by: "商品の種類" };
+  if (/VIDEO_GAME|GAME_SOFTWARE|SOFTWARE/.test(pt)) return { g: "game", by: "商品の種類" };
+  if (pt) return { g: "goods", by: "商品の種類" };
+  return { g: "other", by: "" };
+}
+/* いまの全件のチャンネル（⚙ subChAll）に出ているカード（JAN だけ・ログには出さない）。 */
+export function genrePostedSql(ch) {
+  const c = String(ch || "").replace(/\D/g, "");
+  return "SELECT jan FROM sub_post WHERE ch = '" + c + "' AND COALESCE(msg_id,'') <> ''";
+}
+export function genreCount(rows, st, posted) {
+  const o = st || {};
+  const ps = {};
+  for (const r of (posted || [])) ps[String(r.jan || "")] = 1;
+  const ss = shipShortRows([], o);           // ⚙の読み方を合わせるため（箱ものの入／切）
+  const out = { n: 0, kishu: {}, rank_cat: {}, ptype: {}, prop: {}, by: {}, box_on: ss.box_on, posted: {}, posted_n: Object.keys(ps).length };
+  const add = (m, k) => { m[k] = (m[k] || 0) + 1; };
+  for (const r of (rows || [])) {
+    const ng = SHIPGUESS_D.ngOf(String(r.name || ""), o);
+    if (ng) continue;                          // 出さない種類（ポスター・タペストリー）は候補にならない
+    out.n++;
+    add(out.kishu, String(r.kishu || "（なし）"));
+    add(out.rank_cat, String(r.rank_cat || "（なし）"));
+    add(out.ptype, String(r.ptype || "（なし）"));
+    const gp = genreProp(r);
+    const g = (Number(r.amz_price) > 0 && Number(r.fee_total) > 0 && Number(r.price) > 0)
+      ? Math.round(Number(r.amz_price) - Number(r.fee_total) - Number(r.price)) : null;
+    const live = !r.gone_at && Number(r.stock) > 0;
+    const sh = shipShortRows([{ order_no: "x", jan: r.jan, qty: 1, ship_way: r.ship_way, kishu: r.kishu,
+      size_tier: r.size_tier, size_cm3: r.size_cm3, size_long: r.size_long, size_wid: r.size_wid, size_hei: r.size_hei, size_g: r.size_g }], o).short.length > 0;
+    const p = out.prop[gp.g] = out.prop[gp.g] || { all: 0, ok: 0, low: 0, short: 0, out: 0 };
+    p.all++;
+    if (!live) p.out++;
+    else if (g === null || g < 300) p.low++;
+    else if (sh) p.short++;
+    else p.ok++;
+    add(out.by, gp.g + "|" + (gp.by || "なし"));
+    if (ps[String(r.jan || "")]) add(out.posted, gp.g);
+  }
+  return out;
+}
+export function genreText(x) {
+  const o = x || {}, out = [];
+  const ja = { game: "ゲーム", figure: "フィギュア", goods: "グッズ", other: "どれにも当たらない" };
+  const top = (m, n) => Object.keys(m).sort((a, b) => m[b] - m[a]).slice(0, n).map((k) => clean(k, 40) + " " + m[k]).join("／");
+  out.push("候補 " + (o.n || 0) + "件（出さない種類を除く・箱ものの送料用の重さ：" + (o.box_on ? "入" : "切") + "）");
+  out.push("MW の機種の記号：" + top(o.kishu || {}, 30));
+  out.push("Amazon の大分類：" + top(o.rank_cat || {}, 20));
+  out.push("Amazon の商品の種類：" + top(o.ptype || {}, 20));
+  out.push("案（機種 → 商品名の言葉 → 商品の種類）：");
+  for (const k of ["game", "figure", "goods", "other"]) {
+    const p = (o.prop || {})[k];
+    if (!p) { out.push("・" + ja[k] + " 0件"); continue; }
+    out.push("・" + ja[k] + " " + p.all + "件（いま新しく出せる " + p.ok + "・粗利 ¥300 未満／分からない " + p.low
+      + "・送料が足りない " + p.short + "・MW の在庫なし " + p.out + "）");
+  }
+  out.push("決めた元：" + top(o.by || {}, 20));
+  out.push("いま全件のチャンネルに出ているカード " + (o.posted_n || 0) + "件：" + ["game", "figure", "goods", "other"]
+    .map((k) => ja[k] + " " + ((o.posted || {})[k] || 0)).join("／"));
+  return out;
+}
 /* 8.125 モニター（ボタンで始める）の数（状態ごと・数だけ。Discord の番号・コードは出さない）。 */
 export const Q_MON_COUNT =
   "SELECT COALESCE(state,'') AS state, COUNT(*) AS n, "
@@ -539,6 +626,18 @@ function main() {
       const last = (k.rows || []).filter((r) => r.k === "shop.discount.test")[0];
       if (!last) console.log("（まだ試していません）");
       else for (const line of discTestText(last.v)) console.log(line);
+    }
+  }
+  if (args.includes("--genre-count")) {
+    const w = q(Q_GENRE_ROWS);
+    const st = q(Q_X);
+    console.log("\n=== 全件の候補をジャンルで分けたときの件数（数だけ）===");
+    if (!w.ok) console.log("読めませんでした：" + clean(w.err, 200));
+    else {
+      let set = {};
+      try { set = (JSON.parse(((st.rows || [])[0] || {}).v || "{}").settings) || {}; } catch (e) { set = {}; }
+      const pw = q(genrePostedSql(set.subChAll));
+      for (const line of genreText(genreCount(w.rows, set, pw.ok ? pw.rows : []))) console.log(line);
     }
   }
   if (args.includes("--ship-short")) {
