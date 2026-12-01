@@ -43,5 +43,32 @@ console.log('=== ② プランの表・CSV のタグ ===');
      '★★★⚙の値でプランの表に「全件」が足される（切なら今までの4つ）');
   ok(t.noGrade===true&&t.noGradeOff===false,'★★入のあいだは Shopify 用 CSV にも grade-◯ を付けない');
 }
+console.log('=== ③ 予定のタブ（v387・カジの報告：「全件」の行が出なかった）===');
+{
+  const t=await p.evaluate(()=>{
+    try{ localStorage.setItem('pj:sub:tab:v1','monitor'); }catch(e){}
+    const before=subTabs().map((x)=>x.key).join()+'|'+subTab();
+    $('subAllOn').checked=true; $('subChAll').value='5550001';
+    const tabs=subTabs().map((x)=>x.name+':'+x.key).join();
+    const now=subTab();
+    const plans=[{ key:'all', name:'全件', on:true, ch:'5550001', items:[{ jan:'1' },{ jan:'2' }] },
+                 { key:'monitor', name:'モニター', on:false, ch:'1', items:[{ jan:'3' }] }];
+    const cells=subTabCells(plans).map((c)=>c.key+':'+c.n).join();
+    subPlanData={ ok:true, plans:plans, auto:{}, rows:2 };
+    subPlanRender();
+    const html=($('subPlanList')||{}).innerHTML||'';
+    subTabPick('monitor');
+    const picked=subTab();
+    $('subAllOn').checked=false;
+    const after=subTab();
+    return { before, tabs, now, cells, hasAll:/<b>全件<\/b>　2件/.test(html), hasMon:/<b>モニター<\/b>/.test(html), picked, after };
+  });
+  console.log('   '+JSON.stringify(t));
+  ok(t.before.indexOf('allch')<0&&/\|monitor$/.test(t.before),'★切のあいだはタブは今までどおり（覚えたタブ＝モニター）');
+  ok(/すべて:all,全件:allch,モニター:monitor/.test(t.tabs)&&t.now==='allch','★★★1本化しているあいだは「全件」のタブが出て、既定で開く（前に覚えた「モニター」で隠れない）');
+  ok(/allch:2/.test(t.cells)&&/^all:3/.test(t.cells),'★★タブの件数（全件 2・すべて 3）');
+  ok(t.hasAll&&!t.hasMon,'★★★予定に「全件」の行が出る');
+  ok(t.picked==='monitor'&&t.after==='monitor','★ほかのタブも選べる（覚える控えは入／切で別）');
+}
 await T.done();
 })();
