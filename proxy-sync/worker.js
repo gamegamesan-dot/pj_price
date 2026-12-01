@@ -13005,15 +13005,39 @@ async function shipList(env, opt) {
         for (const r of ((q && q.results) || [])) dims[String(r.jan)] = Math.round(Number(r.cm) || 0);
       } catch (e) { /* 採寸が無くても止めない */ }
     }
-    const buy = {};
+    const buy = {}, buyPick = {};
     try {
       for (let i = 0; i < oids.length; i += 50) {
         const part = oids.slice(i, i + 50);
         const q = await env.DB.prepare(
-          `SELECT order_id, line_id, state FROM buy_note WHERE order_id IN (${part.map(() => "?").join(",")})`).bind(...part).all();
-        for (const r of ((q && q.results) || [])) buy[r.order_id + "|" + r.line_id] = String(r.state || "");
+          `SELECT order_id, line_id, state, pick, mw_cost, amz_cost FROM buy_note WHERE order_id IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+        for (const r of ((q && q.results) || [])) {
+          buy[r.order_id + "|" + r.line_id] = String(r.state || "");
+          /* 8.140（カジの依頼）「どこで買うか」で決めた仕入れ先（Amazon で仕入れる品を画面に出す）。 */
+          buyPick[r.order_id + "|" + r.line_id] = { pick: String(r.pick || ""), mw: Math.round(Number(r.mw_cost) || 0),
+                                                    amz: Math.round(Number(r.amz_cost) || 0) };
+        }
       }
     } catch (e) { /* buy_note が無い D1 でも止めない */ }
+    /* 8.140 まだ「どこで買うか」を知らせていない明細は、いまの MW の卸値と Amazon の最安値で比べる
+       （式は shared/osscsv.js の pxOf の仕入れ値の決め方と同じ・MW＝卸値×1.1＋MW 仕入れ送料）。 */
+    const buyNow = {};
+    try {
+      let st0 = {};
+      try { st0 = (await settingsGet(env)).settings || {}; } catch (e) { st0 = {}; }
+      const pxo = OSSCSV.optOf(st0);
+      for (let i = 0; i < jans.length; i += 50) {
+        const part = jans.slice(i, i + 50);
+        const q = await env.DB.prepare(
+          `SELECT b.jan AS jan, (SELECT s.wholesale FROM mw_stock s WHERE s.jan=b.jan AND s.gone_at IS NULL ORDER BY s.pick DESC LIMIT 1) AS wholesale,
+                  (SELECT a.low FROM mw_amz a WHERE a.jan=b.jan) AS low
+             FROM (SELECT DISTINCT jan FROM mw_stock WHERE jan IN (${part.map(() => "?").join(",")})) b`).bind(...part).all();
+        for (const r of ((q && q.results) || [])) {
+          const z = OSSCSV.pxOf({ wholesale: Number(r.wholesale) || 0, amzLow: Number(r.low) || 0 }, pxo);
+          if (z.src) buyNow[String(r.jan)] = { pick: z.src, mw: z.mw, amz: z.amz };
+        }
+      }
+    } catch (e) { /* 比べられなくても止めない */ }
     /* まとめの印（同じ買い手・同じ送り先が2件以上あるものだけ A・B…）。鍵そのものは返さない。 */
     const gn = {};
     for (const o of live.orders) if (o.gk) gn[o.gk] = (gn[o.gk] || 0) + 1;
@@ -13028,7 +13052,12 @@ async function shipList(env, opt) {
         const jan = mwJanOfSku(l.sku);
         return { item_id: l.itemId, sku: l.sku, jan: jan, title: l.title, qty: l.qty, usd: l.usd,
                  drop: !!jan, cat: cats[l.itemId] || "", dims_cm: jan ? (dims[jan] || 0) : 0,
-                 buy: buy[o.orderId + "|" + l.lineId] || "" };
+                 buy: buy[o.orderId + "|" + l.lineId] || "",
+                 /* 8.140 仕入れ先（「どこで買うか」の控え、無ければいまの値段で比べた目安）。 */
+                 buy_pick: jan ? ((buyPick[o.orderId + "|" + l.lineId] || {}).pick || (buyNow[jan] || {}).pick || "") : "",
+                 buy_from: jan ? (buyPick[o.orderId + "|" + l.lineId] && buyPick[o.orderId + "|" + l.lineId].pick ? "note" : (buyNow[jan] ? "now" : "")) : "",
+                 buy_mw: jan ? ((buyPick[o.orderId + "|" + l.lineId] || buyNow[jan] || {}).mw || 0) : 0,
+                 buy_amz: jan ? ((buyPick[o.orderId + "|" + l.lineId] || buyNow[jan] || {}).amz || 0) : 0 };
       });
       const j = SHIPQ.judge({ state: String(m.state || ""), why: String(m.why || ""), weight_g: Number(m.weight_g) || 0,
         country: o.country, service: o.service, ship_paid: o.shipPaid,
@@ -13342,6 +13371,56 @@ async function subBuyHook(env, run, order) {
    ・member-staff（社内の確認用）は知らせない
    ・同じ注文は1回だけ（orders/create と orders/paid の両方が来る。知らせた注文の番号を 200件まで控える）
    ・取り消し・返金は手で（pj は注文を止めない） */
+/* ===== 8.140（カジの依頼）海外向け（os-）の Shopify の注文：どこで仕入れるか =====
+   os- の商品は SKU が eBay と同じ W-<JAN>。Shopify で売れたら、いまの MW の卸値と Amazon の最安値で比べて
+   「Amazon で仕入れる／MW で仕入れる」を管理用の知らせ（「どこで買うか」と同じ送り先）に1通出す。
+   ・見るのは 注文番号・SKU・数量だけ（お客さんの情報は読まない・出さない）
+   ・同じ注文は1回だけ（知らせた注文の番号を 200件まで控える） */
+const OS_ORDER_KEY = "os.order.seen", OS_ORDER_KEEP = 200;
+async function osOrderHook(env, run, order) {
+  const res = { n: 0, told: false, amz: 0 };
+  const o = order || {};
+  const oid = String(o.id || "").replace(/\D/g, "");
+  const no = String(o.name || o.order_number || "").trim().slice(0, 40);
+  const lines = [];
+  for (const li of (Array.isArray(o.line_items) ? o.line_items : [])) {
+    const jan = mwJanOfSku(String((li || {}).sku || ""));
+    if (!jan) continue;
+    lines.push({ jan: jan, qty: Math.max(0, Math.round(Number((li || {}).quantity) || 0)) });
+  }
+  if (!lines.length || (!oid && !no)) { res.skip = "no_os"; return res; }
+  const key = oid || no;
+  let seen = [];
+  try { seen = JSON.parse(String(await stateGet(env, OS_ORDER_KEY) || "[]")); } catch (e) { seen = []; }
+  if (!Array.isArray(seen)) seen = [];
+  if (seen.indexOf(key) >= 0) { res.skip = "seen"; return res; }
+  let st = {};
+  try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+  const pxo = OSSCSV.optOf(st);
+  const t = ["🛒 **海外向け（Shopify）の注文** " + (no || oid)];
+  for (const l of lines.slice(0, 10)) {
+    const r = await env.DB.prepare(
+      `SELECT (SELECT s.wholesale FROM mw_stock s WHERE s.jan=?1 AND s.gone_at IS NULL ORDER BY s.pick DESC LIMIT 1) AS wholesale,
+              (SELECT s.stock FROM mw_stock s WHERE s.jan=?1 AND s.gone_at IS NULL ORDER BY s.pick DESC LIMIT 1) AS stock,
+              (SELECT a.low FROM mw_amz a WHERE a.jan=?1) AS low`).bind(l.jan).first();
+    const z = OSSCSV.pxOf({ wholesale: Number((r || {}).wholesale) || 0, amzLow: Number((r || {}).low) || 0 }, pxo);
+    res.n++;
+    if (z.src === "amz") res.amz++;
+    t.push("・W-" + l.jan + " ×" + l.qty + "：" + (z.src === "amz"
+      ? ("**Amazon で仕入れる**（最安値 ¥" + z.amz + (z.mw ? ("・MW ¥" + z.mw) : "") + "）")
+      : (z.src === "mw" ? ("MW で仕入れる（¥" + z.mw + "・MW 在庫 " + Math.round(Number((r || {}).stock) || 0)
+          + (z.amz ? ("・Amazon の最安値 ¥" + z.amz) : "") + "）")
+        : "MW の卸値も Amazon の最安値も分かりません")));
+  }
+  t.push("いまの MW の卸値と Amazon の最安値で比べた目安です（買うのは手で）。");
+  res.told = !!(await notifyRaw(env, run, t.join("\n"), null, { buy: true }));
+  if (res.told) {
+    try { await stateSet(env, OS_ORDER_KEY, JSON.stringify(seen.concat([key]).slice(-OS_ORDER_KEEP))).run(); }
+    catch (e) { /* 控えが書けなくても止めない */ }
+  }
+  if (run) run.notes.push("海外向け（Shopify）の注文 1件" + (res.told ? "を知らせました" : "（知らせの宛先がありません）"));
+  return res;
+}
 const SUB_NOMEM_KEY = "sub.nomem.seen", SUB_NOMEM_KEEP = 200;
 async function subNoMemHook(env, run, order) {
   const res = { n: 0, told: false };
@@ -18206,6 +18285,14 @@ async function memHook(env, request) {
       if (noMem.told) await saveRun(env, run4);
     } catch (e) { noMem = null; }
   }
+  /* 8.140 海外向け（os-・SKU は W-<JAN>）の注文：どこで仕入れるかを知らせる（失敗しても webhook は落とさない）。 */
+  if (["orders/paid", "orders/create"].indexOf(topic) >= 0) {
+    try {
+      const run5 = newRun("os-order");
+      const oo = await osOrderHook(env, run5, JSON.parse(raw));
+      if (oo.told) await saveRun(env, run5);
+    } catch (e) { /* 止めない */ }
+  }
   /* 8.120 会員用の商品の注文を控えて、1週間の点数を数える（失敗しても webhook は落とさない）。 */
   let buy = null;
   try {
@@ -20183,6 +20270,17 @@ const OS_FIX_MAX = 600;             // 一度に見る行の上限
 const OS_NOTE_MAX = 10;             // 知らせに並べる件数
 const OS_PX_PCT_DEF = 1;            // 値段が変わったとみなす割合（%）
 async function osOk(env) { return await colOk(env, "os_item", "jan"); }
+/* 8.140 Amazon の最安値・仕入れの元・出すかの列（migrate-0084）。 */
+async function osAmzColOk(env) { return await colOk(env, "os_item", "live"); }
+/* 8.140 控える「出す（1）・下書き（0）」。分からなければ null。 */
+function osLiveOrNull(v) {
+  if (v === null || v === undefined || v === "") return null;
+  return (v === true || v === 1 || v === "1" || v === "true") ? 1 : 0;
+}
+function osSrcOrNull(v) {
+  const s = String(v == null ? "" : v);
+  return (s === "mw" || s === "amz") ? s : null;
+}
 /* ⚙「値段が変わったとみなす割合」（既定 1%）。0 以下は既定に戻す。 */
 function osPxPct(st) {
   const v = Number((st || {}).osFixPct);
@@ -20191,7 +20289,8 @@ function osPxPct(st) {
 async function osSettings(env) {
   let st = {};
   try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
-  return { pct: osPxPct(st) };
+  /* 8.140 値段の決め（画面の osPxOpt と同じ読み方・shared/osscsv.js の optOf）。 */
+  return { pct: osPxPct(st), px: OSSCSV.optOf(st) };
 }
 /* POST /os/put … Shopify 用 CSV を書き出した商品を控える（管理者だけ）。
    { at, items:[{ jan, name, usd, fx, pct, price, qty, wholesale, stock }] }
@@ -20237,6 +20336,17 @@ async function osPut(env, body) {
     res.n++;
   }
   await runBatch(env, run, stmts);
+  /* 8.140 Amazon の最安値・仕入れの元・出すか（列があるときだけ）。 */
+  if (await osAmzColOk(env)) {
+    const st2 = [];
+    for (const x of list) {
+      const jan = String((x && x.jan) || "").replace(/\D/g, "");
+      if (!janOk(jan)) continue;
+      st2.push(env.DB.prepare(`UPDATE os_item SET amz_low=?1, src=?2, live=?3 WHERE jan=?4`)
+        .bind(osNumOrNull(x && x.amz_low), osSrcOrNull(x && x.src), osLiveOrNull(x && x.live), jan));
+    }
+    if (st2.length) await runBatch(env, run, st2);
+  }
   run.notes.push("Shopify（海外向け）：" + res.n + "件を控えました");
   res.at = at;
   res.ok = true;
@@ -20310,7 +20420,7 @@ async function osJpCheck(env) {
   res.ok = true;
   return res;
 }
-function osFixOf(r, pct) {
+function osFixOf(r, pct, pxOpt) {
   const live = Number(r.live || 0) > 0;
   /* 8.113 会員の品を海外向けにも出しているときは、会員がまだ買える分（上限 − 注文）を
      MW の在庫から先に引く（会員の分を先に取る）。 */
@@ -20320,13 +20430,26 @@ function osFixOf(r, pct) {
   const now = Math.round(Number(r.now_px) || 0);
   const why = [];
   const qtyNow = Math.max(0, Math.round(Number(r.qty) || 0));
+  /* 8.140（カジの決定）値段は MW と Amazon の安い方から出し直して、控えの値段・出す／下書きと比べる
+     （式は shared/osscsv.js の pxOf の1か所。卸値だけの元の式には戻さない）。 */
+  const z = pxOpt ? OSSCSV.pxOf({ wholesale: now > 0 ? now : was, amzLow: Number(r.amz_now) || 0 }, pxOpt) : null;
+  const pr = Math.round(Number(r.price) || 0);
+  const liveWas = (r.os_live === null || r.os_live === undefined || r.os_live === "") ? null : (Number(r.os_live) ? 1 : 0);
   /* もう数量0で出しているなら、品切れの直しは済んでいる（知らせ直さない）。 */
   if (!live || stock <= 0) { if (qtyNow > 0) why.push("gone"); }
+  /* 「出すか」を控えていない前の行（8.140 より前の書き出し・照合で控える前）は、今までどおり卸値の変化で見る
+     （控えの値段が前の式のままなので、新しい式と比べると全件が「直してください」になるため）。 */
+  else if (z && z.price > 0 && liveWas !== null) {
+    const pxCh = pr > 0 && Math.abs(z.price - pr) * 100 >= pr * pct;
+    const liveCh = liveWas !== null && liveWas !== (z.live ? 1 : 0);
+    if (pxCh || liveCh) why.push("price");
+  }
   else if (was > 0 && now > 0 && Math.abs(now - was) * 100 >= was * pct)
     why.push("price");
   const qty = (why[0] === "gone")
     ? 0 : Math.min(Math.max(0, Math.round(Number(r.qty) || 0)), stock);
-  return { why: why.join(","), qty: qty };
+  return { why: why.join(","), qty: qty, price: z ? z.price : 0, live: z ? z.live : true,
+           src: z ? z.src : "", live_was: liveWas };
 }
 /* MW の取り込みのあとに見る。印を付けて、**新しく付いたぶんだけ**知らせる。 */
 async function osCheck(env, run, opt) {
@@ -20338,10 +20461,15 @@ async function osCheck(env, run, opt) {
     return res;
   }
   const o = opt || {};
-  const pct = (o.pct > 0) ? Number(o.pct) : (await osSettings(env)).pct;
+  const os0 = await osSettings(env);
+  const pct = (o.pct > 0) ? Number(o.pct) : os0.pct;
   const at = String(o.at || "").trim() || nowIso();
+  /* 8.140 Amazon の最安値（pj-sync が取っている mw_amz.low）と、控えた「出す／下書き」。 */
+  const liveSel = (await osAmzColOk(env)) ? "o.live" : "NULL";
   const q = await env.DB.prepare(
     `SELECT o.jan AS jan, o.name AS name, o.qty AS qty, o.price AS price,
+            ${liveSel} AS os_live,
+            (SELECT a.low FROM mw_amz a WHERE a.jan=o.jan) AS amz_now,
             o.wholesale AS wholesale, o.fix_at AS fix_at, o.fix_why AS fix_why,
             ${await osMemLeftSel(env)} AS mem_left,
             (SELECT COUNT(*) FROM mw_stock s
@@ -20357,7 +20485,7 @@ async function osCheck(env, run, opt) {
   const stmts = [];
   for (const r of ((q && q.results) || [])) {
     res.seen++;
-    const f = osFixOf(r, pct);
+    const f = osFixOf(r, pct, os0.px);
     if (!f.why) continue;
     if (f.why.indexOf("gone") >= 0) res.gone++; else res.px++;
     /* もう同じ理由で印が付いているなら、知らせ直さない。 */
@@ -20369,7 +20497,10 @@ async function osCheck(env, run, opt) {
                         why: f.why, qty: f.qty,
                         stock: Math.round(Number(r.now_stock) || 0),
                         was: Math.round(Number(r.wholesale) || 0),
-                        now: Math.round(Number(r.now_px) || 0) });
+                        now: Math.round(Number(r.now_px) || 0),
+                        /* 8.140 新しい式の値段・出すか・仕入れの元。 */
+                        px_was: Math.round(Number(r.price) || 0), px_now: (f.live_was !== null) ? f.price : 0,
+                        live: f.live, live_was: f.live_was, src: f.src });
     }
     stmts.push(env.DB.prepare(
       `UPDATE os_item SET fix_at=?1, fix_why=?2, fix_qty=?3, updated_at=?1
@@ -20386,7 +20517,12 @@ async function osCheck(env, run, opt) {
         + "（" + x.jan + "）"
         + ((x.why.indexOf("gone") >= 0)
             ? ("品切れ → 数量0・下書き")
-            : ("卸値 " + x.was + " → " + x.now + "円 → 値段を直す")));
+            : ((x.px_now > 0)
+              ? ("値段 " + x.px_was + " → " + x.px_now + "円"
+                 + (x.src === "amz" ? "（Amazon で仕入れる）" : "（MW）")
+                 + ((x.live_was !== null && (x.live ? 1 : 0) !== x.live_was)
+                   ? (x.live ? " → 出す" : " → 下書き（Amazon の最安値を超える）") : ""))
+              : ("卸値 " + x.was + " → " + x.now + "円 → 値段を直す"))));
     if (res.gone + res.px > res.rows.length)
       t.push("ほか " + (res.gone + res.px - res.rows.length) + "件");
     await notify(env, run, t.join("\n"));
@@ -20503,6 +20639,7 @@ async function osPxList(env) {
   const q = await env.DB.prepare(
     `SELECT o.jan AS jan, o.handle AS handle, o.name AS name, o.price AS price,
             o.qty AS qty, o.wholesale AS wholesale, o.fix_why AS fix_why,
+            (SELECT a.low FROM mw_amz a WHERE a.jan=o.jan) AS amz_low,
             (SELECT s.wholesale FROM mw_stock s
               WHERE s.jan=o.jan AND s.pick=1 AND s.gone_at IS NULL
               LIMIT 1) AS now_px
@@ -20514,6 +20651,8 @@ async function osPxList(env) {
       qty: Math.round(Number(r.qty) || 0),
       wholesale: Math.round(Number(r.wholesale) || 0),
       now_px: Math.round(Number(r.now_px) || 0),
+      /* 8.140 Amazon の最安値（いまの値。値段の直しCSV が MW と比べる）。 */
+      amz_low: Math.round(Number(r.amz_low) || 0),
       why: String(r.fix_why || "") });
   res.n = res.rows.length;
   /* 8.98 いまの Shopify の題名・状態（読むだけ）。 */
@@ -20548,6 +20687,7 @@ async function osPxDone(env, body) {
   const list = Array.isArray(o.items) ? o.items.slice(0, OS_LIST_MAX) : [];
   const run = newRun("os-px");
   const stmts = [];
+  const amzCol = await osAmzColOk(env);
   for (const x of list) {
     const jan = String((x && x.jan) || "").replace(/\D/g, "");
     const pr = osNumOrNull(x && x.price);
@@ -20559,6 +20699,11 @@ async function osPxDone(env, body) {
               fix_why=CASE WHEN fix_why='price' THEN NULL ELSE fix_why END,
               updated_at=?3
         WHERE jan=?4`).bind(pr, osNumOrNull(x && x.wholesale), at, jan));
+    /* 8.140 Amazon の最安値・仕入れの元・出すか（送られた項目だけ・列があるときだけ）。 */
+    if (amzCol)
+      stmts.push(env.DB.prepare(
+        `UPDATE os_item SET amz_low=COALESCE(?1,amz_low), src=COALESCE(?2,src), live=COALESCE(?3,live) WHERE jan=?4`)
+        .bind(osNumOrNull(x && x.amz_low), osSrcOrNull(x && x.src), osLiveOrNull(x && x.live), jan));
     res.n++;
   }
   if (stmts.length) await runBatch(env, run, stmts);
@@ -20583,6 +20728,7 @@ async function osDiff(env, url) {
             o.usd AS usd, o.fx AS fx, o.pct AS pct, o.price AS price,
             o.qty AS qty, o.wholesale AS wholesale, o.fix_at AS fix_at,
             o.fix_why AS fix_why, o.fix_qty AS fix_qty,
+            (SELECT a.low FROM mw_amz a WHERE a.jan=o.jan) AS amz_low,
             (SELECT s.stock FROM mw_stock s
               WHERE s.jan=o.jan AND s.pick=1 AND s.gone_at IS NULL
               LIMIT 1) AS now_stock,
@@ -20607,6 +20753,8 @@ async function osDiff(env, url) {
       fix_qty: Math.max(0, Math.round(Number(r.fix_qty) || 0)),
       stock: Math.round(Number(r.now_stock) || 0),
       now_px: Math.round(Number(r.now_px) || 0),
+      /* 8.140 Amazon の最安値（いまの値。直しCSV が MW と比べる）。 */
+      amz_low: Math.round(Number(r.amz_low) || 0),
     });
   res.n = res.rows.length;
   if (res.n) await osShopAttach(env, res);   // 8.98 直しCSV の Title に使う
@@ -20629,6 +20777,7 @@ async function osDone(env, body) {
   if (!list.length) { res.ok = true; return res; }
   const run = newRun("os-done");
   const stmts = [];
+  const amzCol = await osAmzColOk(env);
   for (const x of list) {
     const jan = String((x && x.jan) || "").replace(/\D/g, "");
     if (!janOk(jan)) continue;
@@ -20641,6 +20790,11 @@ async function osDone(env, body) {
         WHERE jan=?5`)
       .bind(osNumOrNull(x && x.qty), osNumOrNull(x && x.price),
             osNumOrNull(x && x.wholesale), at, jan));
+    /* 8.140 Amazon の最安値・仕入れの元・出すか（送られた項目だけ）。 */
+    if (amzCol)
+      stmts.push(env.DB.prepare(
+        `UPDATE os_item SET amz_low=COALESCE(?1,amz_low), src=COALESCE(?2,src), live=COALESCE(?3,live) WHERE jan=?4`)
+        .bind(osNumOrNull(x && x.amz_low), osSrcOrNull(x && x.src), osLiveOrNull(x && x.live), jan));
     res.n++;
   }
   await runBatch(env, run, stmts);
@@ -26832,7 +26986,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   /* 8.121 */
   shopDiscountTest, jobShopDiscountKick, shopDiscInput,
   /* 8.126 Discord に送る文の URL のすぐ後ろ。 */
-  urlGap, dcTextSafe, subNoMemHook,
+  urlGap, dcTextSafe, subNoMemHook, osOrderHook,
   /* 8.127 手で直した出品（自動で触らない）・関税の高い種類。 */
   holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats, dutyFeeOf, itemLook, jobItemLookKick, ebayGetOne,
   shipPolSet, jobShipPolicyKick, shipPolBody,

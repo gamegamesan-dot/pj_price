@@ -855,6 +855,12 @@ body.staff #syncOnHandFix{display:none !important}
              新しい式（卸値（税込）＋目標利益＋決済手数料）に直す CSV。 -->
         <button class="btn" id="csvOsPx" style="width:100%;margin-top:6px">値段の直しCSVを作る（新しい式）</button>
         <div class="note2" style="margin-top:2px" id="csvOsPxNote"></div>
+        <!-- 8.140（カジの依頼）12/1 にストアへ入れた CSV の控え（localStorage __osfix_20261201）と、新しい式を照らし合わせる。 -->
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn" id="csvOsChk" style="flex:1" onclick="csvOsChkGo();return false">12/1 に入れた CSV の控えと照合する</button>
+          <button class="btn" id="csvOsChkSave" style="flex:1" onclick="csvOsChkSave();return false" disabled>照合した値段と状態を pj-sync に控える</button>
+        </div>
+        <div class="note2" style="margin-top:2px" id="csvOsChkNote"></div>
       </div>
       <!-- 8.79：出品済みの行の出品文の「Shipping」の文を直す Revise 用の CSV。 -->
       <div id="csvPackBox" class="admcfg" style="margin-top:8px;padding:7px;border:1px solid var(--line);border-radius:6px;background:#fbfaf6">
@@ -2893,7 +2899,7 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="cfgsub">海外向け Shopify（os-）</div>
       <!-- 8.94（カジの依頼・v342）os- の値段は卸値（税込）＋目標利益＋決済手数料。
            国際送料はチェックアウトで別にもらうので入れない。為替は使わない。 -->
-      <div class="note2" style="margin:0 0 4px"><b>海外向けの値段</b>＝（卸値（税込）＋MW 仕入れ送料＋梱包材＋目標利益）÷（1 − 決済手数料率）。<b>国際送料は入れません</b>（チェックアウトで重さ別に別にもらうため）。eBay の手数料・広告費も入れません。<b>為替は使いません</b>（円で直接）。</div>
+      <div class="note2" style="margin:0 0 4px"><b>海外向けの値段</b>＝（仕入れ値＋梱包材＋目標利益）÷（1 − 決済手数料率）。<b>仕入れ値は MW（卸値（税込）＋MW 仕入れ送料）と Amazon の最安値の安い方</b>（8.140・下の⚙）。<b>国際送料は入れません</b>（チェックアウトで重さ別に別にもらうため）。eBay の手数料・広告費も入れません。<b>為替は使いません</b>（円で直接）。</div>
       <div class="chk"><input type="checkbox" id="osProfitEbay" checked><label for="osProfitEbay" style="flex:1"><b>目標利益は eBay と同じにする</b>（下限利益＋仕入値×連動率。既定オン）</label></div>
       <div class="row"><label for="osProfitBase">目標利益（オフのとき）</label><input type="number" id="osProfitBase" value="1000" step="100" min="0" inputmode="numeric"><span class="unit">円 ＋</span><input type="number" id="osProfitRate" value="15" step="1" min="0" max="200" inputmode="decimal" style="max-width:70px"><span class="unit">% × 卸値（税込）</span></div>
       <!-- 8.95（カジの依頼）MW の仕入れ送料と梱包材も値段に足す。 -->
@@ -2902,6 +2908,9 @@ body.staff #syncOnHandFix{display:none !important}
       <!-- 8.113（カジの依頼）会員の品を海外向けにも出すのは、会員向けのカードを送って◯日たってから。 -->
       <div class="row"><label for="osSubDays">会員の品を海外向けに出すのは、会員に配信してから</label><input type="number" id="osSubDays" value="7" step="1" min="0" max="90" inputmode="numeric"><span class="unit">日後</span></div>
       <div class="row"><label for="osPayPct">Shopify の決済手数料</label><input type="number" id="osPayPct" value="3.6" step="0.1" min="0" max="20" inputmode="decimal"><span class="unit">%</span></div>
+      <!-- 8.140（カジの決定・2026-12-01）仕入れ値は MW と Amazon の安い方。MW 仕入れの品は Amazon の最安値の◯%以下なら出す。 -->
+      <div class="row"><label for="osAmzPct">MW 仕入れの品を出すのは、値段が Amazon の最安値の</label><input type="number" id="osAmzPct" value="120" step="5" min="50" max="500" inputmode="numeric"><span class="unit">% 以下のとき</span></div>
+      <div class="note2" style="margin-top:0" id="osAmzPctNote"><b>仕入れ値は MW と Amazon の安い方</b>です（MW＝卸値×1.1＋MW 仕入れ送料、Amazon＝Amazon の最安値・送料 0）。Amazon を仕入れ値にした品は出します。MW を仕入れ値にした品は、値段がこの%を超えたら<b>下書き</b>にします。Amazon の最安値が分からない品は、今の式のまま出します。目標利益は「下限＋仕入れの元の値（MW は卸値（税込））×連動率」です。</div>
       <div class="note2" style="margin-top:0" id="osPxCfgNote"></div>
       <details style="margin:2px 0 6px"><summary class="note2" style="margin:0;cursor:pointer">変更前と変更後の値段を比べる（出品リストの os- の行）</summary><div id="osPxCmp" class="note2" style="margin:4px 0"></div></details>
       <div class="row"><label for="osPricePct">（比べるだけ）v341 までの式：eBay の売値 ×</label><input type="number" id="osPricePct" value="100" step="5" min="10" max="300" inputmode="numeric"><span class="unit">%</span></div>
@@ -4173,6 +4182,8 @@ var ADV_SUB=['subHour','subDomain',
              'osProfitBase','osProfitRate','osPayPct',
              /* 8.95 MW の仕入れ送料・梱包材（os- の値段に足す）。 */
              'osShipFee','osPackFee',
+             /* 8.140 MW 仕入れの品を出す上限（Amazon の最安値の◯%）。 */
+             'osAmzPct',
              /* 8.113 会員の品を海外向けにも出すまでの日数。 */
              'osSubDays'];
 var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
@@ -8587,7 +8598,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'mwSubSeoHidden',
                  /* 6.193 海外向け Shopify（os-）。 */
                  'osPricePct','osFixPct','osType','osStatus',
-                 'osProfitBase','osProfitRate','osPayPct','osShipFee','osPackFee',
+                 'osProfitBase','osProfitRate','osPayPct','osShipFee','osPackFee','osAmzPct',
                  /* 6.177（【Z】）まとめて直す上限（Worker の pxSettings が読む）。 */
                  'syncPxMax','syncHotMax'];
 
@@ -11260,8 +11271,8 @@ function csvRender(){
       /* 6.152：重さがどこから来たか・どちらを仕入れ基準にしたか（無在庫の行）。 */
       +csvWhereHtml(r)
       /* 8.94 海外向け Shopify（os-）の値段の内訳（pj の画面だけ）。 */
-      +((csvOsCan(r)&&(+r.mwWholesale||0)>0)?('<div class="note2" data-ospx="'+r.id+'" style="margin-top:2px">'
-        +'Shopify（海外向け）の値段：'+osPxText(OSS.pxOf({ wholesale:+r.mwWholesale },osOpt()))
+      +((csvOsCan(r)&&((+r.mwWholesale||0)>0||(+r.amzLowAmz||0)>0))?('<div class="note2" data-ospx="'+r.id+'" style="margin-top:2px">'
+        +'Shopify（海外向け）の値段：'+osPxText(OSS.pxOf({ wholesale:+r.mwWholesale, amzLow:+r.amzLowAmz||0 },osOpt()))
         +'（国際送料はチェックアウトで別）</div>'):'')
       +'<div style="display:flex;gap:6px;align-items:center;margin-top:4px">'
       +'<span class="note2" style="margin:0;flex:0 0 auto">数量</span>'
@@ -13661,22 +13672,29 @@ function osPxOpt(){
            profitRate:ebay?num('linkRate',0):num('osProfitRate',15),
            pay:num('osPayPct',OSS.PAY_DEF),
            /* 8.95 MW の仕入れ送料・梱包材（1点）。 */
-           ship:num('osShipFee',OSS.SHIP_DEF), pack:num('osPackFee',OSS.PACK_DEF) };
+           ship:num('osShipFee',OSS.SHIP_DEF), pack:num('osPackFee',OSS.PACK_DEF),
+           /* 8.140 MW 仕入れの品は、値段が Amazon の最安値のこの%以下なら出す（超えたら下書き）。 */
+           amzPct:num('osAmzPct',OSS.AMZ_PCT_DEF) };
 }
 function osOpt(){
   var px=osPxOpt();
   return { fx:+$('fx').value||0, pct:osPricePct(),
            profitBase:px.profitBase, profitRate:px.profitRate, pay:px.pay,
-           ship:px.ship, pack:px.pack,
+           ship:px.ship, pack:px.pack, amzPct:px.amzPct,
            type:osTypeV(), status:osStatusV() };
 }
 /* 内訳の1行（pj の画面だけに出す。卸値は Shopify の CSV には入れない）。 */
 function osPxText(z){
-  if(!z||!(z.price>0))return '値段が出せません（MW の卸値がありません）';
-  return '卸値（税込）'+yen(z.cost)+'（卸値 '+yen(z.wholesale)+' × 1.1）'
-    +'＋ MW 仕入れ送料 '+yen(z.ship)+' ＋ 梱包材 '+yen(z.pack)
+  if(!z||!(z.price>0))return '値段が出せません（MW の卸値も Amazon の最安値もありません）';
+  /* 8.140 仕入れ値は MW と Amazon の安い方。MW 仕入れで Amazon の最安値の◯%を超えたら下書き。 */
+  var head=(z.src==='amz')
+    ?('<b>Amazon で仕入れる</b>：Amazon の最安値 '+yen(z.amz)+(z.mw?('（MW '+yen(z.mw)+'）'):''))
+    :('卸値（税込）'+yen(z.cost)+'（卸値 '+yen(z.wholesale)+' × 1.1）＋ MW 仕入れ送料 '+yen(z.ship)
+      +(z.amz?('（Amazon の最安値 '+yen(z.amz)+'）'):'（Amazon の最安値が分かりません）'));
+  return head+' ＋ 梱包材 '+yen(z.pack)
     +' ＋ 目標利益 '+yen(z.profit)
-    +' ＋ 決済手数料 '+yen(z.fee)+'（'+z.pay+'%）＝ <b>'+yen(z.price)+'</b>';
+    +' ＋ 決済手数料 '+yen(z.fee)+'（'+z.pay+'%）＝ <b>'+yen(z.price)+'</b>'
+    +(z.live?'':('　<b style="color:var(--bad)">下書き</b>（'+esc(z.why)+'・上限 '+yen(z.limit)+'）'));
 }
 /* ⚙の説明と、変更前と変更後の値段の比べ（出品リストの os- の行・20件まで）。 */
 function osPxCfgRender(){
@@ -13886,7 +13904,9 @@ function csvOsItem(r){
     packText:csvPackText(r),             // 8.79 入れ物の文（eBay と同じ文）
     usd:csvStartPrice(r), qty:+r.qty||0, grams:+r.weight||0,
     cost:csvCostOf(r), pics:r.pics||[],
-    wholesale:+r.mwWholesale||0, stock:+r.mwStock||0 };
+    wholesale:+r.mwWholesale||0, stock:+r.mwStock||0,
+    /* 8.140 Amazon の最安値（MW の候補から入れたときの値・送料 0 として扱う）。 */
+    amzLow:+r.amzLowAmz||0 };
 }
 function csvOsItems(rows){
   return (rows||[]).filter(csvOsOn).map(csvOsItem);
@@ -14026,6 +14046,83 @@ function csvExpSumHtml(sp,os,made){
   if(made&&made.length)h+='<br>ファイル：'+esc(made.join('　/　'));
   return h+'</div>';
 }
+/* ===== 8.140 12/1 にストアへ入れた CSV の控えとの照合 =====
+   控え（localStorage の __osfix_20261201）は CSV の文字・JSON の配列・{ csv } のどれでも読む。
+   出品リストの os- の行ごとに、新しい式の値段と「出す（active）／下書き（draft）」を比べる。
+   「pj-sync に控える」は、控えの値段と状態を os_item に入れる（ストアと pj-sync の控えをそろえ、
+   見回りが 12/1 に入れた全件を「直してください」と知らせないようにする）。 */
+var OS_FIX_KEY='__osfix_20261201';
+var osChkLast=null;
+function osFixRows(raw){
+  var v=raw, out={};
+  try{ v=JSON.parse(String(raw)); }catch(e){ v=String(raw||''); }
+  if(v&&typeof v==='object'&&!Array.isArray(v))v=v.csv||v.text||v.rows||v.data||'';
+  var list=[];
+  if(Array.isArray(v))list=v;
+  else{
+    var a=csvParse(String(v||''));
+    var h=(a[0]||[]).map(function(x){ return String(x||'').trim(); });
+    for(var i=1;i<a.length;i++){ var o={}; h.forEach(function(k,j){ o[k]=a[i][j]; }); list.push(o); }
+  }
+  list.forEach(function(x){
+    var hd=String(x.Handle||x.handle||'').trim();
+    var pr=+(x['Variant Price']||x.price||0);
+    if(!hd||!(pr>0))return;                      // 画像だけの行は飛ばす
+    out[hd]={ price:Math.round(pr), status:String(x.Status||x.status||'').trim().toLowerCase() };
+  });
+  return out;
+}
+function csvOsChkGo(){
+  var note=$('csvOsChkNote');
+  var raw=null;
+  try{ raw=localStorage.getItem(OS_FIX_KEY); }catch(e){ raw=null; }
+  if(!raw){ note.innerHTML='この端末に控え（'+OS_FIX_KEY+'）がありません。12/1 に CSV を入れた端末で押してください。'; return null; }
+  var fx=osFixRows(raw), hs=Object.keys(fx);
+  var o=osOpt(), rows=(typeof csvList!=='undefined'?csvList:[]).filter(csvOsCan);
+  var res={ fix:hs.length, act:0, draft:0, seen:0, same:0, pxNg:[], stNg:[], items:[],
+            src:{ mw:0, amz:0, none:0 } };
+  hs.forEach(function(h){ if(fx[h].status==='active')res.act++; else if(fx[h].status==='draft')res.draft++; });
+  var used={};
+  rows.forEach(function(r){
+    var it=csvOsItem(r), h=OSS.handleOf(it.jan), f=fx[h];
+    if(!f||used[h])return;
+    used[h]=1; res.seen++;
+    var z=OSS.pxOf(it,o), st=z.live?'active':'draft';
+    if(z.live){ if(z.src==='amz')res.src.amz++; else if(z.amz)res.src.mw++; else res.src.none++; }
+    var okP=(z.price===f.price), okS=(st===f.status);
+    if(okP&&okS)res.same++;
+    if(!okP)res.pxNg.push({ h:h, was:f.price, now:z.price, src:z.src });
+    if(!okS)res.stNg.push({ h:h, was:f.status, now:st });
+    res.items.push({ jan:it.jan, price:f.price, live:(f.status==='active')?1:0, src:z.src,
+                     amz_low:it.amzLow||0, wholesale:it.wholesale||0 });
+  });
+  osChkLast=res;
+  if($('csvOsChkSave'))$('csvOsChkSave').disabled=!res.items.length;
+  note.innerHTML='<div class="okbox">控え '+mwN(res.fix)+'件（出す '+mwN(res.act)+'・下書き '+mwN(res.draft)+'）'
+    +'<br>出品リストの os- の行と突き合わせた '+mwN(res.seen)+'件：値段も状態も同じ <b>'+mwN(res.same)+'件</b>'
+    +'・値段が違う '+mwN(res.pxNg.length)+'件・状態が違う '+mwN(res.stNg.length)+'件'
+    +'<br>新しい式で出す品の内訳：MW '+mwN(res.src.mw)+'・Amazon 仕入れ '+mwN(res.src.amz)+'・Amazon データなし '+mwN(res.src.none)
+    +(res.fix>res.seen?('<br>出品リストに行が無いので照合できない控え '+mwN(res.fix-res.seen)+'件'):'')
+    +(res.pxNg.length?('<br>値段が違う品：'+res.pxNg.slice(0,15).map(function(x){
+      return esc(x.h)+' '+yen(x.was)+'→'+yen(x.now)+'（'+(x.src==='amz'?'Amazon':'MW')+'）'; }).join('　')):'')
+    +(res.stNg.length?('<br>状態が違う品：'+res.stNg.slice(0,15).map(function(x){
+      return esc(x.h)+' '+esc(x.was)+'→'+esc(x.now); }).join('　')):'')
+    +'<br>新しい式は、出品リストに入れたときの Amazon の最安値で出しています（12/1 に使った値と違えば、値段も違って出ます）。</div>';
+  return res;
+}
+function csvOsChkSave(){
+  var note=$('csvOsChkNote');
+  if(!osChkLast||!osChkLast.items.length){ note.textContent='先に「照合する」を押してください。'; return; }
+  if(!syncUrl()||!syncApiKey()){ note.textContent='pj-sync のURLとキーを⚙設定に入れてください。'; return; }
+  return fetch(syncUrl()+'/os/px',{ method:'POST',
+    headers:{'X-PJ-Key':syncApiKey(),'content-type':'application/json'},
+    body:JSON.stringify({ at:new Date().toISOString(), items:osChkLast.items }) })
+    .then(function(r){ return r.ok?r.json():null; })
+    .then(function(d){
+      note.innerHTML+=(d&&d.ok)?('<div class="okbox">✓ 控えの値段と状態を pj-sync に '+mwN(d.n)+'件控えました。</div>')
+        :'<div style="color:var(--bad)">⚠ pj-sync に控えられませんでした（デプロイが済んでいるか確かめてください）。</div>';
+    })['catch'](function(){ note.innerHTML+='<div style="color:var(--bad)">⚠ pj-sync に届きませんでした。</div>'; });
+}
 /* 書き出した商品を pj-sync に控える（MW で品切れ・値段が変わったら
    「Shopify に読み込んでください」と社内用の Discord に知らせるため）。 */
 function csvOsPut(items,at){
@@ -14035,9 +14132,12 @@ function csvOsPut(items,at){
       headers:{'X-PJ-Key':syncApiKey(),'content-type':'application/json'},
       body:JSON.stringify({ at:at||new Date().toISOString(),
         items:items.map(function(x){
+          var z=OSS.pxOf(x,osOpt());
           return { jan:x.jan, name:x.titleEn, usd:x.usd, fx:osOpt().fx,
-                   pct:osPricePct(), price:OSS.priceOf(x,osOpt()),
-                   qty:x.qty, wholesale:x.wholesale, stock:x.stock };
+                   pct:osPricePct(), price:z.price,
+                   qty:x.qty, wholesale:x.wholesale, stock:x.stock,
+                   /* 8.140 仕入れの元・Amazon の最安値・出すか（pj-sync が変化を見張る）。 */
+                   amz_low:x.amzLow||0, src:z.src, live:z.live?1:0 };
         }) }) })['catch'](function(){});
   }catch(e){}
 }
@@ -14071,10 +14171,13 @@ function csvOsFixGo(){
         }
         var r=r0;
         if(!r){ skip.push(x); return; }
-        /* 8.94 値段は卸値（いまの MW の卸値）から出す。 */
+        /* 8.94 値段は卸値（いまの MW の卸値）から出す。
+           8.140 Amazon の最安値（pj-sync のいまの値）と比べて安い方。MW 仕入れで◯%を超えたら下書き。 */
         var wh=(+x.now_px||0)>0?+x.now_px:(+r.mwWholesale||0);
-        go.push({ jan:x.jan, qty:+r.qty||0, title:ttl,
-                  price:OSS.priceOf({ wholesale:wh },o), why:'値段' });
+        var al=(+x.amz_low||0)>0?+x.amz_low:(+r.amzLowAmz||0);
+        var z=OSS.pxOf({ wholesale:wh, amzLow:al },o);
+        go.push({ jan:x.jan, qty:+r.qty||0, title:ttl, live:z.live, src:z.src, amz_low:al, wholesale:wh,
+                  price:z.price, why:z.live?'値段':'値段・下書き' });
       });
       if(!go.length){
         note.innerHTML='<b>直せる行がありません。</b>値段が変わった '
@@ -14092,7 +14195,8 @@ function csvOsFixGo(){
       fetch(syncUrl()+'/os/done',{ method:'POST',
         headers:{'X-PJ-Key':syncApiKey(),'content-type':'application/json'},
         body:JSON.stringify({ items:go.map(function(x){
-          return { jan:x.jan, qty:x.qty, price:x.price }; }) }) })
+          return { jan:x.jan, qty:x.qty, price:x.price, wholesale:x.wholesale,
+                   amz_low:x.amz_low, src:x.src, live:(x.live===false)?0:(x.live===true?1:undefined) }; }) }) })
         ['catch'](function(){});
       var gone=go.filter(function(x){ return x.why==='品切れ'; }).length;
       note.innerHTML='<div class="okbox">'+(okd?'✓ ':'')+'<b>'+go.length
@@ -14185,10 +14289,13 @@ function csvOsPxGo(){
         if(!sh.live){ off.push({ jan:x.jan, name:x.name, why:(OS_SHOP_JA[sh.status]||(sh.status?sh.status:'Shopify に無い'))
           +(sh.status==='ACTIVE'&&!sh.on?'（オンラインストアに出ていない）':'') }); return; }
         var wh=(+x.now_px||0)>0?+x.now_px:(+x.wholesale||0);
-        var z=OSS.pxOf({ wholesale:wh },o);
+        /* 8.140 Amazon の最安値と比べて安い方（元の式＝MW の卸値だけに戻さない）。 */
+        var z=OSS.pxOf({ wholesale:wh, amzLow:+x.amz_low||0 },o);
         if(!(z.price>0)){ none.push(x); return; }
-        if(z.price===(+x.price||0)){ same++; return; }
-        go.push({ jan:x.jan, name:x.name, title:sh.title, was:+x.price||0, price:z.price, wholesale:wh });
+        /* 8.140 値段が同じでも、下書きにする品（公開しているのに MW 仕入れで◯%を超える）は入れる。 */
+        if(z.price===(+x.price||0)&&z.live){ same++; return; }
+        go.push({ jan:x.jan, name:x.name, title:sh.title, was:+x.price||0, price:z.price, wholesale:wh,
+                  amz_low:+x.amz_low||0, src:z.src, live:z.live });
       });
       var offHtml=off.length?('<br>公開していないので入れなかった <b>'+mwN(off.length)+'件</b>：'
         +off.slice(0,10).map(function(x){ return esc(x.jan)+'（'+esc(x.why)+'）'; }).join('　')
@@ -14206,11 +14313,16 @@ function csvOsPxGo(){
       var okd=csvDownload(name,text);
       /* 8.98 ここでは pj-sync に記録しない（「Shopify に読み込みました」を押したときに記録）。 */
       osPxPendSet({ name:name, text:text, at:new Date().toISOString(), at_jst:jstShort(new Date().toISOString()),
-        items:go.map(function(x){ return { jan:x.jan, price:x.price, wholesale:x.wholesale }; }) });
+        items:go.map(function(x){ return { jan:x.jan, price:x.price, wholesale:x.wholesale,
+          amz_low:x.amz_low, src:x.src, live:x.live?1:0 }; }) });
       note.innerHTML='<div class="okbox">'+(okd?'✓ ':'')+'<b>'+go.length+'件</b>の値段の直しCSVを作りました'
         +'（変わらない '+same+'件'+(none.length?('・卸値が分からない '+none.length+'件'):'')+'）。'
         +'<br>Shopify の <b>商品 → インポート</b>で「Overwrite products with matching handles」に'
         +'チェックして読み込んでください（Title はいまの題名のまま・値段だけが変わります）。'
+        /* 8.140 MW 仕入れで Amazon の最安値の◯%を超える品は、この CSV で下書きにする。 */
+        +(go.filter(function(x){ return x.live===false; }).length
+          ?('<br>MW 仕入れで Amazon の最安値の '+osOpt().amzPct+'% を超えるので<b>下書き</b>にする品 '
+            +go.filter(function(x){ return x.live===false; }).length+'件（Status を draft にします）'):'')
         +'<br>'+go.slice(0,10).map(function(x){
           return esc(String(x.title||x.name||x.jan).slice(0,24))+'：'+yen(x.was)+' → <b>'+yen(x.price)+'</b>'; }).join('<br>')
         +(go.length>10?('<br>…ほか '+(go.length-10)+'件'):'')+offHtml+'</div>'+osPxPendHtml();
@@ -14333,7 +14445,7 @@ $('csvOsVend').onclick=function(){ csvOsVendGo(); };
 $('csvOsPx').onclick=function(){ csvOsPxGo(); };
 /* 8.98 読み込んだ印をまだ付けていない値段の直しCSV があれば、開いたときにも出す。 */
 try{ if(osPxPendGet()&&$('csvOsPxNote'))$('csvOsPxNote').innerHTML=osPxPendHtml(); }catch(e){}
-['osProfitEbay','osProfitBase','osProfitRate','osPayPct','osShipFee','osPackFee','baseProfit','linkRate','fx','osPricePct']
+['osProfitEbay','osProfitBase','osProfitRate','osPayPct','osShipFee','osPackFee','osAmzPct','baseProfit','linkRate','fx','osPricePct']
   .forEach(function(id){ var el=$(id); if(!el)return;
     el.addEventListener(el.type==='checkbox'?'change':'input',function(){ try{ osPxCfgRender(); }catch(e){} }); });
 $('csvExportPick').onclick=function(){
@@ -22149,6 +22261,11 @@ function shipRowHtml(r){
     return '<div style="margin:2px 0">'+esc(String(l.title||''))+'　×'+mwN(+l.qty||0)
       +'　<span style="opacity:.75">'+esc(String(l.sku||'（SKU なし）'))
       +(l.drop?('（無在庫'+(l.buy==='sent'?'・仕入れの知らせ済み':'')+'）'):'（手元在庫）')
+      /* 8.140（カジの依頼）Amazon で仕入れる品は、ひと目で分かるように出す。 */
+      +((l.drop&&l.buy_pick==='amz')?('　<b style="color:var(--good)">Amazon で仕入れる</b>'
+        +(+l.buy_amz?('（最安値 '+yen(+l.buy_amz)+(+l.buy_mw?('・MW '+yen(+l.buy_mw)):'')+'）'):'')
+        +(l.buy_from==='now'?'（いまの値段で比べた目安）':'')):'')
+      +((l.drop&&l.buy_pick==='mw')?('　MW で仕入れる'+(+l.buy_mw?('（'+yen(+l.buy_mw)+'）'):'')):'')
       +(l.jan?('・JAN '+esc(String(l.jan))):'')+'・ItemID '+esc(String(l.item_id||''))+'</span>'
       +'<br><span class="note2">内容品：'+(l.content?esc(String(l.content)):'<b style="color:var(--bad)">未登録</b>')
       +'／HS '+(l.hs?esc(String(l.hs)):'—')+'／原産国 '+(l.origin?esc(String(l.origin)):'—')+'</span></div>';
@@ -34210,7 +34327,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v390';   // sw.js の const V と必ず同じ値にする
+var APP_V='v391';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

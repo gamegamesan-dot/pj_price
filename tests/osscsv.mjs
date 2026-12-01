@@ -165,7 +165,7 @@ ok(A.whyNot({...IT,jan:''},OPT)==='JAN がありません','★理由：JAN');
 ok(A.whyNot({...IT,titleEn:''},OPT)==='英題がありません','★★理由：英題');
 ok(A.whyNot({...IT,qty:0},OPT)==='数量が0です','★理由：数量0');
 ok(A.whyNot({...IT,pics:[]},OPT)==='MW の画像がありません','★★理由：画像なし');
-ok(A.whyNot({...IT,wholesale:0},OPT)==='値段が出せません（MW の卸値がありません）','★理由：値段（卸値が無い）');
+ok(A.whyNot({...IT,wholesale:0},OPT)==='値段が出せません（MW の卸値も Amazon の最安値もありません）','★理由：値段（卸値が無い）');
 ok(A.whyNot({...IT,usd:0},OPT)==='','★★eBay の売値が無くても出せる（値段は卸値から）');
 ok(A.whyNot(IT,OPT)==='','★出せる行は理由なし');
 
@@ -210,8 +210,10 @@ console.log('=== 8.94 値段だけを直す CSV ===');
     {jan:'4902370550474',price:0,title:'X'},{jan:'4902370550467',price:9999,title:'Y'},
     {jan:'4902370550481',price:5000,member:true,title:'Z'},{jan:'4902370550498',price:5000}],OPT);
   console.log('   '+px.split('\n').join(' | '));
-  ok(cells(px)[0].join()==='Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price',
-     '★★★列は Handle・Title・Option1・SKU・Variant Price だけ（在庫・状態・説明は上書きしない。Title は必須・8.98）');
+  ok(cells(px)[0].join()==='Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price,Status',
+     '★★★列は Handle・Title・Option1・SKU・Variant Price・Status だけ（在庫・説明は上書きしない。Title は必須・8.98。Status は 8.140）');
+  ok(cell(px,1,'Status')==='active'&&cells(A.pxCsv([{jan:'4902370550467',price:6230,title:'T',live:false}],OPT))[1].slice(-1)[0]==='draft',
+     '★★8.140 下書きにする品（live が false）は Status＝draft・ほかは active');
   ok(cells(px).length===2&&cell(px,1,'Handle')==='os-4902370550467'&&cell(px,1,'Variant Price')==='6230'
      &&cell(px,1,'Title')==='Super Mario Party Jamboree Nintendo Switch Japan'
      &&cell(px,1,'Variant SKU')==='W-4902370550467','★★値段が出せない行・同じ Handle・会員向け・題名が分からない行は入れない');

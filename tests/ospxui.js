@@ -145,9 +145,9 @@ await p.waitForTimeout(500);
   console.log('   '+t.note.slice(0,300));
   const rows=String(t.f.text||'').trim().split('\n');
   ok(/^shopify-os-price-\d{8}-\d{2}-2\.csv$/.test(t.f.name||''),'★★ファイル名（値段が変わる2件）');
-  ok(rows[0]==='Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price','★★★列に Title（上書きインポートで必須・8.98）');
-  ok(rows.indexOf('os-4902370550002,"Octopath Traveler 0 Nintendo Switch Japan, Shop Title",Title,Default Title,W-4902370550002,8689')>0
-     &&rows.indexOf('os-4902370550003,Game 3 Japan,Title,Default Title,W-4902370550003,11656')>0,
+  ok(rows[0]==='Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price,Status','★★★列に Title（上書きインポートで必須・8.98）・Status（8.140）');
+  ok(rows.indexOf('os-4902370550002,"Octopath Traveler 0 Nintendo Switch Japan, Shop Title",Title,Default Title,W-4902370550002,8689,active')>0
+     &&rows.indexOf('os-4902370550003,Game 3 Japan,Title,Default Title,W-4902370550003,11656,active')>0,
      '★★★Title はいまの Shopify の題名のまま（カンマ入りも壊れない）・値段は新しい式');
   ok(rows.length===3,'★★値段が変わらない商品・卸値が分からない商品は入れない');
   ok(!/4260650747380|4902370550010/.test(String(t.f.text)),'★★★公開していない商品（下書き・Shopify に無い）は入れない');

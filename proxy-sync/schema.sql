@@ -1101,7 +1101,11 @@ CREATE TABLE IF NOT EXISTS os_item (
   fix_price  INTEGER,                       -- 直したあとの値段（円）
   done_at    TEXT,                          -- Shopify に読み込んだ日時
   created_at TEXT NOT NULL,
-  updated_at TEXT
+  updated_at TEXT,
+  /* 8.140（migrate-0084）Amazon の最安値・仕入れの元（mw／amz）・出す（1）／下書き（0）。 */
+  amz_low    INTEGER,
+  src        TEXT,
+  live       INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_os_item_fix ON os_item(fix_at);
 CREATE INDEX IF NOT EXISTS idx_os_item_at ON os_item(at);

@@ -295,19 +295,70 @@
     var v = num(o.profitBase) + num(cost) * (num(o.profitRate) / 100);
     return v > 0 ? Math.round(v) : 0;
   }
-  /* 内訳つき。{ wholesale, cost（税込）, ship（MW 仕入れ送料）, pack（梱包材）,
-     profit, pay（%）, fee, price } */
+  /* ===== 8.140（カジの決定・2026-12-01）仕入れ値は MW と Amazon の安い方 =====
+     1. 仕入れ値 ＝ 次の安い方
+          MW     … 卸値×1.1 ＋ MW 仕入れ送料（⚙・既定 ¥176）
+          Amazon … Amazon の最安値（it.amzLow・送料 0 として扱う）
+        同じ額なら MW（eBay の無在庫の仕入れ値 mwCostDrop と同じ）
+     2. 値段 ＝（仕入れ値 ＋ 梱包材 ＋ 目標利益）÷（1 − 決済手数料率）
+        目標利益 ＝ ⚙ 下限 ＋ 仕入れの元の値（MW は卸値（税込）・Amazon は最安値）× ⚙ 連動率
+        （MW の行は今までの式と同じ値になる。「Amazon が分からない品は今の式のまま」）
+     3. 出すかどうか（live）
+          Amazon を仕入れ値にした品 → 出す
+          MW を仕入れ値にした品 → 値段が Amazon 最安値の ⚙ ◯%（既定 120%）以下なら出す。超えたら下書き
+          Amazon の最安値が分からない品 → 出す（今の式のまま）
+     画面（書き出し・直しCSV・値段だけのCSV）と pj-sync（毎回の見回り）がこの1か所を読む。 */
+  var AMZ_PCT_DEF = 120;
+  function amzPctOf(opt) {
+    var v = (opt || {}).amzPct;
+    if (v === undefined || v === null || s(v).trim() === "") return AMZ_PCT_DEF;
+    var p = num(v);
+    return (p > 0 && p <= 1000) ? p : AMZ_PCT_DEF;
+  }
+  /* 内訳つき。{ src（'mw'|'amz'|''）, buy（仕入れ値）, mw（MW の仕入れ値）, amz（Amazon の最安値）,
+     wholesale, cost（MW は卸値（税込）・Amazon は最安値）, ship（MW 仕入れ送料・Amazon は 0）, pack, profit,
+     pay（%）, fee, price, live（出す）, limit（Amazon 最安値 × ◯%）, amzPct, why（下書きの理由） } */
   function pxOf(it, opt) {
     var o = opt || {};
-    var cost = taxCostOf(it);
-    var out = { wholesale: Math.round(num((it || {}).wholesale)), cost: cost,
-                ship: yenCfg(o.ship, SHIP_DEF), pack: yenCfg(o.pack, PACK_DEF),
-                profit: 0, pay: payOf(o), fee: 0, price: 0 };
-    if (!(cost > 0)) return out;
-    out.profit = profitOf(cost, o);
-    out.price = Math.ceil((cost + out.ship + out.pack + out.profit) / (1 - out.pay / 100));
-    out.fee = out.price - cost - out.ship - out.pack - out.profit;
+    var tax = taxCostOf(it);
+    var shipMw = yenCfg(o.ship, SHIP_DEF);
+    var amz = Math.round(num((it || {}).amzLow));
+    if (!(amz > 0)) amz = 0;
+    var out = { src: "", buy: 0, mw: tax > 0 ? (tax + shipMw) : 0, amz: amz,
+                wholesale: Math.round(num((it || {}).wholesale)), cost: 0,
+                ship: 0, pack: yenCfg(o.pack, PACK_DEF),
+                profit: 0, pay: payOf(o), fee: 0, price: 0,
+                live: true, limit: 0, amzPct: amzPctOf(o), why: "" };
+    if (out.mw > 0 && (!amz || out.mw <= amz)) { out.src = "mw"; out.cost = tax; out.ship = shipMw; }
+    else if (amz > 0) { out.src = "amz"; out.cost = amz; out.ship = 0; }
+    else return out;
+    out.buy = out.cost + out.ship;
+    out.profit = profitOf(out.cost, o);
+    out.price = Math.ceil((out.buy + out.pack + out.profit) / (1 - out.pay / 100));
+    out.fee = out.price - out.buy - out.pack - out.profit;
+    if (amz > 0) out.limit = Math.floor(amz * out.amzPct / 100);
+    if (out.src === "mw" && amz > 0 && out.price > out.limit) {
+      out.live = false;
+      out.why = "値段が Amazon の最安値の " + out.amzPct + "% を超える";
+    }
     return out;
+  }
+  /* pj-sync が⚙（settings）から値段の決めを読む（画面の osPxOpt と同じ読み方）。 */
+  function optOf(st) {
+    var o = st || {};
+    var n = function (k, d) {
+      var v = o[k];
+      if (v === undefined || v === null || s(v).trim() === "") return d;
+      var x = Number(v);
+      return (isFinite(x) && x >= 0) ? x : d;
+    };
+    var ebay = (o.osProfitEbay === undefined || o.osProfitEbay === null || o.osProfitEbay === "")
+      ? true : !!(o.osProfitEbay === true || o.osProfitEbay === 1 || o.osProfitEbay === "1" || o.osProfitEbay === "true");
+    return { ebay: ebay,
+             profitBase: ebay ? n("baseProfit", 0) : n("osProfitBase", 1000),
+             profitRate: ebay ? n("linkRate", 0) : n("osProfitRate", 15),
+             pay: n("osPayPct", PAY_DEF), ship: n("osShipFee", SHIP_DEF), pack: n("osPackFee", PACK_DEF),
+             amzPct: n("osAmzPct", AMZ_PCT_DEF) };
   }
   function priceOf(it, opt) { return pxOf(it, opt).price; }
 
@@ -395,7 +446,7 @@
     /* 会員向けの行は海外向けに混ぜない（【4】）。 */
     if (memberish(r)) return "会員向けの行です";
     if (!titleOf(r)) return "英題がありません";
-    if (priceOf(r, opt) <= 0) return "値段が出せません（MW の卸値がありません）";
+    if (priceOf(r, opt) <= 0) return "値段が出せません（MW の卸値も Amazon の最安値もありません）";
     if (qtyOf(r) <= 0) return "数量が0です";
     if (!picsOf(r, opt).length) return "MW の画像がありません";
     return "";
@@ -425,12 +476,14 @@
     row["Variant Inventory Qty"] = String(qtyOf(r));
     row["Variant Inventory Policy"] = "deny";
     row["Variant Fulfillment Service"] = "manual";
-    row["Variant Price"] = String(priceOf(r, o));
+    var px = pxOf(r, o);
+    row["Variant Price"] = String(px.price);
     row["Variant Requires Shipping"] = "true";
     row["Variant Taxable"] = (o.taxable === false) ? "false" : "true";
     row["Image Src"] = pics[0] || "";
     row["Image Position"] = pics.length ? "1" : "";
-    row["Status"] = liveOf(o) ? "active" : "draft";
+    /* 8.140 MW 仕入れで Amazon の最安値の◯%を超える品は、⚙が「公開」でも下書き。 */
+    row["Status"] = (liveOf(o) && px.live) ? "active" : "draft";
     /* 仕入原価。Shopify の Cost per item は管理画面だけに出る（客には見えない）。 */
     row["Cost per item"] = costOf(r);
     return row;
@@ -507,7 +560,8 @@
     /* 品切れは下書きに落とす（買えない商品を公開のままにしない）。
        8.73：在庫があるときは**⚙の状態**にする。⚙が「下書き」のあいだは
        直しの CSV で勝手に公開されない（公開は⚙を「公開」にしてから）。 */
-    row["Status"] = (qty > 0) ? (liveOf(o) ? "active" : "draft") : "draft";
+    /* 8.140 r.live === false（MW 仕入れで Amazon の最安値の◯%を超える）なら下書き。 */
+    row["Status"] = (qty > 0) ? ((liveOf(o) && r.live !== false) ? "active" : "draft") : "draft";
     return row;
   }
   function updPxOf(it, opt) {
@@ -532,8 +586,10 @@
      Handle・バリアントを見分ける列（Option1・SKU）・Variant Price だけなので、
      ほかの項目（説明・在庫・状態・画像・タグ）は上書きされない。
      会員向け（sub-・one-）は混ぜない。卸値・仕入れ先は入れない。 */
+  /* 8.140 Status も入れる。値段の直しCSV に入るのは**いま公開している**商品だけ（画面が選ぶ）なので、
+     出す品は active のまま、MW 仕入れで Amazon の最安値の◯%を超えた品（r.live === false）は draft にする。 */
   var PX_COLS = ["Handle", "Title", "Option1 Name", "Option1 Value", "Variant SKU",
-                 "Variant Price"];
+                 "Variant Price", "Status"];
   /* 8.98 直しCSV の Title。いまの Shopify の題名（title）を最優先、
      無ければ Shopify 用CSV と同じ作り方（titleEn）。どちらも無ければ ''。 */
   function fixTitleOf(r) {
@@ -553,7 +609,8 @@
       seen[h] = 1;
       out.push({ "Handle": h, "Title": fixTitleOf(r),
                  "Option1 Name": s(o1.name), "Option1 Value": s(o1.value),
-                 "Variant SKU": skuOf(jan), "Variant Price": String(p) });
+                 "Variant SKU": skuOf(jan), "Variant Price": String(p),
+                 "Status": (r.live === false) ? "draft" : "active" });
     }
     return out;
   }
@@ -600,7 +657,7 @@
     pctOf: pctOf, yenOf: yenOf, priceOf: priceOf, gramsOf: gramsOf,
     /* 8.94 卸値（税込）＋目標利益＋決済手数料。 */
     PAY_DEF: PAY_DEF, SHIP_DEF: SHIP_DEF, PACK_DEF: PACK_DEF, payOf: payOf, taxCostOf: taxCostOf, profitOf: profitOf,
-    pxOf: pxOf, PX_COLS: PX_COLS, fixTitleOf: fixTitleOf, pxRowsOf: pxRowsOf, pxCsv: pxCsv, pxName: pxName,
+    pxOf: pxOf, PX_COLS: PX_COLS, AMZ_PCT_DEF: AMZ_PCT_DEF, amzPctOf: amzPctOf, optOf: optOf, fixTitleOf: fixTitleOf, pxRowsOf: pxRowsOf, pxCsv: pxCsv, pxName: pxName,
     qtyOf: qtyOf, costOf: costOf, picOk: picOk, picsOf: picsOf,
     tagNg: tagNg, tagsOf: tagsOf, whyNot: whyNot,
     rowOf: rowOf, picRows: picRows, rowsOf: rowsOf, split: split,
