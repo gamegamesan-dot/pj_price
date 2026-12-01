@@ -261,12 +261,12 @@ let envA=null;
   reset();
   const r=(await api(env,'/sub/send',{ approve:true })).body;
   const ed=dc.filter((x)=>x.method==='PATCH'&&/JAN/.test(JSON.stringify(x.body)));
-  console.log('   書き換え '+ed.length+'枚　粗利の欄：'+JSON.stringify(
-    (ed[0].body.embeds[0].fields.filter((f)=>/粗利/.test(f.name))[0]||{}).value));
+  console.log('   書き換え '+ed.length+'枚　'+String(ed[0].body.embeds[0].description||'').split('\n').filter((l)=>/粗利/.test(l))[0]);
   ok(ed.length===8&&r.edited===8,'★★★8枚を書き換える（PATCH＝通知は鳴らない）');
+  /* 8.141 オンのときは短いカード（「粗利の目安 ¥◯（◯%）」の1行）。 */
   ok(ed.every((x)=>JSON.stringify(x.body).indexOf(FBA)<0
-     &&/¥[\d,]+（利益率 \d+%）/.test(JSON.stringify(x.body))),
-     '★★★説明文は無くなり、数字（粗利・利益率）は残る');
+     &&/粗利の目安 ¥[\d,]+（\d+%）/.test(JSON.stringify(x.body))),
+     '★★★説明文は無くなり、数字（粗利・利益率）は残る（短いカード・8.141）');
   ok(dc.filter((x)=>x.method==='POST'&&/JAN/.test(JSON.stringify(x.body))).length===0
      &&dc.filter((x)=>x.method==='DELETE').length===0,
      '★★新しく出し直さない・消さない');

@@ -13870,7 +13870,9 @@ function subCardOf(x, p, cfg, note) {
                            slim: !!cfg.cardSlim,
                            /* 8.29（カジの依頼）買うかどうかの目安。
                               プランごとに出す項目が変わる。 */
-                           guide: cfg.guide, planKey: p.key });
+                           guide: cfg.guide, planKey: p.key,
+                           /* 8.141 ⚙「カードの共通の説明文を外す」がオンなら短いカード（1項目1行）。 */
+                           compact: !!cfg.cardSlim, genreJa: subGenreJa(x, p) });
 }
 /* 8.28（カジの依頼1）配る前の警告。**出す前にカジが気づけるように**、
    予定の行ごとにまとめて返す（画面はこの文をそのまま出す）。
@@ -16328,7 +16330,19 @@ function oneCardOf(x, cfg, picUrl, planKey0) {
        ランキングや出品者数が取れていれば出る。取れていない項目は出ない）。 */
     guide: (cfg || {}).guide, planKey: planKey || "one_pre",
     picUrl: picUrl || "",
+    /* 8.141 ⚙「カードの共通の説明文を外す」がオンなら短いカード（1項目1行）。
+       1点ものは機種が無いので、ジャンルは商品名の言葉から（分からなければグッズ）。 */
+    compact: !!(cfg || {}).cardSlim,
+    genreJa: subGenreJa(y, null), tiers: (cfg || {}).tiers, gameG: (cfg || {}).gameG, addG: (cfg || {}).addG,
+    thinKishu: (cfg || {}).thinKishu, boxOn: (cfg || {}).boxOn,
   });
+}
+/* 8.141 カードに出すジャンル（ゲーム・フィギュア・グッズ）。ジャンル別のプランならそのジャンル、
+   ほかは記号の表（既定）・商品名の言葉・商品の種類で決める（どれにも当たらない品はグッズ）。 */
+function subGenreJa(x, p) {
+  const g0 = (p && p.genre) ? p.genre : SUBPLAN.genreOf(x || {}, (p && p.gmap) || SUBPLAN.genreMap({})).g;
+  const g = (g0 === "other" && !(p && p.otherOn)) ? "goods" : g0;
+  return SUBPLAN.GENRE_JA[g] || "";
 }
 /* Discord に送る（写真があれば添付として一緒に送る）。
    msgId があれば書き換え（PATCH）。 */

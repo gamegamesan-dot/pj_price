@@ -258,6 +258,74 @@
       : "※ 手数料を引いたあとの**目安**です（**発送の送料は別**）");
     return { ok: true, text: L.join("\n"), items: items };
   }
+  /* ===== 8.141（カジの依頼）短いカードの行（数字だけ・前提の説明は #はじめに の「カードの読み方」へ）=====
+     値動き：平均どおり（16日の最安 ¥5,703・平均 ¥5,703）
+     ライバル：少ない（新品の出品者 1人）
+     赤字にならない売値：Amazon 自己配送 ¥5,540／メルカリ・ヤフオク ¥5,430
+     手残りの目安：Amazon 自己配送 約 ¥140
+     材料が取れない行は出さない（今までどおり）。 */
+  function pxShort(r, opt) {
+    var x = r || {}, o = opt || {};
+    var lo = Math.round(num(x.keepa_min180) || num(x.px_min));
+    var av = Math.round(num(x.keepa_avg180) || num(x.px_avg));
+    var now = Math.round(num(x.amz_price));
+    var days = Math.round(num(x.keepa_min180) ? 180 : num(x.px_days));
+    if (!(lo > 0 && av > 0 && now > 0)) return "";
+    var pct = val(o, "gdPxPct");
+    var d = ((now - av) / av) * 100;
+    var w = (d <= -pct) ? "平均より安い" : ((d >= pct) ? "平均より高い" : "平均どおり");
+    return w + "（" + (days > 0 ? (days + "日の") : "") + "最安 " + yen(lo) + "・平均 " + yen(av) + "）";
+  }
+  function rivalShort(r, opt) {
+    var x = r || {}, o = opt || {};
+    var n = Math.round(num(x.new_n));
+    var amz = !!num(x.amz);
+    if (!(n > 0) && !amz) return "";
+    var a = val(o, "gdRivalA"), b = val(o, "gdRivalB");
+    var w = amz ? "Amazon 本体あり" : (!(n > 0) ? "分かりません"
+      : ((n <= a) ? "少ない" : ((n <= b) ? "ふつう" : "多い")));
+    return w + ((n > 0) ? ("（新品の出品者 " + n + "人）") : "");
+  }
+  function floorShort(r, opt) {
+    var W = sellMod();
+    if (!W || typeof W.linesOf !== "function") return "";
+    var g = W.linesOf(r || {}, opt || {});
+    if (!g.ok) return "";
+    /* 同じ額の売り方は1つにまとめる（「メルカリ・ヤフオク ¥5,430」）。 */
+    var by = [], seen = {};
+    g.items.forEach(function (x) {
+      var k = String(x.yen);
+      if (seen[k] === undefined) { seen[k] = by.length; by.push({ yen: x.yen, ja: [x.ja] }); }
+      else by[seen[k]].ja.push(x.ja);
+    });
+    return by.map(function (x) { return x.ja.join("・") + " " + yen(x.yen); }).join("／");
+  }
+  function netShort(r, opt) {
+    var W = sellMod();
+    if (!W || typeof W.netsOf !== "function") return "";
+    var o = opt || {};
+    var ways = s(o.gdNetWays).trim() || "mercari,amz_self";
+    var g = W.netsOf(r || {}, Object.assign({}, o, { gdWays: ways }));
+    var items = (g.items || []).filter(function (x) { return x.net > 0; });
+    if (!items.length) return "";
+    return items.map(function (x) { return x.ja + " 約 " + yen(Math.floor(x.net / 10) * 10); }).join("／");
+  }
+  /* 短いカードの行（⚙「プランごとに出す項目」のうち 値動き・ライバル・赤字にならない売値・手残り だけ。
+     総合の札・売れ行きは短いカードには出さない・カジの依頼の一覧のとおり）。 */
+  var SHORT_JA = { px: "値動き", rival: "ライバル", floor: "赤字にならない売値", net: "手残りの目安" };
+  function shortOf(r, opt, planKey, now) {
+    var o = opt || {}, x = r || {};
+    var want = itemsOf(planKey, o);
+    var b = badgeOf(x, o, now);
+    if (b.stale) return [];
+    var out = [];
+    var add = function (k, v) { if (want.indexOf(k) >= 0 && v) out.push({ name: SHORT_JA[k], value: v }); };
+    add("px", pxShort(x, o));
+    add("rival", rivalShort(x, o));
+    add("floor", floorShort(x, o));
+    add("net", netShort(x, o));
+    return out;
+  }
   /* ---- 1 総合の札 ---- */
   /* 売れ行き・ライバル・利益率の3つで決める。
      Amazon 本体がいる行は ◎ にしない。
@@ -380,7 +448,8 @@
     L.push("商品リストのカードには、**買うかどうかを決めるための目安**を"
       + "のせています。");
     L.push("**" + NOTE_JA + "。** 最後はご自身で確かめてからお求めください。");
-    if (has("badge")) {
+    /* 8.141 短いカードには札を出さないので、札の説明も書かない。 */
+    if (has("badge") && !o.cardShort) {
       L.push("");
       L.push("**総合の札**" + planNote("badge", o));
       L.push("・**" + MARKS.a.mark + " " + MARKS.a.name
@@ -417,6 +486,44 @@
         + " … " + ((SW && typeof SW.pinJa === "function")
           ? SW.pinJa(o)
           : "この値段以上で売れれば赤字になりません（**送料は別**）"));
+    }
+    /* 8.141（カジの依頼）短いカード（⚙「カードの共通の説明文を外す」オン・o.cardShort）は、
+       カードから外した前提の説明をここに1回だけ載せる。 */
+    if (o.cardShort) {
+      var SWs = sellMod();
+      L.push("");
+      L.push("**カードの読み方**");
+      L.push("・**ジャンル** … ゲーム・フィギュア・グッズのどれか");
+      L.push("・**仕入れ価格** … 当店からお買い求めいただく値段です（税込・**送料は別**）");
+      L.push("・**Amazon** … Amazon の販売価格です。かっこの中は、どの値段か（カート＝カートの値段・最安＝新品の最安値）と、取った日時です");
+      L.push("・**粗利の目安** … " + GROSS_JA.replace("・", "の見込みです（") + "）。かっこの中の%は 粗利 ÷ 仕入れ価格 です");
+      if (has("px")) L.push("・**値動き** … これまでの記録の日数・最安値・平均と比べて、いまの Amazon の値段が安いか高いかです");
+      if (has("rival")) L.push("・**ライバル** … 新品の出品者の数です。Amazon 本体が売っているときは「Amazon 本体あり」と出します");
+      if (has("floor")) L.push("・**赤字にならない売値** … " + ((SWs && typeof SWs.pinJa === "function") ? SWs.pinJa(o)
+          : "この値段以上で売れれば赤字になりません") + "。自己配送は梱包材も見ています");
+      if (has("net")) L.push("・**手残りの目安** … その売り方で売ったときに手元に残る額の目安です。"
+          + "**手数料・発送の送料・梱包材と、こちらにお支払いの送料**を引いたあとです。"
+          + "メルカリ・ヤフオクは Amazon の値段から見た**仮の売値**で出しています（相場は見ていません）");
+      L.push("・**購入できる数** … プランごとのお一人の上限と、いまの残り（ほかの会員が買うと減ります）");
+      L.push("・**送料** … その商品を**1点**買ったときの会員便の額です（プレミアム会員は送料無料）");
+      if (s(o.shipTable).trim()) {
+        L.push("");
+        L.push("**会員便の送料（まとめて買うときの目安）**");
+        L.push("・" + s(o.shipTable).trim());
+        L.push("・まとめて買うと、合計の重さで送料が決まります。金額はお会計で確定します");
+      }
+      L.push("・取れていない項目は、その行ごと出しません（当てずっぽうの数字は出しません）");
+      L.push("・**今週の一覧**（各リストのピン留め）の「仕入れ」「粗利」もカードと同じ意味です");
+      L.push("");
+      L.push("**出品できるか**");
+      L.push("・" + LIMIT_JA);
+      L.push("");
+      L.push("**ご注文の流れ**");
+      L.push("・購入リンクからストアでお買い求めください（カードの**残り**は、ほかの会員が買うと減ります）");
+      L.push("・**" + dayJa(o.gdCloseDay, "月曜") + "**がそのリストの締めです。"
+        + "**" + dayJa(o.gdShipDay, "火曜") + "**から順に発送します");
+      L.push("・売り切れたカードは「**完売しました**」に変わります");
+      return L.join("\n");
     }
     /* 8.86 カードに毎回入れていた説明は、ここに1回だけ載せる。 */
     L.push("");
@@ -556,6 +663,9 @@
               sellOf: sellOf, pxOf: pxOf, rivalOf: rivalOf, floorOf: floorOf,
               netOf: netOf,
               badgeOf: badgeOf, cardOf: cardOf, badgeText: badgeText,
+              /* 8.141 短いカードの行。 */
+              SHORT_JA: SHORT_JA, shortOf: shortOf, pxShort: pxShort, rivalShort: rivalShort,
+              floorShort: floorShort, netShort: netShort,
               /* 8.30 固定メッセージ（共通＋チャンネルごと）。 */
               PIN_MAX: PIN_MAX, DAYS: DAYS, PLAN_ORDER: PLAN_ORDER,
               PLAN_JA: PLAN_JA, dayJa: dayJa, planFirst: planFirst,

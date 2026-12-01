@@ -136,6 +136,8 @@ console.log('=== ③ 入れ替えの時刻（毎朝の配信の30分前）===');
   dc=[];
   r=await W.jobSubFreeTick(e,at(23,0)+86400000);
   ok(r.skip==='off'&&dc.length===0,'★★★⚙が切なら、自動では出さない');
+  /* 試験を流す日付で「前の日に出した品」が変わらないよう、控えを消してから出す。 */
+  await e.DB.prepare(`DELETE FROM sync_state WHERE k='sub.free'`).run();
   r=await api(e,'/sub/free/run',{});
   ok(r.ok&&r.n===10,'★★「いま出す（試し）」は切でも出せる');
   await setCfg(e,{ subFreeCh:'' });

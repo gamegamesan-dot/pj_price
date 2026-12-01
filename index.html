@@ -2047,7 +2047,8 @@ body.staff #syncOnHandFix{display:none !important}
         <!-- 8.86（カジの依頼）カードに毎回入っている共通の説明（粗利の
              「Amazon FBA で売った場合〜」）を、#はじめに の「カードの読み方」に移す。
              出ているカードが書き換わるので既定オフ（件数を見てから入れる）。 -->
-        <div class="chk cfgprice"><input type="checkbox" id="subCardSlim"><label for="subCardSlim" style="flex:1"><b>カードの共通の説明文を外す</b>（粗利の「Amazon FBA で売った場合〜」。数字は残します・既定オフ）</label></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subCardSlim"><label for="subCardSlim" style="flex:1"><b>カードの共通の説明文を外す</b>（<b>短いカード</b>：1項目1行・数字だけ。既定オフ）</label></div>
+        <div class="note2" id="subCardSlimShort" style="margin:0 0 4px">8.141 オンにすると、会員カードを<b>短いカード</b>にします：商品名・JAN・<b>ジャンル</b>（機種の記号は出しません）・仕入れ価格・Amazon（カート・日時）・粗利の目安（%）・値動き・ライバル・赤字にならない売値・手残りの目安・購入できる数・<b>送料（1点の会員便の額だけ）</b>・購入リンクを<b>1項目1行</b>で出します（総合の札と売れ行きは出しません）。粗利・赤字にならない売値・手残りの<b>前提</b>と<b>会員便の重さ別の送料表</b>は、下の「読み方の固定メッセージの文を作る」で #はじめに の「カードの読み方」に入れます。オフで今までの形。</div>
         <div class="note2" id="subCardSlimNote" style="margin:0 0 6px">同じ説明は <b>#はじめに の「カードの読み方」</b>に1回だけ載せます（下の「読み方の固定メッセージの文を作る」で作って貼ります）。各リストのピン留め「今週の一覧」にも、短い説明と #はじめに へのリンクが自動で入ります。<b>オンにすると、出ているカードを次の配信で書き換えます</b>（通知は鳴りません）。何枚書き換わるかは「今日の配信の予定を見る」に出ます。</div>
         <!-- 8.86 チャンネルの説明文（トピック）を、プランの上限から作った文に合わせる。 -->
         <div class="chk cfgprice"><input type="checkbox" id="subTopicOn" checked><label for="subTopicOn" style="flex:1"><b>チャンネルの説明文（トピック）を上限に合わせる</b>（配信の回に自動・既定オン）</label></div>
@@ -21875,13 +21876,13 @@ function subSlimHtml(d){
   if(!o)return '';
   if(o.on)
     return '<div class="note2" id="subSlimLine" style="margin:2px 0 0">'
-      +'カードの共通の説明文（粗利の「Amazon FBA で売った場合〜」）は'
-      +'<b>外してあります</b>（#はじめに の「カードの読み方」に載せています）。</div>';
+      +'<b>短いカード</b>（1項目1行・数字だけ）で出しています。前提の説明は'
+      +' #はじめに の「カードの読み方」に載せています。</div>';
   var b=(o.plans||[]).filter(function(r){ return +r.n>0; }).map(function(r){
     return esc(String(r.name||r.key))+'：'+mwN(+r.n)+'枚'; });
   return '<div class="note2" id="subSlimLine" style="margin:2px 0 0">'
-    +'⚙「カードの共通の説明文を外す」をオンにすると、出ているカードが '
-    +'<b>'+mwN(+o.total||0)+'枚</b> 書き換わります'
+    +'⚙「カードの共通の説明文を外す」をオンにすると、出ているカードが <b>短いカード</b>に '
+    +'<b>'+mwN(+o.total||0)+'枚</b> 書き換わります（次の配信で・通知は鳴りません）'
     +(b.length?('（'+b.join('／')+'）'):'')
     +'。<span style="opacity:.8">先に #はじめに の「カードの読み方」を'
     +'貼り替えてから、オンにして配信してください。</span></div>';
@@ -22208,6 +22209,9 @@ function gdPinSeenSet(id,hash){
 /* 出す文の一覧（共通＋チャンネルごと）。 */
 function gdPinList(){
   var G=PJ_SUBGUIDE, o=gdCfg();
+  /* 8.141 ⚙「カードの共通の説明文を外す」がオンなら、短いカード用の読み方（前提の説明と会員便の送料表）。 */
+  o=Object.assign({},o,{ cardShort:!!(($('subCardSlim')||{}).checked),
+    shipTable:PJ_SHOPCSV.planShipText('light',subBoxOn()?subBoxTiers():PJ_SHOPCSV.tiersOf(($('mwSubTiers')||{}).value||'')) });
   var plans=SUBPLAN.list(subCfgAll());
   var ones=SUBPLAN.oneList(subCfgAll());
   var of=function(k){
@@ -34327,7 +34331,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v391';   // sw.js の const V と必ず同じ値にする
+var APP_V='v392';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

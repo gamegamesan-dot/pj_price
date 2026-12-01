@@ -212,11 +212,101 @@
     return (num(maxQty) > 0 ? ("お一人 " + Math.round(num(maxQty)) + "点まで／") : "")
       + "残り " + n + "点";
   }
+  /* ===== 8.141（カジの依頼）短いカード（⚙「カードの共通の説明文を外す」がオンのとき・opt.compact）=====
+     1項目1行・数字だけ。前提の説明（粗利・赤字にならない売値・手残りの前提、会員便の重さ別の表）は
+     #はじめに の「カードの読み方」に1回だけ載せる（shared/subguide.js の pinCommon）。
+       商品名（見出し）／JAN／ジャンル／仕入れ価格／Amazon（カート・12/1 21時）／粗利の目安（率）／
+       値動き／ライバル／赤字にならない売値／手残りの目安／購入できる数／送料（1点の会員便の額だけ）／購入リンク
+     ・機種の記号（ACCE など）は出さない（会員には意味が分からないため）。ジャンルは opt.genreJa
+     ・総合の札・売れ行きは出さない（カジの依頼の一覧のとおり）
+     ・1点ものは 状態・メモ も1行ずつ（写真は今までどおり）
+     ・無料の人に見せるカード（opt.free）は今までの形のまま（ここは通らない） */
+  function mdShort(t) {   // 1行に収める（改行を空白に）
+    return s(t).replace(/[\r\n]+/g, " ").trim();
+  }
+  function amzShort(x) {
+    var r = x || {};
+    var b = s(r.amz_basis).trim();
+    var t = Date.parse(s(r.amz_at));
+    var w = "";
+    if (isFinite(t)) {
+      var d = new Date(t + 9 * 3600000);
+      w = (d.getUTCMonth() + 1) + "/" + d.getUTCDate() + " " + d.getUTCHours() + "時";
+    }
+    var a = [b, w].filter(function (v) { return !!v; });
+    return a.length ? ("（" + a.join("・") + "）") : "";
+  }
+  /* 送料：この品を1点買ったときの会員便の額だけ。プレミアムは「送料無料」。 */
+  function shipOne(x, opt) {
+    var o = opt || {};
+    var k = s(o.planKey);
+    if (k === "premium" || k === "one_pre") return "送料無料";
+    var S = shopMod();
+    var yen1 = 0;
+    if (S && typeof S.weightOf === "function" && typeof S.shipSteps === "function") {
+      var w = S.shipWay(x || {}, o);
+      var g = Math.round(S.weightOf(x || {}, o));
+      if (g > 0 && (w.sure || g)) {
+        var st = S.shipSteps(g, { tiers: o.tiers, unit: S.shipUnit(x || {}, o) });
+        yen1 = st ? Math.round(num(st.yen1)) : 0;
+      }
+    }
+    if (!(yen1 > 0)) return "送料はお会計で表示";
+    var all = (k === "all" || k.indexOf("all_") === 0);
+    return "会員便 " + yen(yen1) + (all ? "（プレミアム会員は送料無料）" : "");
+  }
+  function cardShort(it, o) {
+    var x = it || {}, opt = o || {};
+    var jan = s(x.jan);
+    var left = Math.max(0, Math.round(
+      (x.left === undefined || x.left === null) ? num(x.qty) : num(x.left)));
+    var L = [];
+    if (jan) L.push("JAN `" + jan + "`");
+    if (s(opt.genreJa).trim()) L.push("ジャンル：" + s(opt.genreJa).trim());
+    if (s(x.cond).trim())
+      L.push("状態：" + mdShort(s(x.cond).trim() + (s(x.cond_note).trim() ? ("（" + s(x.cond_note).trim() + "）") : "")).slice(0, 200));
+    L.push("仕入れ価格 " + yen(x.price));
+    if (num(x.amz_price) > 0) L.push("Amazon " + yen(x.amz_price) + amzShort(x));
+    if (x.gross !== null && x.gross !== undefined) {
+      var pct = (num(x.price) > 0) ? Math.round(num(x.gross) / num(x.price) * 100) : null;
+      L.push("粗利の目安 " + yen(x.gross) + ((pct === null) ? "" : ("（" + pct + "%）")));
+    }
+    var G = guideMod();
+    var gopt = opt.guide || {};
+    var S2 = shopMod();
+    if (S2 && typeof S2.shipWay === "function") {
+      var w2 = S2.shipWay(x, opt), g2 = {};
+      for (var gk in gopt) if (Object.prototype.hasOwnProperty.call(gopt, gk)) g2[gk] = gopt[gk];
+      g2.shipKey = w2.key; g2.shipName = w2.name; g2.shipSure = !!w2.sure;
+      gopt = g2;
+    }
+    var sl = (G && typeof G.shortOf === "function") ? G.shortOf(x, gopt, s(opt.planKey), opt.now) : [];
+    for (var i = 0; i < sl.length; i++) L.push(sl[i].name + "：" + mdShort(sl[i].value).slice(0, 300));
+    L.push("購入できる数：" + mdShort(leftText(left, x.qty, opt.maxQty, opt.maxText)));
+    L.push("送料：" + shipOne(x, opt));
+    if (s(x.note).trim()) L.push("メモ：" + mdShort(x.note).slice(0, 300));
+    var u = x.one_id ? oneUrl(opt.domain, x.one_id) : buyUrl(opt.domain, jan);
+    L.push(left ? (u ? ("[購入する](" + u + ")") : "**準備中**（本番はここに購入リンクが入ります）")
+                : "**完売しました**（次の配信をお待ちください）");
+    var mark = s(opt.mark);
+    var e = {
+      title: ((mark ? (mark + "｜") : "") + nameJa(x.name) || jan).slice(0, 200),
+      description: L.join("\n").slice(0, 4000),
+      url: (jan || x.asin) ? amzUrl(jan, x.asin) : undefined,
+      color: left ? (num(opt.color) || COLOR) : SOLD_COLOR,
+      fields: [],
+      footer: opt.note ? { text: s(opt.note).slice(0, 2048) } : undefined
+    };
+    if (s(opt.picUrl).trim()) e.image = { url: s(opt.picUrl).trim() };
+    return e;
+  }
   /* 1商品ぶんの箱。
      it … { jan, name, asin, price, gross, left, qty, size_tier, size_g }
      o  … { domain, maxQty, shipJa, head, color, mark, note } */
   function card(it, o) {
     var x = it || {}, opt = o || {};
+    /* 8.141 短いカード（無料の人に見せるカードは今までの形）。 */
+    if (opt.compact && !opt.free) return cardShort(x, opt);
     var jan = s(x.jan);
     /* left（残り）が無ければ qty をそのまま残りとする（配信したて）。 */
     var left = Math.max(0, Math.round(
@@ -354,6 +444,8 @@
   }
   var API = {
     nameJa: nameJa, oneUrl: oneUrl, card: card, cardLen: cardLen, split: split, kishuJa: kishuJa,
+    /* 8.141 短いカード。 */
+    cardShort: cardShort, shipOne: shipOne, amzShort: amzShort,
               buyUrl: buyUrl, domainOf: domainOf, shipText: shipText,
               amzWhen: amzWhen, jstShort: jstShort, CARD_V: CARD_V, amzUrl: amzUrl, shipTier: shipTier,
               shipJa: shipJa, leftText: leftText, yen: yen,
