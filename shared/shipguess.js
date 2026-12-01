@@ -77,8 +77,15 @@
   ];
   /* 分からない品の既定（**大きめ**に寄せる・⚙で変えられる）。 */
   var UNKNOWN = { ja: "分からない", way: "box60", g: 800 };
-  /* ⚙「出さない種類（言葉）」の既定。 */
-  var NG = ["ポスター"];
+  /* ⚙「出さない種類（言葉）」の既定。
+     8.138（カジの依頼・2026-12-01）B2 タペストリーもポスターと同じく会員向けのリストに出さない
+     （「スリム」「ミニ」のタペストリーはクリックポストに入るので出す・NG_EXCEPT）。 */
+  var NG = ["ポスター", "タペストリー"];
+  /* 前の既定（「ポスター」だけ）のまま⚙に控えてある値は、いまの既定として読む
+     （⚙を一度も変えていない人にも、タペストリーが効くように）。 */
+  var NG_OLD = "ポスター";
+  /* その言葉でも、名前にこの言葉が入っていれば外さない（スリム・ミニのタペストリーはクリックポストに入る）。 */
+  var NG_EXCEPT = { "タペストリー": ["スリム", "ミニ"] };
 
   function words(v) {
     return s(v).split(/[,、\n\r、　 ]+/).map(function (x) {
@@ -104,7 +111,9 @@
   }
   function optOf(cfg) {
     var o = cfg || {};
-    var ng = words(o.sgNg === undefined ? NG.join(",") : o.sgNg);
+    var raw = (o.sgNg === undefined || o.sgNg === null) ? NG.join(",") : s(o.sgNg);
+    if (raw.trim() === NG_OLD) raw = NG.join(",");
+    var ng = words(raw);
     var add = rows(o.sgTable);
     var M = shipMod(), uw = "";
     try { uw = s(M.wayOf(s(o.sgUnknownWay) || UNKNOWN.way).key); }
@@ -122,8 +131,12 @@
   function ngOf(name, cfg) {
     var o = (cfg && cfg.ng) ? cfg : optOf(cfg);
     var t = s(name);
-    for (var i = 0; i < o.ng.length; i++)
-      if (o.ng[i] && t.indexOf(o.ng[i]) >= 0) return o.ng[i];
+    for (var i = 0; i < o.ng.length; i++) {
+      if (!o.ng[i] || t.indexOf(o.ng[i]) < 0) continue;
+      var ex = NG_EXCEPT[o.ng[i]] || [], skip = false;
+      for (var j = 0; j < ex.length; j++) if (t.indexOf(ex[j]) >= 0) skip = true;
+      if (!skip) return o.ng[i];
+    }
     return "";
   }
   /* 名前から種類を見分ける（当たらなければ null）。 */
@@ -243,7 +256,7 @@
     });
     return out;
   }
-  var API = { KINDS: KINDS, UNKNOWN: UNKNOWN, NG: NG, WHY_JA: WHY_JA,
+  var API = { KINDS: KINDS, UNKNOWN: UNKNOWN, NG: NG, NG_EXCEPT: NG_EXCEPT, WHY_JA: WHY_JA,
               WHY_ORDER: WHY_ORDER,
               sumPicked: sumPicked,
               optOf: optOf, words: words, rows: rows, wayJa: wayJa,

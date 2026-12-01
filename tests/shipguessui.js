@@ -85,13 +85,15 @@ console.log('=== ① ⚙の欄と既定 ===');
     opt:SHIPGUESS.optOf(subPickCfg()) }));
   console.log('   '+JSON.stringify(t));
   ok(t.on===true,'★★★既定で「採寸が無い品に既定を当てる」');
-  ok(t.ng==='ポスター',
-     '★★★「出さない種類」の既定は ポスター（カジの判断）');
+  ok(t.ng==='ポスター,タペストリー',
+     '★★★「出さない種類」の既定は ポスター・タペストリー（カジの判断・8.138）');
   ok(t.way==='box60'&&t.g==='800',
      '★★★分からない品の既定は宅配便（60）800g（大きめ）');
   ok(t.table==='','★種類を足す欄は空から');
-  ok(t.opt.ng.join(',')==='ポスター'&&t.opt.unknown.g===800,
+  ok(t.opt.ng.join(',')==='ポスター,タペストリー'&&t.opt.unknown.g===800,
      '★★⚙を1か所で読む（shared/shipguess.js）');
+  /* 8.138 ここから下は、タペストリーを外さない⚙（前からの送り方の目安）で見る。 */
+  await p.evaluate(()=>{ $('sgNg').value='ポスター,下敷き'; });
 }
 
 console.log('\n=== ② 案の行に目安が付く ===');

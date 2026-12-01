@@ -174,6 +174,76 @@ export const Q_SUB_WEEK =
   "SELECT week, substr(cust,-4) AS c4, COALESCE(plan,'') AS plan, COUNT(DISTINCT order_id) AS orders, "
   + "SUM(MAX(0, qty - back)) AS n, SUM(CASE WHEN COALESCE(canceled_at,'')<>'' THEN 1 ELSE 0 END) AS canceled "
   + "FROM sub_buy GROUP BY week, cust ORDER BY week DESC, n DESC LIMIT 40";
+/* ===== 8.138（カジの依頼）送料が足りないまま売れた注文 =====
+   会員用の商品の注文（sub_order＝注文CSV・sub_buy＝webhook）の品ごとに、いまの⚙で
+   「会員から受け取る額（会員便の段・1点）」と「実際の送料（⚙ 売り方ごとの送料）」を比べる。
+   決まりは pj-sync の subShipInfo と同じ（shared/shopcsv.js・shared/sellway.js）。
+   ・売れたときの⚙（箱ものの送料用の重さの入／切・段）が今と違えば、そのときの額とは違う（目安）
+   ・注文は Shopify では**合計の重さ**で送料が決まるので、1点ずつの比べは目安
+   ・ログに出すのは 注文番号・日付・送り方・額だけ（商品名・JAN・お客さんの情報は出さない） */
+const REQ = createRequire(import.meta.url);
+const SHOPCSV = REQ("../shared/shopcsv.js");
+const SELLWAY = REQ("../shared/sellway.js");
+export const Q_SHIP_SHORT_ORDERS =
+  "SELECT o.order_no AS order_no, substr(COALESCE(o.at,o.created_at,''),1,10) AS day, o.jan AS jan, o.qty AS qty, "
+  + "COALESCE(b.ship_way,'') AS ship_way, a.size_tier AS size_tier, a.size_cm3 AS size_cm3, a.size_long AS size_long, "
+  + "a.size_wid AS size_wid, a.size_hei AS size_hei, a.size_g AS size_g, "
+  + "(SELECT s.kishu FROM mw_stock s WHERE s.jan=o.jan LIMIT 1) AS kishu "
+  + "FROM (SELECT order_no, jan, SUM(qty) AS qty, MIN(at) AS at, MIN(created_at) AS created_at FROM sub_order GROUP BY order_no, jan "
+  + "UNION SELECT order_no, jan, SUM(qty) AS qty, MIN(at) AS at, MIN(created_at) AS created_at FROM sub_buy "
+  + "WHERE COALESCE(canceled_at,'')='' GROUP BY order_no, jan) o "
+  + "LEFT JOIN mw_sub b ON b.jan=o.jan LEFT JOIN mw_amz a ON a.jan=o.jan "
+  + "WHERE o.jan GLOB '[0-9]*' ORDER BY day DESC LIMIT 1000";
+export function shipShortRows(rows, st) {
+  const o = st || {};
+  const gd = {};
+  for (const k of Object.keys(o)) if (/^gd[A-Z_]/.test(k)) gd[k] = o[k];
+  const gameV = o.mwSubGameG;
+  const gameG = (gameV === undefined || gameV === null || gameV === "") ? 100
+    : (isFinite(Number(gameV)) && Number(gameV) >= 0 ? Math.round(Number(gameV)) : 100);
+  const addG = (isFinite(Number(o.mwSubAddG)) && Number(o.mwSubAddG) > 0) ? Math.round(Number(o.mwSubAddG)) : 0;
+  const boxOn = !!o.subBoxOn;
+  const tiers = boxOn ? SHOPCSV.tiersBox(SHOPCSV.tiersOf(o.mwSubTiers || ""), SELLWAY.boxCosts(gd))
+    : SHOPCSV.tiersOf(o.mwSubTiers || "");
+  const opt = { gameG: gameG, addG: addG, thinKishu: String(o.mwSubThinKishu || ""), tiers: tiers, boxOn: boxOn };
+  const seen = {}, line = {}, out = { orders: 0, lines: 0, short: [], box_on: boxOn };
+  for (const r of (rows || [])) {
+    const no = String(r.order_no || "");
+    /* 同じ注文が注文CSV と webhook の両方に入っていることがある（1行にまとめる）。 */
+    const lk = no + "|" + String(r.jan || "");
+    if (line[lk]) continue;
+    line[lk] = 1;
+    if (!seen[no]) { seen[no] = 1; out.orders++; }
+    out.lines++;
+    const w = SHOPCSV.shipWay(r, opt);
+    const g = Math.round(SHOPCSV.weightOf(r, opt));
+    const s1 = g > 0 ? SHOPCSV.shipSteps(g, { tiers: tiers, unit: SHOPCSV.shipUnit(r, opt) }) : null;
+    const got = s1 ? (Number(s1.yen1) || 0) : 0;
+    const sh = SELLWAY.shortOf(w.key, got, Object.assign({}, gd, { shipName: w.name }));
+    if (!(w.sure && w.name && !w.thin && sh.short)) continue;
+    out.short.push({ order_no: no, day: String(r.day || ""), qty: Number(r.qty) || 0,
+                     way: w.name, got: got, cost: sh.cost, gap: sh.gap });
+  }
+  return out;
+}
+function yenT(v) { return "\u00a5" + Math.round(Number(v) || 0).toLocaleString("en-US"); }
+export function shipShortText(x) {
+  const o = x || {}, out = [];
+  out.push("注文 " + (o.orders || 0) + "件（会員用の商品の行 " + (o.lines || 0) + "）を、いまの⚙で比べました"
+    + "（箱ものの送料用の重さ：" + (o.box_on ? "入" : "切") + "）。");
+  const by = {};
+  for (const r of (o.short || [])) (by[r.order_no] = by[r.order_no] || []).push(r);
+  const nos = Object.keys(by);
+  if (!nos.length) { out.push("送料が足りないまま売れた注文：0件"); return out; }
+  out.push("送料が足りないまま売れた注文：" + nos.length + "件（1点ずつの目安。Shopify は注文の合計の重さで送料を決めます）");
+  for (const no of nos.slice(0, 60)) {
+    const a = by[no];
+    out.push("・注文 " + clean(no, 20) + "（" + clean(a[0].day, 10) + "）" + a.map((r) =>
+      clean(r.way, 20) + " " + r.qty + "点：会員から " + yenT(r.got) + "／実際 " + yenT(r.cost) + "・不足 " + yenT(r.gap)).join("／"));
+  }
+  if (nos.length > 60) out.push("ほか " + (nos.length - 60) + "件");
+  return out;
+}
 /* 8.125 モニター（ボタンで始める）の数（状態ごと・数だけ。Discord の番号・コードは出さない）。 */
 export const Q_MON_COUNT =
   "SELECT COALESCE(state,'') AS state, COUNT(*) AS n, "
@@ -469,6 +539,17 @@ function main() {
       const last = (k.rows || []).filter((r) => r.k === "shop.discount.test")[0];
       if (!last) console.log("（まだ試していません）");
       else for (const line of discTestText(last.v)) console.log(line);
+    }
+  }
+  if (args.includes("--ship-short")) {
+    const w = q(Q_SHIP_SHORT_ORDERS);
+    const st = q(Q_X);
+    console.log("\n=== 送料が足りないまま売れた注文（会員用の商品・いまの⚙で比べた目安）===");
+    if (!w.ok) console.log("読めませんでした：" + clean(w.err, 200));
+    else {
+      let set = {};
+      try { set = (JSON.parse(((st.rows || [])[0] || {}).v || "{}").settings) || {}; } catch (e) { set = {}; }
+      for (const line of shipShortText(shipShortRows(w.rows, set))) console.log(line);
     }
   }
   if (args.includes("--mon-count")) {

@@ -2217,7 +2217,7 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="note2" style="margin:10px 0 2px"><b>採寸が無い品（送り方の目安）</b></div>
         <div class="note2" style="margin:0 0 6px">Amazon に採寸が無い品（グッズはほとんど）は送り方が決められず、会員に出せていませんでした。<b>商品名の言葉から種類を見分けて、送り方と重さの既定を当てます</b>（当てた値は<b>目安</b>です）。<b>迷う種類は大きめの区分</b>に寄せ、<b>重さは必ず入れます</b>（Shopify は重さの段で送料を決めるため）。<b>「分からない」に当てた品は案に印が出ます</b>（自動では出しません）。</div>
         <div class="chk cfgprice"><input type="checkbox" id="sgOn" checked><label for="sgOn" style="flex:1"><b>採寸が無い品に既定を当てる</b>（切ると今までどおり「送り方 未確認」のままです）</label></div>
-        <div class="rowv cfgprice"><label for="sgNg">出さない種類（言葉）</label><input type="text" id="sgNg" value="ポスター" placeholder="ポスター" inputmode="text"></div>
+        <div class="rowv cfgprice"><label for="sgNg">出さない種類（言葉）</label><input type="text" id="sgNg" value="ポスター,タペストリー" placeholder="ポスター,タペストリー" inputmode="text"></div>
         <div class="note2" style="margin:0 0 6px">この言葉が商品名に入っている品は、<b>案にも配信にも入れません</b>（既定は<b>ポスター</b>＝レターパックでは送れないため）。外した件数は案のまとめに出ます。読点・カンマ・改行で区切れます。</div>
         <div class="row cfgprice"><label for="sgUnknownWay">分からない品の既定：送り方／重さ</label><select id="sgUnknownWay"><option value="cp">クリックポスト</option><option value="letter">レターパックプラス</option><option value="compact">宅急便コンパクト</option><option value="box60" selected>宅配便（60サイズ）</option><option value="box80">宅配便（80サイズ）</option></select><input type="number" id="sgUnknownG" value="800" step="50" min="0" max="30000" inputmode="numeric"><span class="unit">g</span></div>
         <div class="rowv cfgprice"><label for="sgTable">種類を足す（1行 <code>言葉=送り方,重さ</code>）</label><textarea id="sgTable" rows="2" placeholder="ドラマCD=クリックポスト,120"></textarea></div>
@@ -21864,7 +21864,9 @@ function subPlanRender(){
         +'・そのまま '+mwN(+p.keep||0)+'）'
         /* 8.137 全件：粗利の目安が下限に満たなくて新しく出さない品の数。 */
         +((p.gross_min!==null&&p.gross_min!==undefined)
-          ?('　粗利の目安が '+yen(+p.gross_min)+' 未満・分からない品 '+mwN(+p.low_gross||0)+'件は出しません（粗利の大きい順）'):'')
+          ?('　粗利の目安が '+yen(+p.gross_min)+' 未満・分からない品 '+mwN(+p.low_gross||0)+'件は出しません（粗利の大きい順）'
+            /* 8.138 会員から受け取る送料が実際の送料より安い品。 */
+            +'　送料が足りない品 '+mwN(+p.ship_short||0)+'件も出しません'):'')
         +(p.ch?'':'<span style="color:var(--bad)">　チャンネルID なし</span>')
         +'</div>');
       if(!items.length){
@@ -34192,7 +34194,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v388';   // sw.js の const V と必ず同じ値にする
+var APP_V='v389';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

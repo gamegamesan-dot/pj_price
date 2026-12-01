@@ -13483,7 +13483,7 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
   const want = e.editOnly ? 0 : ((nm === undefined || nm === null) ? want0
     : Math.max(0, Math.min(want0, Math.round(Number(nm) || 0))));
   let newN = 0;
-  let lowGross = 0;
+  let lowGross = 0, shipShort = 0;
   /* 8.52 まず出せる行を**ぜんぶ**集めて、並べ替えてから件数を数える。 */
   const cand = [];
   for (const r of (rows || [])) {
@@ -13534,6 +13534,10 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
       if (g === null || g === undefined || !isFinite(Number(g)) || Number(g) < (Number(plan.grossMin) || 0)) {
         lowGross++; continue;
       }
+      /* 8.138（カジの依頼）会員から受け取る送料が実際の送料より安い品（⚠ 送料が足りません）は、
+         ⚙「送料が足りない品は自動では出さない」に関係なく、全件のチャンネルには**新しく出さない**。
+         送り方を実額に合わせれば（⚙「箱ものは送料用の重さで実額を取る」）戻る。 */
+      if (subShipInfo(r, cfg || {}).short) { shipShort++; continue; }
     }
     /* 8.80 MW で在庫が切れた品・Shopify の在庫を戻せなかった品は完売。 */
     const mwOut = subMwOut(r, cfg) || !!((e.out || {})[String(r.jan)]);
@@ -13598,6 +13602,8 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
   }
   /* 8.137 粗利が足りなくて新しく出さなかった品の数（予定の画面に出す）。 */
   out.lowGross = lowGross;
+  /* 8.138 送料が足りなくて新しく出さなかった品の数。 */
+  out.shipShort = shipShort;
   return out;
 }
 /* 今日の配信の予定（画面の「予定を見る」と、配信の中身の両方に使う）。 */
@@ -13637,6 +13643,7 @@ async function subPlanBuild(env) {
       /* 8.137 全件：粗利の目安の下限と、それに満たなくて新しく出さない品の数。 */
       gross_min: (p.key === "all") ? (Number(p.grossMin) || 0) : null,
       low_gross: Number(pick.lowGross) || 0,
+      ship_short: Number(pick.shipShort) || 0,
       items: pick.map((x) => {
         /* 8.27（カジの依頼3）配る前に送料の区分が見えるように返す。 */
         const sh = subShipInfo(x, cfg);

@@ -172,6 +172,44 @@ console.log('=== ③c 粗利の目安の下限と並び（8.137・カジの依�
   await setCfg();
 }
 
+console.log('=== ③d 送料が足りない品・タペストリー（8.138・カジの依頼）===');
+{
+  /* 箱もの（宅配便）で、会員便の段では ¥600 しか受け取れない品。 */
+  await env.DB.prepare(`INSERT INTO mw_stock (jan,sha,idx,kishu,name,stock,row_hash,seen_at,created_at,pick)
+    VALUES ('4902370550921','い',0,'figure','箱の品',9,'h',?1,?1,1)`).bind(at).run();
+  await env.DB.prepare(`INSERT INTO mw_amz (jan,asin,name,price,fee_total,size_tier,size_g,size_long,size_wid,size_hei,rank,rank_cat,new_n,amz,checked_at,basis,price_at)
+    VALUES ('4902370550921','B0D1GSZJ8T','箱の品',9000,1200,'m',900,30,20,15,12000,'ゲーム',4,0,?1,'カート',?1)`).bind(at).run();
+  await env.DB.prepare(`INSERT INTO mw_sub (jan,on_sale,max_qty,price,grades,put_at,loaded_at,at,created_at)
+    VALUES ('4902370550921',1,3,3645,'',?1,?1,?1,?1)`).bind(at).run();
+  /* B2 タペストリー（ポスターと同じく会員向けのリストに出さない）。 */
+  await item('4902370550922',{});
+  await env.DB.prepare(`UPDATE mw_amz SET name='作品名 B2タペストリー' WHERE jan='4902370550922'`).run();
+  await setCfg({ subLimNAll:'20' });
+  let pl=await api('/sub/plan');
+  let pa=(pl.plans||[]).filter((p)=>p.key==='all')[0]||{};
+  let fresh=(pa.items||[]).filter((x)=>!x.sent).map((x)=>x.jan);
+  console.log('   '+JSON.stringify({ fresh, ship_short:pa.ship_short }));
+  ok(fresh.indexOf('4902370550921')<0&&pa.ship_short===1,'★★★会員から受け取る送料が実際の送料より安い品は、全件のチャンネルに新しく出さない（件数を予定に返す）');
+  ok(fresh.indexOf('4902370550922')<0,'★★★B2 タペストリーは会員向けのリストに出さない（出さない種類の既定に入れた）');
+  /* ⚙「箱ものは送料用の重さで実額を取る」を入れれば、実額を受け取るので出る。 */
+  await setCfg({ subLimNAll:'20', subBoxOn:true });
+  pl=await api('/sub/plan');
+  pa=(pl.plans||[]).filter((p)=>p.key==='all')[0]||{};
+  fresh=(pa.items||[]).filter((x)=>!x.sent).map((x)=>x.jan);
+  ok(fresh.indexOf('4902370550921')>=0&&pa.ship_short===0,'★★送料を実額に合わせれば（⚙ 箱ものは送料用の重さ）出る');
+  /* 前の既定（「ポスター」だけ）のまま⚙に控えてあっても、タペストリーは出さない。 */
+  await setCfg({ subLimNAll:'20', sgNg:'ポスター' });
+  pl=await api('/sub/plan');
+  fresh=((((pl.plans||[]).filter((p)=>p.key==='all')[0])||{}).items||[]).map((x)=>x.jan);
+  ok(fresh.indexOf('4902370550922')<0,'★★⚙に前の既定（ポスター）が控えてあっても、タペストリーは出さない');
+  await setCfg({ subLimNAll:'20', sgNg:'ポスター,色紙' });
+  pl=await api('/sub/plan');
+  fresh=((((pl.plans||[]).filter((p)=>p.key==='all')[0])||{}).items||[]).map((x)=>x.jan);
+  ok(fresh.indexOf('4902370550922')>=0,'★⚙で言葉を変えた人は、その言葉のとおり（タペストリーを外していなければ出る）');
+  for(const j of ['21','22'])await env.DB.prepare(`DELETE FROM mw_sub WHERE jan=?`).bind('49023705509'+j).run();
+  await setCfg();
+}
+
 console.log('=== ④ 会員でない人の注文の知らせ ===');
 {
   const hook=async(o)=>{ told=[]; return await W.subNoMemHook(env,W.newRun('t'),o); };
