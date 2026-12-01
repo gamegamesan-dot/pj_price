@@ -100,6 +100,9 @@ console.log('=== ④ 見回り（新しい式で比べる）===');
   const d=await api('/os/diff');
   const x=(d.rows||[]).filter((r)=>r.jan===J)[0]||{};
   ok(x.amz_low===2500,'★★直しCSV の元（/os/diff）にいまの Amazon の最安値を返す');
+  /* 8.143 いちばん新しい Amazon の最安値を JAN ごとに返す（予定を見るの元）。 */
+  const an=await api('/os/amz',{ jans:[J,'4999999999999','x'] });
+  ok(an.ok&&an.asked===2&&an.n===1&&(an.rows[J]||{}).low===2500&&!an.rows['4999999999999'],'★★★POST /os/amz：いまの最安値（mw_amz.low）を返す・取れていない JAN は返さない');
   const pl=await api('/os/px');
   ok(((pl.rows||[]).filter((r)=>r.jan===J)[0]||{}).amz_low===2500,'★★値段だけの CSV の元（/os/px）にも返す');
 }

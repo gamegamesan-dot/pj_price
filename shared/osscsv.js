@@ -354,6 +354,21 @@
     }
     return out;
   }
+  /* 8.143 **比べるためだけ**：v393 までの式（卸値×1.1・目標利益を1円に丸めてから切り上げる）の値段。
+     12/1 の控えには、この式で pj が作った行と、途中で丸めない式の行が混ざっている。
+     照合・予定で「¥1 の違いは前の式の行」と数えるのに使う（値段を決めるのには使わない）。 */
+  function pxOldOf(it, opt) {
+    var o = opt || {};
+    var tax = taxCostOf(it);
+    var shipMw = yenCfg(o.ship, SHIP_DEF);
+    var amz = Math.round(num((it || {}).amzLow));
+    if (!(amz > 0)) amz = 0;
+    var mw = tax > 0 ? (tax + shipMw) : 0, cost = 0, ship = 0;
+    if (mw > 0 && (!amz || mw <= amz)) { cost = tax; ship = shipMw; }
+    else if (amz > 0) { cost = amz; }
+    else return 0;
+    return Math.ceil((cost + ship + yenCfg(o.pack, PACK_DEF) + profitOf(cost, o)) / (1 - payOf(o) / 100));
+  }
   /* pj-sync が⚙（settings）から値段の決めを読む（画面の osPxOpt と同じ読み方）。 */
   function optOf(st) {
     var o = st || {};
@@ -668,7 +683,7 @@
     pctOf: pctOf, yenOf: yenOf, priceOf: priceOf, gramsOf: gramsOf,
     /* 8.94 卸値（税込）＋目標利益＋決済手数料。 */
     PAY_DEF: PAY_DEF, SHIP_DEF: SHIP_DEF, PACK_DEF: PACK_DEF, payOf: payOf, taxCostOf: taxCostOf, profitOf: profitOf,
-    pxOf: pxOf, PX_COLS: PX_COLS, AMZ_PCT_DEF: AMZ_PCT_DEF, amzPctOf: amzPctOf, optOf: optOf, fixTitleOf: fixTitleOf, pxRowsOf: pxRowsOf, pxCsv: pxCsv, pxName: pxName,
+    pxOf: pxOf, pxOldOf: pxOldOf, PX_COLS: PX_COLS, AMZ_PCT_DEF: AMZ_PCT_DEF, amzPctOf: amzPctOf, optOf: optOf, fixTitleOf: fixTitleOf, pxRowsOf: pxRowsOf, pxCsv: pxCsv, pxName: pxName,
     qtyOf: qtyOf, costOf: costOf, picOk: picOk, picsOf: picsOf,
     tagNg: tagNg, tagsOf: tagsOf, whyNot: whyNot,
     rowOf: rowOf, picRows: picRows, rowsOf: rowsOf, split: split,

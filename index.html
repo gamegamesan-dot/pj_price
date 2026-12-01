@@ -14089,7 +14089,7 @@ function csvOsChkGo(){
   if(!raw){ note.innerHTML='この端末に控え（'+OS_FIX_KEY+'）がありません。12/1 に CSV を入れた端末で押してください。'; return null; }
   var fx=osFixRows(raw), hs=Object.keys(fx);
   var o=osOpt(), rows=(typeof csvList!=='undefined'?csvList:[]).filter(csvOsCan);
-  var res={ fix:hs.length, act:0, draft:0, seen:0, same:0, pxNg:[], stNg:[], items:[],
+  var res={ fix:hs.length, act:0, draft:0, seen:0, same:0, pxNg:[], stNg:[], items:[], px1:0, pxOld:0,
             src:{ mw:0, amz:0, none:0 } };
   hs.forEach(function(h){ if(fx[h].status==='active')res.act++; else if(fx[h].status==='draft')res.draft++; });
   var used={};
@@ -14101,7 +14101,11 @@ function csvOsChkGo(){
     if(z.live){ if(z.src==='amz')res.src.amz++; else if(z.amz)res.src.mw++; else res.src.none++; }
     var okP=(z.price===f.price), okS=(st===f.status);
     if(okP&&okS)res.same++;
-    if(!okP)res.pxNg.push({ h:h, was:f.price, now:z.price, src:z.src });
+    if(!okP){
+      res.pxNg.push({ h:h, was:f.price, now:z.price, src:z.src });
+      if(Math.abs(z.price-f.price)===1)res.px1++;
+      if(OSS.pxOldOf(it,o)===f.price)res.pxOld++;
+    }
     if(!okS)res.stNg.push({ h:h, was:f.status, now:st });
     res.items.push({ jan:it.jan, price:f.price, live:(f.status==='active')?1:0, src:z.src,
                      amz_low:it.amzLow||0, wholesale:it.wholesale||0 });
@@ -14110,7 +14114,8 @@ function csvOsChkGo(){
   if($('csvOsChkSave'))$('csvOsChkSave').disabled=!res.items.length;
   note.innerHTML='<div class="okbox">控え '+mwN(res.fix)+'件（出す '+mwN(res.act)+'・下書き '+mwN(res.draft)+'）'
     +'<br>出品リストの os- の行と突き合わせた '+mwN(res.seen)+'件：値段も状態も同じ <b>'+mwN(res.same)+'件</b>'
-    +'・値段が違う '+mwN(res.pxNg.length)+'件・状態が違う '+mwN(res.stNg.length)+'件'
+    +'・値段が違う '+mwN(res.pxNg.length)+'件（うち ¥1 だけ '+mwN(res.px1)+'件・12/1 の値段が前の式（途中で丸める）と同じ '+mwN(res.pxOld)+'件）'
+    +'・状態が違う '+mwN(res.stNg.length)+'件'
     +'<br>新しい式で出す品の内訳：MW '+mwN(res.src.mw)+'・Amazon 仕入れ '+mwN(res.src.amz)+'・Amazon データなし '+mwN(res.src.none)
     +(res.fix>res.seen?('<br>出品リストに行が無いので照合できない控え '+mwN(res.fix-res.seen)+'件：'
       +hs.filter(function(h){ return !used[h]; }).slice(0,20).map(function(h){
@@ -14141,26 +14146,62 @@ function csvOsChkSave(){
    CSV は Handle・Title（控えの題名・無ければ英題）・Option1・SKU・Variant Price・Status だけ（説明・画像・在庫は触らない）。
    読み込んだら「pj-sync に控える」で os_item に値段・出すか・仕入れの元・Amazon の最安値を入れる（そのあとの見回りの元）。 */
 var osRedo=null;
+/* 8.143（カジの指摘）Amazon 仕入れの判定と値段は、**いちばん新しい Amazon の最安値**
+   （pj-sync の mw_amz.low＝MW の Amazon 照合の取り込み・POST /os/amz）で出す。
+   出品リストに入れたときの値は古いことがある（例：連呪 ¥8,417 → いまの最安値 ¥2,787 で出し直す）。
+   新しい値が取れていない品だけ出品リストの値で代え、その件数を予定に出す。 */
 function csvOsRedoPlanGo(){
+  var note=$('csvOsRedoNote');
+  var rows=(typeof csvList!=='undefined'?csvList:[]).filter(csvOsCan);
+  var jans=[], seen={};
+  rows.forEach(function(r){ var j=String(r.jan||'').replace(/\D/g,''); if(j&&!seen[j]){ seen[j]=1; jans.push(j); } });
+  if(!syncUrl()||!syncApiKey()||!jans.length)
+    return Promise.resolve(csvOsRedoPlanShow(null,(!syncUrl()||!syncApiKey())?'pj-sync のURLとキーが⚙設定にありません':''));
+  note.textContent='pj-sync にいちばん新しい Amazon の最安値を聞いています…';
+  var map={}, bad='', parts=[];
+  for(var i=0;i<jans.length;i+=1000)parts.push(jans.slice(i,i+1000));
+  return parts.reduce(function(pr,part){
+    return pr.then(function(){
+      return fetch(syncUrl()+'/os/amz',{ method:'POST',
+        headers:{'X-PJ-Key':syncApiKey(),'content-type':'application/json'},
+        body:JSON.stringify({ jans:part }) })
+        .then(function(r){ return r.ok?r.json():null; })
+        .then(function(d){
+          if(!d||!d.ok||!d.rows||typeof d.rows!=='object'){ bad='pj-sync から読めませんでした（pj-sync のデプロイが要ります）'; return; }
+          Object.keys(d.rows).forEach(function(j){ map[j]=d.rows[j]; });
+        })['catch'](function(){ bad='pj-sync に届きませんでした'; });
+    });
+  },Promise.resolve()).then(function(){ return csvOsRedoPlanShow(bad?null:map,bad); });
+}
+function csvOsRedoPlanShow(amzNow,amzBad){
   var note=$('csvOsRedoNote');
   var raw=null;
   try{ raw=localStorage.getItem(OS_FIX_KEY); }catch(e){ raw=null; }
   var fx=raw?osFixRows(raw):{};
   var o=osOpt(), rows=(typeof csvList!=='undefined'?csvList:[]).filter(csvOsCan);
-  var res={ go:[], act:0, draft:0, why:{ amz:0, stock:0 }, src:{ mw:0, amz:0, none:0 }, pxCh:0, stCh:0, big:[], miss:0, noFix:!raw };
+  var res={ go:[], act:0, draft:0, why:{ amz:0, stock:0 }, src:{ mw:0, amz:0, none:0 }, pxCh:0, px1:0, pxOld:0, stCh:0, big:[], miss:0, noFix:!raw,
+            amzNew:0, amzOld:0, amzBad:String(amzBad||'') };
   var used={};
   rows.forEach(function(r){
     var it=csvOsItem(r), h=OSS.handleOf(it.jan), f=fx[h];
     if(used[h])return;
     if(!f){ res.miss++; return; }             // Shopify にまだ無い品（ふつうの書き出しで出す）
     used[h]=1;
+    /* いちばん新しい Amazon の最安値。取れていない品だけ出品リストの値で代える（件数を出す）。 */
+    var an=amzNow?amzNow[String(it.jan||'').replace(/\D/g,'')]:null;
+    if(an&&(+an.low||0)>0){ it.amzLow=Math.round(+an.low); res.amzNew++; }
+    else if((+it.amzLow||0)>0)res.amzOld++;
     var z=OSS.pxOf(it,o);
     if(!(z.price>0))return;
     var stock=(+it.qty||0)>0;
     var st=(z.live&&stock)?'active':'draft';
     if(st==='active'){ res.act++; if(z.src==='amz')res.src.amz++; else if(z.amz)res.src.mw++; else res.src.none++; }
     else{ res.draft++; if(!z.live)res.why.amz++; else res.why.stock++; }
-    if(z.price!==f.price)res.pxCh++;
+    if(z.price!==f.price){
+      res.pxCh++;
+      if(Math.abs(z.price-f.price)===1)res.px1++;
+      if(OSS.pxOldOf(it,o)===f.price)res.pxOld++;
+    }
     if(st!==f.status)res.stCh++;
     if(Math.abs(z.price-f.price)>=500)
       res.big.push({ h:h, name:String(r.titleJa||r.titleEn||'').slice(0,30), was:f.price, now:z.price, src:z.src, st:st });
@@ -14170,13 +14211,18 @@ function csvOsRedoPlanGo(){
   });
   res.big.sort(function(a,b){ return Math.abs(b.now-b.was)-Math.abs(a.now-a.was); });
   osRedo=res;
-  if($('csvOsRedoCsv'))$('csvOsRedoCsv').disabled=!res.go.length;
+  /* 新しい Amazon の値が読めなかったときは CSV を作らせない（古い値で Shopify を上書きしない）。 */
+  if($('csvOsRedoCsv'))$('csvOsRedoCsv').disabled=!res.go.length||!!res.amzBad;
   note.innerHTML='<div class="okbox">'
     +(res.noFix?'<b style="color:var(--bad)">この端末に 12/1 の控えがありません。</b>Shopify にある商品が分からないので、入れ直す行がありません。':'')
     +'入れ直す <b>'+mwN(res.go.length)+'件</b>：<b>出す '+mwN(res.act)+'</b>（MW '+mwN(res.src.mw)+'・Amazon 仕入れ '+mwN(res.src.amz)
     +'・Amazon データなし '+mwN(res.src.none)+'）／<b>下書き '+mwN(res.draft)+'</b>（Amazon の最安値の '+o.amzPct+'% 超え '+mwN(res.why.amz)
     +'・在庫なし '+mwN(res.why.stock)+'）'
-    +'<br>12/1 に入れた値段・状態から：値段が変わる '+mwN(res.pxCh)+'件・状態が変わる '+mwN(res.stCh)+'件'
+    +'<br>Amazon の最安値：<b>いちばん新しい値（pj-sync）'+mwN(res.amzNew)+'件</b>・'
+    +(res.amzOld?('<b style="color:var(--bad)">新しい値が取れず出品リストの値で代えた '+mwN(res.amzOld)+'件</b>'):'出品リストの値で代えた 0件')
+    +(res.amzBad?('<br><b style="color:var(--bad)">⚠ '+esc(res.amzBad)+'。全件を出品リストに入れたときの値で出しています（この予定で CSV を作らないでください）。</b>'):'')
+    +'<br>12/1 に入れた値段・状態から：値段が変わる '+mwN(res.pxCh)+'件（うち ¥1 だけ '+mwN(res.px1)
+    +'件・12/1 の値段が前の式（途中で丸める）と同じ '+mwN(res.pxOld)+'件）・状態が変わる '+mwN(res.stCh)+'件'
     +(res.miss?('<br>Shopify にまだ無い品（12/1 の控えに無い）'+mwN(res.miss)+'件は入れません（ふつうの書き出しで出してください）'):'')
     +'<br><b>値段が ¥500 以上変わる品 '+mwN(res.big.length)+'件</b>'
     +(res.big.length?('<div style="overflow-x:auto"><table style="width:100%;font-size:12px;border-collapse:collapse">'
@@ -14185,12 +14231,13 @@ function csvOsRedoPlanGo(){
         +'<td style="text-align:right">'+yen(x.was)+'</td><td style="text-align:right"><b>'+yen(x.now)+'</b></td>'
         +'<td>'+(x.src==='amz'?'Amazon':'MW')+'</td><td>'+(x.st==='active'?'出す':'下書き')+'</td></tr>'; }).join('')
       +'</table></div>'):'')
-    +'<br>値段は出品リストに入れたときの Amazon の最安値で出しています。古い行は、MW の候補から入れ直すと新しい値になります。</div>';
+    +'</div>';
   return res;
 }
 function csvOsRedoCsvGo(){
   var note=$('csvOsRedoNote');
   if(!osRedo||!osRedo.go.length){ note.textContent='先に「予定を見る」を押してください。'; return; }
+  if(osRedo.amzBad){ note.innerHTML+='<div style="color:var(--bad)">⚠ いちばん新しい Amazon の最安値が読めていないので、CSV は作りません。</div>'; return; }
   var name=OSS.pxName(new Date(),osSeqNext(),osRedo.go.length);
   var text=OSS.pxCsv(osRedo.go.map(function(x){ return { jan:x.jan, title:x.title, price:x.price, live:x.live }; }),osOpt());
   csvLastFiles=[{ name:name, text:text, label:'Shopify の入れ直し（'+osRedo.go.length+'件）' }];
@@ -34429,7 +34476,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v394';   // sw.js の const V と必ず同じ値にする
+var APP_V='v395';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

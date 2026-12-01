@@ -23,6 +23,7 @@ await p.evaluate(()=>{
     const url=String(u), b=(i||{}).body, m=String((i||{}).method||'GET');
     const res=(x)=>new Response(JSON.stringify(x),{status:200});
     if(/\/os\/px/.test(url)){ window.__q.push({ u:'ospx', m:m, b:b?JSON.parse(String(b)):null }); return m==='POST'?res({ ok:true, n:(JSON.parse(String(b||'{}')).items||[]).length }):res(window.__px||{ ok:true, rows:[] }); }
+    if(/\/os\/amz/.test(url)){ window.__q.push({ u:'osamz', b:JSON.parse(String(b||'{}')) }); return window.__amzNg?res({ ok:false }):res({ ok:true, rows:window.__amz||{} }); }
     if(/\/os\/put/.test(url)){ const bb=JSON.parse(String(b||'{}')); window.__q.push({ u:'osput', b:bb }); return res({ ok:true, n:(bb.items||[]).length }); }
     if(/\/whoami/.test(url))return res({ok:true,role:'admin',staff_key_set:true});
     return res({ ok:true });
@@ -135,7 +136,9 @@ console.log('=== ④c 新しい式で入れ直す（8.142）===');
       +'os-4902370550002,Shop G2,'+P(3000,3600)+',active\n'
       +'os-4902370550003,Shop G3,'+P(3000,3800)+',active\n');
     window.__q=[]; window.__dl=[];
-    const r=csvOsRedoPlanGo();
+    /* いちばん新しい Amazon の最安値（pj-sync）：2・3 は出品リストと同じ値・1 は取れていない */
+    window.__amz={ '4902370550002':{ low:3600, at:'2026-12-01T00:00:00Z' }, '4902370550003':{ low:3800, at:'2026-12-01T00:00:00Z' } };
+    const r=await csvOsRedoPlanGo();
     const plan=$('csvOsRedoNote').textContent;
     csvOsRedoCsvGo();
     await csvOsRedoDoneGo();
@@ -148,6 +151,63 @@ console.log('=== ④c 新しい式で入れ直す（8.142）===');
   ok(/os-4902370550001,Shop G1,[^\n]*,active/.test(t.csv)&&/os-4902370550002,Shop G2,[^\n]*,draft/.test(t.csv),'★★入れ直す CSV（題名は控えのまま・状態は新しい式）');
   const it=((t.put||{}).items||[]);
   ok(it.length===3&&it.every((x)=>x.src&&(x.live===0||x.live===1))&&/3件控えました/.test(t.note),'★★★読み込んだら pj-sync に値段・出すか・仕入れの元を控える');
+}
+
+console.log('=== ④d 予定は、いちばん新しい Amazon の最安値で出す（8.143）===');
+{
+  const t=await p.evaluate(async()=>{
+    const o=osOpt(), P=(w,a)=>PJ_OSSCSV.pxOf({ wholesale:w, amzLow:a },o).price;
+    /* 1：出品リストは ¥3,000（Amazon 仕入れ）→ いまは ¥9,000（MW 仕入れに変わる）
+       2：出品リストは ¥3,600（MW・下書き）→ いまは ¥2,000（Amazon 仕入れで出す・¥500 以上下がる）
+       3：新しい値が取れていない → 出品リストの ¥3,800 で代える（件数に出す）
+       控え：1 は前の式（途中で丸める）と同じ値段、3 は新しい式と同じ */
+    localStorage.setItem('__osfix_20261201','Handle,Title,Variant Price,Status\n'
+      +'os-4902370550001,Shop G1,'+P(3000,9000)+',active\n'
+      +'os-4902370550002,Shop G2,'+P(3000,3600)+',draft\n'
+      +'os-4902370550003,Shop G3,'+P(3000,3800)+',active\n');
+    window.__q=[]; window.__dl=[];
+    window.__amz={ '4902370550001':{ low:9000, at:'x' }, '4902370550002':{ low:2000, at:'x' } };
+    const r=await csvOsRedoPlanGo();
+    const asked=((window.__q.filter((x)=>x.u==='osamz')[0]||{}).b||{}).jans||[];
+    const plan=$('csvOsRedoNote').textContent;
+    csvOsRedoCsvGo(); await csvOsRedoDoneGo();
+    const put=((window.__q.filter((x)=>x.u==='osput')[0]||{}).b||{}).items||[];
+    /* 読めなかったとき */
+    window.__amzNg=true; window.__dl=[];
+    const r2=await csvOsRedoPlanGo();
+    const dis=$('csvOsRedoCsv').disabled; csvOsRedoCsvGo();
+    const ng={ bad:r2.amzBad, dis:dis, dl:window.__dl.length, note:$('csvOsRedoNote').textContent };
+    window.__amzNg=false;
+    return { asked:asked.length, amzNew:r.amzNew, amzOld:r.amzOld, plan,
+      go:r.go.map((x)=>x.jan.slice(-1)+':'+x.price+':'+(x.live?1:0)+':'+x.put.src+':'+x.put.amz_low),
+      want:['1:'+P(3000,9000)+':1:mw:9000','2:'+P(3000,2000)+':1:amz:2000','3:'+P(3000,3800)+':1:mw:3800'],
+      big:r.big.map((x)=>x.h.slice(-1)+':'+x.src), put:put.map((x)=>x.amz_low), ng };
+  });
+  console.log('   '+t.plan.replace(/\s+/g,' ').slice(0,260));
+  ok(t.asked===4&&t.amzNew===2&&t.amzOld===1,'★★★pj-sync にいちばん新しい Amazon の最安値を聞く・取れた件数と、出品リストの値で代えた件数');
+  ok(JSON.stringify(t.go)===JSON.stringify(t.want),'★★★Amazon 仕入れの判定と値段は新しい最安値で出す（古い値で Amazon 仕入れにしない）：'+t.go.join(' '));
+  ok(t.big.length===1&&t.big[0]==='2:amz'&&JSON.stringify(t.put)==='[9000,2000,3800]','★★¥500 以上変わる品も新しい値で数える・控える Amazon の最安値も新しい値');
+  ok(/いちばん新しい値（pj-sync）2件/.test(t.plan)&&/出品リストの値で代えた 1件/.test(t.plan),'★★★予定に件数を出す');
+  ok(!!t.ng.bad&&t.ng.dis&&t.ng.dl===0&&/CSV を作らないでください/.test(t.ng.note),'★★★新しい値が読めないときは、古い値のまま CSV を作らせない');
+}
+
+console.log('=== ④e 照合・予定：¥1 だけの違いと、前の式（途中で丸める）と同じ値段の件数（8.143）===');
+{
+  const t=await p.evaluate(async()=>{
+    const o=osOpt();
+    /* 卸値 2,999：新しい式（途中で丸めない）と前の式（丸める）で ¥1 ずれる卸値を探して使う */
+    let w=0; for(let x=2000;x<4000;x++){ const a=PJ_OSSCSV.pxOf({ wholesale:x },o).price, b=PJ_OSSCSV.pxOldOf({ wholesale:x },o); if(Math.abs(a-b)===1){ w=x; break; } }
+    const keep=csvList[3].mwWholesale; csvList[3].mwWholesale=w;
+    localStorage.setItem('__osfix_20261201','Handle,Title,Variant Price,Status\n'
+      +'os-4902370550004,Shop G4,'+PJ_OSSCSV.pxOldOf({ wholesale:w },o)+',active\n');
+    window.__amz={};
+    const c=csvOsChkGo(), cn=$('csvOsChkNote').textContent;
+    const r=await csvOsRedoPlanGo(), pn=$('csvOsRedoNote').textContent;
+    csvList[3].mwWholesale=keep;
+    return { w, c:[c.pxNg.length,c.px1,c.pxOld], r:[r.pxCh,r.px1,r.pxOld], cn, pn };
+  });
+  ok(t.w>0&&t.c.join()==='1,1,1'&&/うち ¥1 だけ 1件・12\/1 の値段が前の式（途中で丸める）と同じ 1件/.test(t.cn),'★★★照合：¥1 だけの違い・前の式と同じ値段の件数を出す');
+  ok(t.r.join()==='1,1,1'&&/うち ¥1 だけ 1件/.test(t.pn),'★★予定にも同じ件数');
 }
 
 console.log('=== ⑤ 発送待ちの「Amazon で仕入れる」===');

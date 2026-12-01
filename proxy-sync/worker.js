@@ -20554,6 +20554,35 @@ async function osCheck(env, run, opt) {
   res.ok = true;
   return res;
 }
+/* POST /os/amz … { jans:[…] } いちばん新しい Amazon の最安値（mw_amz.low＝MW の Amazon 照合の取り込み）を
+   JAN ごとに返す（8.143・読むだけ・管理者だけ）。画面の「新しい式で入れ直す：予定を見る」が、
+   出品リストに入れたときの古い値ではなく、この値で Amazon 仕入れの判定と値段を出す。
+   取れていない JAN（行が無い・最安値が無い）は返さない（画面が出品リストの値で代え、件数を出す）。 */
+const OS_AMZ_MAX = 2000;
+async function osAmzNow(env, body) {
+  const res = { ok: false, rows: {}, n: 0, asked: 0 };
+  const jans = [];
+  for (const x of (Array.isArray((body || {}).jans) ? body.jans : []).slice(0, OS_AMZ_MAX)) {
+    const j = String(x == null ? "" : x).replace(/\D/g, "");
+    if (janOk(j) && jans.indexOf(j) < 0) jans.push(j);
+  }
+  res.asked = jans.length;
+  const step = d1Step(1);
+  for (let i = 0; i < jans.length; i += step) {
+    const part = jans.slice(i, i + step);
+    const q = await env.DB.prepare(
+      `SELECT jan, low, price_at FROM mw_amz WHERE jan IN (${part.map(() => "?").join(",")})`)
+      .bind(...part).all();
+    for (const r of ((q && q.results) || [])) {
+      const low = Math.round(Number(r.low) || 0);
+      if (!(low > 0)) continue;
+      res.rows[String(r.jan)] = { low: low, at: String(r.price_at || "") };
+      res.n++;
+    }
+  }
+  res.ok = true;
+  return res;
+}
 /* GET /os/list … Shopify 用CSV を書き出した os- の商品の控え（8.85）。
    画面が「販売元（Vendor）の直しCSV」を作るのに使う（読むだけ・管理者だけ）。
    返すのは JAN・Handle・名前・書き出した日時だけ（卸値などは返さない）。 */
@@ -26460,6 +26489,10 @@ export default {
       if (request.method === "POST" && url.pathname === "/os/put") {
         const b = await request.json().catch(() => ({}));
         return json(await osPut(env, b), 200, origin);
+      }
+      if (request.method === "POST" && url.pathname === "/os/amz") {
+        const b = await request.json().catch(() => ({}));
+        return json(await osAmzNow(env, b), 200, origin);
       }
       if (request.method === "GET" && url.pathname === "/os/diff")
         return json(await osDiff(env, url), 200, origin);
