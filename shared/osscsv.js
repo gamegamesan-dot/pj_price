@@ -318,26 +318,37 @@
   /* 内訳つき。{ src（'mw'|'amz'|''）, buy（仕入れ値）, mw（MW の仕入れ値）, amz（Amazon の最安値）,
      wholesale, cost（MW は卸値（税込）・Amazon は最安値）, ship（MW 仕入れ送料・Amazon は 0）, pack, profit,
      pay（%）, fee, price, live（出す）, limit（Amazon 最安値 × ◯%）, amzPct, why（下書きの理由） } */
+  /* 8.142（カジの確認・2026-12-02）**途中で丸めない**。卸値×1.1・目標利益は小数のまま足し、最後の値段だけ切り上げる
+     （12/1 にストアへ入れた CSV と同じ。途中で1円に丸めていたので、約4割の品で ±¥1 ずれていた）。
+     表示用の cost・profit・fee は1円に丸めて返す（値段の計算には使わない）。 */
+  var EPS = 1e-9;
   function pxOf(it, opt) {
     var o = opt || {};
-    var tax = taxCostOf(it);
+    var w = num((it || {}).wholesale);
+    var tax = w > 0 ? w * TAX : 0;                 // 卸値（税込）・丸めない
     var shipMw = yenCfg(o.ship, SHIP_DEF);
     var amz = Math.round(num((it || {}).amzLow));
     if (!(amz > 0)) amz = 0;
-    var out = { src: "", buy: 0, mw: tax > 0 ? (tax + shipMw) : 0, amz: amz,
-                wholesale: Math.round(num((it || {}).wholesale)), cost: 0,
+    var mwBuy = tax > 0 ? (tax + shipMw) : 0;
+    var out = { src: "", buy: 0, mw: Math.round(mwBuy), amz: amz,
+                wholesale: Math.round(w), cost: 0,
                 ship: 0, pack: yenCfg(o.pack, PACK_DEF),
                 profit: 0, pay: payOf(o), fee: 0, price: 0,
                 live: true, limit: 0, amzPct: amzPctOf(o), why: "" };
-    if (out.mw > 0 && (!amz || out.mw <= amz)) { out.src = "mw"; out.cost = tax; out.ship = shipMw; }
-    else if (amz > 0) { out.src = "amz"; out.cost = amz; out.ship = 0; }
+    var cost = 0;
+    if (mwBuy > 0 && (!amz || mwBuy <= amz + EPS)) { out.src = "mw"; cost = tax; out.ship = shipMw; }
+    else if (amz > 0) { out.src = "amz"; cost = amz; out.ship = 0; }
     else return out;
-    out.buy = out.cost + out.ship;
-    out.profit = profitOf(out.cost, o);
-    out.price = Math.ceil((out.buy + out.pack + out.profit) / (1 - out.pay / 100));
+    var profit = num(o.profitBase) + cost * (num(o.profitRate) / 100);
+    if (!(profit > 0)) profit = 0;
+    var price = Math.ceil((cost + out.ship + out.pack + profit) / (1 - out.pay / 100) - EPS);
+    out.cost = Math.round(cost);
+    out.buy = Math.round(cost + out.ship);
+    out.profit = Math.round(profit);
+    out.price = price;
     out.fee = out.price - out.buy - out.pack - out.profit;
-    if (amz > 0) out.limit = Math.floor(amz * out.amzPct / 100);
-    if (out.src === "mw" && amz > 0 && out.price > out.limit) {
+    if (amz > 0) out.limit = Math.floor(amz * out.amzPct / 100 + EPS);
+    if (out.src === "mw" && amz > 0 && price > amz * out.amzPct / 100 + EPS) {
       out.live = false;
       out.why = "値段が Amazon の最安値の " + out.amzPct + "% を超える";
     }

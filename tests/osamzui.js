@@ -23,7 +23,7 @@ await p.evaluate(()=>{
     const url=String(u), b=(i||{}).body, m=String((i||{}).method||'GET');
     const res=(x)=>new Response(JSON.stringify(x),{status:200});
     if(/\/os\/px/.test(url)){ window.__q.push({ u:'ospx', m:m, b:b?JSON.parse(String(b)):null }); return m==='POST'?res({ ok:true, n:(JSON.parse(String(b||'{}')).items||[]).length }):res(window.__px||{ ok:true, rows:[] }); }
-    if(/\/os\/put/.test(url)){ window.__q.push({ u:'osput', b:JSON.parse(String(b||'{}')) }); return res({ ok:true }); }
+    if(/\/os\/put/.test(url)){ const bb=JSON.parse(String(b||'{}')); window.__q.push({ u:'osput', b:bb }); return res({ ok:true, n:(bb.items||[]).length }); }
     if(/\/whoami/.test(url))return res({ok:true,role:'admin',staff_key_set:true});
     return res({ ok:true });
   };
@@ -118,6 +118,36 @@ console.log('=== ④ 12/1 の控えと照合 ===');
   const it=((t.post||{}).items||[]);
   ok(it.length===4&&it.filter((x)=>x.jan==='4902370550002')[0].live===0&&it.filter((x)=>x.jan==='4902370550003')[0].price===((await p.evaluate(()=>PJ_OSSCSV.pxOf({ wholesale:3000, amzLow:3800 },osOpt()).price))+10),
      '★★★「pj-sync に控える」は控えの値段と状態（ストアに入れた値）を送る');
+}
+
+console.log('=== ④b 照合：リストに無い控えの品を出す（8.142）===');
+{
+  const t=await p.evaluate(()=>{ csvOsChkGo(); return $('csvOsChkNote').textContent; });
+  ok(/照合できない控え 1件：os-4902370559999（G9） ¥5,000・active/.test(t),'★★★出品リストに行が無い控えの品（Handle・題名・値段・状態）を出す');
+}
+
+console.log('=== ④c 新しい式で入れ直す（8.142）===');
+{
+  const t=await p.evaluate(async()=>{
+    const P=(w,a)=>PJ_OSSCSV.pxOf({ wholesale:w, amzLow:a },osOpt()).price;
+    localStorage.setItem('__osfix_20261201','Handle,Title,Variant Price,Status\n'
+      +'os-4902370550001,Shop G1,1000,active\n'
+      +'os-4902370550002,Shop G2,'+P(3000,3600)+',active\n'
+      +'os-4902370550003,Shop G3,'+P(3000,3800)+',active\n');
+    window.__q=[]; window.__dl=[];
+    const r=csvOsRedoPlanGo();
+    const plan=$('csvOsRedoNote').textContent;
+    csvOsRedoCsvGo();
+    await csvOsRedoDoneGo();
+    return { n:r.go.length, act:r.act, draft:r.draft, amz:r.why.amz, big:r.big.map((x)=>x.h+':'+x.was+'>'+x.now), miss:r.miss, pxCh:r.pxCh, stCh:r.stCh, plan,
+             csv:(window.__dl[0]||{}).text||'', put:(window.__q.filter((x)=>x.u==='osput')[0]||{}).b, note:$('csvOsRedoNote').textContent };
+  });
+  console.log('   '+t.plan.replace(/\s+/g,' ').slice(0,220));
+  ok(t.n===3&&t.act===2&&t.draft===1&&t.amz===1&&t.miss===1,'★★★入れ直すのは控えにある品だけ・出す／下書きの件数（下書きの理由）・Shopify にまだ無い品は入れない');
+  ok(t.big.length===1&&/^os-4902370550001:1000>\d+$/.test(t.big[0])&&t.pxCh===1&&t.stCh===1,'★★★値段が ¥500 以上変わる品の一覧・値段と状態が変わる件数');
+  ok(/os-4902370550001,Shop G1,[^\n]*,active/.test(t.csv)&&/os-4902370550002,Shop G2,[^\n]*,draft/.test(t.csv),'★★入れ直す CSV（題名は控えのまま・状態は新しい式）');
+  const it=((t.put||{}).items||[]);
+  ok(it.length===3&&it.every((x)=>x.src&&(x.live===0||x.live===1))&&/3件控えました/.test(t.note),'★★★読み込んだら pj-sync に値段・出すか・仕入れの元を控える');
 }
 
 console.log('=== ⑤ 発送待ちの「Amazon で仕入れる」===');

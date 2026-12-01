@@ -861,6 +861,14 @@ body.staff #syncOnHandFix{display:none !important}
           <button class="btn" id="csvOsChkSave" style="flex:1" onclick="csvOsChkSave();return false" disabled>照合した値段と状態を pj-sync に控える</button>
         </div>
         <div class="note2" style="margin-top:2px" id="csvOsChkNote"></div>
+        <!-- 8.142（カジの依頼）pj の新しい式で出した今の値段と状態を正として、Shopify に入れ直す。
+             ① 予定を見る（出す・下書きの件数・¥500 以上変わる品）→ ② CSV を作る → ③ 読み込んだら pj-sync に控える -->
+        <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+          <button class="btn" id="csvOsRedoPlan" style="flex:1" onclick="csvOsRedoPlanGo();return false">新しい式で入れ直す：予定を見る</button>
+          <button class="btn" id="csvOsRedoCsv" style="flex:1" onclick="csvOsRedoCsvGo();return false" disabled>入れ直す CSV を作る</button>
+          <button class="btn" id="csvOsRedoDone" style="flex:1" onclick="csvOsRedoDoneGo();return false" disabled>Shopify に読み込みました（pj-sync に控える）</button>
+        </div>
+        <div class="note2" style="margin-top:2px" id="csvOsRedoNote"></div>
       </div>
       <!-- 8.79：出品済みの行の出品文の「Shipping」の文を直す Revise 用の CSV。 -->
       <div id="csvPackBox" class="admcfg" style="margin-top:8px;padding:7px;border:1px solid var(--line);border-radius:6px;background:#fbfaf6">
@@ -14069,7 +14077,8 @@ function osFixRows(raw){
     var hd=String(x.Handle||x.handle||'').trim();
     var pr=+(x['Variant Price']||x.price||0);
     if(!hd||!(pr>0))return;                      // 画像だけの行は飛ばす
-    out[hd]={ price:Math.round(pr), status:String(x.Status||x.status||'').trim().toLowerCase() };
+    out[hd]={ price:Math.round(pr), status:String(x.Status||x.status||'').trim().toLowerCase(),
+              title:String(x.Title||x.title||'').trim() };
   });
   return out;
 }
@@ -14103,7 +14112,9 @@ function csvOsChkGo(){
     +'<br>出品リストの os- の行と突き合わせた '+mwN(res.seen)+'件：値段も状態も同じ <b>'+mwN(res.same)+'件</b>'
     +'・値段が違う '+mwN(res.pxNg.length)+'件・状態が違う '+mwN(res.stNg.length)+'件'
     +'<br>新しい式で出す品の内訳：MW '+mwN(res.src.mw)+'・Amazon 仕入れ '+mwN(res.src.amz)+'・Amazon データなし '+mwN(res.src.none)
-    +(res.fix>res.seen?('<br>出品リストに行が無いので照合できない控え '+mwN(res.fix-res.seen)+'件'):'')
+    +(res.fix>res.seen?('<br>出品リストに行が無いので照合できない控え '+mwN(res.fix-res.seen)+'件：'
+      +hs.filter(function(h){ return !used[h]; }).slice(0,20).map(function(h){
+        return esc(h)+(fx[h].title?('（'+esc(String(fx[h].title).slice(0,40))+'）'):'')+' '+yen(fx[h].price)+'・'+esc(fx[h].status||'—'); }).join('　')):'')
     +(res.pxNg.length?('<br>値段が違う品：'+res.pxNg.slice(0,15).map(function(x){
       return esc(x.h)+' '+yen(x.was)+'→'+yen(x.now)+'（'+(x.src==='amz'?'Amazon':'MW')+'）'; }).join('　')):'')
     +(res.stNg.length?('<br>状態が違う品：'+res.stNg.slice(0,15).map(function(x){
@@ -14123,6 +14134,93 @@ function csvOsChkSave(){
       note.innerHTML+=(d&&d.ok)?('<div class="okbox">✓ 控えの値段と状態を pj-sync に '+mwN(d.n)+'件控えました。</div>')
         :'<div style="color:var(--bad)">⚠ pj-sync に控えられませんでした（デプロイが済んでいるか確かめてください）。</div>';
     })['catch'](function(){ note.innerHTML+='<div style="color:var(--bad)">⚠ pj-sync に届きませんでした。</div>'; });
+}
+/* ===== 8.142（カジの依頼）pj の新しい式を正として Shopify に入れ直す =====
+   対象は 12/1 の控えにある os- の商品（＝いま Shopify にある商品）のうち、出品リストに行がある品。
+   値段は新しい式（shared/osscsv.js の pxOf）・状態は「出す（在庫あり）＝active／下書き＝draft」。
+   CSV は Handle・Title（控えの題名・無ければ英題）・Option1・SKU・Variant Price・Status だけ（説明・画像・在庫は触らない）。
+   読み込んだら「pj-sync に控える」で os_item に値段・出すか・仕入れの元・Amazon の最安値を入れる（そのあとの見回りの元）。 */
+var osRedo=null;
+function csvOsRedoPlanGo(){
+  var note=$('csvOsRedoNote');
+  var raw=null;
+  try{ raw=localStorage.getItem(OS_FIX_KEY); }catch(e){ raw=null; }
+  var fx=raw?osFixRows(raw):{};
+  var o=osOpt(), rows=(typeof csvList!=='undefined'?csvList:[]).filter(csvOsCan);
+  var res={ go:[], act:0, draft:0, why:{ amz:0, stock:0 }, src:{ mw:0, amz:0, none:0 }, pxCh:0, stCh:0, big:[], miss:0, noFix:!raw };
+  var used={};
+  rows.forEach(function(r){
+    var it=csvOsItem(r), h=OSS.handleOf(it.jan), f=fx[h];
+    if(used[h])return;
+    if(!f){ res.miss++; return; }             // Shopify にまだ無い品（ふつうの書き出しで出す）
+    used[h]=1;
+    var z=OSS.pxOf(it,o);
+    if(!(z.price>0))return;
+    var stock=(+it.qty||0)>0;
+    var st=(z.live&&stock)?'active':'draft';
+    if(st==='active'){ res.act++; if(z.src==='amz')res.src.amz++; else if(z.amz)res.src.mw++; else res.src.none++; }
+    else{ res.draft++; if(!z.live)res.why.amz++; else res.why.stock++; }
+    if(z.price!==f.price)res.pxCh++;
+    if(st!==f.status)res.stCh++;
+    if(Math.abs(z.price-f.price)>=500)
+      res.big.push({ h:h, name:String(r.titleJa||r.titleEn||'').slice(0,30), was:f.price, now:z.price, src:z.src, st:st });
+    res.go.push({ jan:it.jan, title:f.title||OSS.titleOf(it), price:z.price, live:st==='active',
+      put:{ jan:it.jan, name:it.titleEn, usd:it.usd, fx:o.fx, pct:osPricePct(), price:z.price, qty:it.qty,
+            wholesale:it.wholesale, stock:it.stock, amz_low:it.amzLow||0, src:z.src, live:st==='active'?1:0 } });
+  });
+  res.big.sort(function(a,b){ return Math.abs(b.now-b.was)-Math.abs(a.now-a.was); });
+  osRedo=res;
+  if($('csvOsRedoCsv'))$('csvOsRedoCsv').disabled=!res.go.length;
+  note.innerHTML='<div class="okbox">'
+    +(res.noFix?'<b style="color:var(--bad)">この端末に 12/1 の控えがありません。</b>Shopify にある商品が分からないので、入れ直す行がありません。':'')
+    +'入れ直す <b>'+mwN(res.go.length)+'件</b>：<b>出す '+mwN(res.act)+'</b>（MW '+mwN(res.src.mw)+'・Amazon 仕入れ '+mwN(res.src.amz)
+    +'・Amazon データなし '+mwN(res.src.none)+'）／<b>下書き '+mwN(res.draft)+'</b>（Amazon の最安値の '+o.amzPct+'% 超え '+mwN(res.why.amz)
+    +'・在庫なし '+mwN(res.why.stock)+'）'
+    +'<br>12/1 に入れた値段・状態から：値段が変わる '+mwN(res.pxCh)+'件・状態が変わる '+mwN(res.stCh)+'件'
+    +(res.miss?('<br>Shopify にまだ無い品（12/1 の控えに無い）'+mwN(res.miss)+'件は入れません（ふつうの書き出しで出してください）'):'')
+    +'<br><b>値段が ¥500 以上変わる品 '+mwN(res.big.length)+'件</b>'
+    +(res.big.length?('<div style="overflow-x:auto"><table style="width:100%;font-size:12px;border-collapse:collapse">'
+      +'<tr><th style="text-align:left">Handle</th><th style="text-align:left">商品</th><th>12/1</th><th>新しい式</th><th>仕入れ</th><th>状態</th></tr>'
+      +res.big.map(function(x){ return '<tr data-osredo="'+esc(x.h)+'"><td>'+esc(x.h)+'</td><td>'+esc(x.name)+'</td>'
+        +'<td style="text-align:right">'+yen(x.was)+'</td><td style="text-align:right"><b>'+yen(x.now)+'</b></td>'
+        +'<td>'+(x.src==='amz'?'Amazon':'MW')+'</td><td>'+(x.st==='active'?'出す':'下書き')+'</td></tr>'; }).join('')
+      +'</table></div>'):'')
+    +'<br>値段は出品リストに入れたときの Amazon の最安値で出しています。古い行は、MW の候補から入れ直すと新しい値になります。</div>';
+  return res;
+}
+function csvOsRedoCsvGo(){
+  var note=$('csvOsRedoNote');
+  if(!osRedo||!osRedo.go.length){ note.textContent='先に「予定を見る」を押してください。'; return; }
+  var name=OSS.pxName(new Date(),osSeqNext(),osRedo.go.length);
+  var text=OSS.pxCsv(osRedo.go.map(function(x){ return { jan:x.jan, title:x.title, price:x.price, live:x.live }; }),osOpt());
+  csvLastFiles=[{ name:name, text:text, label:'Shopify の入れ直し（'+osRedo.go.length+'件）' }];
+  csvExportFilesUI();
+  var okd=csvDownload(name,text);
+  if($('csvOsRedoDone'))$('csvOsRedoDone').disabled=false;
+  note.innerHTML+='<div class="okbox">'+(okd?'✓ ':'')+'<b>'+mwN(osRedo.go.length)+'件</b>の入れ直し CSV を作りました（'+esc(name)+'）。'
+    +'<br>Shopify の <b>商品 → インポート</b>で「Overwrite products with matching handles」にチェックして読み込んでください'
+    +'（値段と状態だけが変わります。説明・画像・在庫は変わりません）。読み込んだら「Shopify に読み込みました」を押してください。</div>';
+}
+function csvOsRedoDoneGo(){
+  var note=$('csvOsRedoNote');
+  if(!osRedo||!osRedo.go.length){ note.textContent='先に「予定を見る」を押してください。'; return; }
+  if(!syncUrl()||!syncApiKey()){ note.textContent='pj-sync のURLとキーを⚙設定に入れてください。'; return; }
+  var items=osRedo.go.map(function(x){ return x.put; }), at=new Date().toISOString(), parts=[];
+  for(var i=0;i<items.length;i+=300)parts.push(items.slice(i,i+300));
+  var n=0, bad=0;
+  return parts.reduce(function(pr,part){
+    return pr.then(function(){
+      return fetch(syncUrl()+'/os/put',{ method:'POST',
+        headers:{'X-PJ-Key':syncApiKey(),'content-type':'application/json'},
+        body:JSON.stringify({ at:at, items:part }) })
+        .then(function(r){ return r.ok?r.json():null; })
+        .then(function(d){ if(d&&d.ok)n+=(+d.n||0); else bad+=part.length; })
+        ['catch'](function(){ bad+=part.length; });
+    });
+  },Promise.resolve()).then(function(){
+    note.innerHTML+=bad?('<div style="color:var(--bad)">⚠ pj-sync に控えられなかった行 '+mwN(bad)+'件（もう一度押してください）。</div>')
+      :('<div class="okbox">✓ 新しい式の値段と状態を pj-sync に <b>'+mwN(n)+'件</b>控えました。これからの見回りは新しい式で見ます。</div>');
+  });
 }
 /* 書き出した商品を pj-sync に控える（MW で品切れ・値段が変わったら
    「Shopify に読み込んでください」と社内用の Discord に知らせるため）。 */
@@ -34331,7 +34429,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v393';   // sw.js の const V と必ず同じ値にする
+var APP_V='v394';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
