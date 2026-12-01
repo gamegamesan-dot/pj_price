@@ -12368,6 +12368,13 @@ function subNetOf(x, cfg) {
 }
 /* 8.52 並べ替えに使う**速さ**（点/日）。pj-sync には MW の在庫の減りが
    無いので、**Amazon の順位からの推定**で見る（shared/rankspd.js）。 */
+/* 8.141 3か月の売れる数の推定（短いカードの「売れ行き：3か月で約◯回」）。取れなければ 0。 */
+function subSellQ3(x, cfg) {
+  try {
+    const e = RANKSPD.estOf(Object.assign({}, x, { genre: MWFEE.genreOf(x) }), (cfg || {}).rank_spd || null);
+    return Math.max(0, Math.round(Number(e.q3) || 0));
+  } catch (e) { return 0; }
+}
 function subSpdDay(x, cfg) {
   const e = RANKSPD.estOf(
     Object.assign({}, x, { genre: MWFEE.genreOf(x) }),
@@ -13872,7 +13879,9 @@ function subCardOf(x, p, cfg, note) {
                               プランごとに出す項目が変わる。 */
                            guide: cfg.guide, planKey: p.key,
                            /* 8.141 ⚙「カードの共通の説明文を外す」がオンなら短いカード（1項目1行）。 */
-                           compact: !!cfg.cardSlim, genreJa: subGenreJa(x, p) });
+                           compact: !!cfg.cardSlim, genreJa: subGenreJa(x, p),
+                           /* 8.141 売れ行き「3か月で約◯回」（Amazon の順位からの推定・shared/rankspd.js）。 */
+                           sellQ3: subSellQ3(x, cfg) });
 }
 /* 8.28（カジの依頼1）配る前の警告。**出す前にカジが気づけるように**、
    予定の行ごとにまとめて返す（画面はこの文をそのまま出す）。
@@ -16333,7 +16342,7 @@ function oneCardOf(x, cfg, picUrl, planKey0) {
     /* 8.141 ⚙「カードの共通の説明文を外す」がオンなら短いカード（1項目1行）。
        1点ものは機種が無いので、ジャンルは商品名の言葉から（分からなければグッズ）。 */
     compact: !!(cfg || {}).cardSlim,
-    genreJa: subGenreJa(y, null), tiers: (cfg || {}).tiers, gameG: (cfg || {}).gameG, addG: (cfg || {}).addG,
+    genreJa: subGenreJa(y, null), sellQ3: subSellQ3(y, cfg || {}), tiers: (cfg || {}).tiers, gameG: (cfg || {}).gameG, addG: (cfg || {}).addG,
     thinKishu: (cfg || {}).thinKishu, boxOn: (cfg || {}).boxOn,
   });
 }

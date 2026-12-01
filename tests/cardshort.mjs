@@ -14,7 +14,7 @@ const T=harness('決まり＋Worker：短い会員カード（8.141）');
 const ok=T.ok;
 const { worker }=await loadWorker('cardshort');
 const X={ jan:'4902370551001', name:'テストゲーム', kishu:'ACCE', price:3283, amz_price:5703, amz_basis:'カート', amz_at:'2026-12-01T12:00:00Z',
-  gross:1353, qty:5, left:5, fee_total:1067, fee_ref:855, px_min:5703, px_avg:5703, px_days:16, new_n:1, amz:0,
+  gross:1353, qty:5, left:5, fee_total:1067, fee_ref:855, px_min:5703, px_avg:5703, px_days:16, new_n:1, amz:0, rank:300, rank_cat:'ゲーム',
   size_tier:'s', size_g:100, size_long:17, size_wid:13, size_hei:1.5 };
 const OPT={ compact:true, genreJa:'ゲーム', domain:'omakase-ship.myshopify.com', maxText:'お一人 ライト1点・スタンダード2点・プレミアム5点まで',
   tiers:SHOP.tiersOf(''), planKey:'all_game', guide:{ gdMode:'num' } };
@@ -32,7 +32,15 @@ console.log('=== ① 短いカードの形（shared/subcard.js）===');
   ok(L.indexOf('購入できる数：お一人 ライト1点・スタンダード2点・プレミアム5点まで／残り 5点')>=0,'★★購入できる数');
   ok(L.indexOf('送料：会員便 ¥200（プレミアム会員は送料無料）')>=0&&!/〜250g|重さで/.test(e.description),'★★★送料は1点の会員便の額だけ（重さ別の段の一覧は出さない）');
   ok(/^\[購入する\]\(https:\/\/omakase-ship\.myshopify\.com\/products\/sub-4902370551001\)$/.test(L[L.length-1]),'★★購入リンク');
-  ok(!/ACCE|機種|FBA で売った場合|ねらい目|売れ行き/.test(JSON.stringify(e)),'★★★機種の記号・粗利の前提・総合の札・売れ行きは出さない');
+  ok(!/ACCE|機種|FBA で売った場合/.test(JSON.stringify(e)),'★★★機種の記号・粗利の前提は出さない');
+  /* 総合の札と売れ行きは「粗利の目安」のすぐ下に1行ずつ（カジの依頼）。 */
+  const ix=L.indexOf('粗利の目安 ¥1,353（41%）');
+  ok(/^[◎○△] (ねらい目|ふつう|慎重に)（.+）$/.test(L[ix+1])&&!/、/.test(L[ix+1])&&/^売れ行き：/.test(L[ix+2]),'★★★総合の札（理由は・でつなぐ）と売れ行きは粗利の目安のすぐ下');
+  const e2=SUBCARD.card(Object.assign({},X,{ rank:300, rank_cat:'ゲーム' }),Object.assign({},OPT,{ sellQ3:47 }));
+  ok(e2.description.indexOf('売れ行き：3か月で約 50回')>=0&&SUBCARD.card(Object.assign({},X,{ rank:300 }),Object.assign({},OPT,{ sellQ3:7 })).description.indexOf('売れ行き：3か月で約 7回')>=0,
+     '★★売れ行きは「3か月で約◯回」（20回からは10の位で丸める）');
+  const e3=SUBCARD.card(Object.assign({},X,{ new_n:0, amz:0, rank:0 }),OPT);
+  ok(!/^[◎○△] /m.test(e3.description),'★札が出ない品（材料が足りない）は行を出さない');
   ok(SUBCARD.card(X,Object.assign({},OPT,{ planKey:'premium' })).description.indexOf('送料：送料無料')>=0,'★★プレミアムは「送料無料」');
   const g=SUBGUIDE.floorShort({ price:3000, amz_price:6000, fee_total:900, fee_ref:600 },{ gdWays:'mercari,yahoo' });
   ok(/^メルカリ・ヤフオク ¥[\d,]+$/.test(g)||/^メルカリ ¥[\d,]+／ヤフオク ¥[\d,]+$/.test(g),'★同じ額の売り方は1つにまとめる');
@@ -49,7 +57,7 @@ console.log('=== ② 読み方の固定メッセージ（shared/subguide.js の 
   ok(/\*\*粗利の目安\*\* … \*\*Amazon FBA で売った場合\*\*の見込みです/.test(t)&&/手数料・発送の送料・梱包材と、こちらにお支払いの送料/.test(t)
      &&/自己配送は梱包材も見ています/.test(t),'★★★カードから外した前提（粗利・赤字にならない売値・手残り）を1回だけ載せる');
   ok(/\*\*会員便の送料（まとめて買うときの目安）\*\*/.test(t)&&/〜250g ¥200/.test(t),'★★★会員便の重さ別の送料表');
-  ok(/\*\*ジャンル\*\*/.test(t)&&/\*\*送料\*\* … その商品を\*\*1点\*\*買ったときの会員便の額/.test(t)&&!/総合の札/.test(t),'★★ジャンル・送料の読み方（札の説明は書かない）');
+  ok(/\*\*ジャンル\*\*/.test(t)&&/\*\*送料\*\* … その商品を\*\*1点\*\*買ったときの会員便の額/.test(t)&&/総合の札/.test(t)&&/\*\*売れ行き\*\* … .*3か月/.test(t),'★★ジャンル・送料・札・売れ行きの読み方');
   ok(t.length<=SUBGUIDE.PIN_MAX*2&&SUBGUIDE.pinSplit(t).every((x)=>x.length<=SUBGUIDE.PIN_MAX),'★Discord の1通に収まるように分けられる');
   ok(!/会員便の送料（まとめて/.test(SUBGUIDE.pinCommon({},[])),'★オフなら今までの文');
 }

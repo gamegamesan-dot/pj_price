@@ -218,7 +218,7 @@
        商品名（見出し）／JAN／ジャンル／仕入れ価格／Amazon（カート・12/1 21時）／粗利の目安（率）／
        値動き／ライバル／赤字にならない売値／手残りの目安／購入できる数／送料（1点の会員便の額だけ）／購入リンク
      ・機種の記号（ACCE など）は出さない（会員には意味が分からないため）。ジャンルは opt.genreJa
-     ・総合の札・売れ行きは出さない（カジの依頼の一覧のとおり）
+     ・総合の札・売れ行きは「粗利の目安」のすぐ下に1行ずつ（カジの依頼・札が出ない品は行を出さない）
      ・1点ものは 状態・メモ も1行ずつ（写真は今までどおり）
      ・無料の人に見せるカード（opt.free）は今までの形のまま（ここは通らない） */
   function mdShort(t) {   // 1行に収める（改行を空白に）
@@ -279,6 +279,23 @@
       for (var gk in gopt) if (Object.prototype.hasOwnProperty.call(gopt, gk)) g2[gk] = gopt[gk];
       g2.shipKey = w2.key; g2.shipName = w2.name; g2.shipSure = !!w2.sure;
       gopt = g2;
+    }
+    /* 8.141（カジの依頼）総合の札と売れ行きは「粗利の目安」のすぐ下に1行ずつ（⚙「プランごとに出す項目」に入っているとき）。
+       札が出ない品（材料が足りない・データが古い）は行を出さない。
+       売れ行きは「3か月で約◯回」（Amazon の順位からの推定・opt.sellQ3）。推定が無ければ言葉だけ。 */
+    var want = (G && typeof G.itemsOf === "function") ? G.itemsOf(s(opt.planKey), gopt) : [];
+    if (G && want.indexOf("badge") >= 0 && typeof G.badgeOf === "function") {
+      var bd = G.badgeOf(x, gopt, opt.now);
+      if (bd && bd.ok && s(bd.mark))
+        L.push(bd.mark + " " + s(bd.name) + (s(bd.why) ? ("（" + s(bd.why).replace(/、/g, "・") + "）") : ""));
+    }
+    if (G && want.indexOf("sell") >= 0) {
+      var q3 = Math.round(num(opt.sellQ3));
+      if (q3 > 0) L.push("売れ行き：3か月で約 " + (q3 >= 20 ? Math.round(q3 / 10) * 10 : q3) + "回");
+      else if (typeof G.sellOf === "function") {
+        var so = G.sellOf(x, gopt);
+        if (so && so.ok && s(so.why)) L.push("売れ行き：" + s(so.why));
+      }
     }
     var sl = (G && typeof G.shortOf === "function") ? G.shortOf(x, gopt, s(opt.planKey), opt.now) : [];
     for (var i = 0; i < sl.length; i++) L.push(sl[i].name + "：" + mdShort(sl[i].value).slice(0, 300));
