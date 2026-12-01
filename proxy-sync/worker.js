@@ -13483,6 +13483,7 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
   const want = e.editOnly ? 0 : ((nm === undefined || nm === null) ? want0
     : Math.max(0, Math.min(want0, Math.round(Number(nm) || 0))));
   let newN = 0;
+  let lowGross = 0;
   /* 8.52 まず出せる行を**ぜんぶ**集めて、並べ替えてから件数を数える。 */
   const cand = [];
   for (const r of (rows || [])) {
@@ -13526,6 +13527,14 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
     const mid = was ? String(was.msg_id || "") : "";
     const old = (was && mid) ? was : null;
     const goneCard = !!(was && !mid);
+    /* 8.137（カジの依頼）全件のチャンネルは、粗利の目安が⚙の下限（既定 ¥300）に満たない品・分からない品を
+       **新しく出さない**（出ているカードは書き換える）。 */
+    if (!old && plan.key === "all") {
+      const g = r.gross;
+      if (g === null || g === undefined || !isFinite(Number(g)) || Number(g) < (Number(plan.grossMin) || 0)) {
+        lowGross++; continue;
+      }
+    }
     /* 8.80 MW で在庫が切れた品・Shopify の在庫を戻せなかった品は完売。 */
     const mwOut = subMwOut(r, cfg) || !!((e.out || {})[String(r.jan)]);
     /* 8.80 まだ出していない品のうち、配信前のチェックで止めた行と
@@ -13587,6 +13596,8 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
     x.same = !!same;
     out.push(x);
   }
+  /* 8.137 粗利が足りなくて新しく出さなかった品の数（予定の画面に出す）。 */
+  out.lowGross = lowGross;
   return out;
 }
 /* 今日の配信の予定（画面の「予定を見る」と、配信の中身の両方に使う）。 */
@@ -13623,6 +13634,9 @@ async function subPlanBuild(env) {
       n: p.n, q: p.q, kinds: p.kinds, why: why,
       /* 8.136 全件のチャンネルの上限（「お一人 ライト1点・スタンダード2点・プレミアム5点まで」）。 */
       q_text: String(p.qText || ""),
+      /* 8.137 全件：粗利の目安の下限と、それに満たなくて新しく出さない品の数。 */
+      gross_min: (p.key === "all") ? (Number(p.grossMin) || 0) : null,
+      low_gross: Number(pick.lowGross) || 0,
       items: pick.map((x) => {
         /* 8.27（カジの依頼3）配る前に送料の区分が見えるように返す。 */
         const sh = subShipInfo(x, cfg);

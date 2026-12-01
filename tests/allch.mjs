@@ -91,7 +91,7 @@ const item=async(jan,o)=>{
   await env.DB.prepare(`INSERT INTO mw_stock (jan,sha,idx,kishu,name,stock,row_hash,seen_at,created_at,pick)
     VALUES (?1,'い',0,?2,?3,9,'h',?4,?4,1)`).bind(jan,o.kishu||'NS','商品'+jan.slice(-2),at).run();
   await env.DB.prepare(`INSERT INTO mw_amz (jan,asin,name,price,fee_total,size_tier,size_g,rank,rank_cat,new_n,amz,checked_at,basis,price_at)
-    VALUES (?1,'B0D1GSZJ8T',?2,9000,1200,'s',100,12000,'ゲーム',4,0,?3,'カート',?3)`).bind(jan,'A'+jan,at).run();
+    VALUES (?1,'B0D1GSZJ8T',?2,?4,?5,'s',100,12000,'ゲーム',4,0,?3,'カート',?3)`).bind(jan,'A'+jan,at,o.amz||9000,o.fee===undefined?1200:o.fee).run();
   await env.DB.prepare(`INSERT INTO mw_sub (jan,on_sale,max_qty,price,grades,put_at,loaded_at,at,created_at)
     VALUES (?1,1,3,3645,?2,?3,?3,?3,?3)`).bind(jan,o.grades||'light,standard,premium',at).run();
 };
@@ -136,6 +136,39 @@ console.log('=== ③b Shopify の商品を直す（grade-◯ を外して入れ�
   await setCfg({ subAllOn:false });
   b=await api('/sub/box/sync',{ approve:false });
   ok(b.todo===3,'★切に戻したら、grade-◯ を付け直す予定に入る');
+  await setCfg();
+}
+
+console.log('=== ③c 粗利の目安の下限と並び（8.137・カジの依頼）===');
+{
+  ok(SUBPLAN.ALL_GROSS_MIN===300&&SUBPLAN.allGrossMin({})===300&&SUBPLAN.allGrossMin({ subAllGrossMin:'500' })===500&&SUBPLAN.allGrossMin({ subAllGrossMin:'0' })===0,
+     '★★既定は ¥300 以上・⚙で変えられる（0 にすれば外さない）');
+  /* 会員価格 ¥3,645・手数料 ¥1,200。粗利＝Amazon − 1,200 − 3,645。 */
+  await item('4902370550911',{ amz:5345 });        // 粗利 ¥500
+  await item('4902370550912',{ amz:7845 });        // 粗利 ¥3,000
+  await item('4902370550913',{ amz:5045 });        // 粗利 ¥200（下限未満）
+  await item('4902370550914',{ amz:4764 });        // 粗利 −¥81（赤字）
+  await item('4902370550915',{ amz:9000, fee:0 }); // 粗利が分からない
+  await item('4902370550916',{ amz:6845 });        // 粗利 ¥2,000
+  await setCfg({ subLimNAll:'20' });
+  const pl=await api('/sub/plan');
+  const pa=(pl.plans||[]).filter((p)=>p.key==='all')[0]||{};
+  const fresh=(pa.items||[]).filter((x)=>!x.sent);
+  console.log('   新しく出す：'+fresh.map((x)=>x.jan.slice(-2)+':'+x.gross).join(' ')+'　外した '+pa.low_gross+'件');
+  ok(fresh.map((x)=>x.jan.slice(-2)).join()==='12,16,11','★★★粗利の目安の大きい順（¥3,000 → ¥2,000 → ¥500）');
+  ok(!fresh.some((x)=>/1[345]$/.test(x.jan))&&pa.low_gross===3&&pa.gross_min===300,'★★★粗利が ¥300 未満・赤字・分からない品は新しく出さない（3件と下限を予定に返す）');
+  await setCfg({ subLimNAll:'20', subAllGrossMin:'0' });
+  const pl0=await api('/sub/plan');
+  const f0=(((pl0.plans||[]).filter((p)=>p.key==='all')[0]||{}).items||[]).filter((x)=>!x.sent).map((x)=>x.jan.slice(-2));
+  ok(f0.indexOf('13')>=0&&f0.indexOf('14')<0&&f0.indexOf('15')<0,'★⚙を 0 にすれば ¥0 以上は出す（赤字と分からない品は出さない）');
+  /* 出ているカードは、粗利が下がっても書き換える（外さない）。 */
+  await env.DB.prepare(`UPDATE mw_amz SET price=4000 WHERE jan='4902370550901'`).run();
+  await setCfg({ subLimNAll:'20' });
+  const pl2=await api('/sub/plan');
+  const it=(((pl2.plans||[]).filter((p)=>p.key==='all')[0]||{}).items||[]).filter((x)=>x.jan==='4902370550901')[0];
+  ok(it&&it.sent&&it.gross<0,'★★出ているカードは粗利が下がっても書き換えの予定に残る（消さない・外さない）');
+  await env.DB.prepare(`UPDATE mw_amz SET price=9000 WHERE jan='4902370550901'`).run();
+  for(const j of ['11','12','13','14','15','16'])await env.DB.prepare(`DELETE FROM mw_sub WHERE jan=?`).bind('49023705509'+j).run();
   await setCfg();
 }
 

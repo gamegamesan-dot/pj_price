@@ -134,6 +134,15 @@
        ・カードの上限は「お一人 ライト1点・スタンダード2点・プレミアム5点まで／残り◯点」（qText）
        ・1点ものは今までどおり #目玉商品-先行（プレミアム）に先に出し、時間が来たら全件のチャンネルに出す
      切のあいだは今までと同じ（表は4つのプランのまま）。 */
+  /* 8.137（カジの依頼）全件のチャンネルに**新しく出す**のは、粗利の目安（Amazon の実売 − 手数料 − 会員価格）が
+     ⚙ subAllGrossMin（既定 ¥300）以上の品だけ。粗利が分からない品も新しくは出さない。出ているカードは今までどおり書き換える。 */
+  var ALL_GROSS_MIN = 300;
+  function allGrossMin(cfg) {
+    var v = s((cfg || {}).subAllGrossMin).trim();
+    if (v === "") return ALL_GROSS_MIN;
+    var n = Math.round(Number(v));
+    return (isFinite(n) && n >= 0 && n <= 99999) ? n : ALL_GROSS_MIN;
+  }
   var ALL = { key: "all", name: "全件", kinds: "all", n: 20,
               note: "配れる商品の全部（どのプランも同じチャンネル）" };
   var PAID = ["light", "standard", "premium"];
@@ -151,7 +160,7 @@
     var o = cfg || {};
     var n = Math.round(num(o.subLimNAll));
     return { key: ALL.key, name: ALL.name, kinds: ALL.kinds, note: ALL.note,
-             w: 0, q: 0, on: true, all: true,
+             w: 0, q: 0, on: true, all: true, grossMin: allGrossMin(o),
              n: (n > 0) ? Math.min(N_MAX, n) : ALL.n,
              qText: qAllText(plans || list4(o)),
              ship: "", normal: false, ng: ngWords(o),
@@ -896,8 +905,23 @@
      ・⚙ subSortNet を切ると、今までの「粗利×速さ」（score）の順に戻る
      ・手残り（net）が取れていない行は 0 として見る（当てずっぽうは出さない）
      list をその場で並べ替えて返す。 */
+  /* 8.137（カジの依頼）全件のチャンネルは**粗利の目安の大きい順**（粗利が分からない品はいちばん後ろ）。
+     粗利が同じなら今までの点数（粗利×売れる速さ）の順。 */
+  function grossOfCand(c) {
+    var g = (c && c.x) ? c.x.gross : (c || {}).gross;
+    return (g === null || g === undefined || !isFinite(Number(g))) ? null : Number(g);
+  }
   function sortPick(list, key, opt) {
     var o = opt || {};
+    if (key === ALL.key) {
+      (list || []).sort(function (a, b) {
+        var ga = grossOfCand(a), gb = grossOfCand(b);
+        if ((ga === null) !== (gb === null)) return ga === null ? 1 : -1;
+        if (ga !== null && gb !== ga) return gb - ga;
+        return num(b.score) - num(a.score);
+      });
+      return list || [];
+    }
     var upper = (key === "standard" || key === "premium");
     var spd = function (r) {
       return num(r.speed) > 0 ? num(r.speed) : num(r.est);
@@ -983,7 +1007,7 @@
               MON_TRY: MON_TRY, monTable: monTable, cpJa: cpJa,
               plan: plan, list: list, active: active, fits: fits,
               /* 8.136 全件のチャンネル1本。 */
-              ALL: ALL, PAID: PAID, allOn: allOn, allPlan: allPlan, qAllText: qAllText, list4: list4,
+              ALL: ALL, PAID: PAID, allOn: allOn, ALL_GROSS_MIN: ALL_GROSS_MIN, allGrossMin: allGrossMin, allPlan: allPlan, qAllText: qAllText, list4: list4,
     fitWhy: fitWhy, whyNone: whyNone,
     NORMAL_NG: NORMAL_NG, ngWords: ngWords, normalOf: normalOf,
     cleanName: cleanName,

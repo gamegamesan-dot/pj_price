@@ -2058,6 +2058,9 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="note2" id="subAllChNote" style="margin:0 0 6px">入にすると、会員の配信は<b>全件のチャンネルだけ</b>になります。モニター・ライト・スタンダード・プレミアムのチャンネルには<b>新しく出しません</b>（出ているカードはそのまま・pj は消しません）。全件のチャンネルには、配れる商品を<b>どのプランにも同じ</b>に出し、カードの上限は「<b>お一人 ライト1点・スタンダード2点・プレミアム5点まで／残り◯点</b>」（下のプランの上限から作ります）。1点ものは今までどおり <b>#目玉商品-先行</b>（プレミアム）に先に出し、時間が来たら全件のチャンネルに出します（#目玉商品のチャンネルID は使いません）。Shopify の会員用の商品からは <b>grade-◯ を外します</b>（「Shopify の商品を直す」で入れ直し・お一人の上限のタグは残します）。</div>
         <div class="row cfgprice"><label for="subChAll">全件のチャンネルID</label><input type="text" id="subChAll" value="" inputmode="numeric" style="flex:1"></div>
         <div class="row cfgprice"><label for="subLimNAll">全件：1回に新しく出す件数</label><input type="number" id="subLimNAll" value="20" step="1" min="1" max="200" inputmode="numeric"><span class="unit">件</span></div>
+        <!-- 8.137（カジの依頼）粗利の目安が低い品・マイナスの品を全件のチャンネルに新しく出さない。並びは粗利の大きい順。 -->
+        <div class="row cfgprice"><label for="subAllGrossMin">全件：新しく出す品の粗利の目安（この額以上）</label><input type="number" id="subAllGrossMin" value="300" step="50" min="0" max="99999" inputmode="numeric"><span class="unit">円以上</span></div>
+        <div class="note2" id="subAllGrossNote" style="margin:0 0 6px">全件のチャンネルに<b>新しく出す</b>のは、カードの「見込みの Amazon 粗利」（Amazon の実売 − 手数料 − 会員価格）が<b>この額以上</b>の品だけです。粗利が分からない品も新しくは出しません。<b>粗利の大きい順</b>に⚙の件数まで出します。出ているカードは今までどおり書き換えます。配る直前に Amazon の値段を取り直すので、予定と少し変わることがあります。</div>
         <div class="row cfgprice"><label for="subChMonitor">モニター：チャンネルID</label><input type="text" id="subChMonitor" value="" inputmode="numeric" style="flex:1"></div>
         <!-- 8.53（カジの確認）モニターの「1回に新しく出す件数」の箱は、
              上の「モニターだけは別の選び方です」の囲みに**1つだけ**にした
@@ -4093,7 +4096,7 @@ var ADV_SUB=['subHour','subDomain',
              /* 8.120 1週間に買える数（プランごと）。 */
              'subLimWLight','subLimWStandard','subLimWPremium',
              /* 8.136（段C）全件のチャンネル（pj-sync が読む）。 */
-             'subChAll','subLimNAll',
+             'subChAll','subLimNAll','subAllGrossMin',
              /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
              'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
@@ -8514,7 +8517,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  /* 8.120 1週間に買える数（プランごと）。 */
                  'subLimWLight','subLimWStandard','subLimWPremium',
              /* 8.136（段C）全件のチャンネル（pj-sync が読む）。 */
-             'subChAll','subLimNAll',
+             'subChAll','subLimNAll','subAllGrossMin',
                  /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
                  'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
@@ -21859,6 +21862,9 @@ function subPlanRender(){
         +'<b>'+esc(p.name)+'</b>　'+mwN(items.length)+'件'
         +'（新しく '+mwN(+p.add||0)+'・書き換え '+mwN(+p.edit||0)
         +'・そのまま '+mwN(+p.keep||0)+'）'
+        /* 8.137 全件：粗利の目安が下限に満たなくて新しく出さない品の数。 */
+        +((p.gross_min!==null&&p.gross_min!==undefined)
+          ?('　粗利の目安が '+yen(+p.gross_min)+' 未満・分からない品 '+mwN(+p.low_gross||0)+'件は出しません（粗利の大きい順）'):'')
         +(p.ch?'':'<span style="color:var(--bad)">　チャンネルID なし</span>')
         +'</div>');
       if(!items.length){
@@ -34186,7 +34192,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v387';   // sw.js の const V と必ず同じ値にする
+var APP_V='v388';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

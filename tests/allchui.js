@@ -28,6 +28,15 @@ console.log('=== ① ⚙の欄 ===');
   ok((src.match(/'subChAll','subLimNAll',/g)||[]).length>=2&&t.chk,'★★★⚙の控えと pj-sync に渡す一覧の両方に入れる');
 }
 
+{
+  /* 8.137 粗利の目安の下限（既定 ¥300・固定の設定・保存の一覧）。 */
+  const t=await p.evaluate(()=>({ v:$('subAllGrossMin').value, a:$('subAllGrossMin').closest('[data-cfgu]').__a,
+    note:$('subAllGrossNote').textContent, src:document.documentElement.outerHTML }));
+  ok(t.v==='300'&&t.a===false&&/この額以上/.test(t.note)&&/粗利の大きい順/.test(t.note)&&/粗利が分からない品も新しくは出しません/.test(t.note)
+     &&(t.src.match(/'subChAll','subLimNAll','subAllGrossMin',/g)||[]).length>=2,
+     '★★★8.137「全件：新しく出す品の粗利の目安」（既定 ¥300・粗利の大きい順の説明・保存の一覧）');
+}
+
 console.log('=== ② プランの表・CSV のタグ ===');
 {
   const t=await p.evaluate(()=>{
@@ -51,7 +60,7 @@ console.log('=== ③ 予定のタブ（v387・カジの報告：「全件」の�
     $('subAllOn').checked=true; $('subChAll').value='5550001';
     const tabs=subTabs().map((x)=>x.name+':'+x.key).join();
     const now=subTab();
-    const plans=[{ key:'all', name:'全件', on:true, ch:'5550001', items:[{ jan:'1' },{ jan:'2' }] },
+    const plans=[{ key:'all', name:'全件', on:true, ch:'5550001', gross_min:300, low_gross:3, items:[{ jan:'1' },{ jan:'2' }] },
                  { key:'monitor', name:'モニター', on:false, ch:'1', items:[{ jan:'3' }] }];
     const cells=subTabCells(plans).map((c)=>c.key+':'+c.n).join();
     subPlanData={ ok:true, plans:plans, auto:{}, rows:2 };
@@ -61,13 +70,14 @@ console.log('=== ③ 予定のタブ（v387・カジの報告：「全件」の�
     const picked=subTab();
     $('subAllOn').checked=false;
     const after=subTab();
-    return { before, tabs, now, cells, hasAll:/<b>全件<\/b>　2件/.test(html), hasMon:/<b>モニター<\/b>/.test(html), picked, after };
+    return { before, tabs, now, cells, hasAll:/<b>全件<\/b>　2件/.test(html), low:/粗利の目安が ¥300 未満・分からない品 3件は出しません（粗利の大きい順）/.test(html.replace(/<[^>]+>/g,'')), hasMon:/<b>モニター<\/b>/.test(html), picked, after };
   });
   console.log('   '+JSON.stringify(t));
   ok(t.before.indexOf('allch')<0&&/\|monitor$/.test(t.before),'★切のあいだはタブは今までどおり（覚えたタブ＝モニター）');
   ok(/すべて:all,全件:allch,モニター:monitor/.test(t.tabs)&&t.now==='allch','★★★1本化しているあいだは「全件」のタブが出て、既定で開く（前に覚えた「モニター」で隠れない）');
   ok(/allch:2/.test(t.cells)&&/^all:3/.test(t.cells),'★★タブの件数（全件 2・すべて 3）');
   ok(t.hasAll&&!t.hasMon,'★★★予定に「全件」の行が出る');
+  ok(t.low,'★★8.137 予定の「全件」の行に、粗利が下限に満たなくて出さない件数');
   ok(t.picked==='monitor'&&t.after==='monitor','★ほかのタブも選べる（覚える控えは入／切で別）');
 }
 await T.done();
