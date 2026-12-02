@@ -1953,6 +1953,23 @@ body.staff #syncOnHandFix{display:none !important}
         <!-- 8.134（カジの依頼）モニターを始めたとき、本人に DM で全件のチャンネルの場所・終わりの日時・購入には有料プランが要ることを送る。 -->
         <div class="row cfgprice"><label for="monAllCh">全件のチャンネルID（始めたときの DM にリンクを入れる）</label><input type="text" id="monAllCh" value="" inputmode="numeric" style="flex:1"></div>
         <div class="note2" style="margin:0 0 6px">始めたときに、本人へ DM で<b>全件のチャンネルのリンク</b>・<b>終わりの日時</b>・<b>購入には有料プランが要ること</b>を送ります。DM を受け取らない設定の人には届かないので、運営のチャンネルに送る文を出します。チャンネルID が空のあいだは、リンクの行を入れません。</div>
+        <!-- 8.150（カジの依頼）X の DM で申し込んだ人だけを、合言葉でモニターにする（案B）。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>X の DM で申し込んだ人を、合言葉でモニターにする</b></div>
+        <div class="chk cfgprice"><input type="checkbox" id="monPassOn"><label for="monPassOn" style="flex:1"><b>合言葉でモニターを始める</b>（1回だけ使える合言葉・1人1回・既定 切）</label></div>
+        <div class="rowv cfgprice"><label for="monPassInvite">DM に貼る招待リンク（普通の招待リンクでよい）</label><input type="text" id="monPassInvite" value="" placeholder="https://discord.gg/…" inputmode="url" autocapitalize="off" spellcheck="false"></div>
+        <div class="row cfgprice"><label for="monPassDays">合言葉の期限</label><input type="number" id="monPassDays" value="7" step="1" min="1" max="60" inputmode="numeric"><span class="unit">日</span></div>
+        <div class="note2" id="monPassHow" style="margin:0 0 6px">X の DM で申し込んだ人に、下の「<b>DM用の合言葉を作る</b>」で作った文（招待リンク・合言葉・使い方）を貼ります。その人が Discord に入り、ボタンのメッセージ（上の「ボタンを出すチャンネルID」）の「<b>合言葉でモニターを始める</b>」を押して合言葉を入れると、<b>その人にモニターのロールが付き</b>、ロールを付けたときと同じように始まります（時間・始めたときの DM・半額コード・1人1回・運営への知らせ）。<b>合言葉は1回だけ</b>使えます。期限切れ・使用済み・まちがい・2回目・会員の方は、本人だけに見える返事で断り、運営のチャンネルにも知らせます。同じ人が30分に5回まちがえたら30分受け付けません。普通の招待リンクから入っただけの人は、合言葉が無いのでモニターになりません。入にしたら「<b>ボタンのメッセージを出す</b>」を押し直してください（ボタンが「合言葉でモニターを始める」に変わります）。合言葉そのものは pj-sync に残しません（この画面に出すのも作ったときの1回だけ・一覧は下4桁）。</div>
+        <div class="row cfgprice"><label for="monPassMemo">メモ（任意・X の呼び名など。氏名・メールは入れない）</label><input type="text" id="monPassMemo" value="" maxlength="40" style="flex:1"></div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn cfgprice" id="monPassMake" onclick="monPassMakeGo();return false" style="flex:1">DM用の合言葉を作る</button>
+          <button class="btn cfgprice" id="monPassListBtn" onclick="monPassListGo();return false" style="flex:1">合言葉の一覧を見る</button>
+        </div>
+        <div class="note2" id="monPassNote" style="margin-top:2px"></div>
+        <div id="monPassOut" style="display:none;margin:4px 0">
+          <textarea id="monPassText" rows="9" readonly style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea>
+          <button class="btn" id="monPassCopy" onclick="monPassCopyGo();return false" style="width:100%;margin-top:4px">文をコピーする（X の DM に貼る）</button>
+        </div>
+        <div id="monPassBox"></div>
         <div class="note2" style="margin:8px 0 2px;opacity:.85">下の「モニターを始める」ボタン（v376）は、ロールで始める形に変えたので使いません（切のまま）。時間・半額コードの期限・前日の知らせの欄は、ロールで始める形でも使います。</div>
         <div class="note2" style="margin:0 0 6px">Discord のボタン「<b>モニターを始める</b>」を押した人に、モニターのロールを付けます。時間が過ぎたらロールを外します（<b>1人1回</b>・Discord の番号で数えます）。始めたときに、その人だけの<b>半額コード</b>（ライト・最初の1か月が半額・1回だけ）を作って渡し、そのコードの注文が来たら<b>会員番号と Discord を自動でつなぎます</b>。終わる前と終わったときに DM で知らせます（DM を切っている人は「モニターの状態を見る」で確かめられます）。Shopify のアカウントは要りません（買えません）。</div>
         <div class="chk cfgprice"><input type="checkbox" id="monBtnOn"><label for="monBtnOn" style="flex:1"><b>「モニターを始める」を受け付ける</b>（<b>申し込みページの URL を入れるまで入にできません</b>）</label></div>
@@ -4195,6 +4212,8 @@ var ADV_SUB=['subHour','subDomain',
              'memGrace','memMonDays','memRefRate','memRefMonths',
              /* 8.125 モニターをボタンで始める（pj-sync が読む）。 */
              'monBtnUrl','monBtnCh','monBtnHours','monBtnCodeDays','monBtnMinAge','monBtnWarnH','monAllCh',
+             /* 8.150 合言葉で始める（招待リンク・期限）。 */
+             'monPassInvite','monPassDays',
              /* 8.132 無料のチャンネル（毎日10点・pj-sync が読む）。 */
              'subFreeCh','subFreeN','subFreeGapDays','subFreeTopPct','subFreeLowPct','subFreeNote','subFreeLeftMin',
              /* 6.193 海外向け Shopify（os-）。osFixPct は pj-sync が読む
@@ -4250,6 +4269,8 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 'subFreeOn',
                 /* 8.133 モニターのロールを付けたら始める（既定は切）。 */
                 'monRoleOn',
+                /* 8.150 X の DM で申し込んだ人を合言葉で始める（既定は切）。 */
+                'monPassOn',
                 /* 8.136（段C）全件のチャンネルに1本化（既定 切）。 */
                 'subAllOn',
                 /* 8.147 欠品のお知らせ（入／切・再入荷）。 */
@@ -8614,6 +8635,8 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'memVarPremium','memGrace','memMonDays','memRefRate','memRefMonths',
                  /* 8.125 モニターをボタンで始める。 */
                  'monBtnUrl','monBtnCh','monBtnHours','monBtnCodeDays','monBtnMinAge','monBtnWarnH','monAllCh',
+             /* 8.150 合言葉で始める（招待リンク・期限）。 */
+             'monPassInvite','monPassDays',
                  /* 8.132 無料のチャンネル（毎日10点）。 */
                  'subFreeCh','subFreeN','subFreeGapDays','subFreeTopPct','subFreeLowPct','subFreeNote','subFreeLeftMin',
                  /* 8.37 売り方ごとの「赤字にならない売値」。 */
@@ -22926,6 +22949,57 @@ function monBtnUrlOk(v){
   var s=String(v==null?'':v).trim();
   return /^https:\/\/[A-Za-z0-9.-]+(\/[^\s<>"'`]*)?$/.test(s)&&s.length<=300;
 }
+/* ===== 8.150 X の DM 用の合言葉 ===== */
+function monPassNoteSet(t,bad){
+  var el=$('monPassNote'); if(!el)return;
+  el.innerHTML=(bad?'<b style="color:var(--bad)">':'<b>')+t+'</b>';
+}
+var MONP_STATE_JA={ open:'未使用', used:'使用済み', expired:'期限切れ' };
+function monPassRowsHtml(d){
+  var rows=(d&&d.rows)||[];
+  var head=String((d||{}).why||'')?('<div class="note2" style="color:var(--bad)">いまは受け付けていません：'+esc(String(d.why))+'</div>'):'';
+  if(!rows.length)return head+'<div class="note2">まだ合言葉を作っていません。</div>';
+  return head+'<div class="note2" style="margin:4px 0 0">'+rows.map(function(r){
+    var st=String(r.state||'');
+    return '<div style="margin:4px 0" data-monpass="'+esc(String(r.id))+'">合言葉 <code>…'+esc(String(r.last4||''))+'</code>　'
+      +'<b'+(st==='open'?'':' style="opacity:.75"')+'>'+esc(MONP_STATE_JA[st]||st)+'</b>　'
+      +'作った '+esc(jstShort(r.made_at))+'・期限 '+esc(jstShort(r.exp_at))
+      +(st==='used'?('・使った '+esc(jstShort(r.used_at))+'（Discord '+esc(String(r.used_dc4||''))+'）'):'')
+      +(String(r.note||'')?('・'+esc(String(r.note).slice(0,40))):'')+'</div>';
+  }).join('')+'</div>';
+}
+function monPassListGo(quiet){
+  if(roleDenyPrice('monPassNote'))return;
+  if(!quiet)monPassNoteSet('見ています…');
+  return mwGet('/mon/pass').then(function(d){
+    if(!d||d.error){ monPassNoteSet('⚠ 見られませんでした：'+esc(String((d||{}).detail||(d||{}).error||'')),1); return; }
+    $('monPassBox').innerHTML=monPassRowsHtml(d);
+    if(!quiet)monPassNoteSet('合言葉の一覧（下4桁だけ）');
+  })['catch'](function(e){ monPassNoteSet('⚠ '+esc(e.message),1); });
+}
+function monPassMakeGo(){
+  if(roleDenyPrice('monPassNote'))return;
+  monPassNoteSet('作っています…');
+  return mwPost('/mon/pass',{ note:String(($('monPassMemo')||{}).value||'').slice(0,40) }).then(function(r){
+    if(!r||r.error||!r.ok){ monPassNoteSet('⚠ 作れませんでした：'+esc(String((r||{}).detail||(r||{}).error||'')),1); return; }
+    $('monPassText').value=String(r.text||'');
+    $('monPassOut').style.display='';
+    if($('monPassMemo'))$('monPassMemo').value='';
+    monPassNoteSet('✓ 合言葉 …'+esc(String(r.last4||''))+' を作りました（'+esc(jstShort(r.exp_at))+' まで・1回だけ）。下の文を X の DM に貼ってください。'
+      +'<br><span class="note2">合言葉はこの画面を閉じると、もう出せません（pj-sync には残していません）。</span>'
+      +(String(r.why||'')?('<br><span class="note2" style="color:var(--bad)">いまは押しても受け付けません：'+esc(String(r.why))+'</span>'):''));
+    return monPassListGo(1);
+  })['catch'](function(e){ monPassNoteSet('⚠ '+esc(e.message),1); });
+}
+function monPassCopyGo(){
+  var el=$('monPassText'); if(!el||!el.value)return;
+  var done=function(ok){ monPassNoteSet(ok?'✓ 文をコピーしました。X の DM に貼ってください。':'⚠ コピーできませんでした。文を長押しして選んでください。',!ok); };
+  try{
+    if(navigator.clipboard&&navigator.clipboard.writeText)
+      return navigator.clipboard.writeText(el.value).then(function(){ done(true); },function(){ el.select(); done(false); });
+  }catch(e){}
+  try{ el.select(); done(!!document.execCommand('copy')); }catch(e){ done(false); }
+}
 function monBtnNote(t,bad){
   var el=$('monBtnNote'); if(!el)return;
   el.innerHTML=(bad?'<b style="color:var(--bad)">':'<b>')+t+'</b>';
@@ -34570,7 +34644,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v401';   // sw.js の const V と必ず同じ値にする
+var APP_V='v402';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

@@ -18497,6 +18497,20 @@ const MON_HOURS = 72, MON_CODE_DAYS = 3, MON_MIN_AGE = 7, MON_WARN_H = 24;
    試しのコード（8.121・PJTEST-）は3回のまま変えない。 */
 const MON_CODE_CYCLES = 1;
 const MON_BTN_START = "pj_mon_start", MON_BTN_STATE = "pj_mon_state";
+/* 8.150 合言葉で始めるボタンと、合言葉を入れる窓（モーダル）。 */
+const MON_BTN_PASS = "pj_mon_pass", MON_PASS_MODAL = "pj_mon_pass_modal", MON_PASS_FIELD = "pass";
+const MON_PASS_DAYS = 7;                 // 合言葉の期限（日・⚙ monPassDays）
+const MON_PASS_LEN = 6;                  // 合言葉の長さ
+/* 見まちがえやすい字（0・O・1・I・L）は使わない。 */
+const MON_PASS_ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const MON_PASS_FAIL_MAX = 5;             // この回数まちがえたら
+const MON_PASS_LOCK_MS = 30 * 60000;     // しばらく（30分）受け付けない
+const MON_PASS_FAIL_KEY = "mon.pass.fail.";
+/* 招待リンク（discord.gg／discord.com/invite だけ）。 */
+function monInviteOf(v) {
+  const s = String(v == null ? "" : v).trim();
+  return /^https:\/\/(discord\.gg|(www\.)?discord\.com\/invite)\/[A-Za-z0-9-]{2,40}$/.test(s) ? s : "";
+}
 const MON_TICK_MAX = 40;                // 1回の見回りで手を入れる人数（終了・知らせ・コードの作り直し）
 const MON_CODE_RETRY = 3;               // 1回の見回りで作り直すコードの数
 const MON_ROWS_MAX = 300;               // 一覧に出す人数
@@ -18533,6 +18547,10 @@ async function monSettings(env) {
     roleOn: !!st.monRoleOn,
     /* 8.134（カジの依頼）全件のチャンネル（始めたときの DM にリンクを入れる）。 */
     allCh: String(st.monAllCh == null ? "" : st.monAllCh).replace(/\D/g, "").slice(0, 25),
+    /* 8.150（カジの依頼）X の DM で申し込んだ人だけを合言葉で始める（既定 切）。 */
+    passOn: !!st.monPassOn,
+    passDays: num(st.monPassDays, MON_PASS_DAYS, 1, 60),
+    passInvite: monInviteOf(st.monPassInvite),
   });
 }
 /* 受け付けない理由（画面と返事に出す）。受け付けるなら ''。 */
@@ -18794,8 +18812,21 @@ async function dcHook(env, request, ctx) {
   if (Number(it.type) === 1) return { status: 200, body: { type: 1 } };      // 疎通の確認（PING）
   const say = (t) => ({ status: 200, body: { type: 4,
     data: { content: urlGap(String(t || "")).slice(0, 1900), flags: 64, allowed_mentions: { parse: [] } } } });
+  /* 8.150 合言葉の窓（モーダル）を送り返された。 */
+  if (Number(it.type) === 5 && String((it.data || {}).custom_id || "") === MON_PASS_MODAL) {
+    const work = monPassStart(env, it).then((t) => dcReplyEdit(env, it, t)).catch(() => false);
+    if (ctx && ctx.waitUntil) ctx.waitUntil(work);
+    return { status: 200, body: { type: 5, data: { flags: 64 } }, work: work };
+  }
   if (Number(it.type) !== 3) return say("この操作は使えません。");
   const id = String((it.data || {}).custom_id || "");
+  if (id === MON_BTN_PASS) {
+    try {
+      const cfg = await monSettings(env);
+      if (!(await monPassOk(env)) || monPassWhy(cfg, env)) return say("いまは合言葉を受け付けていません。");
+    } catch (e) { return say("いまは受け付けられません。少ししてからもう一度押してください。"); }
+    return { status: 200, body: { type: 9, data: monPassModal() } };
+  }
   if (id === MON_BTN_STATE) {
     try {
       if (!(await monOk(env))) return say("いまはモニターを受け付けていません。");
@@ -18939,7 +18970,7 @@ async function monRoleState(env) {
   return (o && typeof o === "object") ? o : {};
 }
 /* ロールが付いた（始める・2回目なら外す）。 */
-async function monRoleAdd(env, run, cfg, dc, ms, name, res) {
+async function monRoleAdd(env, run, cfg, dc, ms, name, res, via) {
   if (!dc) return;
   /* 手でつないだ前の形のモニター（mem）は数えない。 */
   if (await memOk(env)) {
@@ -18973,7 +19004,7 @@ async function monRoleAdd(env, run, cfg, dc, ms, name, res) {
   const stxt = monTextRoleStart(await monRow(env, dc), cfg, Date.now());
   const d = await monDm(env, run, dc, stxt);
   if (d.ok) res.dm = (res.dm || 0) + 1;
-  await notify(env, run, "🟢 モニターを始めました（Discord " + monLast4(dc) + "・" + jstText(end) + " まで）"
+  await notify(env, run, "🟢 モニターを始めました（Discord " + monLast4(dc) + "・" + jstText(end) + " まで" + (via ? ("・" + via) : "") + "）"
     + "　半額コード：" + (c.ok ? "作りました" : "作れませんでした（15分ごとに作り直します）")
     + "　始めたときの DM：" + (d.ok ? "送りました" : "送れませんでした"), { ops: true });
   if (!d.ok)
@@ -19146,14 +19177,25 @@ async function monList(env) {
 /* ボタンのメッセージを出す（2回目からは同じメッセージを書き換える。消さない）。 */
 function monMsgBody(cfg) {
   return { content: "**モニター（" + cfg.hours + "時間・無料）**\n"
-      + "ボタンを押すと、" + cfg.hours + "時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\n"
+      + (cfg.passOn
+        ? ("X の DM でお送りした合言葉を「合言葉でモニターを始める」に入れると、" + cfg.hours + "時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\n")
+        : ("ボタンを押すと、" + cfg.hours + "時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\n"))
       + "・お一人1回だけです\n"
       + "・モニターの方は、ライトプランの最初の1か月を半額で始められます\n"
       + "・残りの時間と半額のコードは「モニターの状態を見る」でいつでも確かめられます",
     allowed_mentions: { parse: [] },
-    components: [{ type: 1, components: [
-      { type: 2, style: 3, label: "モニターを始める", custom_id: MON_BTN_START },
-      { type: 2, style: 2, label: "モニターの状態を見る", custom_id: MON_BTN_STATE }] }] };
+    components: [{ type: 1, components: monMsgBtns(cfg) }] };
+}
+/* 8.150 合言葉で始めるのが入のときは「合言葉でモニターを始める」を出す。
+   誰でも始められる「モニターを始める」は、⚙ monBtnOn が入のときだけ（合言葉が入のときは出さない）。
+   どちらも切なら今までどおり（始める・状態を見る）。 */
+function monMsgBtns(cfg) {
+  const c = cfg || {};
+  const out = [];
+  if (c.passOn) out.push({ type: 2, style: 3, label: "合言葉でモニターを始める", custom_id: MON_BTN_PASS });
+  if (!c.passOn || c.want) out.push({ type: 2, style: c.passOn ? 2 : 3, label: "モニターを始める", custom_id: MON_BTN_START });
+  out.push({ type: 2, style: 2, label: "モニターの状態を見る", custom_id: MON_BTN_STATE });
+  return out;
 }
 async function monPost(env) {
   const res = { ok: false };
@@ -19183,6 +19225,195 @@ async function monPost(env) {
   res.ok = true; res.edited = edited; res.ch = cfg.ch;
   res.why = monOffWhy(cfg, env);          // いまは受け付けない理由（あれば画面に出す）
   return res;
+}
+/* ===== 8.150（カジの依頼）X の DM で申し込んだ人だけを、合言葉でモニターにする（案B）=====
+   ・pj の画面で「DM用の合言葉を作る」→ 1回だけ・期限つき（既定7日）の合言葉を作る（表 mon_pass にはハッシュと下4桁だけ）
+   ・X の DM に「招待リンク・合言葉・使い方」を貼る（文は monPassDmText）
+   ・Discord のボタン「合言葉でモニターを始める」→ 窓（モーダル）で合言葉を入れる
+   ・合っていれば、押した本人（interaction の user.id・Discord の署名つき）にモニターのロールを付け、
+     **monRoleAdd と同じ流れ**で始める（時間・DM・半額コード・1人1回・運営への知らせ）。合言葉は使用済みにする
+   ・まちがい・使用済み・期限切れ・2回目のモニター・会員は、本人にやさしく断り（本人だけに見える返事）、運営にも知らせる
+   ・同じ人が30分に5回まちがえたら、30分受け付けない
+   ・普通の招待リンクから入っただけの人はモニターにならない（合言葉が要る）。ロールの見張り（jobMonRoleWatch）は
+     ボット自身が付けたロールを数えないので、二重には始まらない */
+async function monPassOk(env) { return await colOk(env, "mon_pass", "code_h"); }
+function monPassNorm(v) { return String(v == null ? "" : v).toUpperCase().replace(/[\s\-ー－]/g, "").replace(/[^A-Z0-9]/g, "").slice(0, 16); }
+async function monPassHash(code) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("pj-mon-pass|" + monPassNorm(code)));
+  return Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function monPassNew() {
+  const u = new Uint8Array(MON_PASS_LEN);
+  crypto.getRandomValues(u);
+  let s = "";
+  for (const b of u) s += MON_PASS_ABC[b % MON_PASS_ABC.length];
+  return s;
+}
+/* X の DM に貼る文。合言葉はこの文の中にだけ入れる（画面には作ったときに1回だけ出す）。 */
+function monPassDmText(cfg, code, expMs) {
+  const c = cfg || {};
+  const ch = (String(c.guild || "") && String(c.ch || "")) ? ("https://discord.com/channels/" + c.guild + "/" + c.ch) : "";
+  const exp = new Date(Number(expMs) + 9 * 3600000);
+  const ymd = (exp.getUTCMonth() + 1) + "/" + exp.getUTCDate();
+  return "お申し込みありがとうございます。Omakase Search のモニター（" + c.hours + "時間・無料）のご案内です。\n"
+    + "① 招待リンクから Discord のサーバーに入ってください：\n" + (c.passInvite || "（招待リンク）") + "\n"
+    + "② " + (ch ? "このチャンネルの" : "サーバーの") + "「合言葉でモニターを始める」を押して、合言葉を入れてください"
+    + (ch ? "：\n" + ch : "。") + "\n"
+    + "合言葉：" + code + "\n"
+    + "（" + ymd + " まで・1回だけ使えます。ほかの人には教えないでください）\n"
+    + c.hours + "時間のあいだ、全部の商品リストを見られます（購入は有料プランから）。"
+    + "終わる前日に、有料プランを半額で始められるコードを Discord の DM でお送りします。";
+}
+/* POST /mon/pass … 合言葉を1つ作る（管理者だけ）。返すのは合言葉・期限・DM に貼る文（この1回だけ）。 */
+async function monPassMake(env, body) {
+  const res = { ok: false };
+  if (!(await monPassOk(env))) { res.error = "no_table"; res.detail = "mon_pass がありません（migrate-0085-mon-pass.sql）"; return res; }
+  const cfg = await monSettings(env);
+  const now = Date.now();
+  const exp = now + cfg.passDays * 86400000;
+  const note = String((body || {}).note == null ? "" : body.note).replace(/[\r\n\t]/g, " ").trim().slice(0, 40);
+  for (let i = 0; i < 5; i++) {
+    const code = monPassNew();
+    const h = await monPassHash(code);
+    const w = await env.DB.prepare(
+      `INSERT INTO mon_pass (code_h,last4,made_at,exp_at,note) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(code_h) DO NOTHING`)
+      .bind(h, code.slice(-4), new Date(now).toISOString(), new Date(exp).toISOString(), note).run();
+    if (Number(((w || {}).meta || {}).changes || 0) !== 1) continue;
+    res.ok = true; res.code = code; res.last4 = code.slice(-4); res.exp_at = new Date(exp).toISOString();
+    res.text = monPassDmText(cfg, code, exp);
+    res.why = monPassWhy(cfg, env);
+    return res;
+  }
+  res.error = "busy"; res.detail = "作れませんでした。もう一度押してください";
+  return res;
+}
+/* 受け付けない理由（画面と返事に出す）。受け付けるなら ''。 */
+function monPassWhy(cfg, env) {
+  const c = cfg || {};
+  if (!c.passOn) return "⚙で「合言葉でモニターを始める」を切にしています";
+  if (!String(c.guild || "")) return "⚙にサーバーID がありません";
+  if (!String((c.roles || {}).monitor || "")) return "⚙にモニターのロールID がありません";
+  if (env && !env.DISCORD_PUBLIC_KEY) return "DISCORD_PUBLIC_KEY が登録されていません";
+  if (!c.passInvite) return "⚙に招待リンクがありません（DM に貼る文に入ります）";
+  return "";
+}
+/* GET /mon/pass … 合言葉の一覧（下4桁だけ・管理者だけ）。 */
+async function monPassList(env) {
+  const res = { ok: false, rows: [] };
+  if (!(await monPassOk(env))) { res.error = "no_table"; res.detail = "mon_pass がありません（migrate-0085-mon-pass.sql）"; return res; }
+  const q = await env.DB.prepare(`SELECT * FROM mon_pass ORDER BY id DESC LIMIT 200`).all();
+  const now = Date.now();
+  res.rows = ((q && q.results) || []).map((r) => ({ id: Number(r.id), last4: String(r.last4 || ""),
+    made_at: String(r.made_at || ""), exp_at: String(r.exp_at || ""), note: String(r.note || ""),
+    state: String(r.used_at || "") ? "used" : ((Date.parse(String(r.exp_at || "")) || 0) <= now ? "expired" : "open"),
+    used_at: String(r.used_at || ""), used_dc4: String(r.used_dc || "") ? monLast4(r.used_dc) : "" }));
+  res.n = res.rows.length;
+  res.why = monPassWhy(await monSettings(env), env);
+  res.ok = true;
+  return res;
+}
+/* 合言葉を入れる窓（モーダル）。 */
+function monPassModal() {
+  return { custom_id: MON_PASS_MODAL, title: "モニターを始める",
+    components: [{ type: 1, components: [{ type: 4, custom_id: MON_PASS_FIELD, style: 1,
+      label: "合言葉（DM でお送りした" + MON_PASS_LEN + "文字）", min_length: 4, max_length: 16, required: true,
+      placeholder: "例：AB7K2Q" }] }] };
+}
+function monPassValue(it) {
+  for (const row of (((it || {}).data || {}).components || []))
+    for (const c of ((row || {}).components || []))
+      if (String((c || {}).custom_id || "") === MON_PASS_FIELD) return String(c.value || "");
+  return "";
+}
+async function monPassFailGet(env, dc) {
+  let o = null;
+  try { o = JSON.parse(String(await stateGet(env, MON_PASS_FAIL_KEY + dc) || "") || "null"); } catch (e) { o = null; }
+  return (o && typeof o === "object") ? o : { n: 0, from: 0, lock: 0 };
+}
+async function monPassFail(env, run, dc, why, now) {
+  const f = await monPassFailGet(env, dc);
+  if (!f.from || now - Number(f.from) > MON_PASS_LOCK_MS) { f.n = 0; f.from = now; }
+  f.n = Number(f.n || 0) + 1;
+  let locked = false;
+  if (f.n >= MON_PASS_FAIL_MAX) { f.lock = now + MON_PASS_LOCK_MS; f.n = 0; f.from = now; locked = true; }
+  await stateSet(env, MON_PASS_FAIL_KEY + dc, JSON.stringify(f)).run();
+  await notify(env, run, "⚠ 合言葉でモニターを始められませんでした（Discord " + monLast4(dc) + "・" + why + "）"
+    + (locked ? "\n" + MON_PASS_FAIL_MAX + "回まちがえたので、30分受け付けません。" : ""), { ops: true });
+  return locked;
+}
+/* 窓で合言葉を入れた（押した本人だけに返事を出す）。 */
+async function monPassStart(env, it) {
+  const run = newRun("mon-pass");
+  try {
+    const cfg = await monSettings(env);
+    if (!(await monOk(env)) || !(await monPassOk(env)) || monPassWhy(cfg, env)) return "いまは合言葉を受け付けていません。";
+    const m = (it || {}).member || {}, u = m.user || {};
+    const dc = String(u.id || "").replace(/\D/g, "");
+    if (!dc || String((it || {}).guild_id || "") !== cfg.guild)
+      return "このボタンは Omakase Search のサーバーの中で押してください。";
+    const now = Date.now();
+    const fl = await monPassFailGet(env, dc);
+    if (Number(fl.lock || 0) > now)
+      return "合言葉のまちがいが続いたので、しばらく受け付けません。" + dcT(Number(fl.lock), "t") + " ごろに、もう一度お試しください。";
+    /* 1人1回・会員は断る（monStart と同じ見方）。 */
+    const row = await monRow(env, dc);
+    if (row && String(row.state || "") === "active") return monTextState(row, cfg, now);
+    if (row && String(row.state || "") !== "retry") {
+      await notify(env, run, "⚠ モニターは1人1回です。合言葉で2回目を始めようとしました（Discord " + monLast4(dc)
+        + "・前のモニター " + jstText(String(row.from_at || "")) + " から）。合言葉は使っていません。", { ops: true });
+      return "モニターはお一人1回までです。以前にモニターをご利用いただいています。有料プランのご案内は運営にお問い合わせください。";
+    }
+    if (!row) {
+      const has = (Array.isArray(m.roles) ? m.roles : []).map(String);
+      const paid = MEM_PAID.map((k) => String(cfg.roles[k] || "")).filter(Boolean);
+      const mr = (await memOk(env)) ? await env.DB.prepare(`SELECT * FROM mem WHERE dc=? LIMIT 1`).bind(dc).first() : null;
+      if (mr && String(mr.plan || "") === "monitor" && memActive(mr, cfg, now)) return "すでにモニター中です。";
+      if (mr || paid.some((id) => has.indexOf(id) >= 0)) {
+        await notify(env, run, "⚠ 会員の方が合言葉でモニターを始めようとしました（Discord " + monLast4(dc) + "）。合言葉は使っていません。", { ops: true });
+        return "会員の方・以前に会員だった方は、モニターの対象外です。";
+      }
+    }
+    const code = monPassNorm(monPassValue(it));
+    const h = code ? await monPassHash(code) : "";
+    const p = h ? await env.DB.prepare(`SELECT * FROM mon_pass WHERE code_h=? LIMIT 1`).bind(h).first() : null;
+    const tail = code ? ("合言葉 …" + code.slice(-4)) : "合言葉なし";
+    if (!p) {
+      const lk = await monPassFail(env, run, dc, "合言葉がちがう：" + tail, now);
+      return lk ? "合言葉がちがうようです。まちがいが続いたので、30分ほどしてからもう一度お試しください。"
+        : "合言葉がちがうようです。DM でお送りした" + MON_PASS_LEN + "文字を、もう一度入れてください。";
+    }
+    if (String(p.used_at || "")) {
+      await monPassFail(env, run, dc, "使用済みの合言葉：" + tail + "（" + jstText(String(p.used_at)) + " に Discord " + monLast4(p.used_dc) + " が使用）", now);
+      return "この合言葉はもう使われています。お手数ですが、DM で運営にお知らせください。";
+    }
+    if ((Date.parse(String(p.exp_at || "")) || 0) <= now) {
+      await monPassFail(env, run, dc, "期限切れの合言葉：" + tail + "（" + jstText(String(p.exp_at)) + " まで）", now);
+      return "この合言葉は期限が切れています。お手数ですが、DM で運営にお知らせください。新しい合言葉をお送りします。";
+    }
+    /* 合言葉を使用済みにする（同時に2人が入れても1人だけ）。 */
+    const iso = new Date(now).toISOString();
+    const w = await env.DB.prepare(`UPDATE mon_pass SET used_dc=?, used_at=? WHERE id=? AND used_at IS NULL`).bind(dc, iso, p.id).run();
+    if (Number(((w || {}).meta || {}).changes || 0) !== 1) return "この合言葉はもう使われています。お手数ですが、DM で運営にお知らせください。";
+    /* ロールを付ける。付けられなければ合言葉を戻して、運営に知らせる。 */
+    const q = await dcApi(env, run, "PUT", "/guilds/" + cfg.guild + "/members/" + dc + "/roles/" + cfg.roles.monitor, null);
+    if (!q.ok) {
+      await env.DB.prepare(`UPDATE mon_pass SET used_dc=NULL, used_at=NULL WHERE id=?`).bind(p.id).run();
+      await notify(env, run, "⚠ 合言葉は合っていましたが、モニターのロールを付けられませんでした（Discord " + monLast4(dc) + "・" + tail + "）\n理由："
+        + memRoleWhy(q) + "\n合言葉はまだ使えます。", { ops: true });
+      return "うまく始められませんでした。運営に知らせました。少ししてから、もう一度お試しください。";
+    }
+    /* ここから先は、カジがロールを付けたときと同じ（時間・半額コード・始めたときの DM・運営への知らせ）。 */
+    const r = { start: 0, again: 0, skip: 0, dm: 0 };
+    const name = String(m.nick || u.global_name || u.username || "");
+    await monRoleAdd(env, run, cfg, dc, now, name, r, tail + " の合言葉で");
+    if (!r.start) return monTextState(await monRow(env, dc), cfg, Date.now());
+    return monTextRoleStart(await monRow(env, dc), cfg, Date.now());
+  } catch (e) {
+    run.errors++; run.notes.push("mon-pass: " + String((e && e.message) || e).slice(0, 120));
+    return "うまく始められませんでした。少ししてから、もう一度お試しください。";
+  } finally {
+    try { await saveRun(env, run); } catch (e) {}
+  }
 }
 /* やり直しを許す（終わった人・入会した人）。次に押したら、もう一度始められる。 */
 async function monRetry(env, body) {
@@ -25571,7 +25802,7 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   "mw_csv_runs", "mw_move", "mw_stat",
   "mw_notify", "mw_pic_ng", "mw_rst_runs", "mw_runs", "mw_same", "mw_stock", "mw_sub", "one_item",
   "ebay_cat", "ebay_stat",
-  "auto_hold", "mem", "mem_log", "mem_order", "mon",
+  "auto_hold", "mem", "mem_log", "mem_order", "mon", "mon_pass",
   "os_item", "os_pick", "sub_draft",
   "ship", "ship_cat", "sub_buy", "sub_del", "sub_post", "sub_order", "sub_stop",
   "order_queue", "orders",
@@ -25719,6 +25950,8 @@ const SCHEMA_FIX = [
   ["hand_qty", "migrate-0010-cart-hand.sql"],
   /* 8.123 発送待ちの表（ship）。名前が短く、ほかの「ship_…」（ship_way など）にも当たるので**いちばん後ろ**に置く。 */
   ["ship", "migrate-0081-ship.sql"],
+  /* 8.150 合言葉の表（mon_pass）。「mon」より前に置く（前から順に見るので、後ろだと mon に当たる）。 */
+  ["mon_pass", "migrate-0085-mon-pass.sql"],
   /* 8.125 モニター（ボタンで始める）の表（mon）。名前が短いので後ろに置く。 */
   ["mon", "migrate-0082-mon.sql"],
   /* 8.127 手で直した出品（自動で触らない）。 */
@@ -26557,6 +26790,13 @@ export default {
       /* 8.125（段2）モニター（ボタンで始める）の一覧と操作。 */
       if (request.method === "GET" && url.pathname === "/mon")
         return json(await monList(env), 200, origin);
+      /* 8.150 X の DM 用の合言葉（作る・一覧）。管理者だけ（/mon/ の見張り）。 */
+      if (request.method === "GET" && url.pathname === "/mon/pass")
+        return json(await monPassList(env), 200, origin);
+      if (request.method === "POST" && url.pathname === "/mon/pass") {
+        const b = await request.json().catch(() => ({}));
+        return json(await monPassMake(env, b), 200, origin);
+      }
       if (request.method === "POST" && /^\/mon\/(post|retry|end)$/.test(url.pathname)) {
         const b = await request.json().catch(() => ({}));
         const k = url.pathname.slice(5);
@@ -27225,6 +27465,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   mwSizeTier, mwDimPick, MW_FEE_TAX_PCT, MW_FEE_CALL_MS, mwScanFee,
   MW_FEE_TTL_D, MW_FEE_DIFF, rankPick, mwRegSave, MW_REG_MAX, mwJanPick, mwJanDups, mwPutRun, mwPutLog, mwPutOne, mwPutBody,
   /* 7.110／7.111 */
+  monPassMake, monPassList, monPassStart, monPassDmText, monPassHash, monPassNorm, monPassModal, monMsgBtns, MON_BTN_PASS, MON_PASS_MODAL,
   mwImportNotify, subGoneNotify, subGoneOpt, SUB_GONE_KIND, mwNtGone, mwNtZero, mwNtNew, mwNtLine, MW_NT_TOP,
   MW_NT_MAX, MW_NT_MSG_MAX, MW_NT_MARK, MW_NT_BACK_MANY,
   /* 7.112 */

@@ -1359,6 +1359,18 @@ CREATE TABLE IF NOT EXISTS mon (
   at          TEXT,
   created_at  TEXT NOT NULL
 );
+/* 8.150 X の DM で申し込んだ人の合言葉（migrate-0085）。合言葉そのものは持たない（ハッシュと下4桁）。 */
+CREATE TABLE IF NOT EXISTS mon_pass (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  code_h   TEXT NOT NULL,
+  last4    TEXT,
+  made_at  TEXT NOT NULL,
+  exp_at   TEXT NOT NULL,
+  used_dc  TEXT,
+  used_at  TEXT,
+  note     TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mon_pass_h ON mon_pass(code_h);
 CREATE INDEX IF NOT EXISTS idx_mon_state ON mon(state, end_at);
 CREATE INDEX IF NOT EXISTS idx_mon_code  ON mon(code);
 
