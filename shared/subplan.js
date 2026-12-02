@@ -752,8 +752,49 @@
       monFrom: monDay(o.subMonFrom),
       /* 8.116（カジの依頼）モニターにはライトと同じ品を配る（既定オン）。
          購入の制限（お一人1点・購入期限）はモニターのまま。 */
-      monSame: bool(o.subMonSame, true)
+      monSame: bool(o.subMonSame, true),
+      /* 8.148（カジの依頼）全件のチャンネル1本のとき、新しく出す品のジャンルの最低件数（1回ぶん）。 */
+      genreMin: genreMinOf(o), gmap: genreMap(o)
     };
+  }
+  /* ===== 8.148（カジの依頼）自動配信・全件の選ぶ順にジャンルの偏りを減らす =====
+     全件のチャンネル1本（key 'all'）で新しく出す品を選ぶとき、⚙のジャンルごとの最低件数を
+     **先に**（ゲーム → フィギュア → グッズの順・それぞれ粗利の大きい順）取り、残りを粗利の大きい順に足す。
+     既定はゲーム 8・フィギュア 4・グッズ 0（＝ゲームとフィギュアを優先）。⚙ subGenreMinGame／Figure／Goods。
+     ジャンルは genreOf（機種の記号 → 商品名の言葉 → Amazon の商品の種類。どれにも当たらない品はグッズ）。
+     ジャンル別のチャンネル（all_game など）は、チャンネルごとに選ぶので使わない。 */
+  var GENRE_MIN_DEF = { game: 8, figure: 4, goods: 0 };
+  var GENRE_MIN_KEYS = { game: "subGenreMinGame", figure: "subGenreMinFigure", goods: "subGenreMinGoods" };
+  function genreMinOf(cfg) {
+    var o = cfg || {}, out = {};
+    Object.keys(GENRE_MIN_DEF).forEach(function (g) {
+      var v = s(o[GENRE_MIN_KEYS[g]]).trim(), n = Math.round(Number(v));
+      out[g] = (v === "" || !isFinite(n) || n < 0) ? GENRE_MIN_DEF[g] : Math.min(N_MAX, n);
+    });
+    return out;
+  }
+  /* list は粗利の大きい順に並んでいるもの。出していない品（sent でない）だけを数える。 */
+  function genreBalance(list, opt) {
+    var o = opt || {};
+    var mins = o.genreMin || GENRE_MIN_DEF;
+    var a = list || [];
+    var rowOf = function (x) { return (x && x.x) ? x.x : (x || {}); };
+    var isNew = function (x) { return !(rowOf(x).sent || (x && x.sent)); };
+    var gOf = function (x) { var g = genreOf(rowOf(x), o.gmap).g; return g === "other" ? "goods" : g; };
+    var head = [], used = [];
+    ["game", "figure", "goods"].forEach(function (g) {
+      var want = Math.max(0, Math.round(num(mins[g])));
+      for (var i = 0; i < a.length && want > 0; i++) {
+        if (used[i] || !isNew(a[i]) || gOf(a[i]) !== g) continue;
+        used[i] = true; head.push(a[i]); want--;
+      }
+    });
+    if (!head.length) return a;
+    var rest = [];
+    for (var j = 0; j < a.length; j++) if (!used[j]) rest.push(a[j]);
+    var out = head.concat(rest);
+    for (var k = 0; k < out.length; k++) a[k] = out[k];
+    return a;
   }
   /* 8.47（カジの①）モニターの下限は **3か月の個数**（⚙・既定10個）。
      8.45 では 0.5点/日（＝3か月45個）だったが厳しすぎた。
@@ -1080,6 +1121,8 @@
         if (ga !== null && gb !== ga) return gb - ga;
         return num(b.score) - num(a.score);
       });
+      /* 8.148 全件のチャンネル1本のときだけ、ジャンルの最低件数を先に取る。 */
+      if (s(key) === ALL.key) genreBalance(list || [], o);
       return list || [];
     }
     var upper = (key === "standard" || key === "premium");
@@ -1170,7 +1213,7 @@
               ALL: ALL, PAID: PAID, allOn: allOn, N_ALL: N_ALL, allN: allN,
               /* 8.139 ジャンル別のチャンネル。 */
               GENRES: GENRES, GENRE_JA: GENRE_JA, genreMapDef: genreMapDef, genreMap: genreMap, genreOf: genreOf,
-              genreTo: genreTo, genreOn: genreOn, genrePlans: genrePlans, isAll: isAll, ALL_GROSS_MIN: ALL_GROSS_MIN, allGrossMin: allGrossMin, allPlan: allPlan, qAllText: qAllText, list4: list4, retiredChs: retiredChs, RETIRED_JA: RETIRED_JA,
+              genreTo: genreTo, genreOn: genreOn, genrePlans: genrePlans, isAll: isAll, ALL_GROSS_MIN: ALL_GROSS_MIN, allGrossMin: allGrossMin, allPlan: allPlan, qAllText: qAllText, genreBalance: genreBalance, genreMinOf: genreMinOf, GENRE_MIN_DEF: GENRE_MIN_DEF, list4: list4, retiredChs: retiredChs, RETIRED_JA: RETIRED_JA,
     fitWhy: fitWhy, whyNone: whyNone,
     NORMAL_NG: NORMAL_NG, ngWords: ngWords, normalOf: normalOf,
     cleanName: cleanName,

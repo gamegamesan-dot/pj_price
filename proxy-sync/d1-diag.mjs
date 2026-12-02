@@ -275,6 +275,85 @@ export function genreProp(r) {
   if (pt) return { g: "goods", by: "商品の種類" };
   return { g: "other", by: "" };
 }
+/* ===== 8.148（カジの依頼）自動配信の候補が少ない件：外れる理由の内訳（読むだけ・数だけ）=====
+   MW の候補（選んだ仕入れ元の行・在庫あり）を、ジャンル（8.139 の案と同じ見方）ごとに数える。
+   ・ASIN：結び付いていない（JAN から引けなかった・JAN 重複で人が選ぶまで）
+   ・値段（no_px の元）：まだ取っていない／新品の出品が無い／赤（出品できない）で値段を取る対象から外れている／
+     3日より古い（後回し）／値段はあるが手数料がまだ
+   ・採寸（no_dim の元）：3辺あり／容積だけ／重さだけ／何も無い（ゲームの薄物は採寸なしでも送り方が決まる）
+   ログに出すのは件数だけ（商品名・JAN・卸値は出さない）。 */
+export const Q_AUTO_ROWS =
+  "SELECT s.jan AS jan, s.kishu AS kishu, COALESCE(a.name, s.name, '') AS name, COALESCE(a.ptype,'') AS ptype, "
+  + "COALESCE(a.asin,'') AS asin, COALESCE(a.err,'') AS err, a.asin_at AS asin_at, "
+  + "a.price AS price, a.price_at AS price_at, a.new_n AS new_n, a.fee_total AS fee_total, a.fee_at AS fee_at, "
+  + "a.size_long AS size_long, a.size_wid AS size_wid, a.size_hei AS size_hei, a.size_cm3 AS size_cm3, a.size_g AS size_g, "
+  + "COALESCE(r.state,'') AS rst, COALESCE(u.ship_way,'') AS ship_way "
+  + "FROM mw_stock s LEFT JOIN mw_amz a ON a.jan = s.jan "
+  + "LEFT JOIN mw_restrict r ON r.asin = a.asin AND r.cond = 'new_new' "
+  + "LEFT JOIN mw_sub u ON u.jan = s.jan "
+  + "WHERE s.pick = 1 AND s.gone_at IS NULL AND COALESCE(s.stock,0) > 0";
+/* 直近24時間の Amazon の取り込み（mw_amz_runs）。 */
+export const Q_AUTO_RUNS =
+  "SELECT COUNT(*) AS n, SUM(COALESCE(done,0)) AS done, SUM(COALESCE(priced,0)) AS priced, "
+  + "SUM(COALESCE(none,0)) AS none, SUM(COALESCE(calls_prc,0)) AS calls_prc, MAX(COALESCE(left_n,0)) AS left_max "
+  + "FROM mw_amz_runs WHERE at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')";
+export function autoWhy(rows, st, now) {
+  const o = st || {};
+  const t = Date.parse(String(now || "")) || Date.now();
+  const d3 = t - 3 * 86400000;
+  const G = ["game", "figure", "goods", "other"];
+  const mk = () => ({ all: 0, no_asin: 0, asin_dup: 0, has_asin: 0,
+    px_ok: 0, px_never: 0, px_none: 0, px_red: 0, px_old: 0, px_other: 0, fee_miss: 0,
+    dim3: 0, dim_cm3: 0, dim_g: 0, dim_none: 0, dim_thin: 0, dim_hand: 0, dim_guess: 0 });
+  const out = { n: 0, by: {} };
+  for (const g of G) out.by[g] = mk();
+  for (const r of (rows || [])) {
+    const g = genreProp(r).g;
+    const x = out.by[g] || out.by.other;
+    out.n++; x.all++;
+    if (!r.asin) { if (/JAN重複/.test(String(r.err || ""))) x.asin_dup++; else x.no_asin++; continue; }
+    x.has_asin++;
+    const px = Number(r.price) > 0;
+    const pAt = Date.parse(String(r.price_at || ""));
+    if (px && Number(r.fee_total) > 0) x.px_ok++;
+    else if (px) x.fee_miss++;
+    else if (String(r.rst) === "blocked") x.px_red++;
+    else if (!r.price_at) x.px_never++;
+    else if (/新品の出品がありません/.test(String(r.err || "")) || Number(r.new_n) === 0) x.px_none++;
+    else if (isFinite(pAt) && pAt < d3) x.px_old++;
+    else x.px_other++;
+    /* 採寸（送り方が決まるか：shared/shopcsv.js の shipWay と同じ見方）。 */
+    const w = SHOPCSV.shipWay({ ship_way: r.ship_way, kishu: r.kishu, size_long: r.size_long, size_wid: r.size_wid,
+      size_hei: r.size_hei, size_cm3: r.size_cm3, size_g: r.size_g }, { thinKishu: o.mwSubThinKishu });
+    const n3 = [r.size_long, r.size_wid, r.size_hei].filter((v) => Number(v) > 0).length;
+    if (r.ship_way && w.sure) x.dim_hand++;
+    else if (n3 >= 3) x.dim3++;
+    else if (w.sure) x.dim_thin++;
+    else if (Number(r.size_cm3) > 0) x.dim_cm3++;
+    else if (Number(r.size_g) > 0) x.dim_g++;
+    else x.dim_none++;
+    /* 送料の目安（商品名の言葉・shared/shipguess.js）で送り方を出せるか（採寸が無い品だけ）。 */
+    if (!w.sure && SHIPGUESS_D.kindOf(String(r.name || ""), {})) x.dim_guess++;
+  }
+  return out;
+}
+export function autoWhyText(x, runs) {
+  const o = x || {}, out = [];
+  const ja = { game: "ゲーム", figure: "フィギュア", goods: "グッズ", other: "どれにも当たらない" };
+  out.push("MW の候補（選んだ仕入れ元・在庫あり）" + (o.n || 0) + "件");
+  for (const k of ["game", "figure", "goods", "other"]) {
+    const b = (o.by || {})[k]; if (!b || !b.all) { out.push("・" + ja[k] + " 0件"); continue; }
+    out.push("・" + ja[k] + " " + b.all + "件：ASIN なし " + b.no_asin + "（JAN 重複で人が選ぶまで " + b.asin_dup + "）／ASIN あり " + b.has_asin);
+    out.push("　　値段：取れている " + b.px_ok + "・値段はあるが手数料がまだ " + b.fee_miss + "・まだ取っていない " + b.px_never
+      + "・新品の出品なし " + b.px_none + "・赤（出品できない）で対象外 " + b.px_red + "・3日より古い " + b.px_old + "・そのほか " + b.px_other);
+    out.push("　　採寸：3辺あり " + b.dim3 + "・手で選んだ " + b.dim_hand + "・ゲームの薄物 " + b.dim_thin + "・容積だけ " + b.dim_cm3
+      + "・重さだけ " + b.dim_g + "・何も無い " + b.dim_none + "（採寸が無い品のうち商品名の言葉で送り方の目安が出せる " + b.dim_guess + "）");
+  }
+  const r = ((runs || [])[0]) || null;
+  if (r) out.push("直近24時間の Amazon の取り込み：" + (r.n || 0) + "回・値段を聞いた " + (r.done || 0) + "件（取れた " + (r.priced || 0)
+    + "・新品なし " + (r.none || 0) + "）・getItemOffersBatch " + (r.calls_prc || 0) + "回・残りの最大 " + (r.left_max || 0) + "件");
+  return out;
+}
 /* いまの全件のチャンネル（⚙ subChAll）に出ているカード（JAN だけ・ログには出さない）。 */
 export function genrePostedSql(ch) {
   const c = String(ch || "").replace(/\D/g, "");
@@ -626,6 +705,18 @@ function main() {
       const last = (k.rows || []).filter((r) => r.k === "shop.discount.test")[0];
       if (!last) console.log("（まだ試していません）");
       else for (const line of discTestText(last.v)) console.log(line);
+    }
+  }
+  if (args.includes("--auto-why")) {
+    const w = q(Q_AUTO_ROWS);
+    const st = q(Q_X);
+    const rn = q(Q_AUTO_RUNS);
+    console.log("\n=== 8.148 自動配信の候補が外れる理由の内訳（数だけ）===");
+    if (!w.ok) console.log("読めませんでした：" + clean(w.err, 200));
+    else {
+      let set = {};
+      try { set = (JSON.parse(((st.rows || [])[0] || {}).v || "{}").settings) || {}; } catch (e) { set = {}; }
+      for (const line of autoWhyText(autoWhy(w.rows, set, new Date().toISOString()), rn.ok ? rn.rows : [])) console.log(line);
     }
   }
   if (args.includes("--genre-count")) {

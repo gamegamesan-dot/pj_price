@@ -2084,6 +2084,9 @@ body.staff #syncOnHandFix{display:none !important}
         <!-- 8.137（カジの依頼）粗利の目安が低い品・マイナスの品を全件のチャンネルに新しく出さない。並びは粗利の大きい順。 -->
         <div class="row cfgprice"><label for="subAllGrossMin">全件：新しく出す品の粗利の目安（この額以上）</label><input type="number" id="subAllGrossMin" value="300" step="50" min="0" max="99999" inputmode="numeric"><span class="unit">円以上</span></div>
         <div class="note2" id="subAllGrossNote" style="margin:0 0 6px">全件のチャンネルに<b>新しく出す</b>のは、カードの「見込みの Amazon 粗利」（Amazon の実売 − 手数料 − 会員価格）が<b>この額以上</b>の品だけです。粗利が分からない品も新しくは出しません。<b>粗利の大きい順</b>に⚙の件数まで出します。出ているカードは今までどおり書き換えます。配る直前に Amazon の値段を取り直すので、予定と少し変わることがあります。</div>
+        <!-- 8.148（カジの依頼）全件のチャンネル1本で新しく出す品のジャンルの偏りを減らす（最低件数を先に取る）。 -->
+        <div class="row cfgprice"><label for="subGenreMinGame">全件：1回に先に選ぶ件数（ゲーム／フィギュア／グッズ）</label><input type="number" id="subGenreMinGame" value="8" step="1" min="0" max="200" inputmode="numeric"><input type="number" id="subGenreMinFigure" value="4" step="1" min="0" max="200" inputmode="numeric"><input type="number" id="subGenreMinGoods" value="0" step="1" min="0" max="200" inputmode="numeric"><span class="unit">件</span></div>
+        <div class="note2" id="subGenreMinNote" style="margin:0 0 6px">8.148 全件のチャンネル1本で<b>新しく出す品</b>（自動配信で選ぶ品も）を、まず<b>ゲーム → フィギュア → グッズの順にこの件数まで</b>（それぞれ粗利の大きい順）選び、残りを粗利の大きい順に足します。既定はゲーム 8・フィギュア 4・グッズ 0（ゲームとフィギュアを優先）。その品が足りなければ、足りない分はほかのジャンルから粗利の大きい順に選びます。ジャンルは「ジャンル別のチャンネル」と同じ見方です（ジャンル別のチャンネルを使うときは、チャンネルごとに選ぶので使いません）。</div>
         <!-- 8.147（カジの依頼）会員向けの #欠品のお知らせ に、MW の取り込みで見つけた欠品を自動で流す（配信済みの品だけ・同じ JAN は1回）。 -->
         <div class="note2" style="margin:10px 0 2px"><b>欠品のお知らせ（会員向け）</b></div>
         <div class="chk cfgprice"><input type="checkbox" id="subGoneOn" checked><label for="subGoneOn" style="flex:1"><b>欠品を「欠品のお知らせ」のチャンネルに流す</b>（既定 入）</label></div>
@@ -4132,6 +4135,8 @@ var ADV_SUB=['subHour','subDomain',
              'subChAll','subLimNAll','subAllGrossMin',
              /* 8.147 欠品のお知らせのチャンネル（pj-sync が読む）。 */
              'subChGone',
+             /* 8.148 全件：ジャンルの最低件数（pj-sync が読む）。 */
+             'subGenreMinGame','subGenreMinFigure','subGenreMinGoods',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
              'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap',
              /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
@@ -8561,6 +8566,8 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
              'subChAll','subLimNAll','subAllGrossMin',
              /* 8.147 欠品のお知らせのチャンネル（pj-sync が読む）。 */
              'subChGone',
+             /* 8.148 全件：ジャンルの最低件数（pj-sync が読む）。 */
+             'subGenreMinGame','subGenreMinFigure','subGenreMinGoods',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
              'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap',
                  /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
@@ -20416,6 +20423,8 @@ function subPickCfg(){
            subMonLimitDays:v('subMonLimitDays'),
            /* 8.116 モニターにはライトと同じ品（既定オン）。 */
            subMonSame:c('subMonSame'),
+           /* 8.148 全件：ジャンルの最低件数。 */
+           subGenreMinGame:v('subGenreMinGame'), subGenreMinFigure:v('subGenreMinFigure'), subGenreMinGoods:v('subGenreMinGoods'),
            /* 8.45 モニターの対象を広げるか（クリックポストで送れる品）。 */
            subMonWide:($('subMonWide')||{}).checked?1:0,
            /* 8.49 採寸が無い品の目安（種類の表は shared/shipguess.js）。 */
@@ -34561,7 +34570,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v399';   // sw.js の const V と必ず同じ値にする
+var APP_V='v400';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
