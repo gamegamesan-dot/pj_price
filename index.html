@@ -2084,6 +2084,12 @@ body.staff #syncOnHandFix{display:none !important}
         <!-- 8.137（カジの依頼）粗利の目安が低い品・マイナスの品を全件のチャンネルに新しく出さない。並びは粗利の大きい順。 -->
         <div class="row cfgprice"><label for="subAllGrossMin">全件：新しく出す品の粗利の目安（この額以上）</label><input type="number" id="subAllGrossMin" value="300" step="50" min="0" max="99999" inputmode="numeric"><span class="unit">円以上</span></div>
         <div class="note2" id="subAllGrossNote" style="margin:0 0 6px">全件のチャンネルに<b>新しく出す</b>のは、カードの「見込みの Amazon 粗利」（Amazon の実売 − 手数料 − 会員価格）が<b>この額以上</b>の品だけです。粗利が分からない品も新しくは出しません。<b>粗利の大きい順</b>に⚙の件数まで出します。出ているカードは今までどおり書き換えます。配る直前に Amazon の値段を取り直すので、予定と少し変わることがあります。</div>
+        <!-- 8.147（カジの依頼）会員向けの #欠品のお知らせ に、MW の取り込みで見つけた欠品を自動で流す（配信済みの品だけ・同じ JAN は1回）。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>欠品のお知らせ（会員向け）</b></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subGoneOn" checked><label for="subGoneOn" style="flex:1"><b>欠品を「欠品のお知らせ」のチャンネルに流す</b>（既定 入）</label></div>
+        <div class="row cfgprice"><label for="subChGone">欠品のお知らせのチャンネルID</label><input type="text" id="subChGone" value="1569350940765454346" inputmode="numeric" style="flex:1"></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subGoneBack"><label for="subGoneBack" style="flex:1">在庫が戻ったら「【再入荷】」を1行流す（既定 切）</label></div>
+        <div class="note2" id="subGoneNote" style="margin:0 0 6px">MW の在庫CSVを取り込んで<b>欠品</b>が見つかったとき（取り込みの知らせと同じ見方）、その品が<b>会員向けに配信済み</b>（いまカードが出ている）なら、1件1行で「【欠品】商品名（JAN 末尾4桁）— 仕入れ先で品切れになりました。ご注文済みの方はキャンセル・返金とし、個別にご連絡します。」と流します。<b>注文者の名前・数量・注文番号は書きません</b>。同じ JAN は1回だけです（在庫が戻ったら、また欠品したときに流します）。その品のカードは<b>売り切れ</b>の形に書き換えます。空なら既定のチャンネル（#欠品のお知らせ）に流します。</div>
         <div class="note2" id="subRetiredNote" style="display:none;margin:8px 0 4px;color:var(--bad)"><b>8.146 全件のチャンネルに1本化しているので、下のプラン別のチャンネルID と「◯◯に配信する」は未使用です</b>（Discord から消したチャンネルの ID が残っていても、空でも、エラーにせず飛ばします。そのチャンネルのカードの書き換え・トピック・一覧・予告もしません）。「1商品で買える数」「1週間に買える数」は全件のカードの上限（お一人 ライト◯点・スタンダード◯点・プレミアム◯点まで）と1週間の上限に使うので、今までどおり入れてください。</div>
         <div class="row cfgprice"><label for="subChMonitor">モニター：チャンネルID</label><input type="text" id="subChMonitor" value="" inputmode="numeric" style="flex:1"><span class="unit" id="subChMonitorRet" hidden style="color:var(--bad);font-weight:bold">未使用</span></div>
         <!-- 8.53（カジの確認）モニターの「1回に新しく出す件数」の箱は、
@@ -4124,6 +4130,8 @@ var ADV_SUB=['subHour','subDomain',
              'subLimWLight','subLimWStandard','subLimWPremium',
              /* 8.136（段C）全件のチャンネル（pj-sync が読む）。 */
              'subChAll','subLimNAll','subAllGrossMin',
+             /* 8.147 欠品のお知らせのチャンネル（pj-sync が読む）。 */
+             'subChGone',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
              'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap',
              /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
@@ -4238,7 +4246,9 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 /* 8.133 モニターのロールを付けたら始める（既定は切）。 */
                 'monRoleOn',
                 /* 8.136（段C）全件のチャンネルに1本化（既定 切）。 */
-                'subAllOn'];
+                'subAllOn',
+                /* 8.147 欠品のお知らせ（入／切・再入荷）。 */
+                'subGoneOn','subGoneBack'];
 var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 'csvMwAmzDup','csvMwAmzMis','csvMwAmzNoRank',
                 /* 取り込んだときに何を知らせるか（6.151／7.110）。 */
@@ -8549,6 +8559,8 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'subLimWLight','subLimWStandard','subLimWPremium',
              /* 8.136（段C）全件のチャンネル（pj-sync が読む）。 */
              'subChAll','subLimNAll','subAllGrossMin',
+             /* 8.147 欠品のお知らせのチャンネル（pj-sync が読む）。 */
+             'subChGone',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
              'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap',
                  /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
@@ -34549,7 +34561,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v398';   // sw.js の const V と必ず同じ値にする
+var APP_V='v399';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

@@ -7764,6 +7764,124 @@ async function mwStockAfter(env, run, at, res) {
   try {
     res.note_sent = await mwImportNotify(env, run, at, res);
   } catch (e) { run.notes.push("mw-note: " + String((e && e.message) || e)); }
+  /* 8.147 会員向けの #欠品のお知らせ（配信済みの品だけ・同じ JAN は1回）。 */
+  try {
+    const g = await subGoneNotify(env, run, at, res);
+    res.mem_gone = g.posted; res.mem_back = g.back_posted;
+  } catch (e) { run.notes.push("sub-gone: " + String((e && e.message) || e)); }
+}
+/* ===== 8.147（カジの依頼）会員向け Discord の #欠品のお知らせ に欠品を自動で流す =====
+   ・判定は取り込みの知らせ（mwImportNotify）と同じ：この回に欠品した品（mwNtGone）と在庫0になった品（mwNtZero）。
+     3割の歯止めが効いた回（res.warn）は欠品にしていないので流さない。変化のない行（前の数＝今の数）も外す
+   ・流すのは**会員向けに配信済み**の品だけ（いまカードが出ている sub_post。使わない（消した）チャンネルは見ない）
+   ・1件1行（10行ずつ1通）。注文者の名前・数量・注文番号は書かない。@everyone などは鳴らさない
+   ・同じ JAN は1回だけ（mw_notify の kind 'memgone'）。在庫が戻ったら控えを外す（次に欠品したらまた流す）
+     ⚙ subGoneBack（既定 切）が入なら「【再入荷】」を1行流す
+   ・そのカードは売り切れの形に書き換える（subEditLeft・MW の在庫切れを売り切れとして見る）
+   ・⚙ subGoneOn（既定 入）・投稿先 subChGone（既定 #欠品のお知らせ） */
+const SUB_GONE_KIND = "memgone";
+const SUB_GONE_MAX = 40;                 // 1回の取り込みで流す上限（残りは次の取り込みで）
+const SUB_GONE_LINES = 10;               // 1通に入れる行
+function subGoneOpt(st) {
+  const o = st || {};
+  const b = (v, d) => (v === undefined || v === null || v === "") ? d
+    : !!(v === true || v === 1 || v === "1" || v === "true" || v === "on");
+  const ch = String(o.subChGone == null ? "" : o.subChGone).replace(/\D/g, "");
+  return { on: b(o.subGoneOn, true), back: b(o.subGoneBack, false),
+           ch: ch || SUBCARD.GONE_CH_DEF };
+}
+async function subGoneNotify(env, run, at, res) {
+  const out = { on: false, gone: 0, posted: 0, back: 0, back_posted: 0, edited: 0, why: "" };
+  let st = {};
+  try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+  const o = subGoneOpt(st);
+  out.on = o.on;
+  if (!o.on) { out.why = "off"; return out; }
+  if (!env.DISCORD_BOT_TOKEN) { out.why = "no_token"; return out; }
+  if (!(await subPostOk(env))) { out.why = "no_table"; return out; }
+  const cfg = await subSettings(env);
+  const oldChs = cfg.oldChs || {};
+  /* 配信済み（いまカードが出ている）JAN。 */
+  const postedOf = async (jans) => {
+    const set = {};
+    const step = d1Step(1);
+    for (let i = 0; i < jans.length; i += step) {
+      const part = jans.slice(i, i + step);
+      const q = await env.DB.prepare(
+        `SELECT jan, ch FROM sub_post WHERE COALESCE(msg_id,'')<>'' AND jan IN (${part.map(() => "?").join(",")})`)
+        .bind(...part).all();
+      for (const r of ((q && q.results) || [])) if (!oldChs[String(r.ch || "")]) set[String(r.jan)] = 1;
+    }
+    return set;
+  };
+  const names = {};
+  try { for (const r of await subRows(env, cfg)) names[String(r.jan)] = String(r.name || ""); } catch (e) { /* 名前は MW の行で代える */ }
+  const send = async (lines) => {
+    let n = 0;
+    for (let i = 0; i < lines.length; i += SUB_GONE_LINES) {
+      const m = await dcApi(env, run, "POST", "/channels/" + o.ch + "/messages",
+        { content: lines.slice(i, i + SUB_GONE_LINES).join("\n").slice(0, 1900), allowed_mentions: { parse: [] } });
+      if (!m.ok) { out.why = "Discord が " + (m.status || 0) + " を返しました"; break; }
+      n += Math.min(SUB_GONE_LINES, lines.length - i);
+      await sleep(SUB_GAP_MS);
+    }
+    return n;
+  };
+  /* ① 欠品 */
+  if (!(res || {}).warn) {
+    const all0 = (await mwNtGone(env, at, st)).concat(await mwNtZero(env, at, st));
+    const by = {};
+    for (const x of all0) {
+      if (x.stat && x.stat.chg && x.stat.chg.prev === x.stat.chg.cur) continue;
+      if (/^[0-9]{8,}$/.test(String(x.jan || "")) && !by[x.jan]) by[x.jan] = x;
+    }
+    const jans = Object.keys(by);
+    const posted = jans.length ? await postedOf(jans) : {};
+    const cand = jans.filter((j) => posted[j]);
+    const seen = cand.length ? await mwNtSeen(env, SUB_GONE_KIND, cand) : {};
+    const todo = cand.filter((j) => !seen[j]);
+    out.gone = todo.length;
+    const go = todo.slice(0, SUB_GONE_MAX);
+    if (go.length) {
+      const n = await send(go.map((j) => SUBCARD.goneText(names[j] || by[j].name || j, j)));
+      const done = go.slice(0, n);
+      out.posted = done.length;
+      if (done.length) {
+        await mwNtMark(env, SUB_GONE_KIND, done, at);
+        try { out.edited = (await subEditLeft(env, run, done, { stockOut: true })).edited || 0; }
+        catch (e) { run.notes.push("sub-gone-edit: " + String((e && e.message) || e)); }
+        run.notes.push("#欠品のお知らせ に " + done.length + "件を流しました");
+      }
+    }
+  }
+  /* ② 再入荷：流した JAN のうち、MW に在庫が戻った品（控えを外す。⚙が入なら1行流す）。 */
+  const mk = await env.DB.prepare(`SELECT jan FROM mw_notify WHERE kind=?1`).bind(SUB_GONE_KIND).all();
+  const marked = ((mk && mk.results) || []).map((r) => String(r.jan));
+  const backs = [];
+  const step = d1Step(1);
+  for (let i = 0; i < marked.length; i += step) {
+    const part = marked.slice(i, i + step);
+    const q = await env.DB.prepare(
+      `SELECT DISTINCT jan FROM mw_stock WHERE gone_at IS NULL AND COALESCE(stock,0) > 0
+          AND jan IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+    for (const r of ((q && q.results) || [])) backs.push(String(r.jan));
+  }
+  out.back = backs.length;
+  if (backs.length) {
+    let okJans = backs;
+    if (o.back) {
+      const go = backs.slice(0, SUB_GONE_MAX);
+      const n = await send(go.map((j) => SUBCARD.backText(names[j] || j, j)));
+      okJans = go.slice(0, n);
+      out.back_posted = okJans.length;
+    }
+    for (let i = 0; i < okJans.length; i += step) {
+      const part = okJans.slice(i, i + step);
+      await env.DB.prepare(`DELETE FROM mw_notify WHERE kind=? AND jan IN (${part.map(() => "?").join(",")})`)
+        .bind(SUB_GONE_KIND, ...part).run();
+    }
+  }
+  return out;
 }
 async function mwStockPut(env, body) {
   const run = newRun("mw-stock");
@@ -21187,11 +21305,14 @@ async function subOffPlan(env, rows) {
   return out;
 }
 /* 残り数が変わったカードを書き換える（0 なら完売）。 */
-async function subEditLeft(env, run, jans) {
+async function subEditLeft(env, run, jans, opt) {
   const out = { edited: 0, sold_out: 0 };
   const list = (jans || []).map((x) => String(x || "")).filter(Boolean);
   if (!list.length || !env.DISCORD_BOT_TOKEN) return out;
-  const cfg = await subSettings(env);
+  /* 8.147 #欠品のお知らせ に流した品は、自動配信の入／切に関係なく MW の在庫切れを売り切れにする
+     （古いカードを消す処理と同じ見方。お知らせとカードを食い違わせない）。 */
+  const cfg = Object.assign({}, await subSettings(env),
+    ((opt || {}).stockOut) ? { stockOut: true } : {});
   const rows = await subRows(env, cfg);
   const byJan = {};
   for (const r of rows) byJan[r.jan] = r;
@@ -27104,7 +27225,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   mwSizeTier, mwDimPick, MW_FEE_TAX_PCT, MW_FEE_CALL_MS, mwScanFee,
   MW_FEE_TTL_D, MW_FEE_DIFF, rankPick, mwRegSave, MW_REG_MAX, mwJanPick, mwJanDups, mwPutRun, mwPutLog, mwPutOne, mwPutBody,
   /* 7.110／7.111 */
-  mwImportNotify, mwNtGone, mwNtZero, mwNtNew, mwNtLine, MW_NT_TOP,
+  mwImportNotify, subGoneNotify, subGoneOpt, SUB_GONE_KIND, mwNtGone, mwNtZero, mwNtNew, mwNtLine, MW_NT_TOP,
   MW_NT_MAX, MW_NT_MSG_MAX, MW_NT_MARK, MW_NT_BACK_MANY,
   /* 7.112 */
   mwDropCost, mwCostText, BUY_TO, mwOrderNotify,

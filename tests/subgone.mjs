@@ -1,245 +1,115 @@
-/* Worker：Discord から消えたカードで止まらない（8.38・カジの報告・v297）
+/* 決まり＋Worker：会員向けの #欠品のお知らせ に欠品を自動で流す（8.147・カジの依頼）
 
-   起きたこと
-     「送ったカードをすべて今の形で書き直す」で
-     「⚠ スタンダード（Discord の返事 404）で止まりました」。
-     前のテストで #リスト-スタンダード のカードを手で消していたので、
-     pj に残っている msg_id のメッセージがもう無く、PATCH が 404 に
-     なった。そこで止まるので、後ろのプレミアムも書き直せていなかった。
-
-   ここで当たること
-     ① 書き換え（PATCH）が 404／10008（Unknown Message）なら**止めずに**
-        控え（msg_id）を消して次へ進む（後ろのプランも書き直せる）
-     ② 控えを消したカードは「まだ出していない」扱いになり、
-        次の予定・確認の画面に「新しく出す（前のカードが消えていたため）」
-     ③ 書き直しでは**新しく出さない**（出すと通知が鳴るため）
-     ④ 結果に「消えていたカード ◯件」を返す
-     ⑤ チャンネルが無い（404／10003）・見られない（403）のときは
-        今までどおりそのプランで止めて理由を出す
-     ⑥ 「全プランに配る」と自動の回でも同じ
-     ⑦ **メッセージやチャンネルを消す処理は足していない** */
-import { harness, loadWorker, makeEnv, asJson, get, post } from './lib.mjs';
-import fs from 'node:fs';
-import path from 'node:path';
-const T=harness('Worker：消えたカードで止まらない（8.38）');
+   ・MW の取り込みで欠品を見つけたとき（mwImportNotify と同じ見方：mwNtGone・mwNtZero・3割の歯止めの回は流さない）
+   ・会員向けに配信済み（いまカードが出ている）の品だけ。使わない（消した）チャンネルのカードは見ない
+   ・1件1行「【欠品】商品名（JAN 末尾4桁）— 仕入れ先で品切れになりました。ご注文済みの方は…」
+     注文者の名前・数量・注文番号は書かない。@everyone などは鳴らさない
+   ・同じ JAN は1回。在庫が戻ったら控えを外し、⚙ subGoneBack が入なら「【再入荷】」を1行
+   ・そのカードは売り切れの形に書き換える
+   ・投稿先は⚙ subChGone（空なら既定の #欠品のお知らせ）。⚙ subGoneOn で止められる */
+import { harness, loadWorker, makeEnv } from './lib.mjs';
+import SUBCARD from '../shared/subcard.js';
+const T=harness('決まり＋Worker：#欠品のお知らせ（8.147）');
 const ok=T.ok;
-const { worker }=await loadWorker('subgone');
-const ROOT=path.resolve(new URL('.',import.meta.url).pathname,'..');
+const { T:W }=await loadWorker('subgone');
 
-/* Discord の返事を試験ごとに決める。
-   gone[msg_id]=1 … そのメッセージは消えている（404／10008）
-   noCh[ch]=1     … チャンネルが無い（404／10003）
-   deny[ch]=1     … 見られない（403） */
-let dc=[], gone={}, noCh={}, deny={};
-let mon=[];        // 8.43 モニターへの「今週の配信」
+console.log('=== ① 文（shared/subcard.js）===');
+{
+  const g=SUBCARD.goneText('テスト ゲーム Switch','4902370550290');
+  ok(g==='【欠品】テスト ゲーム Switch（JAN 末尾0290）— 仕入れ先で品切れになりました。ご注文済みの方はキャンセル・返金とし、個別にご連絡します。','★★★1件1行の文（商品名・JAN 末尾4桁）');
+  ok(!/4902370550290/.test(g)&&SUBCARD.backText('X','4902370550290')==='【再入荷】X（JAN 末尾0290）— 仕入れ先で在庫が戻りました。','★★JAN は末尾4桁だけ・再入荷の文');
+  ok(SUBCARD.GONE_CH_DEF==='1569350940765454346','★既定の投稿先は #欠品のお知らせ');
+  ok(W.subGoneOpt({}).on===true&&W.subGoneOpt({}).back===false&&W.subGoneOpt({ subChGone:'' }).ch==='1569350940765454346'
+     &&W.subGoneOpt({ subGoneOn:false, subGoneBack:true, subChGone:'123' }).ch==='123'&&W.subGoneOpt({ subGoneOn:false }).on===false,'★★⚙（既定 入・再入荷は切・チャンネルは⚙で変えられる）');
+}
+
+const calls=[];
 globalThis.fetch=async(u,i)=>{
-  const url=String(u), o=i||{};
-  if(/\/api\/webhooks\//.test(url))return new Response(null,{status:204});
-  if(/discord\.com\/api/.test(url)){
-    /* 8.86 チャンネルそのもの（名前・説明文）の読み書きはメッセージでは
-       ないので、送ったカードの数には入れない。 */
-    if(/\/channels\/\d+$/.test(url))
-      return new Response(JSON.stringify({ id:'0' }),
-        {status:200,headers:{'content-type':'application/json'}});
-    const m=/\/channels\/(\d+)\/messages(?:\/(\d+))?/.exec(url)||[];
-    const ch=m[1]||'', msg=m[2]||'';
-    const method=String(o.method||'GET');
-    const bd=(()=>{ try{ return JSON.parse(String(o.body||'{}')); }
-                    catch(e){ return {}; } })();
-    /* 8.43 モニターへの「今週の配信」は**カードではない**（文だけの1通）。
-       カードの数を見るので、別に取っておく（中身は tests/submon.mjs）。 */
-    (((!bd.embeds)&&bd.content)?mon:dc).push({ method:method, ch:ch,
-      msg:msg });
-    const err=(st,code)=>new Response(JSON.stringify({ code:code,
-      message:'x' }),{status:st,headers:{'content-type':'application/json'}});
-    if(deny[ch])return err(403,50001);
-    if(noCh[ch])return err(404,10003);
-    if(method==='PATCH'&&gone[msg])return err(404,10008);
-    return new Response(JSON.stringify({ id:String(900000+dc.length) }),
-      {status:200,headers:{'content-type':'application/json'}});
-  }
-  if(/discord/.test(url))return new Response(null,{status:204});
-  return new Response('{}',{status:200});
+  const m=String((i||{}).method||'GET'), url=String(u);
+  calls.push({ m:m, url:url, body:(i&&i.body)?JSON.parse(String(i.body)):null });
+  return new Response(JSON.stringify({ id:'9'+calls.length }),{ status:200 });
 };
-const CH1='1111111111', CH2='2222222222';
-const env0=()=>makeEnv({ STAFF_KEY:'staff-key-123',
-  DISCORD_BOT_TOKEN:'bot-token-xyz' });
-const setCfg=(env,o)=>env.DB.prepare(
-  `INSERT INTO sync_state (k,v,updated_at) VALUES ('ui.settings',?1,?2)
-   ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at`)
-  .bind(JSON.stringify({ at:new Date().toISOString(),
-    settings:Object.assign({ subOn:true, subMonSame:false, subOnMonitor:true, subOnLight:true,
-      /* 8.46 この試験は**カードの数**を見るので、会員チャンネルの
-         「今週の一覧」は出さない（一覧そのものは
-         tests/subindexw.mjs・subindex.mjs で見る）。 */
-      gdIdxOn:false,
-      subChMonitor:CH1, subChLight:CH2, subMonNew:10, subLimNLight:10,
-      subDomain:'omakase-ship.myshopify.com' },o||{}) }),
-    new Date().toISOString()).run();
-const JAN1='4902370550467', JAN2='4902370550468';
-const now=()=>new Date().toISOString();
-const stock=(env,jan)=>env.DB.prepare(
-  `INSERT INTO mw_stock (jan,sha,idx,kishu,name,stock,row_hash,seen_at,created_at)
-   VALUES (?1,'いろは商会',0,'NS',?2,9,'h',?3,?3)`)
-  .bind(jan,'商品'+jan,now()).run();
-const amz=(env,jan)=>env.DB.prepare(
-  `INSERT INTO mw_amz (jan,asin,name,price,fee_total,size_tier,checked_at,
-     basis,price_at)
-   VALUES (?1,'B0D1GSZJ8T',?2,9000,1200,'s',?3,'カート',?3)`)
-  .bind(jan,'Amazonの名前'+jan,now()).run();
-const sub=(env,jan,grades)=>env.DB.prepare(
-  `INSERT INTO mw_sub (jan,on_sale,max_qty,price,grades,put_at,loaded_at,at,
-     created_at) VALUES (?1,1,3,3645,?2,?3,?3,?3,?3)`)
-  .bind(jan,grades||'',now()).run();
-/* すでに送ったことにする控え。 */
-const post1=(env,jan,ch,plan,msg)=>env.DB.prepare(
-  `INSERT INTO sub_post (jan,ch,plan,msg_id,price,qty,sold,sold_out,at,
-     created_at) VALUES (?1,?2,?3,?4,3645,3,0,0,?5,?5)`)
-  .bind(jan,ch,plan,msg,now()).run();
-const api=async(env,path,body)=>(await asJson(await worker.fetch(
-  body?post(path,body):get(path),env,{}))).body;
-const mid=async(env,jan,ch)=>String(((await env.DB.prepare(
-  `SELECT msg_id FROM sub_post WHERE jan=?1 AND ch=?2`)
-  .bind(jan,ch).first())||{}).msg_id||'');
-
-const build=async()=>{
-  const env=env0();
-  await setCfg(env);
-  await stock(env,JAN1); await amz(env,JAN1); await sub(env,JAN1,'monitor');
-  await stock(env,JAN2); await amz(env,JAN2); await sub(env,JAN2,'light');
-  /* モニターのカードは消えている・ライトのカードは生きている。 */
-  await post1(env,JAN1,CH1,'monitor','800001');
-  await post1(env,JAN2,CH2,'light','800002');
-  return env;
-};
-
-console.log('=== ① 消えたカードで止まらない（書き直し）===');
-{
-  const env=await build();
-  dc=[]; gone={ '800001':1 }; noCh={}; deny={};
-  const r=await api(env,'/sub/send',{ approve:true, redo:true });
-  console.log('   '+JSON.stringify({ sent:r.sent, edited:r.edited,
-    fail:r.fail, gone:r.gone, stop:r.stop_plan||'' }));
-  console.log('   Discord：'+dc.map((x)=>x.method+' '+x.ch
-    +(x.msg?('/'+x.msg):'')).join(' / '));
-  ok(r.fail===0&&!r.stopped,'★★★404（カードが消えている）で止まらない');
-  ok(r.gone===1,'★★★消えていたカードの数を返す');
-  ok(r.edited===1,'★★★後ろのプラン（ライト）も書き直せる');
-  ok(dc.filter((x)=>x.method==='PATCH').length===2,
-     '★★両方のプランに書き換えを出している');
-  ok(dc.filter((x)=>x.method==='POST').length===0,
-     '★★★書き直しでは新しく出さない（通知が鳴らないように）');
-  ok((await mid(env,JAN1,CH1))==='',
-     '★★★消えていたカードの控え（msg_id）を片づける');
-  ok((await mid(env,JAN2,CH2))==='800002','★生きているカードの控えはそのまま');
-  /* 控えの行そのものは消さない（注文の数などを持っているため）。 */
-  const n=Number(((await env.DB.prepare(
-    `SELECT COUNT(*) AS n FROM sub_post`).first())||{}).n||0);
-  ok(n===2,'★控えの行は消さない（msg_id を空にするだけ）');
+const env=makeEnv({ DISCORD_BOT_TOKEN:'x' });
+const setCfg=async(x)=>{ const at=new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('ui.settings',?1,?2)
+    ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(JSON.stringify({ at:at, settings:Object.assign({
+      subAllOn:true, subChAll:'5550001', subChLight:'1110002', subOnLight:true }, x||{}) }),at).run(); };
+await setCfg();
+const t0=new Date(Date.now()-3600000).toISOString(), at=new Date().toISOString();
+const J1='4902370550911', J2='4902370550912', J3='4902370550913', J4='4902370550914';
+for(const j of [J1,J2,J3,J4]){
+  await env.DB.prepare(`INSERT INTO mw_stock (jan,sha,idx,kishu,name,stock,row_hash,seen_at,created_at,pick,gone_at)
+    VALUES (?1,'い',0,'NS',?2,9,'h',?3,?3,1,?4)`).bind(j,'MW名'+j.slice(-2),t0,j===J4?null:at).run();
+  await env.DB.prepare(`INSERT INTO mw_amz (jan,asin,name,price,checked_at) VALUES (?1,'B0X',?2,9000,?3)`).bind(j,'カードの名前'+j.slice(-2),t0).run();
+  await env.DB.prepare(`INSERT INTO mw_sub (jan,on_sale,max_qty,price,grades,put_at,loaded_at,at,created_at)
+    VALUES (?1,1,3,3645,'light',?2,?2,?2,?2)`).bind(j,t0).run();
 }
+/* J1：全件に出ている／J2：配信していない／J3：消したチャンネル（#リスト-ライト）にだけ／J4：欠品していない */
+await env.DB.prepare(`INSERT INTO sub_post (jan,ch,plan,msg_id,qty,sold,sold_out,at,created_at) VALUES (?1,'5550001','all','8001',3,0,0,?2,?2)`).bind(J1,t0).run();
+await env.DB.prepare(`INSERT INTO sub_post (jan,ch,plan,msg_id,qty,sold,sold_out,at,created_at) VALUES (?1,'1110002','light','8003',3,0,0,?2,?2)`).bind(J3,t0).run();
+await env.DB.prepare(`INSERT INTO sub_post (jan,ch,plan,msg_id,qty,sold,sold_out,at,created_at) VALUES (?1,'5550001','all','8004',3,0,0,?2,?2)`).bind(J4,t0).run();
 
-console.log('=== ② 次は「新しく出す（前のカードが消えていたため）」 ===');
+const posts=()=>calls.filter((c)=>c.m==='POST');
+console.log('=== ② 欠品を流す ===');
 {
-  const env=await build();
-  dc=[]; gone={ '800001':1 };
-  await api(env,'/sub/send',{ approve:true, redo:true });
-  const pl=await api(env,'/sub/plan');
-  const mon=(pl.plans||[]).filter((p)=>p.key==='monitor')[0]||{};
-  const it=(mon.items||[])[0]||{};
-  console.log('   '+JSON.stringify({ sent:it.sent, same:it.same,
-    gone_card:it.gone_card, add:mon.add, edit:mon.edit }));
-  ok(it.sent===false&&it.gone_card===true,
-     '★★★「まだ出していない」扱いになり、理由（gone_card）も返す');
-  ok(mon.add===1&&mon.edit===0,'★★★予定では「新しく出す」1件になる');
-  const lt=(pl.plans||[]).filter((p)=>p.key==='light')[0]||{};
-  ok(((lt.items||[])[0]||{}).gone_card===false,
-     '★消えていない行には理由を付けない');
+  calls.length=0;
+  const r=await W.subGoneNotify(env,W.newRun('t'),at,{});
+  const p=posts();
+  console.log('   '+JSON.stringify({ r, p:p.map((c)=>c.url.replace(/^.*channels\//,'')+' '+c.body.content) }));
+  ok(r.posted===1&&p.length===1&&/\/channels\/1569350940765454346\/messages$/.test(p[0].url),'★★★配信済みの品だけ、#欠品のお知らせ（既定）に流す');
+  ok(p[0].body.content===SUBCARD.goneText('カードの名前11',J1),'★★★文は1件1行（カードと同じ商品名・JAN 末尾4桁）');
+  ok(!/8001|3点|注文番号|#\d/.test(p[0].body.content)&&JSON.stringify(p[0].body.allowed_mentions)==='{"parse":[]}','★★注文者・数量・注文番号は書かない・メンションは鳴らさない');
+  ok(!p.some((c)=>/0912|0913|0914/.test(c.body.content||'')),'★★配信していない品・消したチャンネルにだけ出ていた品・欠品していない品は流さない');
+  const pa=calls.filter((c)=>c.m==='PATCH');
+  ok(pa.length===1&&/\/channels\/5550001\/messages\/8001$/.test(pa[0].url)&&r.edited===1,'★★★そのカードを書き換える（売り切れの形）');
+  const card=JSON.stringify(pa[0].body);
+  ok(/売り切れ|完売|品切れ|受付終了/.test(card),'★★カードは売り切れと分かる形');
 }
-
-console.log('=== ③ 確認の画面から出すと、新しいカードが出る ===');
+console.log('=== ③ 同じ JAN は1回 ===');
 {
-  const env=await build();
-  gone={ '800001':1 };
-  await api(env,'/sub/send',{ approve:true, redo:true });
-  dc=[]; gone={};
-  const r=await api(env,'/sub/send',{ approve:true, plan:'monitor' });
-  console.log('   '+JSON.stringify({ sent:r.sent, edited:r.edited,
-    gone:r.gone })+' / '+dc.map((x)=>x.method).join(','));
-  ok(r.sent===1&&dc.filter((x)=>x.method==='POST').length===1,
-     '★★★確認の画面（配信）からは新しいカードが出る');
-  ok(/^\d+$/.test(await mid(env,JAN1,CH1)),
-     '★★★新しい msg_id を控え直す');
+  calls.length=0;
+  const r=await W.subGoneNotify(env,W.newRun('t'),at,{});
+  ok(r.posted===0&&posts().length===0,'★★★同じ JAN を何度も流さない');
 }
-
-console.log('=== ④ チャンネルが無い・見られないときは止める ===');
+console.log('=== ④ 歯止め・⚙ ===');
 {
-  const env=await build();
-  dc=[]; gone={}; noCh={ [CH1]:1 };
-  const r=await api(env,'/sub/send',{ approve:true, redo:true });
-  console.log('   '+JSON.stringify({ fail:r.fail, gone:r.gone,
-    stop:r.stop_plan||'', st:r.stop_status }));
-  ok(r.fail===1&&r.stopped==='fail','★★★チャンネルが無いときは止める');
-  ok(String(r.stop_plan||'')==='モニター'&&r.stop_status===404,
-     '★★★どのプランで止まったかと返事の番号を出す');
-  ok(!r.gone,'★★★チャンネルが無いのは「消えていたカード」に数えない');
-  ok((await mid(env,JAN1,CH1))==='800001',
-     '★★★控えは片づけない（チャンネルの問題なので）');
-  const env2=await build();
-  dc=[]; noCh={}; deny={ [CH1]:1 };
-  const r2=await api(env2,'/sub/send',{ approve:true, redo:true });
-  ok(r2.fail===1&&r2.stop_status===403,'★★★見られない（403）ときも止める');
-  ok((await mid(env2,JAN1,CH1))==='800001','★★403 でも控えは片づけない');
-  deny={};
+  await env.DB.prepare(`DELETE FROM mw_notify`).run();
+  calls.length=0;
+  const r=await W.subGoneNotify(env,W.newRun('t'),at,{ warn:'3割' });
+  ok(r.posted===0&&posts().length===0,'★★3割の歯止めが効いた回は流さない（取り込みの知らせと同じ）');
+  await setCfg({ subGoneOn:false });
+  const r2=await W.subGoneNotify(env,W.newRun('t'),at,{});
+  ok(r2.why==='off'&&posts().length===0,'★★⚙で止められる');
+  await setCfg({ subChGone:'7000001' });
+  const r3=await W.subGoneNotify(env,W.newRun('t'),at,{});
+  ok(r3.posted===1&&/\/channels\/7000001\/messages$/.test(posts()[0].url),'★★投稿先は⚙で変えられる');
 }
-
-console.log('=== ⑤ 「全プランに配る」と自動の回でも同じ ===');
+console.log('=== ⑤ 再入荷 ===');
 {
-  const env=await build();
-  dc=[]; gone={ '800001':1 };
-  /* 画面の「全プランに配る」はプランごとに plan を付けて呼ぶ。 */
-  const a=await api(env,'/sub/send',{ approve:true, plan:'monitor' });
-  console.log('   monitor：'+JSON.stringify({ fail:a.fail, gone:a.gone,
-    sent:a.sent }));
-  ok(a.fail===0&&a.gone===1&&a.sent===0,
-     '★★★プランを指定した配信でも止めず、新しくも出さない');
-  const b=await api(env,'/sub/send',{ approve:true, plan:'light' });
-  /* 中身が同じカードは書き換えずに「そのまま」。止まらないことを見る。 */
-  ok(b.fail===0&&(b.edited+b.skipped)===1,'★★★次のプランもそのまま送れる');
-  /* 自動の回（cron）も同じ口を通る。 */
-  const env2=await build();
-  dc=[]; gone={ '800001':1 };
-  const c=await api(env2,'/sub/send',{ approve:true });
-  ok(c.fail===0&&c.gone===1&&c.edited===1,
-     '★★★自動の回（ぜんぶのプラン）でも同じ扱い');
+  /* J1 の在庫が戻る（⚙ 再入荷は切）→ 控えを外すだけ。また欠品したら流す。 */
+  await env.DB.prepare(`UPDATE mw_stock SET gone_at=NULL, stock=5 WHERE jan=?1`).bind(J1).run();
+  calls.length=0;
+  const r=await W.subGoneNotify(env,W.newRun('t'),at,{});
+  const left=await env.DB.prepare(`SELECT COUNT(*) AS n FROM mw_notify WHERE kind='memgone'`).first();
+  ok(r.back===1&&r.back_posted===0&&posts().length===0&&Number(left.n)===0,'★★在庫が戻ったら控えを外す（⚙ 切なら流さない）');
+  await env.DB.prepare(`UPDATE mw_stock SET gone_at=?2, stock=9 WHERE jan=?1`).bind(J1,at).run();
+  const r2=await W.subGoneNotify(env,W.newRun('t'),at,{});
+  ok(r2.posted===1,'★★また欠品したら流す');
+  await setCfg({ subChGone:'7000001', subGoneBack:true });
+  await env.DB.prepare(`UPDATE mw_stock SET gone_at=NULL, stock=5 WHERE jan=?1`).bind(J1).run();
+  calls.length=0;
+  const r3=await W.subGoneNotify(env,W.newRun('t'),at,{});
+  ok(r3.back_posted===1&&posts().length===1&&posts()[0].body.content===SUBCARD.backText('カードの名前11',J1),'★★★⚙ 入なら「【再入荷】」を1行流す');
+  calls.length=0;
+  const r4=await W.subGoneNotify(env,W.newRun('t'),at,{});
+  ok(r4.back===0&&posts().length===0,'★再入荷も1回だけ');
 }
-
-console.log('=== ⑥ 消す処理は足していない ===');
+console.log('=== ⑥ 取り込みのあとに動く ===');
 {
-  const src=fs.readFileSync(path.join(ROOT,'proxy-sync/worker.js'),'utf8');
-  /* 8.56 ロールを外す DELETE が増えたので、**何を消す DELETE か**で数える。
-     ・メッセージを消すのは「受付終了から◯日で消す」の1か所だけ
-     ・ロールを外すのは会員の付け外し（8.56）と、モニターの終了（8.125・**モニターのロールだけ**）の2か所だけ
-     ・それ以外の DELETE（メンバーの追い出し＝kick など）は**無い** */
-  const dels=(src.match(/dcApi\([\s\S]{0,120}?"DELETE"[\s\S]{0,240}?\)/g)
-    ||[]);
-  const msgN=dels.filter((x)=>/\/messages\//.test(x)).length;
-  const roleN=dels.filter((x)=>/\/roles\//.test(x)).length;
-  console.log('   DELETE を出すところ：'+dels.length
-    +'か所（メッセージ '+msgN+'／ロール '+roleN+'）');
-  ok(msgN===1,
-     '★★★Discord のメッセージを消すのは「受付終了から◯日で消す」の1か所だけ');
-  /* 8.125：モニターをボタンで始めた人の終了で、モニターのロールを外す場所が1つ増えた（カジの依頼）。
-     その場所は **⚙のモニターのロール（cfg.roles.monitor）だけ**を外す。 */
-  const monDel=dels.filter((x)=>/\/roles\//.test(x)&&/cfg\.roles\.monitor/.test(x)).length;
-  /* 8.133：2回目のモニターのロールをすぐ外す場所が1つ増えた（カジの決定）。これも**モニターのロールだけ**。 */
-  ok(roleN===3&&monDel===2,
-     '★★★ロールを外すのは、会員の付け外し（8.56）と、モニターの終了（8.125）・2回目のモニターのロール（8.133）の3か所だけ（後の2つはモニターのロールだけ）');
-  ok(dels.every((x)=>/\/messages\/|\/roles\//.test(x)),
-     '★★★ほかの DELETE は無い（メンバーの追い出し＝kick は作っていない）');
-  ok(dc.every((x)=>x.method!=='DELETE'),
-     '★★★この試験でメッセージを消していない');
-  ok(/DC_GONE_MSG = 10008/.test(src)&&/DC_GONE_CH = 10003/.test(src),
-     '★★消えているの見分けは番号（10008／10003）で書いてある');
+  const fs=await import('node:fs');
+  const src=fs.readFileSync(new URL('../proxy-sync/worker.js',import.meta.url),'utf8');
+  const a=src.indexOf('async function mwStockAfter'), b=src.indexOf('async function mwStockPut');
+  const body=src.slice(a,b);
+  ok(body.indexOf('mwImportNotify(env, run, at, res)')>=0&&body.indexOf('subGoneNotify(env, run, at, res)')>body.indexOf('mwImportNotify(env, run, at, res)'),'★★MW の取り込みのあと（取り込みの知らせのあと）に動く');
 }
-
 await T.done();

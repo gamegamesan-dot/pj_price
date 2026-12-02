@@ -75,6 +75,18 @@
      [Switch] など）を外す。掃除の決まりは shared/shopcsv.js の1か所だけ
      （Shopify の Title と**同じ名前**がカードに出るようにする）。
      読めないときは元の名前をそのまま出す（名前が消えないように）。 */
+  /* ===== 8.147（カジの依頼）#欠品のお知らせ に流す1行 =====
+     会員全員が見るチャンネルなので、注文者の名前・数量・注文番号は書かない。
+     商品名はカードと同じ（nameJa）。JAN は末尾4桁だけ。仕入れ先の名前は書かない。 */
+  var GONE_CH_DEF = "1569350940765454346";      // #欠品のお知らせ（⚙ subChGone で変えられる）
+  function last4(jan) { var d = s(jan).replace(/\D/g, ""); return d.slice(-4); }
+  function goneText(name, jan) {
+    return "【欠品】" + nameJa(name).slice(0, 80) + "（JAN 末尾" + last4(jan) + "）— 仕入れ先で品切れになりました。"
+      + "ご注文済みの方はキャンセル・返金とし、個別にご連絡します。";
+  }
+  function backText(name, jan) {
+    return "【再入荷】" + nameJa(name).slice(0, 80) + "（JAN 末尾" + last4(jan) + "）— 仕入れ先で在庫が戻りました。";
+  }
   function nameJa(v) {
     var S = shopMod();
     var t = (S && typeof S.titleOf === "function") ? S.titleOf(v, 200) : s(v);
@@ -463,6 +475,7 @@
     nameJa: nameJa, oneUrl: oneUrl, card: card, cardLen: cardLen, split: split, kishuJa: kishuJa,
     /* 8.141 短いカード。 */
     cardShort: cardShort, shipOne: shipOne, amzShort: amzShort,
+    goneText: goneText, backText: backText, GONE_CH_DEF: GONE_CH_DEF,
               buyUrl: buyUrl, domainOf: domainOf, shipText: shipText,
               amzWhen: amzWhen, jstShort: jstShort, CARD_V: CARD_V, amzUrl: amzUrl, shipTier: shipTier,
               shipJa: shipJa, leftText: leftText, yen: yen,
