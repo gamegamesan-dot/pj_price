@@ -38,4 +38,30 @@ console.log('=== ① POST /os/latest ===');
   const src=fs.readFileSync(new URL('../proxy-sync/worker.js',import.meta.url),'utf8');
   ok((src.match(/variants\(first: 1\) \{ nodes \{ price \} \}/g)||[]).length===2&&/price: osShopPrice\(x\)/.test(src),'★★Shopify の os- を読むとき、いまの値段（最初のバリアント）も読む（まとめて・1件ずつの両方）');
 }
+console.log('=== ② 控えが多くても通る（v397・カジの報告：520件で D1_ERROR too many terms in compound SELECT）===');
+{
+  /* 試験の DB を D1 に近づける：まとめる UNION（compound SELECT）は D1 では少しの数で落ちるので使わせない・
+     1つの文に渡す値は 100 まで。 */
+  const prep=env.DB.prepare.bind(env.DB);
+  let maxB=0, union=0, calls=0;
+  env.DB.prepare=(sql)=>{
+    const st=prep(sql);
+    if(/\b(UNION|VALUES\s*\(\s*\?\s*\)\s*,)/i.test(String(sql))&&/jan/i.test(String(sql)))union++;
+    const bind=st.bind.bind(st);
+    st.bind=(...a)=>{ maxB=Math.max(maxB,a.length); calls++; if(a.length>100)throw new Error('D1_ERROR: too many SQL variables'); return bind(...a); };
+    return st;
+  };
+  const many=[];
+  for(let i=0;i<1300;i++)many.push(String(4900000000000+i));
+  many.push(J,G);
+  const r=await asJson(await worker.fetch(post('/os/latest',{ jans:many }),env,{}));
+  env.DB.prepare=prep;
+  const by={}; for(const x of (r.body.rows||[]))by[x.jan]=x;
+  console.log('   '+JSON.stringify({ status:r.status, n:r.body.n, maxB, union, calls }));
+  ok(r.status===200&&r.body.ok&&r.body.n===1302,'★★★1300件より多い JAN でも 500 にならない（全部の行を返す）');
+  ok(union===0&&maxB<=100&&maxB>0,'★★★JAN をまとめる UNION を使わない・1つの文の値は 100 まで（分けて聞く）');
+  ok(by[J].wholesale===2800&&by[J].stock===7&&by[J].amz_low===2787&&by[G].mw_live===0&&by['4900000000000'].amz_low===0,'★★分けて聞いても値は同じ（pick=1 の卸値・最安値・消えた品）');
+  const big=await asJson(await worker.fetch(post('/os/latest',{ jans:many.concat(many.map((j)=>String(+j+5000))) }),env,{}));
+  ok(big.status===200&&big.body.n===1500,'★1回に返すのは 1500件まで（画面は 1000件ずつ送る）');
+}
 await T.done();

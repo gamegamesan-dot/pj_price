@@ -20694,19 +20694,32 @@ async function osLatest(env, body) {
     if (janOk(jan) && list.indexOf(jan) < 0) list.push(jan);
     if (list.length >= OS_LATEST_MAX) break;
   }
+  /* v397（カジの報告：520件で D1_ERROR too many terms in compound SELECT）
+     JAN をまとめる UNION（compound SELECT）は使わない。表ごとに WHERE jan IN (…) で、
+     D1 のバインドの上限（D1_MAX_BINDS）に収まる件数ずつ聞く。 */
   const by = {};
-  for (let i = 0; i < list.length; i += 50) {
-    const part = list.slice(i, i + 50);
-    const q = await env.DB.prepare(
-      `SELECT j.jan AS jan,
-              (SELECT s.wholesale FROM mw_stock s WHERE s.jan=j.jan AND s.pick=1 AND s.gone_at IS NULL LIMIT 1) AS wholesale,
-              (SELECT s.stock FROM mw_stock s WHERE s.jan=j.jan AND s.pick=1 AND s.gone_at IS NULL LIMIT 1) AS stock,
-              (SELECT COUNT(*) FROM mw_stock s WHERE s.jan=j.jan AND s.pick=1 AND s.gone_at IS NULL) AS mw_live,
-              (SELECT a.low FROM mw_amz a WHERE a.jan=j.jan) AS amz_low,
-              (SELECT COALESCE(a.price_at, a.checked_at) FROM mw_amz a WHERE a.jan=j.jan) AS amz_at,
-              (SELECT COALESCE(a.name,'') FROM mw_amz a WHERE a.jan=j.jan) AS amz_name
-         FROM (${part.map(() => "SELECT ? AS jan").join(" UNION ALL ")}) j`).bind(...part).all();
-    for (const r of ((q && q.results) || [])) by[String(r.jan)] = r;
+  for (const jan of list) by[jan] = { wholesale: 0, stock: 0, mw_live: 0, amz_low: 0, amz_at: "", amz_name: "" };
+  const step = d1Step(1);
+  for (let i = 0; i < list.length; i += step) {
+    const part = list.slice(i, i + step);
+    const qs = part.map(() => "?").join(",");
+    const m = await env.DB.prepare(
+      `SELECT jan, wholesale, stock, id FROM mw_stock
+        WHERE pick=1 AND gone_at IS NULL AND jan IN (${qs})
+        ORDER BY id ASC`).bind(...part).all();
+    for (const r of ((m && m.results) || [])) {
+      const x = by[String(r.jan)];
+      if (!x || x.mw_live) continue;                 // JAN ごとに最初の1行（見回りの LIMIT 1 と同じ）
+      x.mw_live = 1; x.wholesale = r.wholesale; x.stock = r.stock;
+    }
+    const a = await env.DB.prepare(
+      `SELECT jan, low, COALESCE(price_at, checked_at) AS at, COALESCE(name,'') AS name FROM mw_amz
+        WHERE jan IN (${qs})`).bind(...part).all();
+    for (const r of ((a && a.results) || [])) {
+      const x = by[String(r.jan)];
+      if (!x) continue;
+      x.amz_low = r.low; x.amz_at = r.at; x.amz_name = r.name;
+    }
   }
   const run = newRun("os-latest");
   let sm = { ok: false, why: "", map: {} };
