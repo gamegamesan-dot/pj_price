@@ -185,13 +185,55 @@
        ④ どれにも当たらない → 「その他」。⚙ subChAllOther が空ならグッズ（カジの決定）
      ACCE・accessory などの記号は表に入れない（アクリルペンスタンドのようなグッズも入っているため・カジの決定）。
      1点ものは機種が無いので、②からで決める（分からなければグッズ）。 */
+  /* 8.151（カジの依頼）「周辺機器」（acce）を足した。並びは Discord のチャンネルと同じ
+     （#ゲーム／#周辺機器／#フィギュア／#グッズ／#その他）。 */
   var GENRES = [
     { g: "game", key: "all_game", name: "ゲーム", cfgCh: "subChAllGame" },
+    { g: "acce", key: "all_acce", name: "周辺機器", cfgCh: "subChAllAcce" },
     { g: "figure", key: "all_figure", name: "フィギュア", cfgCh: "subChAllFigure" },
     { g: "goods", key: "all_goods", name: "グッズ", cfgCh: "subChAllGoods" },
     { g: "other", key: "all_other", name: "その他", cfgCh: "subChAllOther" }
   ];
-  var GENRE_JA = { game: "ゲーム", figure: "フィギュア", goods: "グッズ", other: "その他" };
+  var GENRE_JA = { game: "ゲーム", acce: "周辺機器", figure: "フィギュア", goods: "グッズ", other: "その他", all: "全件" };
+  /* ===== 8.151 周辺機器の見分け方 =====
+     会員向けの品（MW の候補）は eBay のカテゴリ番号を D1 に持っていない（出品リストの行だけが持つ）ので、
+       ① eBay のカテゴリ番号（行に cat があるとき）：117042 コントローラー・171831 ケース・171821 ヘッドセット・
+          171837 画面保護フィルム・171858 充電器・ドック・171814 ケーブル・アダプター
+       ② 商品名の言葉（強い言葉）：コントローラー・ヘッドセット・保護フィルム・充電器・ケーブル など → 機種に関係なく周辺機器
+       ③ 商品名の言葉（弱い言葉）：ケース・ポーチ・カバー・グリップ・スタンド など → 機種がゲーム機か ACCE／accessory のときだけ
+          （「アクリルスタンド」「ペンケース」のようなグッズを周辺機器にしないため）
+       ④ Amazon の商品の種類（コントローラー・ゲームの周辺機器・ヘッドホン・ケーブル・充電器）
+     で見分ける。⚙ subAcceWords で強い言葉を足せる（読点・改行区切り）。 */
+  var ACCE_CATS = ["117042", "171831", "171821", "171837", "171858", "171814"];
+  var ACCE_STRONG = ["コントローラ", "プロコン", "ジョイコン", "Joy-Con", "ヘッドセット", "イヤホン", "ヘッドホン",
+    "保護フィルム", "液晶保護", "ガラスフィルム", "充電器", "充電スタンド", "充電ドック", "ドック", "ケーブル",
+    "アダプタ", "ACアダプター", "バッテリー", "メモリーカード", "microSD", "キャリングケース"];
+  var ACCE_WEAK = ["ケース", "ポーチ", "カバー", "グリップ", "スタンド", "バッグ", "収納", "ハンドル", "スキンシール"];
+  var ACCE_KISHU = ["acce", "accessory"];
+  /* 弱い言葉があっても周辺機器にしない言葉（アクリルペンスタンド・キーホルダーのようなグッズ）。 */
+  var ACCE_NOT = ["アクリル", "ペン", "キーホルダー", "ぬいぐるみ", "缶バッジ", "ラバー", "ステッカー", "ポスター", "タペストリー"];
+  var ACCE_PT = /VIDEO_GAME_CONTROLLER|VIDEO_GAME_ACCESSOR|HEADPHONES|ELECTRONIC_CABLE|CHARGING_ADAPTER|POWER_BANK|SCREEN_PROTECTOR|CARRYING_CASE/;
+  function acceWords(cfg) {
+    var add = s((cfg || {}).subAcceWords).split(/[、,\n\r]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    return ACCE_STRONG.concat(add);
+  }
+  function hasWord(name, words) {
+    var t = s(name).toLowerCase();
+    for (var i = 0; i < words.length; i++) if (words[i] && t.indexOf(s(words[i]).toLowerCase()) >= 0) return words[i];
+    return "";
+  }
+  /* 周辺機器か（{ by } か null）。gameKishu … 機種がゲーム機か。 */
+  function acceOf(r, gameKishu, cfg, goodsKind) {
+    var cat = s(r.cat || r.ebay_cat).replace(/\D/g, "");
+    if (cat && ACCE_CATS.indexOf(cat) >= 0) return { by: "eBay のカテゴリ" };
+    var nm = s(r.name);
+    if (hasWord(nm, acceWords(cfg))) return { by: "商品名" };
+    var k = s(r.kishu).trim().toLowerCase();
+    /* 弱い言葉は、商品名でグッズの種類（アクリル・缶バッジ など・shared/shipguess.js）と分かる品には使わない。 */
+    if (!goodsKind && (gameKishu || ACCE_KISHU.indexOf(k) >= 0) && hasWord(nm, ACCE_WEAK) && !hasWord(nm, ACCE_NOT)) return { by: "商品名" };
+    if (ACCE_PT.test(s(r.ptype).toUpperCase())) return { by: "商品の種類" };
+    return null;
+  }
   function feeMod() {
     var g = (typeof globalThis !== "undefined") ? globalThis : root;
     if (g && g.PJ_MWFEE) return g.PJ_MWFEE;
@@ -220,6 +262,7 @@
     if (x === "ゲーム" || x === "game") return "game";
     if (x === "フィギュア" || x === "figure") return "figure";
     if (x === "グッズ" || x === "goods") return "goods";
+    if (x === "周辺機器" || x === "acce" || x === "accessory") return "acce";
     if (x === "その他" || x === "other") return "other";
     return "";
   }
@@ -239,12 +282,20 @@
     return m;
   }
   /* その品のジャンル（{ g, by }）。map … genreMap の返り。 */
-  function genreOf(row, map) {
+  function genreOf(row, map, cfg) {
     var r = row || {};
     var m = map || genreMap({});
     var k = s(r.kishu).trim().toLowerCase();
-    if (k && m[k]) return { g: m[k], by: "機種" };
+    /* 8.151 周辺機器を先に見る（ゲーム機の記号で売られているコントローラーなどがあるため）。
+       ⚙の表で「記号=周辺機器」と決めた記号は、表のとおり。 */
+    if (k && m[k] === "acce") return { g: "acce", by: "機種" };
     var S = sgMod();
+    var kd0 = (S && typeof S.kindOf === "function") ? S.kindOf(s(r.name), {}) : null;
+    if (!(kd0 && kd0.ja === "フィギュア")) {
+      var ac = acceOf(r, !!(k && m[k] === "game"), cfg, !!kd0);
+      if (ac) return { g: "acce", by: ac.by };
+    }
+    if (k && m[k]) return { g: m[k], by: "機種" };
     var kd = (S && typeof S.kindOf === "function") ? S.kindOf(s(r.name), {}) : null;
     if (kd && kd.ja === "フィギュア") return { g: "figure", by: "商品名" };
     if (kd) return { g: "goods", by: "商品名" };
@@ -253,32 +304,48 @@
     if (/VIDEO_GAME/.test(pt)) return { g: "game", by: "商品の種類" };
     return { g: "other", by: "" };
   }
-  /* 行き先のジャンル（その他のチャンネルが無ければグッズ）。 */
+  /* 行き先のジャンル。8.151 からは**チャンネルID が空のジャンルは 'all'**（#リスト-全件 に出す・移行のあいだ困らないように）。
+     p.routed … チャンネルID の入っているジャンル（{ game:1 … }）。 */
   function genreTo(row, plan) {
     var p = plan || {};
-    var g = genreOf(row, p.gmap).g;
-    if (g === "other" && !p.otherOn) return "goods";
+    var g = genreOf(row, p.gmap, p.gcfg).g;
+    if (p.routed && !p.routed[g]) return "all";
     return g;
+  }
+  function genreRouted(cfg) {
+    var o = cfg || {}, out = {};
+    GENRES.forEach(function (x) { if (s(o[x.cfgCh]).replace(/\D/g, "")) out[x.g] = 1; });
+    return out;
   }
   function genreOn(cfg) {
     var o = cfg || {};
     if (!allOn(o)) return false;
-    return ["subChAllGame", "subChAllFigure", "subChAllGoods"].some(function (k) {
-      return !!s(o[k]).replace(/\D/g, ""); });
+    return Object.keys(genreRouted(o)).length > 0;
   }
+  /* チャンネルID の入っているジャンルのプランと、残り（ID が空のジャンル）を出す #リスト-全件（key 'all'・fallback）。 */
   function genrePlans(cfg, plans) {
     var o = cfg || {};
     var base = allPlan(o, plans);
     var gm = genreMap(o);
-    var otherOn = !!s(o.subChAllOther).replace(/\D/g, "");
-    return GENRES.map(function (x) {
+    var routed = genreRouted(o);
+    var out = GENRES.filter(function (x) { return routed[x.g]; }).map(function (x) {
       var p = {};
       for (var k in base) if (Object.prototype.hasOwnProperty.call(base, k)) p[k] = base[k];
-      p.key = x.key; p.name = x.name; p.genre = x.g; p.gmap = gm; p.otherOn = otherOn;
+      p.key = x.key; p.name = x.name; p.genre = x.g; p.gmap = gm; p.gcfg = o; p.routed = routed;
+      p.otherOn = !!routed.other;
       p.note = x.name + "（全件のジャンル別）";
       p.ch = s(o[x.cfgCh]).replace(/\D/g, "");
       return p;
-    }).filter(function (p) { return p.genre !== "other" || p.otherOn; });
+    });
+    if (Object.keys(routed).length < GENRES.length) {
+      var f = {};
+      for (var k2 in base) if (Object.prototype.hasOwnProperty.call(base, k2)) f[k2] = base[k2];
+      f.genre = "all"; f.gmap = gm; f.gcfg = o; f.routed = routed; f.fallback = true;
+      f.note = "チャンネルID が空のジャンル（" + GENRES.filter(function (x) { return !routed[x.g]; })
+        .map(function (x) { return x.name; }).join("・") + "）";
+      out.push(f);
+    }
+    return out;
   }
   /* 全件のチャンネル（1本・ジャンル別）のプランか。 */
   function isAll(key) { var k = s(key); return k === ALL.key || k.indexOf(ALL.key + "_") === 0; }
@@ -595,7 +662,7 @@
     genrePlans(o0, null).forEach(function (g) {
       out.push({ key: "one_open_" + g.genre, name: g.name + "（1点もの・先行のあと）", note: "先行から⚙の時間がたった商品を出す",
                  grade: "", pre: false, ch: g.ch, on: !!g.ch, hours: oneHours(o0), one: true,
-                 genre: g.genre, gmap: g.gmap, otherOn: g.otherOn });
+                 genre: g.genre, gmap: g.gmap, otherOn: g.otherOn, routed: g.routed, gcfg: g.gcfg, fallback: !!g.fallback });
     });
     return out;
   }
@@ -754,7 +821,7 @@
          購入の制限（お一人1点・購入期限）はモニターのまま。 */
       monSame: bool(o.subMonSame, true),
       /* 8.148（カジの依頼）全件のチャンネル1本のとき、新しく出す品のジャンルの最低件数（1回ぶん）。 */
-      genreMin: genreMinOf(o), gmap: genreMap(o)
+      genreMin: genreMinOf(o), gmap: genreMap(o), gcfg: { subAcceWords: o.subAcceWords }
     };
   }
   /* ===== 8.148（カジの依頼）自動配信・全件の選ぶ順にジャンルの偏りを減らす =====
@@ -763,8 +830,8 @@
      既定はゲーム 8・フィギュア 4・グッズ 0（＝ゲームとフィギュアを優先）。⚙ subGenreMinGame／Figure／Goods。
      ジャンルは genreOf（機種の記号 → 商品名の言葉 → Amazon の商品の種類。どれにも当たらない品はグッズ）。
      ジャンル別のチャンネル（all_game など）は、チャンネルごとに選ぶので使わない。 */
-  var GENRE_MIN_DEF = { game: 8, figure: 4, goods: 0 };
-  var GENRE_MIN_KEYS = { game: "subGenreMinGame", figure: "subGenreMinFigure", goods: "subGenreMinGoods" };
+  var GENRE_MIN_DEF = { game: 8, figure: 4, acce: 0, goods: 0, other: 0 };
+  var GENRE_MIN_KEYS = { game: "subGenreMinGame", figure: "subGenreMinFigure", acce: "subGenreMinAcce", goods: "subGenreMinGoods", other: "subGenreMinOther" };
   function genreMinOf(cfg) {
     var o = cfg || {}, out = {};
     Object.keys(GENRE_MIN_DEF).forEach(function (g) {
@@ -780,9 +847,9 @@
     var a = list || [];
     var rowOf = function (x) { return (x && x.x) ? x.x : (x || {}); };
     var isNew = function (x) { return !(rowOf(x).sent || (x && x.sent)); };
-    var gOf = function (x) { var g = genreOf(rowOf(x), o.gmap).g; return g === "other" ? "goods" : g; };
+    var gOf = function (x) { return genreOf(rowOf(x), o.gmap, o.gcfg).g; };
     var head = [], used = [];
-    ["game", "figure", "goods"].forEach(function (g) {
+    ["game", "figure", "acce", "goods", "other"].forEach(function (g) {
       var want = Math.max(0, Math.round(num(mins[g])));
       for (var i = 0; i < a.length && want > 0; i++) {
         if (used[i] || !isNew(a[i]) || gOf(a[i]) !== g) continue;

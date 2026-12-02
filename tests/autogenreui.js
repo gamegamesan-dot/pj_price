@@ -24,8 +24,8 @@ await p.waitForTimeout(100);
   ok(t.v==='8,4,0','★★★既定はゲーム 8・フィギュア 4・グッズ 0');
   ok(t.a==='false,false,false'&&t.grp==='memsend','★固定の設定・⚙「会員」→「配信」');
   ok(t.saved>=2,'★★★⚙の控えと pj-sync に渡す一覧の両方');
-  ok(t.po==='{"game":3,"figure":4,"goods":0}','★★画面の案も⚙の値で選ぶ');
-  ok(/ゲーム → フィギュア → グッズの順/.test(t.note)&&/粗利の大きい順/.test(t.note)&&/足りなければ/.test(t.note),'★★説明（先に取る順・残りは粗利の大きい順・足りないとき）');
+  ok(t.po==='{"game":3,"figure":4,"acce":0,"goods":0,"other":0}','★★画面の案も⚙の値で選ぶ');
+  ok(/ゲーム → フィギュア → 周辺機器 → グッズ → その他の順/.test(t.note)&&/粗利の大きい順/.test(t.note)&&/足りなければ/.test(t.note),'★★説明（先に取る順・残りは粗利の大きい順・足りないとき）');
 }
 await T.done();
 })();

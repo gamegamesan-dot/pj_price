@@ -209,7 +209,7 @@ ok(BigInt(roleOf('スタッフ').permissions||'0')
                 'MANAGE_MESSAGES']),
    '★★★スタッフは付けられる4つだけで作る（残りは手で）');
 ok(f.g.channels.filter((c)=>c.type===4).length===5
-   &&f.g.channels.filter((c)=>c.type===0).length===14,
+   &&f.g.channels.filter((c)=>c.type===0).length===16,
    '★★★ロールでつまずいてもチャンネルは全部作る');
 ok(Object.keys(f.g.msgs).length===3,'★★★案内文の投稿まで進む');
 ok((plan.fails||[]).length===0,'★断られる送信は**そもそも送らない**');
@@ -242,7 +242,7 @@ ok(f.g.calls.filter((c)=>c==='PATCH roles order x1').length>0,
    '★★★まとめて断られたら1つずつ試す');
 ok((plan.fails||[]).length>0&&/50013/.test(plan.fails[0].msg),
    '★★できなかったことを原因つきで残す');
-ok(f.g.channels.filter((c)=>c.type===0).length===14,
+ok(f.g.channels.filter((c)=>c.type===0).length===16,
    '★★★並び替えに失敗してもチャンネルを作る');
 ok((plan.roles||[]).some((x)=>x.act==='order'),
    '★★並べ替えが必要なことは一覧に出す');
@@ -263,7 +263,7 @@ ok(BigInt(roleOf('管理者').permissions)===PERM.ADMINISTRATOR,
    '★★★手で付けた管理者権限を**勝手に外さない**');
 ok(!(plan.roles||[]).some((x)=>x.act==='fix'&&x.name==='管理者'),
    '★★ボットより上のロールは直そうとしない（断られる送信をしない）');
-ok(f.g.channels.filter((c)=>c.type===0).length===14,'★★チャンネルは作る');
+ok(f.g.channels.filter((c)=>c.type===0).length===16,'★★チャンネルは作る');
 ok(!man(plan,'権限').some((x)=>x.name==='管理者'),
    '★★★手で付け終わった権限は、もう頼まない');
 ok(!man(plan,'並び').some((x)=>x.name==='管理者'),
@@ -288,8 +288,8 @@ console.log('\n=== チャンネル1本が断られても残りは作る ===');
 f=fake({ chFail:'よくある質問' });
 plan=await run(f,false);
 console.log('   チャンネル '+f.g.channels.filter((c)=>c.type===0).length+'本');
-ok(f.g.channels.filter((c)=>c.type===0).length===13,
-   '★★★1本だけ失敗して、残り13本は作る');
+ok(f.g.channels.filter((c)=>c.type===0).length===15,
+   '★★★1本だけ失敗して、残り15本は作る');
 ok(man(plan,'作る').some((x)=>x.name==='よくある質問'),
    '★★作れなかったチャンネルを「手で」に出す');
 ok(Object.keys(f.g.msgs).length===3,'★★案内文の投稿まで進む');

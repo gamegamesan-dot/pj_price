@@ -53,8 +53,9 @@ console.log('=== ① ⚙の欄 ===');
   });
   console.log('   '+JSON.stringify({ keys:t.keys, lim:t.lim }));
   ok(t.empty&&t.a==='false,false,false,false,false'&&t.saved>=2,'★★★8.139 ジャンルのチャンネルID・記号の表の欄（既定は空・固定の設定・保存の一覧）');
-  ok(t.min==='0'&&/グッズ/.test(t.note)&&/商品名の言葉/.test(t.note)&&/1点もの/.test(t.note),'★★0＝全部を入れられる・何をするかの説明');
-  ok(t.keys==='all_game:9999,all_figure:9999,all_goods:9999','★★★画面のプランの表もジャンル別（0＝全部）');
+  ok(t.min==='0'&&/その他/.test(t.note)&&/全件のチャンネル/.test(t.note)&&/商品名の言葉/.test(t.note)&&/1点もの/.test(t.note),'★★0＝全部を入れられる・何をするかの説明');
+  /* 8.151 チャンネルID が空のジャンル（フィギュア・周辺機器・その他）は #リスト-全件（all）へ。 */
+  ok(t.keys==='all_game:9999,all_goods:9999,all:9999','★★★画面のプランの表もジャンル別（0＝全部）・空のジャンルは全件');
   ok(t.tabHit&&/ゲーム：新しい品は全部・お一人 ライト1点まで/.test(t.lim),'★★「全件」のタブにジャンルの行・上限の行は「新しい品は全部」');
 }
 

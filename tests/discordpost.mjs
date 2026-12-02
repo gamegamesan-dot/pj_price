@@ -145,8 +145,8 @@ ok(man(plan,'投稿').length===0&&man(plan,'書けない').length===0,
 ok(/付ける 配信ボット/.test(planText(plan,false)),'★一覧の文');
 
 console.log('\n=== リストのチャンネルにも配信できる ===');
-const lp=chOf(f.g,'リスト-プレミアム');
-ok(f.canDo(lp.id),'★★★リスト-プレミアムにボットが書ける（配信できる）');
+const lp=chOf(f.g,'ゲーム');
+ok(f.canDo(lp.id),'★★★ジャンルのチャンネル（#ゲーム）にボットが書ける（配信できる）');
 await f.api.msgAdd(lp.id,{ content:'テストの配信' });
 ok((f.g.msgs[lp.id]||[]).length===1,'★★実際に投稿できる');
 ok(!f.canDo(chOf(f.g,'スタッフ連絡').id),
@@ -175,7 +175,7 @@ ok(man(plan,'投稿').every((x)=>/メッセージを送信/.test(x.how)
    &&/もう一度実行/.test(x.how)),'★★直し方を日本語で書く');
 ok((plan.fails||[]).length>=4&&plan.fails.some((x)=>/50013/.test(x.msg)),
    '★★「できなかったこと」に原因つきで残す');
-ok(f.g.channels.filter((c)=>c.type===0).length===14,
+ok(f.g.channels.filter((c)=>c.type===0).length===16,
    '★★★投稿できなくてもチャンネルは全部作る');
 ok(/手でやってほしいこと：\d+件/.test(planText(plan,false))
    &&/［投稿］/.test(planText(plan,false)),'★★一覧にも出る');

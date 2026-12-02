@@ -62,7 +62,7 @@ console.log('=== ② 選ぶ順：ジャンルの最低件数 ===');
     amz_price:gross+1000, fee_total:500, price:500, sent:!!sent });
   const list=()=>[mk('goods',900),mk('goods',800),mk('game',700),mk('goods',600),mk('figure',500),mk('game',400,true),mk('game',300),mk('figure',200)];
   const o0=SUBPLAN.pickOpt({});
-  ok(JSON.stringify(o0.genreMin)==='{"game":8,"figure":4,"goods":0}','★★★既定はゲーム 8・フィギュア 4・グッズ 0（ゲームとフィギュアを優先）');
+  ok(JSON.stringify(o0.genreMin)==='{"game":8,"figure":4,"acce":0,"goods":0,"other":0}','★★★既定はゲーム 8・フィギュア 4・ほか 0（ゲームとフィギュアを優先・8.151 で周辺機器・その他も足した）');
   const a=SUBPLAN.sortPick(list(),'all',SUBPLAN.pickOpt({ subGenreMinGame:'2', subGenreMinFigure:'1' }));
   ok(a.map((x)=>x.jan).join()==='game700,game300,figure500,goods900,goods800,goods600,game400,figure200','★★★最低件数ぶんを先に（ゲーム→フィギュア・それぞれ粗利の大きい順）、残りは粗利の大きい順。出したカードは数えない');
   const b=SUBPLAN.sortPick(list(),'all',SUBPLAN.pickOpt({ subGenreMinGame:'0', subGenreMinFigure:'0', subGenreMinGoods:'0' }));

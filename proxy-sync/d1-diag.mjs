@@ -249,6 +249,7 @@ export function shipShortText(x) {
    ・元の候補：MW の機種の記号（kishu）／Amazon の大分類（rank_cat）／Amazon の商品の種類（ptype）／商品名の言葉（shared/shipguess.js）
    ・ログに出すのは 記号・分類の名前・件数だけ（商品名・JAN は出さない） */
 const MWFEE_D = REQ("../shared/mwfee.js");
+const SUBPLAN_D = REQ("../shared/subplan.js");
 const SHIPGUESS_D = REQ("../shared/shipguess.js");
 export const Q_GENRE_ROWS =
   "SELECT b.jan AS jan, COALESCE(b.ship_way,'') AS ship_way, b.price AS price, "
@@ -379,7 +380,10 @@ export function genreCount(rows, st, posted) {
   const ps = {};
   for (const r of (posted || [])) ps[String(r.jan || "")] = 1;
   const ss = shipShortRows([], o);           // ⚙の読み方を合わせるため（箱ものの入／切）
-  const out = { n: 0, kishu: {}, rank_cat: {}, ptype: {}, prop: {}, by: {}, box_on: ss.box_on, posted: {}, posted_n: Object.keys(ps).length };
+  const out = { n: 0, kishu: {}, rank_cat: {}, ptype: {}, prop: {}, by: {}, box_on: ss.box_on, posted: {}, posted_n: Object.keys(ps).length,
+    /* 8.151 新しいジャンルの決まり（周辺機器を足した・shared/subplan.js の genreOf）で、チャンネルごとの見込み。 */
+    ch: {}, ch_ok: {}, ch_posted: {}, ch_by: {} };
+  const gmap = SUBPLAN_D.genreMap(o);
   const add = (m, k) => { m[k] = (m[k] || 0) + 1; };
   for (const r of (rows || [])) {
     const ng = SHIPGUESS_D.ngOf(String(r.name || ""), o);
@@ -402,6 +406,11 @@ export function genreCount(rows, st, posted) {
     else p.ok++;
     add(out.by, gp.g + "|" + (gp.by || "なし"));
     if (ps[String(r.jan || "")]) add(out.posted, gp.g);
+    const g2 = SUBPLAN_D.genreOf(r, gmap, o);
+    add(out.ch, g2.g);
+    add(out.ch_by, g2.g + "|" + (g2.by || "なし"));
+    if (live && g !== null && g >= 300 && !sh) add(out.ch_ok, g2.g);
+    if (ps[String(r.jan || "")]) add(out.ch_posted, g2.g);
   }
   return out;
 }
@@ -423,6 +432,13 @@ export function genreText(x) {
   out.push("決めた元：" + top(o.by || {}, 20));
   out.push("いま全件のチャンネルに出ているカード " + (o.posted_n || 0) + "件：" + ["game", "figure", "goods", "other"]
     .map((k) => ja[k] + " " + ((o.posted || {})[k] || 0)).join("／"));
+  /* 8.151 ジャンル別のチャンネル（周辺機器を足した決まり）に入る見込み。 */
+  const ja2 = { game: "#ゲーム", acce: "#周辺機器", figure: "#フィギュア", goods: "#グッズ", other: "#その他" };
+  out.push("8.151 ジャンル別のチャンネルに入る見込み（周辺機器 → 機種の記号 → 商品名の言葉 → 商品の種類）：");
+  for (const k of ["game", "acce", "figure", "goods", "other"])
+    out.push("・" + ja2[k] + " " + ((o.ch || {})[k] || 0) + "件（いま新しく出せる " + ((o.ch_ok || {})[k] || 0)
+      + "・いま全件に出ているカード " + ((o.ch_posted || {})[k] || 0) + "）");
+  out.push("決めた元（8.151）：" + top(o.ch_by || {}, 20));
   return out;
 }
 /* 8.125 モニター（ボタンで始める）の数（状態ごと・数だけ。Discord の番号・コードは出さない）。 */

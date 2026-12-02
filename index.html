@@ -2092,18 +2092,23 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="row cfgprice"><label for="subLimNAll">全件：1回に新しく出す件数（0＝全部）</label><input type="number" id="subLimNAll" value="20" step="1" min="0" max="200" inputmode="numeric"><span class="unit">件</span></div>
         <!-- 8.139（カジの決定）全件をジャンル別のチャンネルに分ける。決まりは shared/subplan.js の genreOf・genrePlans。 -->
         <div class="note2" style="margin:8px 0 2px"><b>ジャンル別のチャンネル</b></div>
-        <div class="note2" id="subGenreNote" style="margin:0 0 6px">ゲーム・フィギュア・グッズのチャンネルID を<b>1つでも入れると</b>、全件のチャンネル1本の代わりに<b>ジャンルごとのチャンネル</b>に出します（カードの中身・上限・粗利の下限・並びは全件と同じ）。ジャンルは <b>①機種の記号（下の表）→ ②商品名の言葉 → ③Amazon の商品の種類</b> の順に決め、どれにも当たらない品は<b>グッズ</b>に入れます（その他のチャンネルID を入れたときだけ、その他に分けます）。1点ものは、先行のあと<b>商品名の言葉</b>でジャンルのチャンネルに出します（分からなければグッズ）。</div>
+        <div class="note2" id="subGenreNote" style="margin:0 0 6px">ジャンルのチャンネルID を<b>1つでも入れると</b>、そのジャンルの品は<b>ジャンルのチャンネル</b>に出します（カードの中身・上限・粗利の下限・並びは全件と同じ）。<b>チャンネルID が空のジャンルは、今までどおり全件のチャンネル</b>に出します（8.151・移行のあいだ困らないように）。ジャンルは <b>①周辺機器（eBay のカテゴリ番号・商品名の言葉・Amazon の商品の種類）→ ②機種の記号（下の表）→ ③商品名の言葉 → ④Amazon の商品の種類</b> の順に決め、どれにも当たらない品は<b>その他</b>です。1点ものは、先行のあと<b>商品名の言葉</b>でジャンルのチャンネルに出します。<b>全件のチャンネルにもう出ているカード</b>は、下の「移す」を入にするまで全件のチャンネルのまま書き換え、ジャンルのチャンネルには出しません（同じ品を2つのチャンネルに並べない）。</div>
         <div class="row cfgprice"><label for="subChAllGame">ゲーム：チャンネルID</label><input type="text" id="subChAllGame" value="" inputmode="numeric" style="flex:1"></div>
+        <!-- 8.151（カジの依頼）周辺機器（コントローラー・ケース・ヘッドセット・保護フィルム・充電器・ケーブル）。 -->
+        <div class="row cfgprice"><label for="subChAllAcce">周辺機器：チャンネルID</label><input type="text" id="subChAllAcce" value="" inputmode="numeric" style="flex:1"></div>
         <div class="row cfgprice"><label for="subChAllFigure">フィギュア：チャンネルID</label><input type="text" id="subChAllFigure" value="" inputmode="numeric" style="flex:1"></div>
         <div class="row cfgprice"><label for="subChAllGoods">グッズ：チャンネルID</label><input type="text" id="subChAllGoods" value="" inputmode="numeric" style="flex:1"></div>
-        <div class="row cfgprice"><label for="subChAllOther">その他：チャンネルID（空ならグッズに入れる）</label><input type="text" id="subChAllOther" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="row cfgprice"><label for="subChAllOther">その他：チャンネルID（空なら全件のチャンネル）</label><input type="text" id="subChAllOther" value="" inputmode="numeric" style="flex:1"></div>
         <div class="rowv cfgprice"><label for="subGenreMap">機種の記号 → ジャンルの表（1行に「記号=ゲーム」。空なら既定の表）</label><textarea id="subGenreMap" rows="4" placeholder="空なら既定の表を使います（NS=ゲーム・figure=フィギュア・b2cchara_goods=グッズ など）" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
         <!-- 8.137（カジの依頼）粗利の目安が低い品・マイナスの品を全件のチャンネルに新しく出さない。並びは粗利の大きい順。 -->
         <div class="row cfgprice"><label for="subAllGrossMin">全件：新しく出す品の粗利の目安（この額以上）</label><input type="number" id="subAllGrossMin" value="300" step="50" min="0" max="99999" inputmode="numeric"><span class="unit">円以上</span></div>
         <div class="note2" id="subAllGrossNote" style="margin:0 0 6px">全件のチャンネルに<b>新しく出す</b>のは、カードの「見込みの Amazon 粗利」（Amazon の実売 − 手数料 − 会員価格）が<b>この額以上</b>の品だけです。粗利が分からない品も新しくは出しません。<b>粗利の大きい順</b>に⚙の件数まで出します。出ているカードは今までどおり書き換えます。配る直前に Amazon の値段を取り直すので、予定と少し変わることがあります。</div>
         <!-- 8.148（カジの依頼）全件のチャンネル1本で新しく出す品のジャンルの偏りを減らす（最低件数を先に取る）。 -->
         <div class="row cfgprice"><label for="subGenreMinGame">全件：1回に先に選ぶ件数（ゲーム／フィギュア／グッズ）</label><input type="number" id="subGenreMinGame" value="8" step="1" min="0" max="200" inputmode="numeric"><input type="number" id="subGenreMinFigure" value="4" step="1" min="0" max="200" inputmode="numeric"><input type="number" id="subGenreMinGoods" value="0" step="1" min="0" max="200" inputmode="numeric"><span class="unit">件</span></div>
-        <div class="note2" id="subGenreMinNote" style="margin:0 0 6px">8.148 全件のチャンネル1本で<b>新しく出す品</b>（自動配信で選ぶ品も）を、まず<b>ゲーム → フィギュア → グッズの順にこの件数まで</b>（それぞれ粗利の大きい順）選び、残りを粗利の大きい順に足します。既定はゲーム 8・フィギュア 4・グッズ 0（ゲームとフィギュアを優先）。その品が足りなければ、足りない分はほかのジャンルから粗利の大きい順に選びます。ジャンルは「ジャンル別のチャンネル」と同じ見方です（ジャンル別のチャンネルを使うときは、チャンネルごとに選ぶので使いません）。</div>
+        <div class="row cfgprice"><label for="subGenreMinAcce">　同じく（周辺機器／その他）</label><input type="number" id="subGenreMinAcce" value="0" step="1" min="0" max="200" inputmode="numeric"><input type="number" id="subGenreMinOther" value="0" step="1" min="0" max="200" inputmode="numeric"><span class="unit">件</span></div>
+        <div class="rowv cfgprice"><label for="subAcceWords">周辺機器と見なす言葉（足す分・読点か改行で区切る）</label><textarea id="subAcceWords" rows="2" placeholder="既定：コントローラ・ヘッドセット・保護フィルム・充電器・ケーブル・アダプタ など" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subAllMove"><label for="subAllMove" style="flex:1"><b>全件のチャンネルに出ているカードを、ジャンルのチャンネルに移す</b>（既定 切・入にした次の配信で、ジャンルのチャンネルに新しいカードを出す。全件のカードは消さない）</label></div>
+        <div class="note2" id="subGenreMinNote" style="margin:0 0 6px">8.148 全件のチャンネル1本で<b>新しく出す品</b>（自動配信で選ぶ品も）を、まず<b>ゲーム → フィギュア → 周辺機器 → グッズ → その他の順にこの件数まで</b>（それぞれ粗利の大きい順）選び、残りを粗利の大きい順に足します。既定はゲーム 8・フィギュア 4・ほか 0（ゲームとフィギュアを優先）。その品が足りなければ、足りない分はほかのジャンルから粗利の大きい順に選びます。ジャンルは「ジャンル別のチャンネル」と同じ見方です。8.151 ジャンル別のチャンネルのときも、自動配信の1回の上限の中で、この件数をそのジャンルのチャンネルから先に取ります。</div>
         <!-- 8.147（カジの依頼）会員向けの #欠品のお知らせ に、MW の取り込みで見つけた欠品を自動で流す（配信済みの品だけ・同じ JAN は1回）。 -->
         <div class="note2" style="margin:10px 0 2px"><b>欠品のお知らせ（会員向け）</b></div>
         <div class="chk cfgprice"><input type="checkbox" id="subGoneOn" checked><label for="subGoneOn" style="flex:1"><b>欠品を「欠品のお知らせ」のチャンネルに流す</b>（既定 入）</label></div>
@@ -4153,9 +4158,9 @@ var ADV_SUB=['subHour','subDomain',
              /* 8.147 欠品のお知らせのチャンネル（pj-sync が読む）。 */
              'subChGone',
              /* 8.148 全件：ジャンルの最低件数（pj-sync が読む）。 */
-             'subGenreMinGame','subGenreMinFigure','subGenreMinGoods',
+             'subGenreMinGame','subGenreMinFigure','subGenreMinGoods','subGenreMinAcce','subGenreMinOther','subAcceWords',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
-             'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap',
+             'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce',
              /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
              'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
@@ -4274,7 +4279,9 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 /* 8.136（段C）全件のチャンネルに1本化（既定 切）。 */
                 'subAllOn',
                 /* 8.147 欠品のお知らせ（入／切・再入荷）。 */
-                'subGoneOn','subGoneBack'];
+                'subGoneOn','subGoneBack',
+                /* 8.151 全件のカードをジャンルのチャンネルに移す（既定 切）。 */
+                'subAllMove'];
 var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 'csvMwAmzDup','csvMwAmzMis','csvMwAmzNoRank',
                 /* 取り込んだときに何を知らせるか（6.151／7.110）。 */
@@ -8588,9 +8595,9 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
              /* 8.147 欠品のお知らせのチャンネル（pj-sync が読む）。 */
              'subChGone',
              /* 8.148 全件：ジャンルの最低件数（pj-sync が読む）。 */
-             'subGenreMinGame','subGenreMinFigure','subGenreMinGoods',
+             'subGenreMinGame','subGenreMinFigure','subGenreMinGoods','subGenreMinAcce','subGenreMinOther','subAcceWords',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
-             'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap',
+             'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce',
                  /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
                  'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
@@ -20448,6 +20455,7 @@ function subPickCfg(){
            subMonSame:c('subMonSame'),
            /* 8.148 全件：ジャンルの最低件数。 */
            subGenreMinGame:v('subGenreMinGame'), subGenreMinFigure:v('subGenreMinFigure'), subGenreMinGoods:v('subGenreMinGoods'),
+           subGenreMinAcce:v('subGenreMinAcce'), subGenreMinOther:v('subGenreMinOther'), subAcceWords:v('subAcceWords'),
            /* 8.45 モニターの対象を広げるか（クリックポストで送れる品）。 */
            subMonWide:($('subMonWide')||{}).checked?1:0,
            /* 8.49 採寸が無い品の目安（種類の表は shared/shipguess.js）。 */
@@ -20500,7 +20508,7 @@ function subCfgAll(){
   o.subChAll=String(($('subChAll')||{}).value||'');
   o.subLimNAll=String(($('subLimNAll')||{}).value||'');
   /* 8.139 ジャンル別のチャンネル。 */
-  ['subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap'].forEach(function(k){
+  ['subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce','subAcceWords'].forEach(function(k){
     o[k]=String(($(k)||{}).value||''); });
   return o;
 }
@@ -34644,7 +34652,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v402';   // sw.js の const V と必ず同じ値にする
+var APP_V='v403';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

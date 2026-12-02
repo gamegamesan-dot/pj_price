@@ -666,6 +666,12 @@ export async function setup(opt) {
     plan.ids["cat:" + cat.key] = catId;
     for (const ch of cat.channels || []) {
       used[ch.name] = 1;
+      /* 8.146・8.147 Discord から消したチャンネル（"retired": true）は、作り直さない・変えない（あっても触らない）。 */
+      if (ch.retired) {
+        plan.retired = plan.retired || [];
+        plan.retired.push(ch.name);
+        continue;
+      }
       const want = { name: ch.name, type: 0, parent_id: catId || undefined,
                      topic: ch.topic || "",
                      permission_overwrites:

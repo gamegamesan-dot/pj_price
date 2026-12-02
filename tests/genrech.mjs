@@ -25,12 +25,14 @@ console.log('=== ① ジャンルの決め方（shared/subplan.js）===');
      '★★★ACCE・accessory は表に入れず、商品名の言葉で決める（カジの決定）');
   ok(g({ kishu:'ETC', name:'謎の品', ptype:'TOY_FIGURE' })==='figure'&&g({ kishu:'ETC', name:'謎の品', ptype:'ABIS_VIDEO_GAMES' })==='game','★Amazon の商品の種類は3番目');
   ok(g({ kishu:'ACCE', name:'影山飛雄 アクリルペンスタンド' })==='other','★どれにも当たらない品は「その他」');
-  const pl=SUBPLAN.genrePlans({ subAllOn:true, subChAllGame:'1', subChAllGoods:'3' });
+  /* 8.151（カジの依頼）チャンネルID が空のジャンルは #リスト-全件 へ（8.139 の「その他が空ならグッズ」から変えた）。 */
+  const pl=SUBPLAN.genrePlans({ subAllOn:true, subChAll:'5', subChAllGame:'1', subChAllGoods:'3' });
   const goods=pl.filter((p)=>p.genre==='goods')[0];
-  ok(pl.map((p)=>p.key).join()==='all_game,all_figure,all_goods'&&SUBPLAN.genreTo({ kishu:'ACCE', name:'謎' },goods)==='goods',
-     '★★★その他のチャンネルID が空なら、どれにも当たらない品はグッズ');
+  ok(pl.map((p)=>p.key+':'+p.ch).join()==='all_game:1,all_goods:3,all:5'&&SUBPLAN.genreTo({ kishu:'ACCE', name:'謎' },goods)==='all'
+     &&SUBPLAN.genreTo({ kishu:'figure' },goods)==='all',
+     '★★★8.151 チャンネルID が空のジャンル（その他・フィギュアなど）は #リスト-全件 へ');
   const pl2=SUBPLAN.genrePlans({ subAllOn:true, subChAllGame:'1', subChAllOther:'4' });
-  ok(pl2.map((p)=>p.key).join()==='all_game,all_figure,all_goods,all_other'&&SUBPLAN.genreTo({ kishu:'ETC', name:'謎' },pl2[3])==='other','★その他のチャンネルID を入れたときだけ、その他に分ける');
+  ok(pl2.map((p)=>p.key).join()==='all_game,all_other,all'&&SUBPLAN.genreTo({ kishu:'ETC', name:'謎' },pl2[1])==='other','★その他のチャンネルID を入れたときは、その他に分ける');
   ok(SUBPLAN.genreOf({ kishu:'XYZ' },SUBPLAN.genreMap({ subGenreMap:'XYZ=フィギュア\n# メモ\nNS=グッズ' })).g==='figure'
      &&SUBPLAN.genreOf({ kishu:'NS' },SUBPLAN.genreMap({ subGenreMap:'NS=グッズ' })).g==='goods','★★記号の表は⚙で変えられる');
 }
@@ -39,7 +41,7 @@ console.log('=== ② ⚙の読み方（プランの表・0＝全部）===');
 {
   const st={ subAllOn:true, subChAll:'5', subChAllGame:'1', subChAllFigure:'2', subChAllGoods:'3' };
   const l=SUBPLAN.list(st);
-  ok(l.filter((p)=>p.on).map((p)=>p.key+':'+p.ch).join()==='all_game:1,all_figure:2,all_goods:3','★★★ジャンルのチャンネルID があれば、全件1本の代わりにジャンル別（全件のチャンネルには新しく出さない）');
+  ok(l.filter((p)=>p.on).map((p)=>p.key+':'+p.ch).join()==='all_game:1,all_figure:2,all_goods:3,all:5','★★★ジャンルのチャンネルID があればジャンル別。空のジャンル（周辺機器・その他）は #リスト-全件');
   ok(SUBPLAN.list({ subAllOn:true, subChAll:'5' }).filter((p)=>p.on).map((p)=>p.key).join()==='all','★ジャンルのチャンネルID が空なら、今までどおり全件1本');
   const a=l.filter((p)=>p.key==='all_game')[0];
   ok(a.qText==='お一人 ライト1点・スタンダード2点・プレミアム5点まで'&&a.grossMin===300&&a.n===20,'★★上限の表記・粗利の下限・件数は全件と同じ');
@@ -47,11 +49,12 @@ console.log('=== ② ⚙の読み方（プランの表・0＝全部）===');
   ok(z.n===SUBPLAN.N_ALL&&z.nAll===true,'★★★「1回に新しく出す件数」の 0 は全部');
   ok(/^ゲームの商品リスト。お一人 ライト1点・スタンダード2点・プレミアム5点まで。/.test(SUBGUIDE.topicOf([Object.assign({},a,{ n:SUBPLAN.N_ALL, nAll:true })])),'★チャンネルの説明文（0＝全部のときは件数を書かない）');
   const one=SUBPLAN.oneList(Object.assign({},st,{ subChPre:'9' }));
-  ok(one.map((p)=>p.key+':'+p.ch).join()==='one_pre:9,one_open_game:1,one_open_figure:2,one_open_goods:3','★★★1点もの：先行は今のまま・先行のあとはジャンルのチャンネル');
+  ok(one.map((p)=>p.key+':'+p.ch).join()==='one_pre:9,one_open_game:1,one_open_figure:2,one_open_goods:3,one_open_all:5','★★★1点もの：先行は今のまま・先行のあとはジャンルのチャンネル（空のジャンルは全件）');
   const now=new Date().toISOString(), pre=new Date(Date.now()-48*3600000).toISOString();
   const row={ off:0, loaded_at:now, pre_at:pre, name:'一番くじ フィギュア A賞' };
-  ok(!SUBPLAN.oneWhy(one[2],row,now)&&!!SUBPLAN.oneWhy(one[1],row,now)&&!SUBPLAN.oneWhy(one[3],Object.assign({},row,{ name:'謎の一品' }),now),
-     '★★★1点ものは商品名の言葉でジャンルを決める（分からなければグッズ）');
+  ok(!SUBPLAN.oneWhy(one[2],row,now)&&!!SUBPLAN.oneWhy(one[1],row,now)&&!!SUBPLAN.oneWhy(one[3],Object.assign({},row,{ name:'謎の一品' }),now)
+     &&!SUBPLAN.oneWhy(one[4],Object.assign({},row,{ name:'謎の一品' }),now),
+     '★★★1点ものは商品名の言葉でジャンルを決める（分からない品は #リスト-全件）');
 }
 
 /* ---- Worker ---- */
@@ -93,7 +96,7 @@ const J={ g1:await item('NS','ゲームA'), g2:await item('P5','ゲームB'), f1
 const api=async(path,body)=>(await asJson(await worker.fetch(body?post(path,body):get(path),env,{}))).body;
 const postsBy=()=>{ const by={}; for(const x of dc.filter((x)=>x.method==='POST'&&x.body&&(x.body.embeds||[]).length)) by[x.ch]=(by[x.ch]||0)+x.body.embeds.length; return by; };
 
-console.log('=== ③ いまの全件1本に出してから、ジャンル別に分ける ===');
+console.log('=== ③ いまの全件1本に出してから、ジャンル別に分ける（8.151：移すまでは全件のまま）===');
 {
   dc=[];
   await api('/sub/send',{ approve:true });
@@ -102,22 +105,33 @@ console.log('=== ③ いまの全件1本に出してから、ジャンル別に�
   const pl=await api('/sub/plan');
   const add=(k)=>(((pl.plans||[]).filter((p)=>p.key===k)[0])||{}).add;
   console.log('   '+JSON.stringify({ game:add('all_game'), figure:add('all_figure'), goods:add('all_goods'), all:add('all') }));
-  ok(add('all_game')===2&&add('all_figure')===1&&add('all_goods')===2&&add('all')===undefined,
-     '★★★全件に出ていた品も、ジャンルのチャンネルでは新しく出す（ゲーム2・フィギュア1・グッズ2。どれにも当たらない品はグッズ）');
+  ok(add('all_game')===0&&add('all_figure')===0&&add('all_goods')===0&&add('all')===0,
+     '★★★8.151 #リスト-全件 に出ている品は、移すまでジャンルのチャンネルに新しく出さない（同じ品を2つのチャンネルに並べない）');
   dc=[];
-  const r=await api('/sub/send',{ approve:true });
+  await api('/sub/send',{ approve:true });
   const by=postsBy();
   console.log('   '+JSON.stringify(by));
-  ok(by[CH.game]===2&&by[CH.figure]===1&&by[CH.goods]===2&&!by[CH.all],'★★★ジャンルごとのチャンネルに出す（全件のチャンネルには出さない）');
+  ok(!by[CH.game]&&!by[CH.figure]&&!by[CH.goods]&&!by[CH.all],'★★★新しいカードは出ない（全件のカードはそのまま）');
   ok(!dc.some((x)=>x.method==='DELETE'),'★★★全件のチャンネルのカードは消さない');
+  dc=[];
+  await item('NS','ゲームC');
+  await item('ETC','謎の品2');
+  await api('/sub/send',{ approve:true });
+  const by2=postsBy();
+  console.log('   '+JSON.stringify(by2));
+  ok(by2[CH.game]===1&&!by2[CH.figure]&&!by2[CH.goods],'★★新しい品はジャンルのチャンネルに出す');
+  ok(by2[CH.all]===1,'★★★チャンネルID が空のジャンル（どれにも当たらない品）は #リスト-全件 に出す');
   const e=dc.filter((x)=>x.ch===CH.game&&x.body&&(x.body.embeds||[]).length)[0].body.embeds[0];
   const f=(nm)=>((e.fields||[]).filter((x)=>x.name===nm)[0]||{}).value||'';
   ok(f('購入できる数')==='お一人 ライト1点・スタンダード2点・プレミアム5点まで／残り 3点'&&/プレミアム会員は送料無料$/.test(f('送料'))&&/購入する\]\(/.test(f('購入リンク')),
      '★★カードの中身・上限の表記・送料・購入リンクは全件と同じ');
+  /* ⚙「#リスト-全件 のカードをジャンルのチャンネルに移す」を入にしたとき（カジが決めてから）。 */
+  await setCfg({ subChAllGame:CH.game, subChAllFigure:CH.figure, subChAllGoods:CH.goods, subAllMove:true });
   dc=[];
-  await item('NS','ゲームC');
   await api('/sub/send',{ approve:true });
-  const by2=postsBy();
-  ok(by2[CH.game]===1&&!by2[CH.figure]&&!by2[CH.goods],'★★そのあとは新しい品だけを足す');
+  const by3=postsBy();
+  console.log('   '+JSON.stringify(by3));
+  ok(by3[CH.game]===2&&by3[CH.figure]===1&&by3[CH.goods]===1&&!by3[CH.all],'★★★移すを入にすると、全件に出ていた品をジャンルのチャンネルに出す（ゲーム2・フィギュア1・グッズ1。どれにも当たらない品は全件のまま）');
+  ok(!dc.some((x)=>x.method==='DELETE'),'★★★移しても全件のカードは消さない（消すかはカジが決める）');
 }
 T.done();

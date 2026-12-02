@@ -12085,7 +12085,23 @@ async function subSettings(env) {
     visWhy: !(st.subVisGate === undefined ? true : !!st.subVisGate) ? "off"
       : (!shopKeyKind(env) ? "no_key" : (!shopHostOf(st) ? "no_host"
         : ((await shopVisColOk(env, "mw_sub")) ? "" : "no_cols"))),
+    /* 8.151 ジャンル別のチャンネルにしたとき、#リスト-全件 にカードが出ている品（JAN）。
+       移すまで（⚙ subAllMove が切のあいだ）は、#リスト-全件 のカードを今までどおり書き換え、
+       ジャンルのチャンネルには**新しく出さない**（同じ品が2つのチャンネルに並ばないように）。 */
+    allSent: await subAllSentOf(env, st),
+    allMove: !!st.subAllMove,
   };
+}
+async function subAllSentOf(env, st) {
+  const out = {};
+  try {
+    if (!SUBPLAN.genreOn(st || {})) return out;
+    const ch = String((st || {}).subChAll == null ? "" : st.subChAll).replace(/\D/g, "");
+    if (!ch || !(await subPostOk(env))) return out;
+    const q = await env.DB.prepare(`SELECT jan FROM sub_post WHERE ch=?1 AND COALESCE(msg_id,'')<>''`).bind(ch).all();
+    for (const r of ((q && q.results) || [])) out[String(r.jan)] = 1;
+  } catch (e) { /* 読めなければ今までどおり */ }
+  return out;
 }
 /* Discord のボットの口。トークンが無ければ何もしない（false を返す）。 */
 /* ===== 8.38（カジの報告）Discord から消えたカードで止まらない =====
@@ -13702,7 +13718,13 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
       ? SUBPLAN.monKind(r, plan, (cfg || {}).pick || null, undefined, isGame,
                         subShipInfo(r, cfg || {}).name)
       : SUBPLAN.fits(plan, r, isGame));
-    if (!kind) continue;
+    /* 8.151 #リスト-全件（ジャンルが空の品の行き先）は、もう出しているカード（ジャンルのチャンネルに移す前の品）も
+       今までどおり書き換える。ジャンルのチャンネルは、#リスト-全件 に出ている品を新しくは出さない（移すまで）。 */
+    const allKeep = !kind && plan.fallback && !(cfg || {}).allMove
+      && !!String((((sent || {})[r.jan]) || {}).msg_id || "");
+    if (!kind && !allKeep) continue;
+    if (plan.genre && plan.genre !== "all" && !(cfg || {}).allMove
+        && ((cfg || {}).allSent || {})[String(r.jan)] && !String((((sent || {})[r.jan]) || {}).msg_id || "")) continue;
     /* 8.28（カジの依頼1）確認の画面でチェックを外した行は出さない。
        件数の上限（plan.n）より**先**に見るので、外した行のぶんだけ
        別の行が繰り上がることはない（カジが見た一覧のまま出す）。 */
@@ -15509,13 +15531,19 @@ async function jobSubAuto(env, opt) {
         continue;
       }
       /* ほかのプランは、そのチャンネルにまだ出していない品から上位 n 件。 */
-      const d = SUBPLAN.draft(okRows.filter((x) => !live(x.jan)), [p], st, [],
+      /* 8.151 ジャンルのチャンネルは、#リスト-全件 に出ている品を選ばない（移すまで・枠を使わない）。 */
+      const movedOut = (x) => !!(p.genre && p.genre !== "all" && !cfg.allMove && (cfg.allSent || {})[String(x.jan)]);
+      const d = SUBPLAN.draft(okRows.filter((x) => !live(x.jan) && !movedOut(x)), [p], st, [],
                               nowMs);
       picks.push({ key: p.key, name: p.name,
                    items: ((d.plans || [])[0] || {}).items || [] });
     }
     /* 1回の上限（商品の数）。プランを順に1件ずつ取る。 */
-    const cap = SUBAUTO.capPick(picks, cfg.autoMax);
+    /* 8.151 ジャンル別のチャンネル：⚙のジャンルの最低件数（既定 ゲーム8・フィギュア4）を先に取る。 */
+    const gmin = ((cfg.pick || {}).genreMin) || {};
+    const capMins = {};
+    for (const p of plans) if (p.genre && p.genre !== "all") capMins[p.key] = Number(gmin[p.genre]) || 0;
+    const cap = SUBAUTO.capPick(picks, cfg.autoMax, capMins);
     res.cut = cap.cut;
     /* 同じ商品はいちばん下のプランに寄せ、そこから上を全部付ける。 */
     const todo = [];
@@ -16470,7 +16498,9 @@ function oneCardOf(x, cfg, picUrl, planKey0) {
 /* 8.141 カードに出すジャンル（ゲーム・フィギュア・グッズ）。ジャンル別のプランならそのジャンル、
    ほかは記号の表（既定）・商品名の言葉・商品の種類で決める（どれにも当たらない品はグッズ）。 */
 function subGenreJa(x, p) {
-  const g0 = (p && p.genre) ? p.genre : SUBPLAN.genreOf(x || {}, (p && p.gmap) || SUBPLAN.genreMap({})).g;
+  /* 8.151 #リスト-全件（ジャンルのチャンネルが空の品・genre 'all'）は、その品のジャンルを出す。 */
+  const g0 = (p && p.genre && p.genre !== "all") ? p.genre
+    : SUBPLAN.genreOf(x || {}, (p && p.gmap) || SUBPLAN.genreMap({}), (p && p.gcfg) || null).g;
   const g = (g0 === "other" && !(p && p.otherOn)) ? "goods" : g0;
   return SUBPLAN.GENRE_JA[g] || "";
 }

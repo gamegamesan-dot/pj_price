@@ -75,7 +75,11 @@ ok(CFG.categories.map((c)=>c.name).join('/')==='案内/リスト/注文/会員/�
 const chNames=[];
 CFG.categories.forEach((c)=>c.channels.forEach((x)=>chNames.push(x.name)));
 console.log('   '+chNames.join('／'));
-ok(chNames.length===14,'★★チャンネルは14本（表のとおり）');
+/* 8.151 表は20本（Discord から消した4本〔retired〕を含む）。作るのは16本。 */
+const retired=[]; CFG.categories.forEach((c)=>c.channels.forEach((x)=>{ if(x.retired)retired.push(x.name); }));
+ok(chNames.length===20&&retired.join()==='リスト-ライト,リスト-スタンダード,リスト-プレミアム,発送のお知らせ','★★チャンネルは20本（消した4本は retired・作らない）');
+ok(['リスト-全件','ゲーム','周辺機器','フィギュア','グッズ','その他','欠品のお知らせ'].every((n)=>chNames.indexOf(n)>=0)&&chNames.indexOf('受付と欠品のお知らせ')<0,
+   '★★★8.151 ジャンル別のチャンネル（#ゲーム／#周辺機器／#フィギュア／#グッズ／#その他）と #リスト-全件・#欠品のお知らせ（名前を変えた）');
 ok(chNames.indexOf('はじめに')>=0&&chNames.indexOf('リスト-プレミアム')>=0
    &&chNames.indexOf('目玉商品-先行')>=0&&chNames.indexOf('スタッフ連絡')>=0,
    '★★★表のチャンネルがぜんぶある');
@@ -96,8 +100,8 @@ console.log('   '+plan.roles.length+'ロール／'+plan.channels.length+'チャ�
 ok(g.calls.filter((c)=>/^(POST|PATCH|PUT)/.test(c)).length===0,
    '★★★--dry-run では1回も作らない・直さない');
 ok(plan.roles.filter((x)=>x.act==='add').length===7,'★★作るロールを数える');
-ok(plan.channels.filter((x)=>x.act==='add').length===19,
-   '★★作るカテゴリ5＋チャンネル14を数える');
+ok(plan.channels.filter((x)=>x.act==='add').length===21&&(plan.retired||[]).length===4,
+   '★★作るカテゴリ5＋チャンネル16を数える（消した4本は作らない）');
 ok(plan.posts.length===3,'★★案内文を入れるチャンネルは3本（はじめに・ルール・お知らせ）');
 ok(/--dry-run（何も変えません）/.test(planText(plan,true)),'★一覧の見出し');
 ok(g.roles.length===1&&g.channels.length===0,'★★★サーバーは何も変わっていない');
@@ -109,7 +113,7 @@ const names=g.channels.map((c)=>c.name);
 console.log('   ロール '+(g.roles.length-1)+'／チャンネル '+g.channels.length);
 ok(g.roles.length===8,'★★★ロール7つを作る（@everyone は触らない）');
 ok(g.channels.filter((c)=>c.type===4).length===5,'★★★カテゴリ5つ');
-ok(g.channels.filter((c)=>c.type===0).length===14,'★★★チャンネル14本');
+ok(g.channels.filter((c)=>c.type===0).length===16&&names.indexOf('リスト-ライト')<0&&names.indexOf('発送のお知らせ')<0,'★★★チャンネル16本（消した4本は作り直さない）');
 ok(names.indexOf('はじめに')>=0,'★名前のとおりに作る');
 /* 並び順（上から強い）。position が大きいほど上。 */
 const posOf=(n)=>(g.roles.filter((r)=>r.name===n)[0]||{}).position;
@@ -161,19 +165,18 @@ let o=ow('はじめに');
 ok(canSee(o,'@everyone')&&noWrite(o,'@everyone'),
    '★★★#はじめに は全員が見られて、書けない');
 ok(canWrite(o,'管理者'),'★★管理者は書ける');
-o=ow('リスト-ライト');
-console.log('   リスト-ライト: '+Object.keys(o).join('/'));
+/* 8.151 リストはジャンル別（#ゲーム など）と #リスト-全件。見られるのは会員とモニター（今の #リスト-全件 と同じ）。 */
+o=ow('ゲーム');
+console.log('   ゲーム: '+Object.keys(o).join('/'));
 ok(noSee(o,'@everyone'),'★★★リストは @everyone に見せない');
 ok(canSee(o,'ライト')&&noWrite(o,'ライト'),
    '★★★ライトは見られるが**書けない**');
 ok(!!(o['ライト'].deny&PERM.ADD_REACTIONS),'★★★リアクションもできない');
 ok(canWrite(o,'配信ボット')&&canWrite(o,'管理者'),'★★★配信ボットと管理者は書ける');
 ok(canSee(o,'スタッフ'),'★★★スタッフはすべてのチャンネルを見られる');
-ok(!canSee(o,'スタンダード')&&!canSee(o,'プレミアム'),
-   '★★ほかのプランには見せない');
-o=ow('リスト-スタンダード');
-ok(canSee(o,'スタンダード')&&canSee(o,'モニター'),
-   '★★★モニターはスタンダードと同じものが見える');
+ok(['ゲーム','周辺機器','フィギュア','グッズ','その他','リスト-全件'].every((n)=>{ const x=ow(n);
+     return canSee(x,'ライト')&&canSee(x,'スタンダード')&&canSee(x,'プレミアム')&&canSee(x,'モニター')&&noSee(x,'@everyone')&&noWrite(x,'モニター'); }),
+   '★★★ジャンルのチャンネルと #リスト-全件 は、会員（ライト・スタンダード・プレミアム）とモニターが見られる（書けない）');
 o=ow('目玉商品-先行');
 ok(canSee(o,'プレミアム')&&!canSee(o,'スタンダード'),
    '★★★目玉商品-先行はプレミアムだけ');
@@ -200,7 +203,7 @@ ok(again.channels.length===0,'★★★チャンネルは作り直さない・�
 ok(again.roles.length===0,
    '★★★ロールも作り直さない（並び順もそろっているので触らない）');
 ok(again.posts.length===0,'★★★案内文を二重に投稿しない');
-ok(g.channels.length===19&&g.roles.length===8,'★★★増えていない');
+ok(g.channels.length===21&&g.roles.length===8,'★★★増えていない');
 ok(g.calls.filter((c)=>/^POST/.test(c)).length===0,'★★作る呼び出しは0回');
 ok(g.calls.filter((c)=>/^PATCH/.test(c)).length===0,
    '★★★直す呼び出しも0回（まるごと「変更なし」）');
@@ -230,7 +233,7 @@ console.log('   '+Object.keys(plan.ids).slice(0,6).join('/')+'…');
 ok(plan.ids.guild===GUILD,'★サーバーID を入れる');
 ok(/^\d+$/.test(String(plan.ids['role:premium']||'')),
    '★★★ロールの ID を入れる（あとでロール付けに使う）');
-ok(/^\d+$/.test(String(plan.ids['ch:list-premium']||'')),
+ok(/^\d+$/.test(String(plan.ids['ch:list-game']||'')),
    '★★★チャンネルの ID を入れる（あとで配信に使う）');
 ok(Object.keys(plan.ids).length>=1+7+5+14,'★★ロール・カテゴリ・チャンネルぜんぶ');
 ok(!JSON.stringify(plan.ids).match(/[A-Za-z0-9_-]{24,}\./),

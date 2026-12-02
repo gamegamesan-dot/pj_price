@@ -295,12 +295,25 @@
      max   … 1回に新しく出す**商品**の数（同じ商品が複数のプランに出ても1件）
      プランを順に回って**1件ずつ**取る（どのプランも0件にならないように）。
      返り { plans（上限を当てたあと）, jans（選んだ JAN）, cut（外した件数）} */
-  function capPick(plans, max) {
+  /* 8.151 mins … { プランの key: 先に取る件数 }（ジャンル別のチャンネルのとき、ゲーム・フィギュアを先に）。
+     先にそのプランから mins の件数まで取り、残りを今までどおり1件ずつ順に取る。 */
+  function capPick(plans, max, mins) {
     var lim = maxOf(max);
     var list = (plans || []).map(function (p) {
-      return { key: p.key, items: (p.items || []).slice(), keep: [] };
+      return { key: p.key, items: (p.items || []).slice(), keep: [], at: 0 };
     });
     var seen = {}, n = 0, cut = 0;
+    var mm = mins || {};
+    list.forEach(function (p) {
+      var want = Math.max(0, Math.round(num(mm[p.key])));
+      while (want > 0 && p.at < p.items.length && n < lim) {
+        var x0 = p.items[p.at++], j0 = s(x0.jan);
+        if (seen[j0]) { p.keep.push(x0); continue; }
+        seen[j0] = 1; n++; want--;
+        p.keep.push(x0);
+      }
+      p.items = p.items.slice(p.at);
+    });
     var more = true, i = 0;
     while (more) {
       more = false;
