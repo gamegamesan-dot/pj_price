@@ -535,8 +535,9 @@ export function shortErr(r) {
 export function runJson(how, db, local, sql) {
   const args = [how.path, "d1", "execute", db, local ? "--local" : "--remote",
                 "--json", "--command", sql];
+  /* 8.148 出力が多い診断（数千行）でも切れないように、受け取る大きさを広げる（既定は 1MB で、切れると JSON が読めず 0件に見えた）。 */
   const r = spawnSync(process.execPath, args,
-    { encoding: "utf8", windowsHide: true });
+    { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   const out = (r.stdout == null ? "" : String(r.stdout));
   if (r.status !== 0)
     return { ok: false, rows: [],

@@ -43,6 +43,19 @@ console.log('=== ① 診断 ===');
   ok(/d1-diag\.mjs [^\n]*--auto-why/.test(wf),'★Actions の診断（読むだけ）で出す');
 }
 
+console.log('=== ①b 診断の読み方（v401：数千行でも切れない）===');
+{
+  const all=[]; for(let i=0;i<3200;i++)all.push({ jan:String(4900000000000+i) });
+  const sqls=[];
+  const q=(sql)=>{ sqls.push(sql); const m=sql.match(/LIMIT (\d+) OFFSET (\d+)/); const lim=+m[1], off=+m[2]; return { ok:true, rows:all.slice(off,off+lim), err:'' }; };
+  const r=DIAG.autoRowsAll(q);
+  ok(r.ok&&r.rows.length===3200&&sqls.length===3&&/ORDER BY s\.id ASC LIMIT 1500 OFFSET 3000/.test(sqls[2]),'★★★ページに分けて全部読む（1500行ずつ）');
+  const bad=DIAG.autoRowsAll((sql)=>/OFFSET 1500/.test(sql)?{ ok:true, rows:[], err:'JSON を読めません' }:q(sql));
+  ok(!bad.ok&&/JSON を読めません/.test(bad.err),'★★★途中で読めなければ「読めませんでした」と出す（0件に見せない）');
+  const mig=fs.readFileSync(new URL('../proxy-sync/d1-migrate.mjs',import.meta.url),'utf8');
+  ok(/maxBuffer: 64 \* 1024 \* 1024/.test(mig),'★★wrangler の出力を受け取る大きさを広げた（既定の 1MB で切れていた）');
+}
+
 console.log('=== ② 選ぶ順：ジャンルの最低件数 ===');
 {
   const mk=(g,gross,sent)=>({ jan:g+gross, kishu:g==='game'?'NS':(g==='figure'?'figure':''), name:g==='goods'?'缶バッジ':'x',

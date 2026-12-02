@@ -292,6 +292,21 @@ export const Q_AUTO_ROWS =
   + "LEFT JOIN mw_restrict r ON r.asin = a.asin AND r.cond = 'new_new' "
   + "LEFT JOIN mw_sub u ON u.jan = s.jan "
   + "WHERE s.pick = 1 AND s.gone_at IS NULL AND COALESCE(s.stock,0) > 0";
+/* 8.148 数千行あるので、ページに分けて読む（1回の出力が大きすぎると切れて 0件に見えた）。読めない・JSON が壊れたら ok:false。 */
+export const AUTO_PAGE = 1500;
+export function autoRowsSql(off) {
+  return Q_AUTO_ROWS + " ORDER BY s.id ASC LIMIT " + AUTO_PAGE + " OFFSET " + Math.max(0, Math.round(Number(off) || 0));
+}
+export function autoRowsAll(q) {
+  const rows = [];
+  for (let off = 0; off < 60000; off += AUTO_PAGE) {
+    const r = q(autoRowsSql(off));
+    if (!r.ok || r.err) return { ok: false, rows: rows, err: (r.err || "読めませんでした") + "（" + off + "行目から）" };
+    rows.push(...(r.rows || []));
+    if ((r.rows || []).length < AUTO_PAGE) break;
+  }
+  return { ok: true, rows: rows, err: "" };
+}
 /* 直近24時間の Amazon の取り込み（mw_amz_runs）。 */
 export const Q_AUTO_RUNS =
   "SELECT COUNT(*) AS n, SUM(COALESCE(done,0)) AS done, SUM(COALESCE(priced,0)) AS priced, "
@@ -708,7 +723,7 @@ function main() {
     }
   }
   if (args.includes("--auto-why")) {
-    const w = q(Q_AUTO_ROWS);
+    const w = autoRowsAll(q);
     const st = q(Q_X);
     const rn = q(Q_AUTO_RUNS);
     console.log("\n=== 8.148 自動配信の候補が外れる理由の内訳（数だけ）===");
