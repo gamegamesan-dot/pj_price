@@ -253,6 +253,8 @@ console.log('\n=== ⑨ ⚙のほかの欄も残る（4）===');
          'memLinkRef',
          /* 8.127 自動で触らない出品の ItemID を貼る欄（その回だけ。登録先は pj-sync の auto_hold）。 */
          'holdIn','holdNote',
+         /* 8.150 DM用の合言葉のメモと、DM に貼る文（その回だけ。合言葉は pj-sync にも残さない）。 */
+         'monPassMemo','monPassText',
          /* 8.60 ⚙を探す検索欄（その回だけ・控える意味がない）。 */
          'cfgFind',
          /* 8.65 eBayカテゴリを足すときの入れ物（その回だけ）。
