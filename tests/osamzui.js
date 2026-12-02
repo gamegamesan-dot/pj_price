@@ -23,6 +23,10 @@ await p.evaluate(()=>{
     const url=String(u), b=(i||{}).body, m=String((i||{}).method||'GET');
     const res=(x)=>new Response(JSON.stringify(x),{status:200});
     if(/\/os\/px/.test(url)){ window.__q.push({ u:'ospx', m:m, b:b?JSON.parse(String(b)):null }); return m==='POST'?res({ ok:true, n:(JSON.parse(String(b||'{}')).items||[]).length }):res(window.__px||{ ok:true, rows:[] }); }
+    /* 8.143（v396）予定はいちばん新しい値（/os/latest）。卸値・在庫は出品リストと同じ値を返す（Amazon の最安値だけ __amz）。 */
+    if(/\/os\/latest/.test(url)){ const bb=JSON.parse(String(b||'{}')); window.__q.push({ u:'osamz', b:bb }); if(window.__amzNg)return res({ ok:false });
+      return res({ ok:true, shop_ok:false, rows:(bb.jans||[]).map((j)=>{ const r=csvList.filter((x)=>x.jan===j)[0]||{};
+        return { jan:j, wholesale:+r.mwWholesale||0, stock:+r.mwStock||0, mw_live:r.jan?1:0, amz_low:((window.__amz||{})[j]||{}).low||0, shop:null }; }) }); }
     if(/\/os\/amz/.test(url)){ window.__q.push({ u:'osamz', b:JSON.parse(String(b||'{}')) }); return window.__amzNg?res({ ok:false }):res({ ok:true, rows:window.__amz||{} }); }
     if(/\/os\/put/.test(url)){ const bb=JSON.parse(String(b||'{}')); window.__q.push({ u:'osput', b:bb }); return res({ ok:true, n:(bb.items||[]).length }); }
     if(/\/whoami/.test(url))return res({ok:true,role:'admin',staff_key_set:true});
@@ -184,11 +188,11 @@ console.log('=== ④d 予定は、いちばん新しい Amazon の最安値で�
       big:r.big.map((x)=>x.h.slice(-1)+':'+x.src), put:put.map((x)=>x.amz_low), ng };
   });
   console.log('   '+t.plan.replace(/\s+/g,' ').slice(0,260));
-  ok(t.asked===4&&t.amzNew===2&&t.amzOld===1,'★★★pj-sync にいちばん新しい Amazon の最安値を聞く・取れた件数と、出品リストの値で代えた件数');
+  ok(t.asked===3&&t.amzNew===2&&t.amzOld===1,'★★★pj-sync にいちばん新しい Amazon の最安値を聞く（控えの JAN）・取れた件数と、出品リストの値で代えた件数');
   ok(JSON.stringify(t.go)===JSON.stringify(t.want),'★★★Amazon 仕入れの判定と値段は新しい最安値で出す（古い値で Amazon 仕入れにしない）：'+t.go.join(' '));
   ok(t.big.length===1&&t.big[0]==='2:amz'&&JSON.stringify(t.put)==='[9000,2000,3800]','★★¥500 以上変わる品も新しい値で数える・控える Amazon の最安値も新しい値');
   ok(/いちばん新しい値（pj-sync）2件/.test(t.plan)&&/出品リストの値で代えた 1件/.test(t.plan),'★★★予定に件数を出す');
-  ok(!!t.ng.bad&&t.ng.dis&&t.ng.dl===0&&/CSV を作らないでください/.test(t.ng.note),'★★★新しい値が読めないときは、古い値のまま CSV を作らせない');
+  ok(!!t.ng.bad&&t.ng.dis&&t.ng.dl===0&&/CSV を作りません/.test(t.ng.note),'★★★新しい値が読めないときは、古い値のまま CSV を作らせない');
 }
 
 console.log('=== ④e 照合・予定：¥1 だけの違いと、前の式（途中で丸める）と同じ値段の件数（8.143）===');

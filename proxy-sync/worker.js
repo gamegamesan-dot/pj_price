@@ -20616,13 +20616,13 @@ async function osList(env) {
    何も書き込まない。会員用（sub-・one-）は扱わない（Handle が os- のものだけ）。 */
 const SHOP_Q_OS = `query pjOsList($q: String!, $after: String, $on: ID!) {
   products(first: 100, query: $q, after: $after) {
-    nodes { handle title status on: publishedOnPublication(publicationId: $on) }
+    nodes { handle title status on: publishedOnPublication(publicationId: $on) variants(first: 1) { nodes { price } } }
     pageInfo { hasNextPage endCursor }
   }
 }`;
 const SHOP_Q_OSONE = `query pjOsOne($identifier: ProductIdentifierInput!, $on: ID!) {
   productByIdentifier(identifier: $identifier) {
-    handle title status on: publishedOnPublication(publicationId: $on)
+    handle title status on: publishedOnPublication(publicationId: $on) variants(first: 1) { nodes { price } }
   }
 }`;
 const OS_SHOP_PAGES = 30;          // 100件ずつ最大 3,000件
@@ -20646,7 +20646,7 @@ async function osShopMap(env, run, handles) {
       const h = String((x && x.handle) || "").toLowerCase();
       if (!/^os-\d+$/.test(h)) continue;          // os- だけ（会員用は扱わない）
       out.map[h] = { status: String(x.status || "").toUpperCase(),
-                     title: String(x.title || ""), on: x.on !== false };
+                     title: String(x.title || ""), on: x.on !== false, price: osShopPrice(x) };
     }
     const pi = pg.pageInfo || {};
     if (!pi.hasNextPage || !pi.endCursor) break;
@@ -20662,8 +20662,8 @@ async function osShopMap(env, run, handles) {
     if (!r.ok) continue;
     const x = (r.data || {}).productByIdentifier;
     out.map[h] = x ? { status: String(x.status || "").toUpperCase(),
-                       title: String(x.title || ""), on: x.on !== false }
-                   : { status: "MISSING", title: "", on: false };
+                       title: String(x.title || ""), on: x.on !== false, price: osShopPrice(x) }
+                   : { status: "MISSING", title: "", on: false, price: 0 };
   }
   out.n = Object.keys(out.map).length;
   out.ok = true;
@@ -20672,9 +20672,58 @@ async function osShopMap(env, run, handles) {
 /* その行に Shopify の状態を付ける（公開＝ACTIVE かつオンラインストアに公開）。 */
 function osShopOf(map, handle) {
   const x = (map || {})[String(handle || "").toLowerCase()];
-  if (!x) return { status: "", title: "", on: false, live: false };
+  if (!x) return { status: "", title: "", on: false, live: false, price: 0 };
   return { status: x.status, title: x.title, on: !!x.on,
-           live: x.status === "ACTIVE" && !!x.on };
+           live: x.status === "ACTIVE" && !!x.on, price: Math.round(Number(x.price) || 0) };
+}
+/* 8.143 いまの Shopify の値段（最初のバリアント・円）。読めなければ 0。 */
+function osShopPrice(x) {
+  const v = (((((x || {}).variants) || {}).nodes) || [])[0] || {};
+  const n = Number(v.price);
+  return isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+/* ===== 8.143（カジの依頼）POST /os/latest { jans } … 入れ直しの予定に使う「いちばん新しい値」=====
+   JAN ごとに、MW の卸値・在庫（取り込み済みの CSV で選んだ仕入れ元の行・見回りと同じ pick=1）、Amazon の最安値と取った日時（MW の Amazon 照合の取り込み・mw_amz）、
+   いまの Shopify の値段・状態・題名（管理 API で読むだけ）を返す。管理者だけ（卸値を返すため）。何も書き換えない。 */
+const OS_LATEST_MAX = 1500;
+async function osLatest(env, body) {
+  const res = { ok: false, rows: [], n: 0 };
+  const list = [];
+  for (const j of (Array.isArray((body || {}).jans) ? body.jans : [])) {
+    const jan = String(j || "").replace(/\D/g, "");
+    if (janOk(jan) && list.indexOf(jan) < 0) list.push(jan);
+    if (list.length >= OS_LATEST_MAX) break;
+  }
+  const by = {};
+  for (let i = 0; i < list.length; i += 50) {
+    const part = list.slice(i, i + 50);
+    const q = await env.DB.prepare(
+      `SELECT j.jan AS jan,
+              (SELECT s.wholesale FROM mw_stock s WHERE s.jan=j.jan AND s.pick=1 AND s.gone_at IS NULL LIMIT 1) AS wholesale,
+              (SELECT s.stock FROM mw_stock s WHERE s.jan=j.jan AND s.pick=1 AND s.gone_at IS NULL LIMIT 1) AS stock,
+              (SELECT COUNT(*) FROM mw_stock s WHERE s.jan=j.jan AND s.pick=1 AND s.gone_at IS NULL) AS mw_live,
+              (SELECT a.low FROM mw_amz a WHERE a.jan=j.jan) AS amz_low,
+              (SELECT COALESCE(a.price_at, a.checked_at) FROM mw_amz a WHERE a.jan=j.jan) AS amz_at,
+              (SELECT COALESCE(a.name,'') FROM mw_amz a WHERE a.jan=j.jan) AS amz_name
+         FROM (${part.map(() => "SELECT ? AS jan").join(" UNION ALL ")}) j`).bind(...part).all();
+    for (const r of ((q && q.results) || [])) by[String(r.jan)] = r;
+  }
+  const run = newRun("os-latest");
+  let sm = { ok: false, why: "", map: {} };
+  try { sm = await osShopMap(env, run, list.map((j) => OSSCSV.handleOf(j))); } catch (e) { sm = { ok: false, why: String((e && e.message) || e), map: {} }; }
+  res.shop_ok = !!sm.ok; res.shop_why = sm.why || "";
+  for (const jan of list) {
+    const r = by[jan] || {};
+    res.rows.push({ jan: jan, handle: OSSCSV.handleOf(jan),
+      wholesale: Math.round(Number(r.wholesale) || 0), stock: Math.round(Number(r.stock) || 0),
+      mw_live: Number(r.mw_live) > 0 ? 1 : 0,
+      amz_low: Math.round(Number(r.amz_low) || 0), amz_at: String(r.amz_at || ""),
+      name: String(r.amz_name || "").slice(0, 60),
+      shop: sm.ok ? osShopOf(sm.map, OSSCSV.handleOf(jan)) : null });
+  }
+  res.n = res.rows.length;
+  res.ok = true;
+  return res;
 }
 /* ===== 8.94（カジの依頼）os- の値段だけを直す =====
    GET /os/px … Shopify に出した os- の商品の、いまの MW の卸値（画面が
@@ -26506,6 +26555,11 @@ export default {
         const b = await request.json().catch(() => ({}));
         return json(await osPxDone(env, b), 200, origin);
       }
+      /* 8.143 入れ直しの予定に使う、いちばん新しい値（読むだけ）。 */
+      if (request.method === "POST" && url.pathname === "/os/latest") {
+        const b = await request.json().catch(() => ({}));
+        return json(await osLatest(env, b), 200, origin);
+      }
       if (request.method === "POST" && url.pathname === "/os/done") {
         const b = await request.json().catch(() => ({}));
         return json(await osDone(env, b), 200, origin);
@@ -27042,7 +27096,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   /* 8.121 */
   shopDiscountTest, jobShopDiscountKick, shopDiscInput,
   /* 8.126 Discord に送る文の URL のすぐ後ろ。 */
-  urlGap, dcTextSafe, subNoMemHook, osOrderHook,
+  urlGap, dcTextSafe, subNoMemHook, osOrderHook, osLatest,
   /* 8.127 手で直した出品（自動で触らない）・関税の高い種類。 */
   holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats, dutyFeeOf, itemLook, jobItemLookKick, ebayGetOne,
   shipPolSet, jobShipPolicyKick, shipPolBody,
