@@ -282,13 +282,37 @@
   }
   /* 全件のチャンネル（1本・ジャンル別）のプランか。 */
   function isAll(key) { var k = s(key); return k === ALL.key || k.indexOf(ALL.key + "_") === 0; }
+  /* 8.146（カジの連絡・2026-12-02）プラン別のチャンネル（#リスト-モニター／ライト／スタンダード／プレミアム）は
+     Discord から消した。全件に1本化しているあいだは、この4つを「未使用」（retired）にして
+     **チャンネルID を空にする**（⚙に残っている ID・消したチャンネルの ID でも、配信・書き換え・トピック・
+     一覧・予告のどれもそのチャンネルに触らない）。元の ID は chOld に残す（pj-sync が古いカードを飛ばすのに使う）。
+     上限（お一人◯点・1週間に◯点）は全件のカードの書き方と1週間の上限に使うので、そのまま残す。 */
   function list(cfg) {
     var base = list4(cfg);
     if (!allOn(cfg)) return base;
-    for (var i = 0; i < base.length; i++) base[i].on = false;
+    for (var i = 0; i < base.length; i++) {
+      base[i].on = false; base[i].retired = true;
+      base[i].chOld = base[i].ch; base[i].ch = "";
+    }
     if (genreOn(cfg)) return base.concat(genrePlans(cfg, base));
     base.push(allPlan(cfg, base));
     return base;
+  }
+  var RETIRED_JA = "未使用（全件のチャンネルに1本化しています）";
+  /* 全件のあいだ使わない（消した）プラン別のチャンネルの ID。{ ID: プランの key }。
+     全件・ジャンル・先行など、いま使っているチャンネルと同じ ID は入れない。 */
+  function retiredChs(cfg) {
+    var out = {};
+    if (!allOn(cfg)) return out;
+    var a = list(cfg), used = {};
+    for (var i = 0; i < a.length; i++) if (a[i].ch) used[a[i].ch] = 1;
+    var o = cfg || {};
+    ["subChPre", "subChHot", "subChAll"].forEach(function (k) { var v = s(o[k]).replace(/\D/g, ""); if (v) used[v] = 1; });
+    for (var j = 0; j < a.length; j++) {
+      var c = s(a[j].chOld);
+      if (a[j].retired && c && !used[c]) out[c] = a[j].key;
+    }
+    return out;
   }
   function list4(cfg) {
     var o = cfg || {};
@@ -515,6 +539,7 @@
      isGameOf … 行がゲームソフトかを返す関数（手数料の区分は mwfee.js） */
   function whyNone(plan, rows, isGameOf) {
     var p = plan || {};
+    if (p.retired) return RETIRED_JA;
     if (!p.on) return "⚙で「配信する」が入っていません";
     if (!p.ch) return "⚙にチャンネルID が入っていません";
     var list = rows || [];
@@ -1145,7 +1170,7 @@
               ALL: ALL, PAID: PAID, allOn: allOn, N_ALL: N_ALL, allN: allN,
               /* 8.139 ジャンル別のチャンネル。 */
               GENRES: GENRES, GENRE_JA: GENRE_JA, genreMapDef: genreMapDef, genreMap: genreMap, genreOf: genreOf,
-              genreTo: genreTo, genreOn: genreOn, genrePlans: genrePlans, isAll: isAll, ALL_GROSS_MIN: ALL_GROSS_MIN, allGrossMin: allGrossMin, allPlan: allPlan, qAllText: qAllText, list4: list4,
+              genreTo: genreTo, genreOn: genreOn, genrePlans: genrePlans, isAll: isAll, ALL_GROSS_MIN: ALL_GROSS_MIN, allGrossMin: allGrossMin, allPlan: allPlan, qAllText: qAllText, list4: list4, retiredChs: retiredChs, RETIRED_JA: RETIRED_JA,
     fitWhy: fitWhy, whyNone: whyNone,
     NORMAL_NG: NORMAL_NG, ngWords: ngWords, normalOf: normalOf,
     cleanName: cleanName,

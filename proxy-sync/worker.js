@@ -11852,6 +11852,9 @@ async function subSettings(env) {
     active: SUBPLAN.active(st),
     /* 8.136（段C）全件のチャンネルに1本化（⚙ subAllOn）。Shopify の商品から grade-◯ を外す。 */
     allOn: SUBPLAN.allOn(st),
+    /* 8.146（カジの連絡）全件のあいだ使わない（Discord から消した）プラン別のチャンネル。{ ID: key }。
+       ここにあるチャンネルのカードは書き換えない（消したチャンネルに PATCH して 404 を出さない）。 */
+    oldChs: SUBPLAN.retiredChs(st),
     /* 8.82（カジの依頼）上限を下げたとき、**出ているカードの「お一人◯点まで」は
        カジが決めるまで書き換えない**。
        ・qFix    … ⚙「出ているカードも新しい上限に書き換える」（既定オフ）
@@ -19859,6 +19862,8 @@ async function subPruneList(env, cfg, rows, opt) {
     const jan = String(p.jan || "");
     if (!/^[0-9]{8,}$/.test(jan)) continue;      // 1点ものは触らない
     const ch = String(p.ch || "");
+    /* 8.146 使わない（Discord から消した）プラン別のチャンネルのカードには触らない。 */
+    if (((cfg || {}).oldChs || {})[ch]) continue;
     const at = Date.parse(String(p.at || ""));
     const r = byJan[jan];
     /* まとめて消す前は、入れたあとに出したカードだけを見る */
@@ -21211,6 +21216,8 @@ async function subEditLeft(env, run, jans) {
   const hasH = await colOk(env, "sub_post", "card_h");
   const hSet = hasH ? ", card_h=?6" : "";
   for (const y of posts) {
+    /* 8.146 使わない（消した）プラン別のチャンネルのカードは書き換えない（エラーにしない・数えるだけ）。 */
+    if ((cfg.oldChs || {})[String(y.ch || "")]) { out.old_skip = (out.old_skip || 0) + 1; continue; }
     const r = byJan[String(y.jan)];
     /* 「会員に出す」や「Shopify に読み込みました」の印を外した商品は、
        中身が引けないので**書き換えない**（商品名の無いカードにしない）。 */

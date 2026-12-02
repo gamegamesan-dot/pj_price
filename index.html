@@ -2084,24 +2084,25 @@ body.staff #syncOnHandFix{display:none !important}
         <!-- 8.137（カジの依頼）粗利の目安が低い品・マイナスの品を全件のチャンネルに新しく出さない。並びは粗利の大きい順。 -->
         <div class="row cfgprice"><label for="subAllGrossMin">全件：新しく出す品の粗利の目安（この額以上）</label><input type="number" id="subAllGrossMin" value="300" step="50" min="0" max="99999" inputmode="numeric"><span class="unit">円以上</span></div>
         <div class="note2" id="subAllGrossNote" style="margin:0 0 6px">全件のチャンネルに<b>新しく出す</b>のは、カードの「見込みの Amazon 粗利」（Amazon の実売 − 手数料 − 会員価格）が<b>この額以上</b>の品だけです。粗利が分からない品も新しくは出しません。<b>粗利の大きい順</b>に⚙の件数まで出します。出ているカードは今までどおり書き換えます。配る直前に Amazon の値段を取り直すので、予定と少し変わることがあります。</div>
-        <div class="row cfgprice"><label for="subChMonitor">モニター：チャンネルID</label><input type="text" id="subChMonitor" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="note2" id="subRetiredNote" style="display:none;margin:8px 0 4px;color:var(--bad)"><b>8.146 全件のチャンネルに1本化しているので、下のプラン別のチャンネルID と「◯◯に配信する」は未使用です</b>（Discord から消したチャンネルの ID が残っていても、空でも、エラーにせず飛ばします。そのチャンネルのカードの書き換え・トピック・一覧・予告もしません）。「1商品で買える数」「1週間に買える数」は全件のカードの上限（お一人 ライト◯点・スタンダード◯点・プレミアム◯点まで）と1週間の上限に使うので、今までどおり入れてください。</div>
+        <div class="row cfgprice"><label for="subChMonitor">モニター：チャンネルID</label><input type="text" id="subChMonitor" value="" inputmode="numeric" style="flex:1"><span class="unit" id="subChMonitorRet" hidden style="color:var(--bad);font-weight:bold">未使用</span></div>
         <!-- 8.53（カジの確認）モニターの「1回に新しく出す件数」の箱は、
              上の「モニターだけは別の選び方です」の囲みに**1つだけ**にした
              （ここにも同じ名前の箱があり、どちらが効くのか分からなかった）。 -->
         <div class="row cfgprice"><label for="subQMonitor">　1商品で買える数（お一人）（1回の件数は上の<b>モニターの決まり</b>で入れます）</label><input type="number" id="subQMonitor" value="1" step="1" min="1" max="99" inputmode="numeric"><span class="unit">点</span></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subOnMonitor" checked><label for="subOnMonitor" style="flex:1">モニターに配信する（ゲームソフト通常版のみ・<span id="subOnTxtMonitor">配信中</span>）</label></div>
-        <div class="row cfgprice"><label for="subChLight">ライト：チャンネルID</label><input type="text" id="subChLight" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subOnMonitor" checked><label for="subOnMonitor" style="flex:1">モニターに配信する（ゲームソフト通常版のみ・<span id="subOnTxtMonitor">配信中</span>）</label><span class="unit" id="subOnMonitorRet" hidden style="color:var(--bad);font-weight:bold">未使用</span></div>
+        <div class="row cfgprice"><label for="subChLight">ライト：チャンネルID</label><input type="text" id="subChLight" value="" inputmode="numeric" style="flex:1"><span class="unit" id="subChLightRet" hidden style="color:var(--bad);font-weight:bold">未使用</span></div>
         <div class="row cfgprice"><label for="subLimNLight">　1回のリストの件数（上限）／1商品で買える数（お一人）</label><input type="number" id="subLimNLight" value="5" step="1" min="1" max="200" inputmode="numeric"><input type="number" id="subLimQLight" value="1" step="1" min="1" max="99" inputmode="numeric"><span class="unit">件／点</span></div>
         <div class="row cfgprice"><label for="subLimWLight">　1週間に買える数（お一人・会員用の商品の合計）</label><input type="number" id="subLimWLight" value="5" step="1" min="1" max="999" inputmode="numeric"><span class="unit">点</span></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subOnLight"><label for="subOnLight" style="flex:1">ライトに配信する（<span id="subOnTxtLight">いまは止めています</span>）</label></div>
-        <div class="row cfgprice"><label for="subChStandard">スタンダード：チャンネルID</label><input type="text" id="subChStandard" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subOnLight"><label for="subOnLight" style="flex:1">ライトに配信する（<span id="subOnTxtLight">いまは止めています</span>）</label><span class="unit" id="subOnLightRet" hidden style="color:var(--bad);font-weight:bold">未使用</span></div>
+        <div class="row cfgprice"><label for="subChStandard">スタンダード：チャンネルID</label><input type="text" id="subChStandard" value="" inputmode="numeric" style="flex:1"><span class="unit" id="subChStandardRet" hidden style="color:var(--bad);font-weight:bold">未使用</span></div>
         <div class="row cfgprice"><label for="subLimNStandard">　1回のリストの件数（上限）／1商品で買える数（お一人）</label><input type="number" id="subLimNStandard" value="20" step="1" min="1" max="200" inputmode="numeric"><input type="number" id="subLimQStandard" value="2" step="1" min="1" max="99" inputmode="numeric"><span class="unit">件／点</span></div>
         <div class="row cfgprice"><label for="subLimWStandard">　1週間に買える数（お一人・会員用の商品の合計）</label><input type="number" id="subLimWStandard" value="20" step="1" min="1" max="999" inputmode="numeric"><span class="unit">点</span></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subOnStandard"><label for="subOnStandard" style="flex:1">スタンダードに配信する（<span id="subOnTxtStandard">いまは止めています</span>）</label></div>
-        <div class="row cfgprice"><label for="subChPremium">プレミアム：チャンネルID</label><input type="text" id="subChPremium" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subOnStandard"><label for="subOnStandard" style="flex:1">スタンダードに配信する（<span id="subOnTxtStandard">いまは止めています</span>）</label><span class="unit" id="subOnStandardRet" hidden style="color:var(--bad);font-weight:bold">未使用</span></div>
+        <div class="row cfgprice"><label for="subChPremium">プレミアム：チャンネルID</label><input type="text" id="subChPremium" value="" inputmode="numeric" style="flex:1"><span class="unit" id="subChPremiumRet" hidden style="color:var(--bad);font-weight:bold">未使用</span></div>
         <div class="row cfgprice"><label for="subLimNPremium">　1回のリストの件数（上限）／1商品で買える数（お一人）</label><input type="number" id="subLimNPremium" value="50" step="1" min="1" max="200" inputmode="numeric"><input type="number" id="subLimQPremium" value="5" step="1" min="1" max="99" inputmode="numeric"><span class="unit">件／点</span></div>
         <div class="row cfgprice"><label for="subLimWPremium">　1週間に買える数（お一人・会員用の商品の合計）</label><input type="number" id="subLimWPremium" value="50" step="1" min="1" max="999" inputmode="numeric"><span class="unit">点</span></div>
-        <div class="chk cfgprice"><input type="checkbox" id="subOnPremium"><label for="subOnPremium" style="flex:1">プレミアムに配信する（<span id="subOnTxtPremium">いまは止めています</span>・1点ものの先行）</label></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subOnPremium"><label for="subOnPremium" style="flex:1">プレミアムに配信する（<span id="subOnTxtPremium">いまは止めています</span>・1点ものの先行）</label><span class="unit" id="subOnPremiumRet" hidden style="color:var(--bad);font-weight:bold">未使用</span></div>
         <div class="note2" style="margin:0 0 6px">8.120：<b>1週間に買える数</b>は、締めの曜日の次の日の 0:00（月曜が締めなら<b>火曜 0:00</b>）から数えます。Shopify の注文を pj-sync が自動で控え、上限を超えた注文は<b>運営のチャンネルに知らせます</b>（注文は止めません。取り消し・返金は手で）。いまのモニターはライトの数で見ます。</div>
         <div class="note2" style="margin:0 0 6px">8.119：カードの「送料」は<b>プランごとに1つの書き方</b>です（商品ごとに変えません）。<b>プレミアム</b>（#リスト-プレミアム・目玉商品-先行）は「<b>送料無料（プレミアム会員）</b>」、<b>モニター・ライト・スタンダード</b>（目玉商品（スタンダード以上）も）は、下の<b>会員便の段</b>（Shopify の会員便と同じ表）をそのまま書きます。Shopify に無い特典（「◯本以上 送料無料」など）は書きません。</div>
         <div class="note2" id="subCfgNote2" style="margin:0 0 6px"></div>
@@ -21279,7 +21280,23 @@ function subTabPick(k){
   }catch(e){}
 }
 /* ⚙の「◯◯に配信する（…）」の文（配信中／いまは止めています）。 */
+/* 8.146（カジの連絡）プラン別のチャンネル（#リスト-モニター／ライト／スタンダード／プレミアム）は Discord から消した。
+   全件に1本化しているあいだは、プラン別のチャンネルID と「配信する」を「未使用」と出す
+   （欄の id と保存の鍵は変えない。値も消さない。pj-sync は空でも消したチャンネルの ID でも飛ばす）。 */
+var SUB_RET_U=['Monitor','Light','Standard','Premium'];
+function subRetiredApply(){
+  var on=!!(($('subAllOn')||{}).checked);
+  if($('subRetiredNote'))$('subRetiredNote').style.display=on?'':'none';
+  SUB_RET_U.forEach(function(U){
+    ['subCh'+U,'subOn'+U].forEach(function(id){
+      var el=$(id); if(!el)return;
+      var row=el.closest('.row,.chk'); if(row){ row.style.opacity=on?'.45':''; row.setAttribute('data-retired',on?'1':''); }
+      var tag=$(id+'Ret'); if(tag)tag.hidden=!on;
+    });
+  });
+}
 function subOnTxt(){
+  try{ subRetiredApply(); }catch(e){}
   ['Monitor','Light','Standard','Premium'].forEach(function(U){
     var c=$('subOn'+U), t=$('subOnTxt'+U);
     if(!c||!t)return;
@@ -34532,7 +34549,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v397';   // sw.js の const V と必ず同じ値にする
+var APP_V='v398';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
