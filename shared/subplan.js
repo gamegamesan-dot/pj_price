@@ -302,6 +302,9 @@
     var pt = s(r.ptype).toUpperCase();
     if (/FIGURE|STATUE/.test(pt)) return { g: "figure", by: "商品の種類" };
     if (/VIDEO_GAME/.test(pt)) return { g: "game", by: "商品の種類" };
+    /* 8.152（カジの確認）MW の機種 ACCE・accessory はアニメグッズ（缶バッジ・アクスタ・キーホルダーなど）なので、
+       周辺機器の言葉が無ければ #その他 ではなくグッズに寄せる。 */
+    if (ACCE_KISHU.indexOf(k) >= 0) return { g: "goods", by: "機種（ACCE）" };
     return { g: "other", by: "" };
   }
   /* 行き先のジャンル。8.151 からは**チャンネルID が空のジャンルは 'all'**（#リスト-全件 に出す・移行のあいだ困らないように）。

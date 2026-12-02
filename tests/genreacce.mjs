@@ -21,7 +21,7 @@ console.log('=== ① 周辺機器の見分け方 ===');
   ok(g({ kishu:'NS', name:'Nintendo Switch Proコントローラー' })==='acce'&&g({ kishu:'P5', name:'DualSense ワイヤレスコントローラー' })==='acce','★★★ゲーム機の記号でもコントローラーは周辺機器');
   ok(g({ kishu:'', name:'Switch 有機EL 液晶保護フィルム' })==='acce'&&g({ kishu:'ETC', name:'USB 充電器' })==='acce'&&g({ kishu:'', name:'HDMI ケーブル 2m' })==='acce'&&g({ kishu:'', name:'ゲーミング ヘッドセット' })==='acce','★★★強い言葉（保護フィルム・充電器・ケーブル・ヘッドセット）は機種に関係なく周辺機器');
   ok(g({ kishu:'NS', name:'Switch 専用 収納ケース' })==='acce'&&g({ kishu:'ACCE', name:'Switch Lite カバー' })==='acce','★★弱い言葉（ケース・カバー）はゲーム機か ACCE のときだけ');
-  ok(g({ kishu:'ACCE', name:'アクリルスタンド キャラA' })==='goods'&&g({ kishu:'ACCE', name:'影山飛雄 アクリルペンスタンド' })==='other'&&g({ kishu:'', name:'キャラ ペンケース' })!=='acce','★★★グッズ（アクリルスタンド・ペンスタンド・ペンケース）は周辺機器にしない');
+  ok(g({ kishu:'ACCE', name:'アクリルスタンド キャラA' })==='goods'&&g({ kishu:'ACCE', name:'影山飛雄 アクリルペンスタンド' })==='goods'&&g({ kishu:'', name:'キャラ ペンケース' })!=='acce','★★★グッズ（アクリルスタンド・ペンスタンド・ペンケース）は周辺機器にしない');
   ok(g({ kishu:'NS', name:'ゼルダの伝説' })==='game'&&g({ kishu:'figure', name:'スケールフィギュア' })==='figure','★ゲームソフト・フィギュアは今までどおり');
   ok(g({ kishu:'', name:'X', cat:'171837' })==='acce'&&g({ kishu:'', name:'X', cat:'117042' })==='acce','★★eBay のカテゴリ番号（分かるとき）');
   ok(g({ kishu:'ETC', name:'謎の品', ptype:'VIDEO_GAME_CONTROLLER' })==='acce','★Amazon の商品の種類');

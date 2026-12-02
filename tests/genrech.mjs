@@ -24,11 +24,13 @@ console.log('=== ① ジャンルの決め方（shared/subplan.js）===');
   ok(g({ kishu:'ACCE', name:'推しの缶バッジ' })==='goods'&&g({ kishu:'accessory', name:'ねんどろいど ◯◯' })==='figure',
      '★★★ACCE・accessory は表に入れず、商品名の言葉で決める（カジの決定）');
   ok(g({ kishu:'ETC', name:'謎の品', ptype:'TOY_FIGURE' })==='figure'&&g({ kishu:'ETC', name:'謎の品', ptype:'ABIS_VIDEO_GAMES' })==='game','★Amazon の商品の種類は3番目');
-  ok(g({ kishu:'ACCE', name:'影山飛雄 アクリルペンスタンド' })==='other','★どれにも当たらない品は「その他」');
+  ok(g({ kishu:'ETC', name:'影山飛雄 アクリルペンスタンド' })==='other','★どれにも当たらない品は「その他」');
+  /* 8.152（カジの確認）ACCE・accessory はアニメグッズなので、周辺機器の言葉が無ければグッズ（#その他 に入れない）。 */
+  ok(g({ kishu:'ACCE', name:'影山飛雄 アクリルペンスタンド' })==='goods'&&g({ kishu:'accessory', name:'トレーディング BOX' })==='goods','★★★8.152 ACCE・accessory は周辺機器の言葉が無ければグッズ');
   /* 8.151（カジの依頼）チャンネルID が空のジャンルは #リスト-全件 へ（8.139 の「その他が空ならグッズ」から変えた）。 */
   const pl=SUBPLAN.genrePlans({ subAllOn:true, subChAll:'5', subChAllGame:'1', subChAllGoods:'3' });
   const goods=pl.filter((p)=>p.genre==='goods')[0];
-  ok(pl.map((p)=>p.key+':'+p.ch).join()==='all_game:1,all_goods:3,all:5'&&SUBPLAN.genreTo({ kishu:'ACCE', name:'謎' },goods)==='all'
+  ok(pl.map((p)=>p.key+':'+p.ch).join()==='all_game:1,all_goods:3,all:5'&&SUBPLAN.genreTo({ kishu:'ETC', name:'謎' },goods)==='all'
      &&SUBPLAN.genreTo({ kishu:'figure' },goods)==='all',
      '★★★8.151 チャンネルID が空のジャンル（その他・フィギュアなど）は #リスト-全件 へ');
   const pl2=SUBPLAN.genrePlans({ subAllOn:true, subChAllGame:'1', subChAllOther:'4' });

@@ -287,6 +287,7 @@ export const Q_AUTO_ROWS =
   "SELECT s.jan AS jan, s.kishu AS kishu, COALESCE(a.name, s.name, '') AS name, COALESCE(a.ptype,'') AS ptype, "
   + "COALESCE(a.asin,'') AS asin, COALESCE(a.err,'') AS err, a.asin_at AS asin_at, "
   + "a.price AS price, a.price_at AS price_at, a.new_n AS new_n, a.fee_total AS fee_total, a.fee_at AS fee_at, "
+  + "COALESCE(a.fee_kind,'') AS fee_kind, COALESCE(a.fee_mfn,0) AS fee_mfn, COALESCE(a.fee_ref,0) AS fee_ref, "
   + "a.size_long AS size_long, a.size_wid AS size_wid, a.size_hei AS size_hei, a.size_cm3 AS size_cm3, a.size_g AS size_g, "
   + "COALESCE(r.state,'') AS rst, COALESCE(u.ship_way,'') AS ship_way "
   + "FROM mw_stock s LEFT JOIN mw_amz a ON a.jan = s.jan "
@@ -319,7 +320,7 @@ export function autoWhy(rows, st, now) {
   const d3 = t - 3 * 86400000;
   const G = ["game", "figure", "goods", "other"];
   const mk = () => ({ all: 0, no_asin: 0, asin_dup: 0, has_asin: 0,
-    px_ok: 0, px_never: 0, px_none: 0, px_red: 0, px_old: 0, px_other: 0, fee_miss: 0,
+    px_ok: 0, px_never: 0, px_none: 0, px_red: 0, px_old: 0, px_other: 0, fee_miss: 0, fee_mfn: 0, fee_kind: {},
     dim3: 0, dim_cm3: 0, dim_g: 0, dim_none: 0, dim_thin: 0, dim_hand: 0, dim_guess: 0 });
   const out = { n: 0, by: {} };
   for (const g of G) out.by[g] = mk();
@@ -332,7 +333,13 @@ export function autoWhy(rows, st, now) {
     const px = Number(r.price) > 0;
     const pAt = Date.parse(String(r.price_at || ""));
     if (px && Number(r.fee_total) > 0) x.px_ok++;
-    else if (px) x.fee_miss++;
+    else if (px) {
+      x.fee_miss++;
+      /* 8.152 手数料がまだの理由（FBA 不可で「自分で発送」の実額がある品は、v404 から会員向けにはそれを使う）。 */
+      const fk = String(r.fee_kind || "") || "未分類";
+      x.fee_kind[fk] = (x.fee_kind[fk] || 0) + 1;
+      if (fk === "fba_ng" && Number(r.fee_mfn) === 1 && Number(r.fee_ref) > 0) x.fee_mfn++;
+    }
     else if (String(r.rst) === "blocked") x.px_red++;
     else if (!r.price_at) x.px_never++;
     else if (/新品の出品がありません/.test(String(r.err || "")) || Number(r.new_n) === 0) x.px_none++;
@@ -360,6 +367,8 @@ export function autoWhyText(x, runs) {
   for (const k of ["game", "figure", "goods", "other"]) {
     const b = (o.by || {})[k]; if (!b || !b.all) { out.push("・" + ja[k] + " 0件"); continue; }
     out.push("・" + ja[k] + " " + b.all + "件：ASIN なし " + b.no_asin + "（JAN 重複で人が選ぶまで " + b.asin_dup + "）／ASIN あり " + b.has_asin);
+    out.push("　　手数料がまだの内訳：" + (Object.keys(b.fee_kind || {}).map((k) => k + " " + b.fee_kind[k]).join("／") || "なし")
+      + "（うち FBA 不可で自分で発送の実額がある " + (b.fee_mfn || 0) + "）");
     out.push("　　値段：取れている " + b.px_ok + "・値段はあるが手数料がまだ " + b.fee_miss + "・まだ取っていない " + b.px_never
       + "・新品の出品なし " + b.px_none + "・赤（出品できない）で対象外 " + b.px_red + "・3日より古い " + b.px_old + "・そのほか " + b.px_other);
     out.push("　　採寸：3辺あり " + b.dim3 + "・手で選んだ " + b.dim_hand + "・ゲームの薄物 " + b.dim_thin + "・容積だけ " + b.dim_cm3
@@ -382,7 +391,7 @@ export function genreCount(rows, st, posted) {
   const ss = shipShortRows([], o);           // ⚙の読み方を合わせるため（箱ものの入／切）
   const out = { n: 0, kishu: {}, rank_cat: {}, ptype: {}, prop: {}, by: {}, box_on: ss.box_on, posted: {}, posted_n: Object.keys(ps).length,
     /* 8.151 新しいジャンルの決まり（周辺機器を足した・shared/subplan.js の genreOf）で、チャンネルごとの見込み。 */
-    ch: {}, ch_ok: {}, ch_posted: {}, ch_by: {} };
+    ch: {}, ch_ok: {}, ch_posted: {}, ch_by: {}, ch_other_kishu: {} };
   const gmap = SUBPLAN_D.genreMap(o);
   const add = (m, k) => { m[k] = (m[k] || 0) + 1; };
   for (const r of (rows || [])) {
@@ -411,6 +420,7 @@ export function genreCount(rows, st, posted) {
     add(out.ch_by, g2.g + "|" + (g2.by || "なし"));
     if (live && g !== null && g >= 300 && !sh) add(out.ch_ok, g2.g);
     if (ps[String(r.jan || "")]) add(out.ch_posted, g2.g);
+    if (g2.g === "other") add(out.ch_other_kishu, String(r.kishu || "（なし）"));
   }
   return out;
 }
@@ -439,6 +449,7 @@ export function genreText(x) {
     out.push("・" + ja2[k] + " " + ((o.ch || {})[k] || 0) + "件（いま新しく出せる " + ((o.ch_ok || {})[k] || 0)
       + "・いま全件に出ているカード " + ((o.ch_posted || {})[k] || 0) + "）");
   out.push("決めた元（8.151）：" + top(o.ch_by || {}, 20));
+  out.push("#その他 に入る品の機種の記号：" + (top(o.ch_other_kishu || {}, 20) || "なし"));
   return out;
 }
 /* 8.125 モニター（ボタンで始める）の数（状態ごと・数だけ。Discord の番号・コードは出さない）。 */

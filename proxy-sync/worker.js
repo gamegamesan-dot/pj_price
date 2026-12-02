@@ -9552,6 +9552,8 @@ const MW_SCAN_SHARE = { asin: 10000, rst: 5000, price: 33000, fee: 5000,
 /* getItemOffersBatch 1回ぶんの見込み（0.1回/秒＋余裕）。
    これだけ残っていないと③を始めない。 */
 const MW_PRICE_CALL_MS = 11000;
+/* 8.152 自動の回で、まだ値段の無い行を先に取る件数（getItemOffersBatch 1回ぶん）。 */
+const MW_PRICE_NEW_FIRST = 20;
 
 /* ① JAN → ASIN。ASIN が入っている行は引き直さない（ASIN は変わらない）。
    引けなかった行は MW_AMZ_ERR_TTL_H（24時間）たてば再挑戦する。 */
@@ -9731,7 +9733,7 @@ async function mwScanPrice(env, run, o, dl) {
       - ROUND(COALESCE(MAX(s.wholesale),0) * 1.1)) DESC,
      COALESCE(MAX(a.price_at),'') ASC, a.jan ASC`;
   const sql = (redOnly) =>
-    `SELECT a.jan AS jan, a.asin AS asin
+    `SELECT a.jan AS jan, a.asin AS asin, MAX(a.price_at) AS pat
        FROM mw_stock s
        JOIN mw_amz a ON a.jan = s.jan AND COALESCE(a.asin,'') <> ''
        LEFT JOIN mw_buy b ON b.jan = s.jan
@@ -9742,8 +9744,21 @@ async function mwScanPrice(env, run, o, dl) {
       GROUP BY a.jan
       ORDER BY ${auto ? ordAuto : "COALESCE(MAX(a.price_at),'') ASC, a.jan ASC"}`;
   const pick = await env.DB.prepare(sql(false)).bind(...q.bind).all();
-  const all = ((pick && pick.results) || []).map(
-    (x) => ({ jan: String(x.jan), asin: String(x.asin) }));
+  let all = ((pick && pick.results) || []).map(
+    (x) => ({ jan: String(x.jan), asin: String(x.asin), never: !x.pat }));
+  /* 8.152（カジの依頼）**まだ一度も値段を取っていない行**に、毎回の枠のうち MW_PRICE_NEW_FIRST 件を先に回す。
+     自動の取り直し（24時間の大事な行・3日の行）で枠が埋まり、新しく ASIN が付いた行（自動配信の候補の
+     「相場が取れていない」1,108件）がいつまでも後回しになっていた。 */
+  if (auto) {
+    const nv = all.filter((x) => x.never).slice(0, MW_PRICE_NEW_FIRST);
+    if (nv.length) {
+      const seen = {};
+      for (const x of nv) seen[x.jan] = 1;
+      all = nv.concat(all.filter((x) => !seen[x.jan]));
+      st.new_first = nv.length;
+    }
+  }
+  st.head = all.slice(0, 5).map((x) => x.jan);   // 先頭の数件（並びを確かめるため・JAN だけ）
   st.asked = all.length;
   /* 飛ばした赤の件数（画面に出す）。 */
   const red = await env.DB.prepare(sql(true)).bind(...q.bind).all();
@@ -11702,7 +11717,7 @@ async function mwSubList(env, url) {
                卸値が漏れないようにする・§8.2）。下で仕入原価に直す。 */
             s.wholesale AS wholesale,
             a.asin AS asin, a.name AS amz_name, a.price AS amz_price,
-            a.fee_total AS fee_total, a.size_tier AS size_tier,
+            ${await subFeeSel(env)}, a.size_tier AS size_tier,
             a.size_g AS size_g, a.size_long AS size_long,
             a.size_cm3 AS size_cm3${hCol}${lCol}${wCol}${dCol},
             /* 6.194：MW の CSV から消えた行（欠品）は、在庫を0として返す
@@ -12273,6 +12288,17 @@ async function mwAmzCartFix(env) {
   if (st.length) await runBatch(env, newRun("amz-cart-fix"), st);
   return out;
 }
+/* 8.152（カジの依頼）会員向けの手数料。FBA の見積もりが出せない品（fee_kind 'fba_ng'）は、
+   「自分で発送」の実額（販売手数料＋その消費税・fee_mfn=1 のときに控えてある）を使う。
+   FBA で出せない品は自分で発送して売るので、その手数料が実際にかかる額（当てずっぽうではない）。
+   今までは fee_total が空のままで、自動配信では「相場が取れていない」になっていた（526件）。 */
+async function subFeeSel(env) {
+  if (!(await mwFeeKindOk(env))) return "a.fee_total AS fee_total";
+  return `CASE WHEN COALESCE(a.fee_total,0) > 0 THEN a.fee_total
+            WHEN COALESCE(a.fee_kind,'')='fba_ng' AND COALESCE(a.fee_mfn,0)=1 AND COALESCE(a.fee_ref,0) > 0
+              THEN COALESCE(a.fee_ref,0) + COALESCE(a.fee_tax,0)
+            ELSE a.fee_total END AS fee_total`;
+}
 async function subRows(env, cfg) {
   if (!(await subPostOk(env))) return [];
   /* 8.27（カジの依頼2）送り方の手の上書き（migrate-0060）。
@@ -12307,7 +12333,7 @@ async function subRows(env, cfg) {
                MW の欠品（CSV から消えた行）も返す。 */
             s.gone_at AS gone_at,
             a.asin AS asin, a.name AS amz_name, a.price AS amz_price,
-            a.fee_total AS fee_total, a.size_tier AS size_tier,
+            ${await subFeeSel(env)}, a.size_tier AS size_tier,
             a.size_g AS size_g,
             /* 8.17（会員の目線）カードに「Amazon の販売価格（カート／最安・
                ◯月◯日 ◯時 時点）」を出すので、基準と取った日時も引く。 */
@@ -15207,7 +15233,7 @@ async function subAutoCands(env, cfg, st) {
               s.gone_at AS gone_at, s.wholesale AS wholesale, s.note AS note,
               s.list_price AS list_price, ${msq.col}
               a.asin AS asin, a.name AS amz_name, a.price AS amz_price,
-              a.fee_total AS fee_total, a.size_tier AS size_tier,
+              ${await subFeeSel(env)}, a.size_tier AS size_tier,
               a.size_g AS size_g, a.size_cm3 AS size_cm3,
               a.size_long AS size_long, ${widCol} AS size_wid,
               ${heiCol} AS size_hei,
@@ -17234,6 +17260,7 @@ async function subMonNote(env, run, cfg, res, day) {
    ・聞いた行には dim_at を入れて次の回に進める（migrate-0064。
      列が無い D1 でも動くが、同じ行ばかり聞いてしまうので案内を返す） */
 const MW_DIM_MAX = 120;                 // 1回に聞く件数
+const MW_DIM_AUTO = 60;                 // 8.152 毎時の自動で聞く件数
 async function jobMwDim(env, opt) {
   const o = opt || {};
   const run = newRun("mw-dim");
@@ -27346,6 +27373,9 @@ export default {
     // 毎時。UTC 18時台（JST 3時台）の回で日次処理も回す。
     ctx.waitUntil((async () => {
       await jobHourly(env);
+      /* 8.152（カジの依頼）採寸が足りない行を、毎時 MW_DIM_AUTO 件ずつ Amazon（SP-API の Catalog の寸法・重さ）に聞き直す。
+         前は ⚙ から押したときだけだった。聞いた行は dim_at を進めるので、同じ行ばかり聞かない。 */
+      try { await jobMwDim(env, { go: true, limit: MW_DIM_AUTO }); } catch (e) { /* 止めない */ }
       /* 3時間ごとに、再調達中とフェイズBの対象の最安値を取り直す（7.49）。
          このあとのフェイズBと売値の追従が、新しい最安値で判断できる。 */
       if (new Date().getUTCHours() % 3 === 0) {
@@ -27621,7 +27651,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   mwDimAgain,
   SUBINDEX, jobSubIndex, subIndexPlan, subIndexAll, subIdxOne, subIdxRows,
   subIdxCards, subIdxLine, subPinWhy, subIdxPin,
-  jobMwDim, MW_DIM_MAX, mwAsinResetSet, MW_ASIN_RESET,
+  jobMwDim, MW_DIM_MAX, MW_DIM_AUTO, MW_PRICE_NEW_FIRST, subFeeSel, mwAsinResetSet, MW_ASIN_RESET,
   /* 8.56 会員の月額課金と Discord のロール。 */
   memSettings, memRolesFor, memAllRoles, memAddMonth, memPlanOfOrder,
   memWant, memPaid, memSyncOne, memList, memLink, memUnlink, memState,
