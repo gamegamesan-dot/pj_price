@@ -59,6 +59,9 @@
   }
   function optOf(cfg) {
     var o = cfg || {};
+    /* 8.163 もう読んだ形（pagesOf → groupsOf・lineOf）をもう一度読んでも、カテゴリの順・字数・金額の⚙を落とさない
+       （v412 までは2回目で既定に戻り、⚙ gdIdxCats・gdIdxName・gdIdxYen が一覧のページに効いていなかった）。 */
+    if (o.__idxOpt) return o;
     var n = Math.round(num(o.gdIdxName));
     var cats = s(o.gdIdxCats).split(/[,、\s]+/).map(function (x) {
       return x.trim(); }).filter(Boolean);
@@ -67,7 +70,8 @@
       cats: cats.length ? cats : CATS.slice(),
       /* 仕入れ値と粗利を一覧に出すか（⚙ gdIdxYen・既定は出す）。 */
       yen: !(o.gdIdxYen === false || o.gdIdxYen === 0 || o.gdIdxYen === "0"),
-      guild: s(o.guild).replace(/\D/g, "")
+      guild: s(o.guild).replace(/\D/g, ""),
+      __idxOpt: true
     };
   }
   /* 商品名を短くする（会員に出す名前の作り方は subcard.js の1か所）。 */
@@ -124,7 +128,8 @@
       if (num(r.gross) > 0) t.push("粗利 " + yen(r.gross));
     }
     t.push("残り" + Math.round(num(r.left)));
-    var u = jump(o.guild, ch || r.ch, r.msg_id);
+    /* 8.163 行に ch があれば、そのチャンネルのカードに飛ぶ（一覧だけのチャンネルにまとめた一覧）。 */
+    var u = jump(o.guild, r.ch || ch, r.msg_id);
     if (u) t.push("[カード](" + u + ")");
     return t.join("／");
   }

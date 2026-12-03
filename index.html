@@ -2115,6 +2115,12 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="row cfgprice"><label for="subGenreMinAcce">　同じく（周辺機器／その他）</label><input type="number" id="subGenreMinAcce" value="0" step="1" min="0" max="200" inputmode="numeric"><input type="number" id="subGenreMinOther" value="0" step="1" min="0" max="200" inputmode="numeric"><span class="unit">件</span></div>
         <div class="rowv cfgprice"><label for="subAcceWords">周辺機器と見なす言葉（足す分・読点か改行で区切る）</label><textarea id="subAcceWords" rows="2" placeholder="既定：コントローラ・ヘッドセット・保護フィルム・充電器・ケーブル・アダプタ など" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
         <div class="chk cfgprice"><input type="checkbox" id="subAllMove"><label for="subAllMove" style="flex:1"><b>全件のチャンネルに出ているカードを、ジャンルのチャンネルに移す</b>（既定 切・入にした次の配信で、ジャンルのチャンネルに新しいカードを出す。全件のカードは消さない）</label></div>
+        <!-- 8.163（カジの依頼）一覧だけを出すチャンネル（#リスト-一覧）。 -->
+        <div class="row cfgprice"><label for="subChIdxOnly">一覧だけを出すチャンネルID（空なら今のまま）</label><input type="text" id="subChIdxOnly" value="" inputmode="numeric" style="flex:1"></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subIdxGenre"><label for="subIdxGenre" style="flex:1">ジャンルのチャンネルにも一覧（ピン留め）と「今週の新着」を出す（既定 切・一覧は上のチャンネルにまとめる）</label></div>
+        <div class="note2" id="subIdxOnlyNote" style="margin:0 0 6px">8.163 ID を入れると、そのチャンネルには<b>カードを出さず</b>、一覧（ピン留め）と「今週の新着」だけを出します。一覧はジャンルのチャンネルのカードをまとめ、<b>ゲーム → フィギュア → グッズ → 周辺機器 → その他</b>の見出しに分け、各行の「カード」はジャンルのチャンネルのカードに飛びます。カードはジャンルのチャンネルにだけ出します（チャンネルID が空のジャンルの品は出しません）。ジャンルのチャンネルが1つも入っていないときは効きません。#リスト-全件 の ID を入れれば、今の一覧のメッセージをそのまま使って書き換えます。<br>
+        <button type="button" class="btn" id="subIdxCleanBtn" onclick="subIdxCleanGo();return false">一覧だけのチャンネルに残っているカードを片づける（ジャンルのチャンネルに移った品だけ）</button> <span id="subIdxCleanNote" class="note2" style="margin:0"></span><br>
+        押すと先に件数を出し、確かめてから消します。消すのは、<b>同じ品のカードがジャンルのチャンネルに出ている品</b>のカードだけです（移っていない品のカードは残します・自動では消しません）。</div>
         <div class="note2" id="subGenreMinNote" style="margin:0 0 6px">8.148 全件のチャンネル1本で<b>新しく出す品</b>（自動配信で選ぶ品も）を、まず<b>ゲーム → フィギュア → 周辺機器 → グッズ → その他の順にこの件数まで</b>（それぞれ粗利の大きい順）選び、残りを粗利の大きい順に足します。既定はゲーム 8・フィギュア 4・ほか 0（ゲームとフィギュアを優先）。その品が足りなければ、足りない分はほかのジャンルから粗利の大きい順に選びます。ジャンルは「ジャンル別のチャンネル」と同じ見方です。8.151 ジャンル別のチャンネルのときも、自動配信の1回の上限の中で、この件数をそのジャンルのチャンネルから先に取ります。</div>
         <!-- 8.153（カジの依頼）採寸が無い小さくて軽いグッズは、商品名の言葉で送料の目安を出して自動配信に使う（1段階大きめ）。 -->
         <div class="note2" style="margin:10px 0 2px"><b>採寸が無い小さなグッズの送料の目安</b></div>
@@ -4179,7 +4185,7 @@ var ADV_SUB=['subHour','subDomain',
              /* 8.153 送料の目安の言葉。 */
              'subGuessOk','subGuessNg','subGuessBigOk','subGuessBigNg','subCardRateHi',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
-             'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce',
+             'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce','subChIdxOnly',
              /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
              'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
@@ -4301,6 +4307,8 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 'subGoneOn','subGoneBack',
                 /* 8.151 全件のカードをジャンルのチャンネルに移す（既定 切）。 */
                 'subAllMove',
+                /* 8.163 ジャンルのチャンネルにも一覧を出す（既定 切）。 */
+                'subIdxGenre',
                 /* 8.153 採寸が無い小さなグッズの送料の目安（既定 入）。 */
                 'subGuessOn',
                 /* 8.156 採寸が無い BOX・大型の品の送料の目安（既定 切）。 */
@@ -8624,7 +8632,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
              /* 8.153 送料の目安の言葉。 */
              'subGuessOk','subGuessNg','subGuessBigOk','subGuessBigNg','subCardRateHi',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
-             'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce',
+             'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce','subChIdxOnly',
                  /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
                  'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
@@ -20598,7 +20606,7 @@ function subCfgAll(){
   o.subChAll=String(($('subChAll')||{}).value||'');
   o.subLimNAll=String(($('subLimNAll')||{}).value||'');
   /* 8.139 ジャンル別のチャンネル。 */
-  ['subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce','subAcceWords'].forEach(function(k){
+  ['subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce','subChIdxOnly','subAcceWords'].forEach(function(k){
     o[k]=String(($(k)||{}).value||''); });
   return o;
 }
@@ -23025,6 +23033,24 @@ function subFreePeekGo(){
     subFreeMsg('今日の'+mwN((d.rows||[]).length)+'点（まだ出していません。利益・販売価格はこの画面だけ）');
   })['catch'](function(e){ subFreeMsg('⚠ '+esc(e.message),1); });
 }
+/* 8.163 一覧だけのチャンネルに残っているカードの片づけ（ジャンルのチャンネルに移った品だけ）。先に件数（dry）を出して確かめる。 */
+function subIdxCleanGo(){
+  var el=$('subIdxCleanNote');
+  if(roleDenyPrice('subIdxCleanNote'))return;
+  if(el)el.textContent='件数を数えています…（まだ消しません）';
+  return mwPost('/sub/idx/clean',{ dry:true }).then(function(d){
+    if(!d||!d.ok){ if(el)el.textContent='⚠ '+String((d||{}).detail||(d||{}).error||'数えられませんでした'); return; }
+    if(!(+d.n>0)){ if(el)el.textContent='片づけるカードはありません（ジャンルのチャンネルに移っていないカード '+mwN(+d.keep||0)+'枚は残します）'; return; }
+    if(!window.confirm('一覧だけのチャンネルに残っているカードのうち、ジャンルのチャンネルに移った '+d.n+'枚を消します（移っていない '+(d.keep||0)+'枚は残します）。よろしいですか？')){
+      if(el)el.textContent='消しませんでした（移った品 '+mwN(+d.n)+'枚・移っていない品 '+mwN(+d.keep||0)+'枚）'; return; }
+    if(el)el.textContent='消しています…';
+    return mwPost('/sub/idx/clean',{}).then(function(r){
+      if(!el)return;
+      el.textContent=(r&&r.ok)?('✓ '+mwN(+r.del||0)+'枚を片づけました'+(+r.left?('（残り '+mwN(+r.left)+'枚はもう一度押してください）'):''))
+        :('⚠ 片づけられませんでした：'+String((r||{}).why||(r||{}).detail||(r||{}).error||''));
+    });
+  })['catch'](function(e){ if(el)el.textContent='⚠ '+String((e&&e.message)||e); });
+}
 /* 8.162（カジの依頼）いま出ている無料のカードを、品はそのままで今の文に書き換える。先に中身（dry）を見せて確かめる。 */
 function subFreeRetextGo(){
   if(roleDenyPrice('subFreeMsg'))return;
@@ -23594,7 +23620,7 @@ if($('shopTokenReset'))$('shopTokenReset').addEventListener('click',function(e){
    押すとまず pj-sync に「消すカード」をチャンネルごと・理由ごとに数えてもらい（GET /sub/prune）、
    確認の画面に出してから消す（POST /sub/prune {bulk:true}）。1回 300件まで（残りはもう一度押す）。 */
 var SUB_PRUNE_JA={ expired:'購入期限を過ぎた', sold_out:'売り切れた', gone:'リストから外れた',
-  off_plan:'プランから外した', closed:'受付終了にしてあった', test:'テスト配信（モニターの開始日より前）' };
+  off_plan:'プランから外した', moved:'ジャンルのチャンネルに移した（一覧だけのチャンネルから）', closed:'受付終了にしてあった', test:'テスト配信（モニターの開始日より前）' };
 function subPruneSay(t,bad){
   var el=$('subPruneNote'); if(!el)return;
   el.innerHTML=(bad?'<b style="color:var(--bad)">':'')+t+(bad?'</b>':'');
@@ -34827,7 +34853,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v414';   // sw.js の const V と必ず同じ値にする
+var APP_V='v415';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

@@ -371,6 +371,26 @@
      **チャンネルID を空にする**（⚙に残っている ID・消したチャンネルの ID でも、配信・書き換え・トピック・
      一覧・予告のどれもそのチャンネルに触らない）。元の ID は chOld に残す（pj-sync が古いカードを飛ばすのに使う）。
      上限（お一人◯点・1週間に◯点）は全件のカードの書き方と1週間の上限に使うので、そのまま残す。 */
+  /* ===== 8.163（カジの依頼）一覧だけを出すチャンネル（⚙ subChIdxOnly・既定は空）=====
+     入っているときは、そのチャンネルには**カードを出さず**、一覧（ピン留め）と「今週の新着」だけを出す
+     （一覧はジャンルのチャンネルのカードをまとめ、ジャンルごとに見出しを分ける・pj-sync の subIndexAll）。
+     カードはジャンルのチャンネル（#ゲーム／#フィギュア／#グッズ／#周辺機器／#その他）にだけ出す。
+     ジャンルのチャンネルが1つも入っていないときは効かない（カードの行き先が無くなるため）。 */
+  var IDX_CATS = ["ゲーム", "フィギュア", "グッズ", "周辺機器", "その他"];
+  function idxOnlyCh(cfg) {
+    var o = cfg || {};
+    if (!genreOn(o)) return "";
+    return s(o.subChIdxOnly).replace(/\D/g, "");
+  }
+  /* 一覧だけのチャンネルと同じ ID のプランは、カードを出さない（ch を空に・元は chOld）。 */
+  function idxOnlyOff(plans, cfg) {
+    var io = idxOnlyCh(cfg);
+    if (!io) return plans;
+    (plans || []).forEach(function (p) {
+      if (p && s(p.ch) === io) { p.chOld = p.ch; p.ch = ""; p.on = false; p.idxOnly = true; }
+    });
+    return plans;
+  }
   function list(cfg) {
     var base = list4(cfg);
     if (!allOn(cfg)) return base;
@@ -378,7 +398,7 @@
       base[i].on = false; base[i].retired = true;
       base[i].chOld = base[i].ch; base[i].ch = "";
     }
-    if (genreOn(cfg)) return base.concat(genrePlans(cfg, base));
+    if (genreOn(cfg)) return idxOnlyOff(base.concat(genrePlans(cfg, base)), cfg);
     base.push(allPlan(cfg, base));
     return base;
   }
@@ -677,6 +697,8 @@
     /* 8.139 ジャンル別：先行のあとは、商品名の言葉でジャンルのチャンネルに出す（分からなければグッズ）。 */
     var out = base0.filter(function (p) { return p.pre; });
     genrePlans(o0, null).forEach(function (g) {
+      /* 8.163 一覧だけのチャンネル（#リスト-一覧）には1点もののカードも出さない。 */
+      if (idxOnlyCh(o0) && s(g.ch) === idxOnlyCh(o0)) return;
       out.push({ key: "one_open_" + g.genre, name: g.name + "（1点もの・先行のあと）", note: "先行から⚙の時間がたった商品を出す",
                  grade: "", pre: false, ch: g.ch, on: !!g.ch, hours: oneHours(o0), one: true,
                  genre: g.genre, gmap: g.gmap, otherOn: g.otherOn, routed: g.routed, gcfg: g.gcfg, fallback: !!g.fallback });
@@ -1297,7 +1319,7 @@
               ALL: ALL, PAID: PAID, allOn: allOn, N_ALL: N_ALL, allN: allN,
               /* 8.139 ジャンル別のチャンネル。 */
               GENRES: GENRES, GENRE_JA: GENRE_JA, genreMapDef: genreMapDef, genreMap: genreMap, genreOf: genreOf,
-              genreTo: genreTo, genreOn: genreOn, genrePlans: genrePlans, isAll: isAll, ALL_GROSS_MIN: ALL_GROSS_MIN, allGrossMin: allGrossMin, allPlan: allPlan, qAllText: qAllText, genreBalance: genreBalance, genreMinOf: genreMinOf, GENRE_MIN_DEF: GENRE_MIN_DEF, list4: list4, retiredChs: retiredChs, RETIRED_JA: RETIRED_JA,
+              genreTo: genreTo, genreOn: genreOn, genrePlans: genrePlans, idxOnlyCh: idxOnlyCh, IDX_CATS: IDX_CATS, isAll: isAll, ALL_GROSS_MIN: ALL_GROSS_MIN, allGrossMin: allGrossMin, allPlan: allPlan, qAllText: qAllText, genreBalance: genreBalance, genreMinOf: genreMinOf, GENRE_MIN_DEF: GENRE_MIN_DEF, list4: list4, retiredChs: retiredChs, RETIRED_JA: RETIRED_JA,
     fitWhy: fitWhy, whyNone: whyNone,
     NORMAL_NG: NORMAL_NG, ngWords: ngWords, normalOf: normalOf,
     cleanName: cleanName,
