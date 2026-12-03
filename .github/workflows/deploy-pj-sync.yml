@@ -69,6 +69,11 @@ on:
         description: 'MW の在庫CSV の取り込みの記録・商品違いの疑いの数を見る（読むだけ）'
         type: boolean
         default: false
+      # 8.157（カジの依頼）自動配信で通った品の増え方を、この時刻（UTC・例 2026-12-03T03:42:26Z）のあとに起きたことで分ける。
+      auto_since:
+        description: '診断：自動配信の通った品の増え方を数える基準の時刻（UTC・ISO・空なら前の回）'
+        type: string
+        default: ''
       # 「いますぐ取り込む」の印を置く（pj-sync の15分ごとの回が拾って取り込む）。
       mw_csv_now:
         description: 'MW の在庫CSV をいますぐ取り込む（15分以内）'
@@ -318,6 +323,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           # 8.105 商品違いの疑いの数（ログは件数だけ）。例は社内用の Discord に送る。
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          # 8.157 基準の時刻（形が違えば使わない・d1-diag の sinceOk で確かめる）。
+          AUTO_SINCE: ${{ inputs.auto_since }}
         run: node d1-diag.mjs --mw-csv --mw-match --title-len --mem-tags --sub-count --sub-week --discount-test --cfg-keys --mon-count --ship-short --genre-count --auto-why
 
       - name: デプロイしない理由を出す

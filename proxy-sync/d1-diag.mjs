@@ -335,6 +335,65 @@ export function autoWhyDetailText(v) {
       + (byg(d.big_if_by_g, (x) => x) || "なし") + "）・80サイズの送料を引くと粗利が足りない " + (d.big_if_low || 0) + "件"
   ];
 }
+/* ===== 8.157（カジの依頼）自動配信で通った品の増え方（数だけ）=====
+   pj-sync が回ごとに控える「通った品の JAN」（sync_state 'sub.auto.ok'・その前の回は 'sub.auto.ok.prev'）を読み、
+   基準の時刻（Actions の入力 auto_since・空ならその前の回の時刻）からの変化で分ける。
+     name_mw … 8.156 MW の日本語の名前で確かめて通った品
+     cand    … 基準のあとに MW に載った品・欠品から戻った品（候補が増えた分）
+     px      … 基準のあとに値段・手数料を取り込んだ品
+     dim     … 基準のあとに採寸が入った品
+     other   … そのほか（会員価格の付け直し・在庫や上限・決まりの変化など）
+   前の回の控えがあるときは、前の回に無かった品（増えた）・前の回にあって今回ない品（減った）も数える。
+   JAN・商品名はログに出さない。 */
+export const Q_AUTO_OK = "SELECT k, v FROM sync_state WHERE k IN ('sub.auto.ok','sub.auto.ok.prev')";
+export function sinceOk(v) {
+  const s0 = String(v || "").trim();
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/.test(s0) ? s0 : "";
+}
+export function autoOkSql(jans) {
+  const list = (jans || []).filter((j) => /^\d{8,14}$/.test(String(j))).map((j) => "'" + j + "'").join(",");
+  if (!list) return "";
+  return "SELECT s.jan AS jan, MIN(s.created_at) AS created_at, MAX(COALESCE(s.back_at,'')) AS back_at, "
+    + "MAX(COALESCE(a.price_at,'')) AS price_at, MAX(COALESCE(a.fee_at,'')) AS fee_at, MAX(COALESCE(a.dim_at,'')) AS dim_at "
+    + "FROM mw_stock s LEFT JOIN mw_amz a ON a.jan = s.jan WHERE s.jan IN (" + list + ") GROUP BY s.jan";
+}
+export function autoOkGrow(cur, prev, rows, since) {
+  const c = cur || {}, p = prev || null;
+  const base = sinceOk(since) || (p && sinceOk(p.at)) || "";
+  const by = {};
+  for (const r of (rows || [])) by[String(r.jan)] = r;
+  const mw = new Set((c.mw || []).map(String));
+  const prevSet = p ? new Set((p.jans || []).map(String)) : null;
+  const out = { at: String(c.at || ""), dry: !!c.dry, n: (c.jans || []).length, base: base,
+                prev_at: p ? String(p.at || "") : "", prev_n: p ? (p.jans || []).length : null,
+                all: { name_mw: 0, cand: 0, px: 0, dim: 0, other: 0 },
+                added: p ? { n: 0, name_mw: 0, cand: 0, px: 0, dim: 0, other: 0 } : null,
+                lost: p ? 0 : null };
+  const after = (v) => !!(base && String(v || "") && String(v) > base);
+  for (const j0 of (c.jans || [])) {
+    const j = String(j0), r = by[j] || {};
+    const k = mw.has(j) ? "name_mw"
+      : ((after(r.created_at) || after(r.back_at)) ? "cand"
+        : ((after(r.price_at) || after(r.fee_at)) ? "px"
+          : (after(r.dim_at) ? "dim" : "other")));
+    out.all[k]++;
+    if (prevSet && !prevSet.has(j)) { out.added.n++; out.added[k]++; }
+  }
+  if (prevSet) { const cs = new Set((c.jans || []).map(String)); for (const j of prevSet) if (!cs.has(j)) out.lost++; }
+  return out;
+}
+export function autoOkGrowText(g) {
+  if (!g || !g.at) return ["（まだ控えがありません。v409 のデプロイのあとに「自動配信を試す」を押してください）"];
+  const a = g.all || {};
+  const cat = (x) => "MW の日本語の名前で確かめた（8.156）" + (x.name_mw || 0) + "・候補が増えた（MW に載った・欠品から戻った）" + (x.cand || 0)
+    + "・値段や手数料を取り込んだ " + (x.px || 0) + "・採寸が入った " + (x.dim || 0) + "・そのほか " + (x.other || 0);
+  const L = ["最後の回：" + clean(g.at, 30) + (g.dry ? "（試し）" : "") + "・通った " + g.n + "件"
+    + "／基準の時刻：" + (g.base ? clean(g.base, 30) : "なし（時刻で分けられません）")];
+  L.push("通った品の内訳（基準の時刻のあとに起きたこと）：" + cat(a));
+  if (g.added) L.push("その前の回（" + clean(g.prev_at, 30) + "・通った " + g.prev_n + "件）から：増えた " + g.added.n + "件（" + cat(g.added) + "）・減った " + g.lost + "件");
+  else L.push("その前の回の控えはまだありません（もう1回試すと、前の回との差が出ます）");
+  return L;
+}
 export const KISHU_LOOK = ["MH4", "ETC", "GA", "MOBE", "NSHD", "STAT", "STOW", "TTBK"];
 export function kishuLookSql(off) {
   return "SELECT s.kishu AS kishu, COALESCE(a.name, s.name, '') AS name, COALESCE(a.ptype,'') AS ptype, COALESCE(a.rank_cat,'') AS rank_cat "
@@ -828,6 +887,28 @@ function main() {
     const wd = q(Q_AUTO_WHY);
     console.log("\n=== 8.154 自動配信の止まった理由の内訳（最後の回・数だけ）===");
     for (const line of autoWhyDetailText(wd.ok ? (((wd.rows || [])[0]) || {}).v : "")) console.log(line);
+    /* 8.157 通った品の増え方（数だけ）。 */
+    console.log("\n=== 8.157 自動配信で通った品の増え方（数だけ）===");
+    const ko = q(Q_AUTO_OK);
+    let cur = null, prev = null;
+    for (const r of ((ko.ok && ko.rows) || [])) {
+      try { if (r.k === "sub.auto.ok") cur = JSON.parse(r.v); else prev = JSON.parse(r.v); } catch (e) { /* 読めない控えは無いものとする */ }
+    }
+    if (!cur) for (const line of autoOkGrowText(null)) console.log(line);
+    else {
+      const rows = [];
+      let bad = "";
+      const js = (cur.jans || []).map(String);
+      for (let i = 0; i < js.length; i += 300) {
+        const sql = autoOkSql(js.slice(i, i + 300));
+        if (!sql) continue;
+        const r = q(sql);
+        if (!r.ok) { bad = r.err; break; }
+        rows.push(...(r.rows || []));
+      }
+      if (bad) console.log("読めませんでした：" + clean(bad, 200));
+      else for (const line of autoOkGrowText(autoOkGrow(cur, prev, rows, process.env.AUTO_SINCE || ""))) console.log(line);
+    }
     const kl = [];
     for (let off = 0; off < 30000; off += 1500) {
       const r = q(kishuLookSql(off));

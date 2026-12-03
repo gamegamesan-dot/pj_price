@@ -14174,6 +14174,9 @@ function subShipInfo(x, cfg) {
 const SUB_AUTO_SLOT = "sub.auto.slot";     // 最後に走った回（JST の日＋時）
 const SUB_AUTO_LAST = "sub.auto.last";     // 最後の回のまとめ（画面に出す）
 const SUB_AUTO_WHY = "sub.auto.why";       // 8.154 最後の回（試しも）の止まった理由の内訳（数だけ・診断が読む）
+const SUB_AUTO_OK = "sub.auto.ok";         // 8.157 最後の回（試しも）で通った品の JAN（診断が増え方を数える）
+const SUB_AUTO_OK_PREV = "sub.auto.ok.prev"; // 8.157 その前の回の控え
+const SUB_BIG_IF_MAX = 100;                // 8.157 画面に返す「BOX・大型を入にしたら通る品」の上限
 /* 8.154（カジの相談）止まった理由の内訳。商品名・JAN は入れない（数だけ）。
    name … 短すぎる／日本語なし（Amazon の名前が英語だけで MW の名前なら日本語がある品）
    no_dim … 粗利の目安ごと（1,000円以上・500〜999・500未満・分からない）、採寸だけで止まった品、大きさに幅がある言葉の品
@@ -15443,6 +15446,8 @@ function subAutoRow(r, cfg, ctx) {
           && (!ctx.rateOn || (fit.pct !== null && fit.pct !== undefined && fit.pct >= ctx.cutRate));
       }
       x.big_if = (fIf.ok && okIf) ? 1 : 2;   // 1 通る・2 送料を引くと粗利（手残り）が足りない
+      x.big_if_ship = yIf;
+      x.big_if_way = String(shIf.name || "");
     }
   }
   return x;
@@ -15619,6 +15624,16 @@ async function jobSubAuto(env, opt) {
       await stateSet(env, SUB_AUTO_WHY, JSON.stringify(Object.assign({ at: nowIso(), dry: !!dry, cand_n: res.cand_n, ok_n: res.ok_n,
         guess_n: res.guess_n, guess_big_n: res.guess_big_n, name_mw_n: res.name_mw_n }, res.why_detail))).run();
     } catch (e) { run.notes.push("sub-auto-why: " + String((e && e.message) || e).slice(0, 120)); }
+    /* 8.157（カジの依頼）通った品の増え方を診断で数えるため、通った品の JAN を控える（前の回の控えは prev に移す）。
+       D1 の中だけ（ログ・Discord には出さない。診断は件数だけ出す）。 */
+    try {
+      const was = await env.DB.prepare(`SELECT v FROM sync_state WHERE k = ?1`).bind(SUB_AUTO_OK).first();
+      const cur = { at: nowIso(), dry: !!dry, jans: okRows.map((x) => x.jan),
+                    mw: okRows.filter((x) => SUBAUTO.nameBad(x.name) === "ascii").map((x) => x.jan),
+                    big: okRows.filter((x) => x.ship_big).map((x) => x.jan) };
+      if (was && was.v) await stateSet(env, SUB_AUTO_OK_PREV, String(was.v)).run();
+      await stateSet(env, SUB_AUTO_OK, JSON.stringify(cur)).run();
+    } catch (e) { run.notes.push("sub-auto-ok: " + String((e && e.message) || e).slice(0, 120)); }
     /* 振り分けの決まり（shared/subplan.js の whyNot）で対象外になる行。
        止めた行とは別に、件数だけ報告する。 */
     for (const x of okRows) {
@@ -16034,6 +16049,16 @@ async function jobSubAuto(env, opt) {
       const rest = allStop.filter((x) => x.why.some(pxKind));
       res.stops_all = act.concat(rest).slice(0, SUB_AUTO_STOP_MAX)
         .map((x) => subAutoView(x, { shop_err: x.shop_err || "" }));
+      /* 8.157（カジの依頼）⚙「BOX・大型の目安」を入にしたら通る品（運営の画面だけ・粗利の大きい順）。 */
+      const gmB = SUBPLAN.genreMap({});
+      res.big_if_rows = rows.filter((x) => Number(x.big_if) === 1)
+        .sort((a, b) => (Number(b.gross) || 0) - (Number(a.gross) || 0))
+        .slice(0, SUB_BIG_IF_MAX)
+        .map((x) => subAutoView(x, { genre: SUBPLAN.genreOf(x, gmB).g,
+          big_ship: Number(x.big_if_ship) || 0, big_way: String(x.big_if_way || ""),
+          after: (x.gross === null || x.gross === undefined) ? null
+            : Math.round(Number(x.gross) - (Number(x.big_if_ship) || 0)) }));
+      res.big_if_n = rows.filter((x) => Number(x.big_if) === 1).length;
     }
 
     /* 8.82（カジの依頼）この回が使ったプランの上限と、出ているカードで
@@ -27827,7 +27852,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   jobSubAuto, subAutoRow, subAutoCands, subAutoStatus, subStopSync,
   shopHostOf, shopKeyKind, shopReady, shopPut, shopQty, shopReset,
   shopWhyJa, subShopOpt, subMwOut, subNetOf, subRowMap, SHOP_API_V,
-  SUB_AUTO_SLOT, SUB_AUTO_LAST, SUB_AUTO_WHY, subAutoWhyDetail, SUB_ROWS_MAX,
+  SUB_AUTO_SLOT, SUB_AUTO_LAST, SUB_AUTO_WHY, SUB_AUTO_OK, SUB_AUTO_OK_PREV, subAutoWhyDetail, SUB_ROWS_MAX,
   /* 8.81 箱ものの送料用の重さ（tests/boxship.mjs が読む）。 */
   jobSubBox, subBoxPlan, subShipInfo, subSettings, shopOverNames,
   /* 8.82 プランの上限と、出ているカードの「お一人◯点まで」。 */
