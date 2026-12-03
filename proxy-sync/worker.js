@@ -27895,7 +27895,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   ONE_MAX, ONE_PIC_MAX,
   osPut, osDiff, osDone, osCheck, osOk, osFixOf, osPxPct, osSettings,
   OS_MAX, OS_FIX_MAX, OS_PX_PCT_DEF, osPxList, osPxDone, osShopMap, osShopOf,
-  subCardHash, subPostBind, subPostIns,
+  subCardHash, subCardOf, subPostBind, subPostIns,
   /* 8.28（カジの依頼1）まとめて配る（警告・チャンネル名・間隔）。 */
   subWarnsOf, subShipInfo, dcChName, SUB_GAP_MS, SUB_SEND_BUDGET_MS,
   /* 8.43（カジの依頼）モニターの3週間と「今週の配信」の1通。 */

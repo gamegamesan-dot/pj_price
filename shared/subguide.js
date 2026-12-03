@@ -310,6 +310,14 @@
     if (!items.length) return "";
     return items.map(function (x) { return x.ja + " 約 " + yen(Math.floor(x.net / 10) * 10); }).join("／");
   }
+  /* 8.160（カジの依頼）強弱のあるカードの上の段に出す「手残りの目安（メルカリ）」。出せなければ 0（行を出さない）。 */
+  function netMercari(r, opt) {
+    var W = sellMod();
+    if (!W || typeof W.netsOf !== "function") return 0;
+    var g = W.netsOf(r || {}, Object.assign({}, opt || {}, { gdWays: "mercari" }));
+    var it = (g.items || []).filter(function (x) { return x.key === "mercari" && x.net > 0; })[0];
+    return it ? Math.floor(it.net / 10) * 10 : 0;
+  }
   /* 短いカードの行（⚙「プランごとに出す項目」のうち 値動き・ライバル・赤字にならない売値・手残り だけ。
      総合の札・売れ行きは短いカードには出さない・カジの依頼の一覧のとおり）。 */
   var SHORT_JA = { px: "値動き", rival: "ライバル", floor: "赤字にならない売値", net: "手残りの目安" };
@@ -488,6 +496,52 @@
     }
     /* 8.141（カジの依頼）短いカード（⚙「カードの共通の説明文を外す」オン・o.cardShort）は、
        カードから外した前提の説明をここに1回だけ載せる。 */
+    /* 8.160 強弱のあるカード（⚙ subCardBold）の読み方。上の4行・左の帯の色・📦 残りとお一人の上限（数字）。 */
+    if (o.cardBold) {
+      var SWb = sellMod();
+      var hiB = Math.round(num(o.rateHi)) > 0 ? Math.round(num(o.rateHi)) : 50;
+      var qT = "";
+      (plans || []).forEach(function (pp) { if (!qT && pp && s(pp.qText).trim()) qT = s(pp.qText).trim(); });
+      L.push("");
+      L.push("**カードの読み方**");
+      L.push("・**いちばん上の4行** … 💰 見込みの Amazon 粗利・📈 利益率・手残りの目安（メルカリ）・📦 残り。買うかどうかは、まずここを見てください");
+      L.push("・**左の帯の色** … 緑＝利益率 " + hiB + "% 以上／青＝" + hiB + "% 未満／灰＝Amazon の値段が確認中か、送料が目安の品");
+      L.push("・**💰 見込みの Amazon 粗利** … " + GROSS_JA.replace("・", "の見込みです（") + "）");
+      L.push("・**📈 利益率** … 粗利 ÷ 仕入れ価格 です");
+      L.push("・**手残りの目安（メルカリ）** … メルカリで売ったときに手元に残る額の目安です。"
+          + "**手数料・発送の送料・梱包材と、こちらにお支払いの送料**を引いたあとです。"
+          + "Amazon の値段から見た**仮の売値**で出しています（相場は見ていません）。出せない品は行を出しません");
+      L.push("・**📦 残り** … いまの残りの数です（ほかの会員が買うと減ります）。"
+          + (qT ? ("**" + qT + "**です（各リストの説明にも出ています）") : "お一人が買える数はプランごとに決まっています（各リストの説明に出ています）"));
+      L.push("・**仕入れ価格** … 当店からお買い求めいただく値段です（税込・**送料は別**）");
+      L.push("・**Amazon** … Amazon の販売価格です。かっこの中は、どの値段か（カート＝カートの値段・最安＝新品の最安値）と、取った日時です");
+      L.push("・**ジャンル** … ゲーム・フィギュア・グッズのどれか");
+      if (has("sell")) L.push("・**売れ行き** … Amazon のランキングから出した、3か月に売れる回数の**推定**です");
+      if (has("px")) L.push("・**値動き** … これまでの記録の日数・最安値・平均と比べて、いまの Amazon の値段が安いか高いかです");
+      if (has("rival")) L.push("・**ライバル** … 新品の出品者の数です。Amazon 本体が売っているときは「Amazon 本体あり」と出します");
+      if (has("floor")) L.push("・**赤字にならない売値** … " + ((SWb && typeof SWb.pinJa === "function") ? SWb.pinJa(o)
+          : "この値段以上で売れれば赤字になりません") + "。自己配送は梱包材も見ています");
+      L.push("・**🚚 送料** … その商品を**1点**買ったときの会員便の額です（プレミアム会員は送料無料）");
+      L.push("・**🛒 購入する** … ストアの商品ページを開きます");
+      if (s(o.shipTable).trim()) {
+        L.push("");
+        L.push("**会員便の送料（まとめて買うときの目安）**");
+        L.push("・" + s(o.shipTable).trim());
+        L.push("・まとめて買うと、合計の重さで送料が決まります。金額はお会計で確定します");
+      }
+      L.push("・取れていない項目は、その行ごと出しません（当てずっぽうの数字は出しません）");
+      L.push("・**今週の一覧**（各リストのピン留め）の「仕入れ」「粗利」もカードと同じ意味です");
+      L.push("");
+      L.push("**出品できるか**");
+      L.push("・" + LIMIT_JA);
+      L.push("");
+      L.push("**ご注文の流れ**");
+      L.push("・🛒 購入する からストアでお買い求めください（カードの**残り**は、ほかの会員が買うと減ります）");
+      L.push("・**" + dayJa(o.gdCloseDay, "月曜") + "**がそのリストの締めです。"
+        + "**" + dayJa(o.gdShipDay, "火曜") + "**から順に発送します");
+      L.push("・売り切れたカードは「**完売しました**」に変わります");
+      return L.join("\n");
+    }
     if (o.cardShort) {
       var SWs = sellMod();
       L.push("");
@@ -665,7 +719,7 @@
               badgeOf: badgeOf, cardOf: cardOf, badgeText: badgeText,
               /* 8.141 短いカードの行。 */
               SHORT_JA: SHORT_JA, shortOf: shortOf, pxShort: pxShort, rivalShort: rivalShort,
-              floorShort: floorShort, netShort: netShort,
+              floorShort: floorShort, netShort: netShort, netMercari: netMercari,
               /* 8.30 固定メッセージ（共通＋チャンネルごと）。 */
               PIN_MAX: PIN_MAX, DAYS: DAYS, PLAN_ORDER: PLAN_ORDER,
               PLAN_JA: PLAN_JA, dayJa: dayJa, planFirst: planFirst,

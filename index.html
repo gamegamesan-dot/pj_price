@@ -22577,6 +22577,8 @@ function gdPinList(){
   var G=PJ_SUBGUIDE, o=gdCfg();
   /* 8.141 ⚙「カードの共通の説明文を外す」がオンなら、短いカード用の読み方（前提の説明と会員便の送料表）。 */
   o=Object.assign({},o,{ cardShort:!!(($('subCardSlim')||{}).checked),
+    /* 8.160 強弱のあるカードの読み方（上の4行・左の帯の色・📦 残りとお一人の上限）。 */
+    cardBold:!!(($('subCardBold')||{}).checked), rateHi:String(($('subCardRateHi')||{}).value||''),
     shipTable:PJ_SHOPCSV.planShipText('light',subBoxOn()?subBoxTiers():PJ_SHOPCSV.tiersOf(($('mwSubTiers')||{}).value||'')) });
   var plans=SUBPLAN.list(subCfgAll());
   var ones=SUBPLAN.oneList(subCfgAll());

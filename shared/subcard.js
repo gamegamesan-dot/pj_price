@@ -376,10 +376,22 @@
     } else {
       top.push("💰 見込みの Amazon 粗利 確認中（Amazon の値段を確かめています）");
     }
-    /* 「残り◯点」を先に（スマホで折り返しても数が先に見えるように）。上限の文はかっこで後ろに。 */
-    var cap = s(opt.maxText).trim() ? s(opt.maxText).trim().slice(0, 200)
-      : (num(opt.maxQty) > 0 ? ("お一人 " + Math.round(num(opt.maxQty)) + "点まで") : "");
-    top.push("📦 購入できる数：" + (left ? ("残り " + left + "点" + (cap ? ("（" + cap + "）") : "")) : "**完売しました**"));
+    /* 手残りの目安（メルカリ）。出せない品・⚙で手残りを出さないプランは行を出さない。 */
+    var G = guideMod();
+    var gopt = opt.guide || {};
+    var S2 = shopMod();
+    if (S2 && typeof S2.shipWay === "function") {
+      var w2 = S2.shipWay(x, opt), g2 = {};
+      for (var gk in gopt) if (Object.prototype.hasOwnProperty.call(gopt, gk)) g2[gk] = gopt[gk];
+      g2.shipKey = w2.key; g2.shipName = w2.name; g2.shipSure = !!w2.sure;
+      gopt = g2;
+    }
+    var want = (G && typeof G.itemsOf === "function") ? G.itemsOf(s(opt.planKey), gopt) : [];
+    var stale = !!(G && typeof G.badgeOf === "function" && (G.badgeOf(x, gopt, opt.now) || {}).stale);
+    var nm = (!stale && want.indexOf("net") >= 0 && G && typeof G.netMercari === "function") ? G.netMercari(x, gopt) : 0;
+    if (nm > 0) top.push("手残りの目安：メルカリ 約 " + yen(nm));
+    /* 📦 は「残り◯点」だけ（お一人の上限は #はじめに と各リストの説明に載せる・カジの依頼）。 */
+    top.push("📦 " + (left ? ("残り " + left + "点") : "**完売しました**"));
     /* ② 区切りの下：補足（普通の太さ）。 */
     var px = "仕入れ価格 " + yen(x.price);
     if (num(x.amz_price) > 0) px += "／Amazon " + yen(x.amz_price) + amzShort(x);
@@ -391,16 +403,6 @@
     else if (kj) sub.push("機種：" + s(kj).slice(0, 60));
     if (s(x.cond).trim())
       sub.push("状態：" + mdShort(s(x.cond).trim() + (s(x.cond_note).trim() ? ("（" + s(x.cond_note).trim() + "）") : "")).slice(0, 200));
-    var G = guideMod();
-    var gopt = opt.guide || {};
-    var S2 = shopMod();
-    if (S2 && typeof S2.shipWay === "function") {
-      var w2 = S2.shipWay(x, opt), g2 = {};
-      for (var gk in gopt) if (Object.prototype.hasOwnProperty.call(gopt, gk)) g2[gk] = gopt[gk];
-      g2.shipKey = w2.key; g2.shipName = w2.name; g2.shipSure = !!w2.sure;
-      gopt = g2;
-    }
-    var want = (G && typeof G.itemsOf === "function") ? G.itemsOf(s(opt.planKey), gopt) : [];
     if (G && want.indexOf("badge") >= 0 && typeof G.badgeOf === "function") {
       var bd = G.badgeOf(x, gopt, opt.now);
       if (bd && bd.ok && s(bd.mark))
@@ -415,7 +417,8 @@
       }
     }
     var sl = (G && typeof G.shortOf === "function") ? G.shortOf(x, gopt, s(opt.planKey), opt.now) : [];
-    for (var i = 0; i < sl.length; i++) sub.push(sl[i].name + "：" + mdShort(sl[i].value).slice(0, 300));
+    /* 手残りの目安は上の段に出したので、区切りの下には出さない（2回出さない）。 */
+    for (var i = 0; i < sl.length; i++) if (s(sl[i].name) !== "手残りの目安") sub.push(sl[i].name + "：" + mdShort(sl[i].value).slice(0, 300));
     sub.push("🚚 送料：" + mdShort(opt.compact ? shipOne(x, opt) : shipText(x, opt)).slice(0, 300));
     if (s(x.note).trim()) sub.push("メモ：" + mdShort(x.note).slice(0, 300));
     if (!opt.slim && pct !== null && G && typeof G.grossNote === "function")

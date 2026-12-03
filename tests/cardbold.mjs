@@ -29,9 +29,11 @@ console.log('=== ② 並べ方・太字・枠・絵文字 ===');
   const e=C.card(base,Object.assign({},O,{ bold:true }));
   const L=e.description.split('\n');
   console.log(L.map((l)=>'   '+l).join('\n'));
-  ok(L[0]==='💰 見込みの Amazon 粗利 **`¥2,506`**'&&L[1]==='📈 利益率 **125%**'&&/^📦 購入できる数：残り 5点（お一人 2点まで）$/.test(L[2])&&L[3]===C.BOLD_SEP,'★★★いちばん上に粗利・利益率・購入できる数、そのあと区切りの線');
-  const below=L.slice(4).join('\n');
-  ok(/^仕入れ価格 ¥2,000／Amazon ¥5,800/.test(L[4])&&/JAN `4902370550733`/.test(below)&&/ジャンル：ゲーム/.test(below)&&/🚚 送料：/.test(below)&&/🛒 \[購入する\]\(https:\/\/example\.myshopify\.com\/products\/sub-4902370550733\)/.test(below),'★★★区切りの下に補足（仕入れ価格・Amazon・JAN・ジャンル・送料・購入）');
+  ok(L[0]==='💰 見込みの Amazon 粗利 **`¥2,506`**'&&L[1]==='📈 利益率 **125%**'&&/^手残りの目安：メルカリ 約 ¥[\d,]+$/.test(L[2])&&L[3]==='📦 残り 5点'&&L[4]===C.BOLD_SEP,'★★★いちばん上に 粗利 → 利益率 → 手残りの目安（メルカリ）→ 📦 残り の4行、そのあと区切りの線');
+  const below=L.slice(5).join('\n');
+  ok(!/手残りの目安/.test(below)&&(e.description.match(/手残りの目安/g)||[]).length===1,'★★★手残りの目安は上の段だけ（区切りの下に2回出さない）');
+  ok(!/お一人/.test(e.description),'★★★📦 は「残り◯点」だけ（お一人の上限はカードに出さない）');
+  ok(/^仕入れ価格 ¥2,000／Amazon ¥5,800/.test(L[5])&&/JAN `4902370550733`/.test(below)&&/ジャンル：ゲーム/.test(below)&&/🚚 送料：/.test(below)&&/🛒 \[購入する\]\(https:\/\/example\.myshopify\.com\/products\/sub-4902370550733\)/.test(below),'★★★区切りの下に補足（仕入れ価格・Amazon・JAN・ジャンル・送料・購入）');
   const bolds=(e.description.match(/\*\*[^*]+\*\*/g)||[]);
   ok(bolds.length===2&&bolds[0]==='**`¥2,506`**'&&bolds[1]==='**125%**','★★★太字は粗利と利益率だけ');
   const emo=(e.description.match(/\p{Extended_Pictographic}/gu)||[]);
@@ -64,10 +66,23 @@ console.log('=== ④ 無料の人のカード・1点もの・完売 ===');
   const one=C.card(Object.assign({},base,{ one_id:7, cond:'中古', cond_note:'箱にキズ', note:'限定版' }),Object.assign({},O,{ bold:true, picUrl:'attachment://p.jpg' }));
   ok(/状態：中古（箱にキズ）/.test(one.description)&&/メモ：限定版/.test(one.description)&&/products\/one-7/.test(one.description)&&one.image.url==='attachment://p.jpg','★★1点もの（状態・メモ・写真・購入リンク）');
   const so=C.card(Object.assign({},base,{ left:0 }),Object.assign({},O,{ bold:true }));
-  ok(/📦 購入できる数：\*\*完売しました\*\*/.test(so.description)&&/🛒 \*\*完売しました\*\*/.test(so.description),'★完売');
+  ok(/📦 \*\*完売しました\*\*/.test(so.description)&&/🛒 \*\*完売しました\*\*/.test(so.description),'★完売');
   ok(C.cardLen(C.card(base,Object.assign({},O,{ bold:true })))<1500,'★1枚の字数は控えめ（1通に10枚入る）');
   const all=C.card(base,Object.assign({},O,{ bold:true, maxText:'お一人 ライト1点・スタンダード2点・プレミアム5点まで' }));
-  ok(/📦 購入できる数：残り 5点（お一人 ライト1点・スタンダード2点・プレミアム5点まで）/.test(all.description),'★★「残り◯点」を先に（全件の上限の文はかっこで後ろ・スマホで折り返しても数が先）');
+  ok(/\n📦 残り 5点\n/.test(all.description)&&!/お一人/.test(all.description),'★★★全件のチャンネルも「📦 残り◯点」だけ（上限の文は出さない）');
+  const nn=C.card(Object.assign({},base,{ amz_price:0, gross:null }),Object.assign({},O,{ bold:true }));
+  ok(!/手残りの目安/.test(nn.description),'★★メルカリの手残りが出せない品は、その行を出さない');
+}
+
+console.log('=== ④b #はじめに の読み方（⚙が入のとき）===');
+{
+  const G=(await import('../shared/subguide.js')).default;
+  const plans=[{ key:'all', qText:'お一人 ライト1点・スタンダード2点・プレミアム5点まで' }];
+  const tx=G.pinCommon({ cardBold:true, rateHi:'60' },plans);
+  console.log(tx.split('\n').filter((l)=>/いちばん上|左の帯|📦|手残り/.test(l)).map((l)=>'   '+l).join('\n'));
+  ok(/いちばん上の4行/.test(tx)&&/緑＝利益率 60% 以上／青＝60% 未満／灰＝/.test(tx)&&/📦 残り\*\* … いまの残りの数です.*\*\*お一人 ライト1点・スタンダード2点・プレミアム5点まで\*\*です/.test(tx),'★★★上の4行・左の帯の色（⚙の境目）・📦 残りとお一人の上限（数字）を #はじめに に');
+  ok(/手残りの目安（メルカリ）/.test(tx)&&!/購入できる数/.test(tx),'★★手残りの目安（メルカリ）の説明・「購入できる数」の古い言い方は出さない');
+  ok(!/いちばん上の4行/.test(G.pinCommon({ cardShort:true },plans)),'★⚙が切なら今までの読み方のまま');
 }
 
 console.log('=== ⑤ Worker：⚙をつなぐ・見本 ===');
@@ -98,6 +113,11 @@ console.log('=== ⑤ Worker：⚙をつなぐ・見本 ===');
   const env2=makeEnv({ DISCORD_OPS_WEBHOOK_URL:'https://discord.com/api/webhooks/1/ops' });
   const r2=await W.jobSubCardSample(env2);
   ok(!r2.ok&&r2.error==='no_rows','★出ている品が無いとき');
+  /* ⚙を入にすると、出ているカードもカードの指紋（card_h）が変わるので、次の配信でまとめて書き換わる。 */
+  const rw=(await W.subRows(env,cfg0))[0];
+  const p0=cfg0.plans.find((q)=>q.key==='all')||cfg0.plans[0];
+  const h0=W.subCardHash(W.subCardOf(rw,p0,cfg0)), h1=W.subCardHash(W.subCardOf(rw,p0,Object.assign({},cfg0,{ cardBold:true })));
+  ok(h0&&h1&&h0!==h1,'★★★⚙を入にするとカードの指紋が変わる（出ているカードも次の配信でまとめて新しい形に書き換わる）');
   const src=fs.readFileSync(new URL('../proxy-sync/worker.js',import.meta.url),'utf8');
   ok((src.match(/bold: !!(cfg|\(cfg \|\| \{\}\)|fc\.cfg)\.cardBold/g)||[]).length===3,'★★#リスト-全件・ジャンル（subCardOf）・#目玉商品（oneCardOf）・#試し-無料10点（jobSubFree）の3か所に⚙をつなぐ');
 }
