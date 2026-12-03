@@ -12374,6 +12374,8 @@ function subRowMap(r, cfg) {
   return {
     jan: String(r.jan || ""),
     name: String(r.amz_name || r.mw_name || ""),
+    /* 8.156 Amazon の名前が英語だけの品を確かめる MW の名前（Amazon の名前を使っている行だけ・運営の判定用）。 */
+    name_alt: String(r.amz_name || "") ? String(r.mw_name || "") : "",
     asin: String(r.asin || ""),
     kishu: String(r.kishu || ""),
     price: Number(r.price) || 0,
@@ -14127,6 +14129,8 @@ function subShipInfo(x, cfg) {
   return { key: w.key, name: w.name, sure: !!w.sure, why: w.why,
            /* 8.153 送料の目安で決めた品（採寸が取れるまで）。 */
            guess: !!w.guess,
+           /* 8.156 BOX・大型の目安（80サイズ）で決めた品。 */
+           guess_big: !!w.big,
            grams: g, yen1: yen1, warn: warn,
            /* 8.81 箱もの（送料用の重さ）か・実際の重さ・実額。 */
            box: boxed, real_g: Math.round(SHOPCSV.realG(x, o)),
@@ -14178,12 +14182,24 @@ function subAutoWhyDetail(raw, rows, cfg) {
   const gm = SUBPLAN.genreMap({});
   const big = SHOPCSV.GUESS_NG;
   const out = { name: { n: 0, short: 0, ascii: 0, mw_ok: 0, by_g: {} },
-                no_dim: { n: 0, only: 0, g1000: 0, g500: 0, glow: 0, gnull: 0, only_g1000: 0, big: 0, big_only_g1000: 0, by_g: {} },
-                loss: { n: 0, mfn: 0 } };
+                no_dim: { n: 0, only: 0, g1000: 0, g500: 0, glow: 0, gnull: 0, only_g1000: 0, big: 0, big_only_g1000: 0, by_g: {},
+                          /* 8.156 ⚙で BOX・大型の目安を入にしたら：通る（big_if）・送料を引くと足りない（big_if_low）・ジャンルごと */
+                          big_if: 0, big_if_low: 0, big_if_by_g: {} },
+                loss: { n: 0, mfn: 0 },
+                /* 8.156 MW の日本語の名前で確かめて止めなかった品（mw）・そのうち通った品（mw_ok_n）・海外版の言葉で止めた品（oversea） */
+                name_mw: { mw: 0, mw_ok_n: 0, oversea: 0, by_g: {} } };
   const add = (m, k) => { m[k] = (m[k] || 0) + 1; };
   for (let i = 0; i < rows.length; i++) {
     const x = rows[i] || {}, r = raw[i] || {};
     const why = x.why || [];
+    const nw = SUBAUTO.nameWhy(x.name, x.name_alt);
+    if (SUBAUTO.nameBad(x.name) === "ascii" && !nw) {
+      out.name_mw.mw++;
+      if (!why.length) { out.name_mw.mw_ok_n++; add(out.name_mw.by_g, SUBPLAN.genreOf(x, gm).g); }
+    }
+    if (nw === "oversea") out.name_mw.oversea++;
+    if (Number(x.big_if) === 1) { out.no_dim.big_if++; add(out.no_dim.big_if_by_g, SUBPLAN.genreOf(x, gm).g); }
+    else if (Number(x.big_if) === 2) out.no_dim.big_if_low++;
     if (!why.length) continue;
     const g = SUBPLAN.genreOf(x, gm).g;
     if (why.indexOf("name") >= 0) {
@@ -15396,9 +15412,45 @@ function subAutoRow(r, cfg, ctx) {
   } else {
     x.fit = !!fit.ok;
   }
+  /* 8.156（カジの依頼）BOX・大型の目安（80サイズ）で送り方を決めた品は、
+     **80サイズの送料を引いても**粗利の最低ラインを超える品だけ通す（足りなければ「目標利益の下限を下回る」）。 */
+  x.ship_big = !!sh.guess_big;
+  if (x.ship_big) {
+    const bigShip = subBigShipYen(sh, cfg);
+    const f2 = bigShip > 0 ? SUBPX.fitOf(amzPx, x.fee_total + bigShip, price, ctx.px) : { ok: false };
+    x.big_ship = bigShip;
+    x.fit = !!(x.fit && f2.ok);
+  }
   x.why = SUBAUTO.gate(Object.assign({}, x, { amz_price: amzPx }),
     { needPic: ctx.needPic });
+  /* 8.156 診断用：⚙で BOX・大型の目安を入にしたら通るか（採寸だけで止まっている行・数だけ）。 */
+  x.big_if = 0;
+  if (!x.ship_sure && x.why.length === 1 && x.why[0] === "no_dim") {
+    const gOn = Object.assign({}, cfg.shipGuess || SHOPCSV.guessOptOf({}));
+    gOn.big = Object.assign({}, gOn.big || {}, { on: true });
+    const cfgIf = Object.assign({}, cfg, { shipGuess: gOn });
+    const shIf = subShipInfo(x, cfgIf);
+    if (shIf.guess_big) {
+      const yIf = subBigShipYen(shIf, cfg);
+      const fIf = yIf > 0 ? SUBPX.fitOf(amzPx, x.fee_total + yIf, price, ctx.px) : { ok: false };
+      /* 手残りで見る設定なら、80サイズの送料で手残りも出し直す（入にしたときと同じ見方）。 */
+      let okIf = !!x.fit;
+      if (ctx.netOn) {
+        const bsIf = (cfg.netBuyShip === false) ? 0 : Math.max(0, Math.round(Number(shIf.yen1) || 0));
+        const ntIf = (amzPx > 0 && x.fee_total > 0 && price > 0)
+          ? subNetOf(Object.assign({}, x, { buy_ship: bsIf }), cfgIf) : null;
+        okIf = ntIf !== null && ntIf >= ctx.cutNet
+          && (!ctx.rateOn || (fit.pct !== null && fit.pct !== undefined && fit.pct >= ctx.cutRate));
+      }
+      x.big_if = (fIf.ok && okIf) ? 1 : 2;   // 1 通る・2 送料を引くと粗利（手残り）が足りない
+    }
+  }
   return x;
+}
+/* 8.156 BOX・大型の目安で引く送料（円）。80サイズの実額（⚙）と会員便の1点ぶんの大きい方
+   （取り違えで赤字にしないため）。どちらも分からなければ 0（＝通さない）。 */
+function subBigShipYen(sh, cfg) {
+  return Math.max(0, Math.round(Number((sh || {}).cost) || 0), Math.round(Number((sh || {}).yen1) || 0));
 }
 /* 画面と報告に出す1行（会員に見せない項目もあるので**運営だけ**）。 */
 function subAutoView(x, extra) {
@@ -15558,11 +15610,14 @@ async function jobSubAuto(env, opt) {
     res.ok_n = okRows.length;
     /* 8.153 送料の目安（採寸が無い小さなグッズ）で通った件数（診断・画面で分かるように）。 */
     res.guess_n = okRows.filter((x) => x.ship_guess).length;
+    /* 8.156 うち BOX・大型の目安（80サイズ）で通った件数と、MW の日本語の名前で確かめて通った件数。 */
+    res.guess_big_n = okRows.filter((x) => x.ship_big).length;
+    res.name_mw_n = okRows.filter((x) => SUBAUTO.nameBad(x.name) === "ascii").length;
     /* 8.154（カジの相談）止まった理由の内訳（数だけ）。診断（d1-diag --auto-why）が読めるように控える。 */
     try {
       res.why_detail = subAutoWhyDetail(raw, rows, cfg);
       await stateSet(env, SUB_AUTO_WHY, JSON.stringify(Object.assign({ at: nowIso(), dry: !!dry, cand_n: res.cand_n, ok_n: res.ok_n,
-        guess_n: res.guess_n }, res.why_detail))).run();
+        guess_n: res.guess_n, guess_big_n: res.guess_big_n, name_mw_n: res.name_mw_n }, res.why_detail))).run();
     } catch (e) { run.notes.push("sub-auto-why: " + String((e && e.message) || e).slice(0, 120)); }
     /* 振り分けの決まり（shared/subplan.js の whyNot）で対象外になる行。
        止めた行とは別に、件数だけ報告する。 */

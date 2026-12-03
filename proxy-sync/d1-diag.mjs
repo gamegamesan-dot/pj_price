@@ -327,7 +327,12 @@ export function autoWhyDetailText(v) {
       + "／500未満 " + (d.glow || 0) + "／分からない " + (d.gnull || 0),
     "　採寸だけで止まって粗利 1,000円以上 " + (d.only_g1000 || 0) + "件（うち BOX・大・ぬいぐるみ など大きさに幅がある言葉 " + (d.big_only_g1000 || 0) + "）／"
       + byg(d.by_g, (x) => (x.only_g1000 || 0) + "（no_dim " + (x.n || 0) + "）"),
-    "loss " + (l.n || 0) + "件（うち「自分で発送」の手数料で見た品 " + (l.mfn || 0) + "）"
+    "loss " + (l.n || 0) + "件（うち「自分で発送」の手数料で見た品 " + (l.mfn || 0) + "）",
+    /* 8.156 MW の日本語の名前で確かめた品・BOX・大型の目安（⚙を入にしたら） */
+    "8.156 MW の日本語の名前で確かめて name で止めなかった " + ((o.name_mw || {}).mw || 0) + "件・うち通った " + ((o.name_mw || {}).mw_ok_n || 0)
+      + "（" + (byg((o.name_mw || {}).by_g, (x) => x) || "なし") + "）・海外版の言葉で止めた " + ((o.name_mw || {}).oversea || 0),
+    "8.156 BOX・大型の目安（80サイズ）：いま通った " + (o.guess_big_n || 0) + "件／⚙を入にしたら通る " + (d.big_if || 0) + "件（"
+      + (byg(d.big_if_by_g, (x) => x) || "なし") + "）・80サイズの送料を引くと粗利が足りない " + (d.big_if_low || 0) + "件"
   ];
 }
 export const KISHU_LOOK = ["MH4", "ETC", "GA", "MOBE", "NSHD", "STAT", "STOW", "TTBK"];

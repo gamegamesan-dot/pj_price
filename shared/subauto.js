@@ -193,6 +193,29 @@
     return "";
   }
 
+  /* ---- 8.156（カジの依頼）Amazon の名前が英語だけの品は、MW の日本語の名前で確かめる ----
+       ・Amazon の名前が「英数字だけ」（ascii）で、MW の名前が崩れていない（日本語がある・短すぎない）品は止めない
+       ・ただし、Amazon の名前か MW の名前に**海外版の言葉**（海外版・輸入版・アジア版・北米版・EU版・Import・Asia など）が
+         ある品は、商品違いのおそれがあるので今までどおり止める
+       ・短すぎる品、どちらの名前にも日本語が無い品は止めたまま
+     返りは nameBad と同じ（'' なら止めない）＋ 'oversea'（海外版の言葉で止めた）。 */
+  var OVERSEA_JA = ["海外版", "輸入版", "アジア版", "北米版", "EU版", "ＥＵ版", "欧州版", "ヨーロッパ版", "韓国版", "中国版",
+    "香港版", "台湾版", "英語版", "US版", "ＵＳ版", "UK版", "並行輸入"];
+  var OVERSEA_RE = /(^|[^A-Za-z])(import|imported|asia|asian|eu|europe|european|usa|us|uk|pal|north\s*america|international|korea|korean|chinese|hong\s*kong|taiwan)($|[^A-Za-z])/i;
+  function overseaOf(name) {
+    var t0 = s(name);
+    for (var i = 0; i < OVERSEA_JA.length; i++) if (t0.indexOf(OVERSEA_JA[i]) >= 0) return OVERSEA_JA[i];
+    var m = t0.match(OVERSEA_RE);
+    return m ? m[2] : "";
+  }
+  function nameWhy(name, alt) {
+    var nb = nameBad(name);
+    if (nb !== "ascii" || alt === undefined || alt === null || !s(alt)) return nb;
+    if (nameBad(alt)) return nb;
+    if (overseaOf(name) || overseaOf(alt)) return "oversea";
+    return "";
+  }
+
   /* ---- 配信前のチェック ----
      1つでも当たった行は配信しない。**並びは見る順**（先のものが主な理由）。
        code  … 記号（D1 の控えと画面の絞り込みに使う）
@@ -248,7 +271,8 @@
       if (v !== null && v < 0) out.push("loss");
       else if (!r.fit) out.push("low");
     }
-    if (nameBad(r.name)) out.push("name");
+    /* 8.156 name_alt … MW の名前（Amazon の名前を使っている行だけ）。 */
+    if (nameWhy(r.name, r.name_alt)) out.push("name");
     var nm = s(r.name);
     var poster = false;
     for (var i = 0; i < POSTER.length; i++)
@@ -266,7 +290,7 @@
         return "出さない種類（" + s(row.ng_kind) + "）";
       if (c === "name" && row)
         return whyJa(c) + (nameBad(row.name) === "short" ? "（短すぎる）"
-          : "（英数字だけ）");
+          : (nameWhy(row.name, row.name_alt) === "oversea" ? "（英数字だけ・海外版の言葉）" : "（英数字だけ）"));
       return whyJa(c);
     }).join("／");
   }
@@ -442,6 +466,7 @@
               isNight: isNight, hoursOf: hoursOf, hoursText: hoursText,
               dueOf: dueOf, slotOf: slotOf, nextOf: nextOf, maxOf: maxOf,
               NAME_MIN: NAME_MIN, nameBad: nameBad,
+              nameWhy: nameWhy, overseaOf: overseaOf, OVERSEA_JA: OVERSEA_JA,
               WHY: WHY, POSTER: POSTER, whyOf: whyOf, whyJa: whyJa,
               gate: gate, whyText: whyText, tally: tally,
               tallyLines: tallyLines, capPick: capPick, lowest: lowest,

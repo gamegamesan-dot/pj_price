@@ -396,6 +396,8 @@
     var cm3 = num(r.size_cm3);
     /* 8.153 容積だけの行も、小さくて軽いグッズなら目安を使う（容積の目安は sure にならないため）。 */
     if (cm3 > 0 && guessWay(r, o)) return guessWay(r, o);
+    /* 8.156 容積だけの行も、BOX・大型の目安（⚙ 既定は切）。80サイズに入らない容積なら使わない。 */
+    if (cm3 > 0 && guessBigWay(r, o)) return guessBigWay(r, o);
     if (cm3 > 0) {
       var e = cm3 <= 2500 ? SHIP_WAYS[2]
         : (cm3 <= 8000 ? SHIP_WAYS[3]
@@ -408,6 +410,9 @@
     /* 8.153（カジの依頼）採寸が無い**小さくて軽いグッズ**は、商品名の言葉で送り方の目安を出す（⚙ guess）。 */
     var gw = guessWay(r, o);
     if (gw) return gw;
+    /* 8.156（カジの依頼）採寸が無い **BOX・大型の品** は、80サイズ（重さ1段階上）の目安（⚙ subGuessBigOn・既定は切）。 */
+    var gb = guessBigWay(r, o);
+    if (gb) return gb;
     /* 何も分からない。タグだけは今までどおり重さで分ける。 */
     return { key: "", name: "", thin: !!(g && g <= 250), sure: false,
              why: g ? ("重さ " + g + "g だけ（採寸がありません）")
@@ -424,6 +429,54 @@
     "アクリルチャーム", "ステッカー", "ブロマイド", "マグネット", "キーホルダー", "ラバーストラップ", "ラバスト", "ポストカード"];
   var GUESS_NG = ["BOX", "ＢＯＸ", "ボックス", "セット", "コンプリート", "全種", "アソート", "大", "BIG", "ビッグ",
     "ぬいぐるみ", "タペストリー", "クッション", "抱き枕", "フィギュア"];
+  /* 8.156（カジの依頼）BOX・大型の品の送料の目安（⚙ subGuessBigOn・既定は切）。
+       ・使うのは BIG_OK の言葉（BOX・セット・ぬいぐるみ など）があって、BIG_NG の言葉
+         （特大・BIG・メガ など 80サイズに収まらなさそうな言葉）が無い品だけ
+       ・ぬいぐるみ・クッションに「大」「L」が付く品（大きいぬいぐるみ）、商品名に 40cm 以上の寸法がある品、
+         容積が 80サイズを超える品、重さが 5kg を超える品も外す
+       ・送り方は宅配便（80サイズ）、重さは会員便の段の1段階上
+       ・自動配信では、80サイズの送料を引いても粗利の最低ラインを超える品だけ通す（pj-sync） */
+  var BIG_OK = ["BOX", "ＢＯＸ", "ボックス", "セット", "コンプリート", "全種", "アソート", "大", "ぬいぐるみ",
+    "タペストリー", "クッション", "フィギュア"];
+  var BIG_NG = ["特大", "超特大", "BIG", "ＢＩＧ", "ビッグ", "メガ", "ジャンボ", "ギガ", "等身大", "抱き枕", "大型",
+    "カートン"];
+  var BIG_CM = 40;                 // 商品名にこれ以上の寸法（cm）があれば外す
+  var BIG_CM3 = 19000;             // 容積がこれを超えれば外す（80サイズ＝3辺の合計 80cm の目安）
+  var BIG_G = 5000;                // 重さがこれを超えれば外す（80サイズの重さの上限）
+  /* 大きいぬいぐるみ・クッション（「大」「L」「Ｌ」が付く）。 */
+  function plushBig(nm) {
+    var t0 = s(nm);
+    if (!/ぬいぐるみ|クッション/.test(t0)) return false;
+    return /大|(^|[^A-Za-z])L($|[^A-Za-z])|Ｌ/.test(t0);
+  }
+  /* 大きいサイズの記号（XL・XXL・LL）と大きなスケール（1/2・1/3・1/4・1/6）。
+     言葉の一覧（部分一致）では「Collection」の ll や「1/24」に当たるので、ここで区切って見る。 */
+  function sizeBig(nm) {
+    var t0 = s(nm);
+    return /(^|[^A-Za-z])(XXL|XL|LL)($|[^A-Za-z])/.test(t0)
+      || /(^|[^0-9])1\s*\/\s*[2346]($|[^0-9])/.test(t0);
+  }
+  function cmOver(nm) {
+    var re = /(\d{2,3}(?:\.\d+)?)\s*(?:cm|ｃｍ|センチ)/gi, m;
+    var t0 = s(nm).replace(/[０-９．]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); });
+    while ((m = re.exec(t0))) if (num(m[1]) >= BIG_CM) return true;
+    return false;
+  }
+  function guessBigWay(it, opt) {
+    var o = opt || {}, gp = o.guess, bp = gp && gp.big;
+    if (!bp || !bp.on) return null;
+    var r = it || {};
+    var nm = s(r.name);
+    if (!nm || hasAny(nm, bp.ng) || !hasAny(nm, bp.ok)) return null;
+    if (plushBig(nm) || sizeBig(nm) || cmOver(nm)) return null;
+    if (num(r.size_cm3) > BIG_CM3) return null;
+    if (num(r.size_g) > BIG_G) return null;
+    var w = wayOf("box80");
+    var g0 = Math.round(num(r.size_g) || 2000);
+    var g1 = Math.round(tierUp(g0, o.tiers));
+    return { key: w.key, name: w.name, thin: false, sure: true, guess: true, big: true, g: g1,
+             why: "送料の目安（商品名「" + hasAny(nm, bp.ok) + "」・80サイズ・採寸が取れるまで）", way: w };
+  }
   function guessWords(v, d) {
     /* 空（未設定・消した）は既定の言葉。⚙では一覧を書き換えて足し引きする。 */
     if (v === undefined || v === null || !s(v).trim()) return d.slice();
@@ -433,7 +486,10 @@
     var o = cfg || {};
     var on = (o.subGuessOn === undefined || o.subGuessOn === null || o.subGuessOn === "") ? true
       : !!(o.subGuessOn === true || o.subGuessOn === 1 || o.subGuessOn === "1" || o.subGuessOn === "true");
-    return { on: on, ok: guessWords(o.subGuessOk, GUESS_OK), ng: guessWords(o.subGuessNg, GUESS_NG) };
+    /* 8.156 BOX・大型の目安は**既定は切**（⚙ subGuessBigOn を入にしたときだけ）。 */
+    var bon = !!(o.subGuessBigOn === true || o.subGuessBigOn === 1 || o.subGuessBigOn === "1" || o.subGuessBigOn === "true");
+    return { on: on, ok: guessWords(o.subGuessOk, GUESS_OK), ng: guessWords(o.subGuessNg, GUESS_NG),
+             big: { on: bon, ok: guessWords(o.subGuessBigOk, BIG_OK), ng: guessWords(o.subGuessBigNg, BIG_NG) } };
   }
   function sgMod2() {
     var g = (typeof globalThis !== "undefined") ? globalThis : root;
@@ -1444,6 +1500,7 @@
     tiersOf: tiersOf, SHIP_WAYS: SHIP_WAYS, SHIP_UNSURE: SHIP_UNSURE,
     wayOf: wayOf, dimsOf: dimsOf, wayFits: wayFits, fitWay: fitWay,
     thinKishu: thinKishu, isThinKind: isThinKind, shipWay: shipWay, guessWay: guessWay, guessOptOf: guessOptOf, GUESS_OK: GUESS_OK, GUESS_NG: GUESS_NG,
+    guessBigWay: guessBigWay, BIG_OK: BIG_OK, BIG_NG: BIG_NG, BIG_CM: BIG_CM,
     cpFits: cpFits, PACK_TXT: PACK_TXT,
     shipUnit: shipUnit, shipLine: shipLine,
     CP: CP, NOTE_JA: NOTE_JA, kishuJa: kishuJa,
