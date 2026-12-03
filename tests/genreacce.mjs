@@ -29,6 +29,18 @@ console.log('=== ① 周辺機器の見分け方 ===');
   ok(SUBPLAN.genreOf({ kishu:'XYZ' },SUBPLAN.genreMap({ subGenreMap:'XYZ=周辺機器' })).g==='acce','★記号の表で「記号=周辺機器」');
 }
 
+console.log('=== ①b #その他 だった記号の寄せ先（8.155・カジの決定・既定の表）===');
+{
+  const gm=SUBPLAN.genreMap({});
+  const g=(r)=>SUBPLAN.genreOf(r,gm).g;
+  ok(g({ kishu:'STAT', name:'キャラ ボールペン' })==='goods'&&g({ kishu:'MOBE', name:'スマホリング' })==='goods','★★★STAT・MOBE はグッズ');
+  ok(g({ kishu:'NSHD', name:'謎の品' })==='acce'&&g({ kishu:'NSHD', name:'Joy-Con (L)/(R)' })==='acce','★★★NSHD は周辺機器');
+  ok(g({ kishu:'NSHD', name:'Nintendo Switch 本体 有機ELモデル' })==='game'&&g({ kishu:'NSHD', name:'Nintendo Switch 2 本体' })==='game','★★★NSHD でも本体は #ゲーム');
+  ok(g({ kishu:'NSHD', name:'Switch 本体 収納ケース' })==='acce'&&g({ kishu:'NSHD', name:'Switch 本体カバー' })==='acce'&&g({ kishu:'NSHD', name:'本体保護フィルム' })==='acce','★★本体カバー・本体収納ケース・保護フィルムは周辺機器のまま');
+  ok(['TTBK','GA','STOW','MH4','ETC'].every((k)=>g({ kishu:k, name:'謎' })==='other'),'★TTBK・GA・STOW・MH4・ETC はそのまま（#その他）');
+  ok(SUBPLAN.genreOf({ kishu:'STAT', name:'X' },SUBPLAN.genreMap({ subGenreMap:'NS=ゲーム' })).g==='other','★⚙の表を入れたときは⚙の表（既定の表は使わない・今までどおり）');
+}
+
 console.log('=== ② チャンネル（空のジャンルは全件）===');
 {
   const st={ subAllOn:true, subChAll:'900', subChAllGame:'901', subChAllAcce:'902' };

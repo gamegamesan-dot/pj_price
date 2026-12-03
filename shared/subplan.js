@@ -213,6 +213,11 @@
   /* 弱い言葉があっても周辺機器にしない言葉（アクリルペンスタンド・キーホルダーのようなグッズ）。 */
   var ACCE_NOT = ["アクリル", "ペン", "キーホルダー", "ぬいぐるみ", "缶バッジ", "ラバー", "ステッカー", "ポスター", "タペストリー"];
   var ACCE_PT = /VIDEO_GAME_CONTROLLER|VIDEO_GAME_ACCESSOR|HEADPHONES|ELECTRONIC_CABLE|CHARGING_ADAPTER|POWER_BANK|SCREEN_PROTECTOR|CARRYING_CASE/;
+  function hontaiOf(name, cfg) {
+    var nm = s(name);
+    if (nm.indexOf("本体") < 0) return false;
+    return !hasWord(nm, acceWords(cfg)) && !hasWord(nm, ACCE_WEAK) && !hasWord(nm, ["フィルム", "保護"]);
+  }
   function acceWords(cfg) {
     var add = s((cfg || {}).subAcceWords).split(/[、,\n\r]+/).map(function (x) { return x.trim(); }).filter(Boolean);
     return ACCE_STRONG.concat(add);
@@ -255,6 +260,12 @@
     }
     out.push("b2cchara_goods=グッズ");
     out.push("character goods=グッズ");
+    /* 8.155（カジの決定・2026-12-03）#その他 に入っていた記号の寄せ先。
+       STAT（キャラものの文具）・MOBE（スマホ用のキャラグッズ）はグッズ、NSHD（Switch の本体・周辺機器）は周辺機器
+       （本体は genreOf の「本体」の決まりで #ゲーム）。TTBK・GA・STOW・MH4・ETC はそのまま（#その他）。 */
+    out.push("STAT=グッズ");
+    out.push("MOBE=グッズ");
+    out.push("NSHD=周辺機器");
     return out.join("\n");
   }
   function genreWord(v) {
@@ -288,6 +299,9 @@
     var k = s(r.kishu).trim().toLowerCase();
     /* 8.151 周辺機器を先に見る（ゲーム機の記号で売られているコントローラーなどがあるため）。
        ⚙の表で「記号=周辺機器」と決めた記号は、表のとおり。 */
+    /* 8.155（カジの決定）周辺機器の記号（NSHD など）でも、**本体**（Switch 本体・Switch 2 本体 など）は #ゲーム。
+       「本体カバー」「本体保護フィルム」「本体収納ケース」のような周辺機器の言葉がある品は周辺機器のまま。 */
+    if (k && m[k] === "acce" && hontaiOf(r.name, cfg)) return { g: "game", by: "商品名（本体）" };
     if (k && m[k] === "acce") return { g: "acce", by: "機種" };
     var S = sgMod();
     var kd0 = (S && typeof S.kindOf === "function") ? S.kindOf(s(r.name), {}) : null;
