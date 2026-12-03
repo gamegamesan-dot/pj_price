@@ -12542,6 +12542,20 @@ function subSellQ3(x, cfg) {
     return Math.max(0, Math.round(Number(e.q3) || 0));
   } catch (e) { return 0; }
 }
+/* 8.158 売れ行きの目安（3か月の販売数・出どころ mw＝MW の在庫の減り／amz＝Amazon の順位／''＝分からない）。 */
+function subSellInfo(x, cfg) {
+  try {
+    const e = RANKSPD.estOf(Object.assign({}, x, { genre: MWFEE.genreOf(x) }), (cfg || {}).rank_spd || null);
+    return { q3: Math.max(0, Math.round(Number(e.q3) || 0)), src: String(e.src || "") };
+  } catch (e) { return { q3: 0, src: "" }; }
+}
+/* 8.158 3か月の販売数の目安の段（診断・画面で同じ段）。カードの言葉は 30以上「早い」・10〜29「ふつう」・10未満「ゆっくり」。 */
+const SUB_Q3_BINS = [["none", "分からない"], ["q1", "1〜2"], ["q3", "3〜9"], ["q10", "10〜29"], ["q30", "30以上"]];
+function subQ3Bin(q3, src) {
+  const q = Number(q3) || 0;
+  if (!src || !(q > 0)) return "none";
+  return q >= 30 ? "q30" : (q >= 10 ? "q10" : (q >= 3 ? "q3" : "q1"));
+}
 function subSpdDay(x, cfg) {
   const e = RANKSPD.estOf(
     Object.assign({}, x, { genre: MWFEE.genreOf(x) }),
@@ -14187,7 +14201,11 @@ function subAutoWhyDetail(raw, rows, cfg) {
   const out = { name: { n: 0, short: 0, ascii: 0, mw_ok: 0, by_g: {} },
                 no_dim: { n: 0, only: 0, g1000: 0, g500: 0, glow: 0, gnull: 0, only_g1000: 0, big: 0, big_only_g1000: 0, by_g: {},
                           /* 8.156 ⚙で BOX・大型の目安を入にしたら：通る（big_if）・送料を引くと足りない（big_if_low）・ジャンルごと */
-                          big_if: 0, big_if_low: 0, big_if_by_g: {} },
+                          big_if: 0, big_if_low: 0, big_if_by_g: {},
+                          /* 8.158 入にしたら通る品の売れ行き（3か月の販売数の目安の段ごと・出どころごと） */
+                          big_if_q3: {}, big_if_src: {} },
+                /* 8.158 くらべる用：いま通った品の売れ行き（同じ段） */
+                ok_q3: {},
                 loss: { n: 0, mfn: 0 },
                 /* 8.156 MW の日本語の名前で確かめて止めなかった品（mw）・そのうち通った品（mw_ok_n）・海外版の言葉で止めた品（oversea） */
                 name_mw: { mw: 0, mw_ok_n: 0, oversea: 0, by_g: {} } };
@@ -14201,7 +14219,11 @@ function subAutoWhyDetail(raw, rows, cfg) {
       if (!why.length) { out.name_mw.mw_ok_n++; add(out.name_mw.by_g, SUBPLAN.genreOf(x, gm).g); }
     }
     if (nw === "oversea") out.name_mw.oversea++;
-    if (Number(x.big_if) === 1) { out.no_dim.big_if++; add(out.no_dim.big_if_by_g, SUBPLAN.genreOf(x, gm).g); }
+    if (Number(x.big_if) === 1) {
+      out.no_dim.big_if++; add(out.no_dim.big_if_by_g, SUBPLAN.genreOf(x, gm).g);
+      add(out.no_dim.big_if_q3, subQ3Bin(x.big_if_q3, x.big_if_src)); add(out.no_dim.big_if_src, String(x.big_if_src || "none"));
+    }
+    if (!why.length) { const se = subSellInfo(x, cfg); add(out.ok_q3, subQ3Bin(se.q3, se.src)); }
     else if (Number(x.big_if) === 2) out.no_dim.big_if_low++;
     if (!why.length) continue;
     const g = SUBPLAN.genreOf(x, gm).g;
@@ -15448,6 +15470,9 @@ function subAutoRow(r, cfg, ctx) {
       x.big_if = (fIf.ok && okIf) ? 1 : 2;   // 1 通る・2 送料を引くと粗利（手残り）が足りない
       x.big_if_ship = yIf;
       x.big_if_way = String(shIf.name || "");
+      /* 8.158（カジの質問）売れ行き（3か月の販売数の目安・カードの「売れ行き」と同じ見方）。 */
+      const se = subSellInfo(x, cfg);
+      x.big_if_q3 = se.q3; x.big_if_src = se.src;
     }
   }
   return x;
@@ -16055,6 +16080,8 @@ async function jobSubAuto(env, opt) {
         .sort((a, b) => (Number(b.gross) || 0) - (Number(a.gross) || 0))
         .slice(0, SUB_BIG_IF_MAX)
         .map((x) => subAutoView(x, { genre: SUBPLAN.genreOf(x, gmB).g,
+          /* 8.158 売れ行き（3か月の販売数の目安・出どころ）と Amazon の順位。 */
+          q3: Number(x.big_if_q3) || 0, sell_src: String(x.big_if_src || ""), rank: Number(x.rank) || 0,
           big_ship: Number(x.big_if_ship) || 0, big_way: String(x.big_if_way || ""),
           after: (x.gross === null || x.gross === undefined) ? null
             : Math.round(Number(x.gross) - (Number(x.big_if_ship) || 0)) }));
@@ -27852,7 +27879,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   jobSubAuto, subAutoRow, subAutoCands, subAutoStatus, subStopSync,
   shopHostOf, shopKeyKind, shopReady, shopPut, shopQty, shopReset,
   shopWhyJa, subShopOpt, subMwOut, subNetOf, subRowMap, SHOP_API_V,
-  SUB_AUTO_SLOT, SUB_AUTO_LAST, SUB_AUTO_WHY, SUB_AUTO_OK, SUB_AUTO_OK_PREV, subAutoWhyDetail, SUB_ROWS_MAX,
+  SUB_AUTO_SLOT, SUB_AUTO_LAST, SUB_AUTO_WHY, SUB_AUTO_OK, SUB_AUTO_OK_PREV, subAutoWhyDetail, SUB_Q3_BINS, subQ3Bin, SUB_ROWS_MAX,
   /* 8.81 箱ものの送料用の重さ（tests/boxship.mjs が読む）。 */
   jobSubBox, subBoxPlan, subShipInfo, subSettings, shopOverNames,
   /* 8.82 プランの上限と、出ているカードの「お一人◯点まで」。 */

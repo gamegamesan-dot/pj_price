@@ -38,6 +38,15 @@ console.log('=== ① 通った品の控え・入にしたら通る品（Worker�
   const rows=r1.big_if_rows||[];
   ok(r1.big_if_n===2&&rows.length===2&&rows[0].gross>=rows[1].gross,'★★★⚙が切でも、入にしたら通る品を粗利の大きい順に返す（送料を引くと足りない品は入れない）');
   ok(rows.every((x)=>x.name&&x.jan&&x.genre&&x.big_ship>0&&x.after===x.gross-x.big_ship),'★★商品名・JAN・ジャンル・80サイズの送料・送料を引いた粗利');
+  /* 8.158 売れ行き（3か月の販売数の目安）の段ごと・画面の列。 */
+  const wd=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='sub.auto.why'`).first()).v);
+  const qs=(m)=>Object.values(m||{}).reduce((a,b)=>a+b,0);
+  console.log('   '+JSON.stringify({ q3:wd.no_dim.big_if_q3, src:wd.no_dim.big_if_src, ok_q3:wd.ok_q3 }));
+  ok(qs(wd.no_dim.big_if_q3)===2&&qs(wd.no_dim.big_if_src)===2&&qs(wd.ok_q3)===r1.ok_n,'★★★8.158 入にしたら通る品の売れ行きを段ごとに数える（くらべる用に通った品も）');
+  ok(rows.every((x)=>'q3' in x&&'sell_src' in x&&'rank' in x),'★★8.158 画面の行に売れ行き（3か月の販売数の目安・出どころ）と順位');
+  ok(W.subQ3Bin(0,'amz')==='none'&&W.subQ3Bin(5,'')==='none'&&W.subQ3Bin(2,'amz')==='q1'&&W.subQ3Bin(3,'mw')==='q3'&&W.subQ3Bin(10,'amz')==='q10'&&W.subQ3Bin(30,'amz')==='q30','★★8.158 段（分からない・1〜2・3〜9・10〜29・30以上）');
+  const dt=DIAG.autoWhyDetailText(JSON.stringify(wd)).join('\n');
+  ok(/入にしたら通る品の売れ行き（3か月の販売数の目安）：分からない \d+／1〜2 \d+／3〜9 \d+／10〜29 \d+／30以上 \d+/.test(dt)&&/いま通った品の売れ行き：/.test(dt)&&!/ポケモン|ワンピース/.test(dt),'★★8.158 診断の文（商品名を出さない）');
   await W.jobSubAuto(env,{ dry:true });
   const pv=await env.DB.prepare(`SELECT v FROM sync_state WHERE k='sub.auto.ok.prev'`).first();
   ok(pv&&JSON.parse(pv.v).at===o1.at,'★★2回目は前の回の控えを prev に移す');

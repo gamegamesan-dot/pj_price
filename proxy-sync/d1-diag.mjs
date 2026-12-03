@@ -312,6 +312,17 @@ export function autoRowsAll(q) {
 /* ===== 8.154（カジの相談）自動配信の止まった理由の内訳（pj-sync が最後の回に控えた数）と、
    #その他 の機種の記号ごとの商品名の言葉（数だけ・商品名は出さない） ===== */
 export const Q_AUTO_WHY = "SELECT v FROM sync_state WHERE k = 'sub.auto.why'";
+const Q3_BINS = [["none", "分からない"], ["q1", "1〜2"], ["q3", "3〜9"], ["q10", "10〜29"], ["q30", "30以上"]];
+function q3Text(m) {
+  const x = m || {};
+  if (!Object.keys(x).length) return "（控えなし）";
+  return Q3_BINS.map(([k, ja]) => ja + " " + (x[k] || 0)).join("／");
+}
+function srcText(m) {
+  const x = m || {}, ja = { mw: "MW の在庫の減り", amz: "Amazon の順位", none: "なし" };
+  const ks = Object.keys(x);
+  return ks.length ? ks.map((k) => (ja[k] || k) + " " + x[k]).join("／") : "（控えなし）";
+}
 export function autoWhyDetailText(v) {
   let o = null;
   try { o = JSON.parse(String(v || "") || "null"); } catch (e) { o = null; }
@@ -332,7 +343,10 @@ export function autoWhyDetailText(v) {
     "8.156 MW の日本語の名前で確かめて name で止めなかった " + ((o.name_mw || {}).mw || 0) + "件・うち通った " + ((o.name_mw || {}).mw_ok_n || 0)
       + "（" + (byg((o.name_mw || {}).by_g, (x) => x) || "なし") + "）・海外版の言葉で止めた " + ((o.name_mw || {}).oversea || 0),
     "8.156 BOX・大型の目安（80サイズ）：いま通った " + (o.guess_big_n || 0) + "件／⚙を入にしたら通る " + (d.big_if || 0) + "件（"
-      + (byg(d.big_if_by_g, (x) => x) || "なし") + "）・80サイズの送料を引くと粗利が足りない " + (d.big_if_low || 0) + "件"
+      + (byg(d.big_if_by_g, (x) => x) || "なし") + "）・80サイズの送料を引くと粗利が足りない " + (d.big_if_low || 0) + "件",
+    /* 8.158 売れ行き（3か月の販売数の目安）の段ごと。くらべる用にいま通った品も。 */
+    "8.158 入にしたら通る品の売れ行き（3か月の販売数の目安）：" + q3Text(d.big_if_q3) + "　出どころ：" + srcText(d.big_if_src),
+    "8.158 くらべる用・いま通った品の売れ行き：" + q3Text(o.ok_q3)
   ];
 }
 /* ===== 8.157（カジの依頼）自動配信で通った品の増え方（数だけ）=====
