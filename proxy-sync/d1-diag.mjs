@@ -309,6 +309,62 @@ export function autoRowsAll(q) {
   }
   return { ok: true, rows: rows, err: "" };
 }
+/* ===== 8.154（カジの相談）自動配信の止まった理由の内訳（pj-sync が最後の回に控えた数）と、
+   #その他 の機種の記号ごとの商品名の言葉（数だけ・商品名は出さない） ===== */
+export const Q_AUTO_WHY = "SELECT v FROM sync_state WHERE k = 'sub.auto.why'";
+export function autoWhyDetailText(v) {
+  let o = null;
+  try { o = JSON.parse(String(v || "") || "null"); } catch (e) { o = null; }
+  if (!o) return ["（まだ控えがありません。pj の「自動配信を試す」を押すか、次の自動配信のあとにもう一度見てください）"];
+  const ja = { game: "ゲーム", acce: "周辺機器", figure: "フィギュア", goods: "グッズ", other: "その他" };
+  const nm = o.name || {}, d = o.no_dim || {}, l = o.loss || {};
+  const byg = (m, f) => Object.keys(m || {}).map((k) => (ja[k] || k) + " " + f(m[k])).join("／");
+  return [
+    "最後の回：" + clean(String(o.at || ""), 30) + (o.dry ? "（試し）" : "") + "・候補 " + (o.cand_n || 0) + "・通った " + (o.ok_n || 0) + "（うち送料の目安 " + (o.guess_n || 0) + "）",
+    "name " + (nm.n || 0) + "件：短すぎる " + (nm.short || 0) + "・日本語なし " + (nm.ascii || 0)
+      + "（うち Amazon の名前は英語だけで MW の名前なら日本語がある " + (nm.mw_ok || 0) + "）／" + byg(nm.by_g, (x) => x),
+    "no_dim " + (d.n || 0) + "件：採寸だけで止まった " + (d.only || 0) + "・粗利の目安 1,000円以上 " + (d.g1000 || 0) + "／500〜999 " + (d.g500 || 0)
+      + "／500未満 " + (d.glow || 0) + "／分からない " + (d.gnull || 0),
+    "　採寸だけで止まって粗利 1,000円以上 " + (d.only_g1000 || 0) + "件（うち BOX・大・ぬいぐるみ など大きさに幅がある言葉 " + (d.big_only_g1000 || 0) + "）／"
+      + byg(d.by_g, (x) => (x.only_g1000 || 0) + "（no_dim " + (x.n || 0) + "）"),
+    "loss " + (l.n || 0) + "件（うち「自分で発送」の手数料で見た品 " + (l.mfn || 0) + "）"
+  ];
+}
+export const KISHU_LOOK = ["MH4", "ETC", "GA", "MOBE", "NSHD", "STAT", "STOW", "TTBK"];
+export function kishuLookSql(off) {
+  return "SELECT s.kishu AS kishu, COALESCE(a.name, s.name, '') AS name, COALESCE(a.ptype,'') AS ptype, COALESCE(a.rank_cat,'') AS rank_cat "
+    + "FROM mw_stock s LEFT JOIN mw_amz a ON a.jan = s.jan WHERE s.pick = 1 AND s.gone_at IS NULL AND UPPER(s.kishu) IN ("
+    + KISHU_LOOK.map((k) => "'" + k + "'").join(",") + ") ORDER BY s.id ASC LIMIT 1500 OFFSET " + Math.max(0, Math.round(Number(off) || 0));
+}
+const KISHU_WORDS = { "本体": ["本体", "有機EL", "コンソール"], "ソフト": ["ソフト", "パッケージ版", "ダウンロード版"],
+  "コントローラー・周辺機器": ["コントローラ", "ヘッドセット", "充電", "ケーブル", "アダプタ", "保護フィルム", "ドック"],
+  "スマホ": ["スマホ", "iPhone", "Android", "モバイル"], "ケース・収納": ["ケース", "ポーチ", "収納", "カバー"],
+  "カード": ["カード", "スリーブ", "トレカ"], "文具": ["ペン", "ノート", "文具", "ファイル", "シール"],
+  "ぬいぐるみ・グッズ": ["ぬいぐるみ", "缶バッジ", "アクリル", "キーホルダー"] };
+export function kishuLook(rows) {
+  const out = {};
+  for (const r of (rows || [])) {
+    const k = String(r.kishu || "").toUpperCase();
+    const o = out[k] = out[k] || { n: 0, words: {}, genre: {}, cat: {} };
+    o.n++;
+    const nm = String(r.name || "");
+    for (const w of Object.keys(KISHU_WORDS)) if (KISHU_WORDS[w].some((x) => nm.indexOf(x) >= 0)) o.words[w] = (o.words[w] || 0) + 1;
+    const g = SUBPLAN_D.genreOf(r, SUBPLAN_D.genreMap({})).g;
+    o.genre[g] = (o.genre[g] || 0) + 1;
+    if (r.rank_cat) o.cat[r.rank_cat] = (o.cat[r.rank_cat] || 0) + 1;
+  }
+  return out;
+}
+export function kishuLookText(x) {
+  const out = [];
+  const top = (m) => Object.keys(m || {}).sort((a, b) => m[b] - m[a]).slice(0, 6).map((k) => clean(k, 20) + " " + m[k]).join("／") || "なし";
+  for (const k of KISHU_LOOK) {
+    const o = (x || {})[k];
+    if (!o) { out.push("・" + k + "：MW に在庫のある品なし"); continue; }
+    out.push("・" + k + " " + o.n + "件：言葉 " + top(o.words) + "　Amazon の大分類 " + top(o.cat) + "　いまのジャンル " + top(o.genre));
+  }
+  return out;
+}
 /* 直近24時間の Amazon の取り込み（mw_amz_runs）。 */
 export const Q_AUTO_RUNS =
   "SELECT COUNT(*) AS n, SUM(COALESCE(done,0)) AS done, SUM(COALESCE(priced,0)) AS priced, "
@@ -764,6 +820,18 @@ function main() {
       try { set = (JSON.parse(((st.rows || [])[0] || {}).v || "{}").settings) || {}; } catch (e) { set = {}; }
       for (const line of autoWhyText(autoWhy(w.rows, set, new Date().toISOString()), rn.ok ? rn.rows : [])) console.log(line);
     }
+    const wd = q(Q_AUTO_WHY);
+    console.log("\n=== 8.154 自動配信の止まった理由の内訳（最後の回・数だけ）===");
+    for (const line of autoWhyDetailText(wd.ok ? (((wd.rows || [])[0]) || {}).v : "")) console.log(line);
+    const kl = [];
+    for (let off = 0; off < 30000; off += 1500) {
+      const r = q(kishuLookSql(off));
+      if (!r.ok || r.err) break;
+      kl.push(...(r.rows || []));
+      if ((r.rows || []).length < 1500) break;
+    }
+    console.log("\n=== 8.154 #その他 の機種の記号の中身（MW に在庫のある品・商品名の言葉の数だけ）===");
+    for (const line of kishuLookText(kishuLook(kl))) console.log(line);
   }
   if (args.includes("--genre-count")) {
     const w = q(Q_GENRE_ROWS);

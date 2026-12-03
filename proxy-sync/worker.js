@@ -12296,10 +12296,10 @@ async function mwAmzCartFix(env) {
    今までは fee_total が空のままで、自動配信では「相場が取れていない」になっていた（526件）。 */
 async function subFeeSel(env) {
   if (!(await mwFeeKindOk(env))) return "a.fee_total AS fee_total";
-  return `CASE WHEN COALESCE(a.fee_total,0) > 0 THEN a.fee_total
-            WHEN COALESCE(a.fee_kind,'')='fba_ng' AND COALESCE(a.fee_mfn,0)=1 AND COALESCE(a.fee_ref,0) > 0
-              THEN COALESCE(a.fee_ref,0) + COALESCE(a.fee_tax,0)
-            ELSE a.fee_total END AS fee_total`;
+  const mfn = `COALESCE(a.fee_total,0) <= 0 AND COALESCE(a.fee_kind,'')='fba_ng' AND COALESCE(a.fee_mfn,0)=1 AND COALESCE(a.fee_ref,0) > 0`;
+  return `CASE WHEN ${mfn} THEN COALESCE(a.fee_ref,0) + COALESCE(a.fee_tax,0)
+            ELSE a.fee_total END AS fee_total,
+          CASE WHEN ${mfn} THEN 1 ELSE 0 END AS fee_mfn_used`;
 }
 async function subRows(env, cfg) {
   if (!(await subPostOk(env))) return [];
@@ -14169,6 +14169,51 @@ function subShipInfo(x, cfg) {
      ・@everyone・@here は使わない（カードは今までの作りのまま） */
 const SUB_AUTO_SLOT = "sub.auto.slot";     // 最後に走った回（JST の日＋時）
 const SUB_AUTO_LAST = "sub.auto.last";     // 最後の回のまとめ（画面に出す）
+const SUB_AUTO_WHY = "sub.auto.why";       // 8.154 最後の回（試しも）の止まった理由の内訳（数だけ・診断が読む）
+/* 8.154（カジの相談）止まった理由の内訳。商品名・JAN は入れない（数だけ）。
+   name … 短すぎる／日本語なし（Amazon の名前が英語だけで MW の名前なら日本語がある品）
+   no_dim … 粗利の目安ごと（1,000円以上・500〜999・500未満・分からない）、採寸だけで止まった品、大きさに幅がある言葉の品
+   loss … 「自分で発送」の手数料（8.152）で見た品 */
+function subAutoWhyDetail(raw, rows, cfg) {
+  const gm = SUBPLAN.genreMap({});
+  const big = SHOPCSV.GUESS_NG;
+  const out = { name: { n: 0, short: 0, ascii: 0, mw_ok: 0, by_g: {} },
+                no_dim: { n: 0, only: 0, g1000: 0, g500: 0, glow: 0, gnull: 0, only_g1000: 0, big: 0, big_only_g1000: 0, by_g: {} },
+                loss: { n: 0, mfn: 0 } };
+  const add = (m, k) => { m[k] = (m[k] || 0) + 1; };
+  for (let i = 0; i < rows.length; i++) {
+    const x = rows[i] || {}, r = raw[i] || {};
+    const why = x.why || [];
+    if (!why.length) continue;
+    const g = SUBPLAN.genreOf(x, gm).g;
+    if (why.indexOf("name") >= 0) {
+      out.name.n++;
+      const nb = SUBAUTO.nameBad(x.name);
+      if (nb === "short") out.name.short++; else out.name.ascii++;
+      if (String(r.amz_name || "") && !SUBAUTO.nameBad(String(r.mw_name || ""))) out.name.mw_ok++;
+      add(out.name.by_g, g);
+    }
+    if (why.indexOf("no_dim") >= 0) {
+      const d = out.no_dim;
+      d.n++;
+      const only = why.length === 1;
+      if (only) d.only++;
+      const gr = (x.gross === null || x.gross === undefined) ? null : Number(x.gross);
+      if (gr === null || !isFinite(gr)) d.gnull++;
+      else if (gr >= 1000) d.g1000++;
+      else if (gr >= 500) d.g500++;
+      else d.glow++;
+      const isBig = big.some((w) => w && String(x.name || "").indexOf(w) >= 0);
+      if (isBig) d.big++;
+      if (only && gr !== null && gr >= 1000) { d.only_g1000++; if (isBig) d.big_only_g1000++; }
+      d.by_g[g] = d.by_g[g] || { n: 0, only_g1000: 0 };
+      d.by_g[g].n++;
+      if (only && gr !== null && gr >= 1000) d.by_g[g].only_g1000++;
+    }
+    if (why.indexOf("loss") >= 0) { out.loss.n++; if (Number(r.fee_mfn_used) === 1) out.loss.mfn++; }
+  }
+  return out;
+}
 const SUB_AUTO_PAGE = 1500;                // 候補を1回に読む行
 const SUB_AUTO_ROWS = 15000;               // 候補の上限
 const SUB_AUTO_SEND_MS = 240000;           // 定時の回でカードを送る持ち時間
@@ -15513,6 +15558,12 @@ async function jobSubAuto(env, opt) {
     res.ok_n = okRows.length;
     /* 8.153 送料の目安（採寸が無い小さなグッズ）で通った件数（診断・画面で分かるように）。 */
     res.guess_n = okRows.filter((x) => x.ship_guess).length;
+    /* 8.154（カジの相談）止まった理由の内訳（数だけ）。診断（d1-diag --auto-why）が読めるように控える。 */
+    try {
+      res.why_detail = subAutoWhyDetail(raw, rows, cfg);
+      await stateSet(env, SUB_AUTO_WHY, JSON.stringify(Object.assign({ at: nowIso(), dry: !!dry, cand_n: res.cand_n, ok_n: res.ok_n,
+        guess_n: res.guess_n }, res.why_detail))).run();
+    } catch (e) { run.notes.push("sub-auto-why: " + String((e && e.message) || e).slice(0, 120)); }
     /* 振り分けの決まり（shared/subplan.js の whyNot）で対象外になる行。
        止めた行とは別に、件数だけ報告する。 */
     for (const x of okRows) {
@@ -27721,7 +27772,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   jobSubAuto, subAutoRow, subAutoCands, subAutoStatus, subStopSync,
   shopHostOf, shopKeyKind, shopReady, shopPut, shopQty, shopReset,
   shopWhyJa, subShopOpt, subMwOut, subNetOf, subRowMap, SHOP_API_V,
-  SUB_AUTO_SLOT, SUB_AUTO_LAST, SUB_ROWS_MAX,
+  SUB_AUTO_SLOT, SUB_AUTO_LAST, SUB_AUTO_WHY, subAutoWhyDetail, SUB_ROWS_MAX,
   /* 8.81 箱ものの送料用の重さ（tests/boxship.mjs が読む）。 */
   jobSubBox, subBoxPlan, subShipInfo, subSettings, shopOverNames,
   /* 8.82 プランの上限と、出ているカードの「お一人◯点まで」。 */
