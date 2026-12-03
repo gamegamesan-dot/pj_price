@@ -2075,6 +2075,9 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="chk cfgprice"><input type="checkbox" id="subCardSlim"><label for="subCardSlim" style="flex:1"><b>カードの共通の説明文を外す</b>（<b>短いカード</b>：1項目1行・数字だけ。既定オフ）</label></div>
         <div class="note2" id="subCardSlimShort" style="margin:0 0 4px">8.141 オンにすると、会員カードを<b>短いカード</b>にします：商品名・JAN・<b>ジャンル</b>（機種の記号は出しません）・仕入れ価格・Amazon（カート・日時）・粗利の目安（%）・値動き・ライバル・赤字にならない売値・手残りの目安・購入できる数・<b>送料（1点の会員便の額だけ）</b>・購入リンクを<b>1項目1行</b>で出します（総合の札と売れ行きは出しません）。粗利・赤字にならない売値・手残りの<b>前提</b>と<b>会員便の重さ別の送料表</b>は、下の「読み方の固定メッセージの文を作る」で #はじめに の「カードの読み方」に入れます。オフで今までの形。</div>
         <div class="note2" id="subCardSlimNote" style="margin:0 0 6px">同じ説明は <b>#はじめに の「カードの読み方」</b>に1回だけ載せます（下の「読み方の固定メッセージの文を作る」で作って貼ります）。各リストのピン留め「今週の一覧」にも、短い説明と #はじめに へのリンクが自動で入ります。<b>オンにすると、出ているカードを次の配信で書き換えます</b>（通知は鳴りません）。何枚書き換わるかは「今日の配信の予定を見る」に出ます。</div>
+        <div class="chk cfgprice"><input type="checkbox" id="subCardBold"><label for="subCardBold" style="flex:1"><b>強弱のあるカード</b>（いちばん上に粗利・利益率・購入できる数・左の帯は利益率で色分け。既定 切）</label></div>
+        <div class="rowv cfgprice"><label for="subCardRateHi">左の帯を緑にする利益率（%・これ未満は青・空なら 50）</label><input type="number" id="subCardRateHi" min="0" max="1000" step="1" placeholder="50" style="width:120px"></div>
+        <div class="note2" id="subCardBoldNote" style="margin:0 0 6px">8.160 オンにすると、会員カード（#リスト-全件・ジャンルのチャンネル・#目玉商品・#試し-無料10点）を<b>強弱のある形</b>にします：いちばん上に <b>💰 見込みの Amazon 粗利（太字・枠）</b>・<b>📈 利益率（太字）</b>・📦 購入できる数、区切りの線の下に JAN・ジャンル・送料（🚚）・購入リンク（🛒）などの補足。左の帯は <b>緑＝利益率が上の値以上／青＝それ未満／灰＝Amazon 未確認・送料が目安の品</b>。配信する品・値段・数は変わりません。<b>オンにすると、出ているカードも次の配信で新しい形に書き換わります</b>（通知は鳴りません）。<br><button type="button" class="btn" id="subCardSampleBtn" onclick="subCardSample();return false">見本を管理用のチャンネルに出す</button> <span id="subCardSampleNote" class="note2" style="margin:0"></span><br>いま出ている品から「粗利が高い品・ふつうの品・Amazon 未確認の品」を選び、<b>いまの形と新しい形を3枚ずつ</b>運営専用の宛先（管理-ログ）へ送ります。会員のチャンネルには出しません。⚙が切のままでも見られます。</div>
         <!-- 8.86 チャンネルの説明文（トピック）を、プランの上限から作った文に合わせる。 -->
         <div class="chk cfgprice"><input type="checkbox" id="subTopicOn" checked><label for="subTopicOn" style="flex:1"><b>チャンネルの説明文（トピック）を上限に合わせる</b>（配信の回に自動・既定オン）</label></div>
         <div class="note2" id="subTopicCfgNote" style="margin:0 0 4px">プランのチャンネルの説明文を「◯◯の商品リスト。お一人◯点まで／1回◯件まで。…」にします。数字は上の<b>プランの上限</b>から作るので、上限を変えると次の配信で説明文も変わります。ボットに<b>「チャンネルの管理」</b>の権限が要ります。</div>
@@ -4170,7 +4173,7 @@ var ADV_SUB=['subHour','subDomain',
              /* 8.148 全件：ジャンルの最低件数（pj-sync が読む）。 */
              'subGenreMinGame','subGenreMinFigure','subGenreMinGoods','subGenreMinAcce','subGenreMinOther','subAcceWords',
              /* 8.153 送料の目安の言葉。 */
-             'subGuessOk','subGuessNg','subGuessBigOk','subGuessBigNg',
+             'subGuessOk','subGuessNg','subGuessBigOk','subGuessBigNg','subCardRateHi',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
              'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce',
              /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
@@ -4297,7 +4300,9 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 /* 8.153 採寸が無い小さなグッズの送料の目安（既定 入）。 */
                 'subGuessOn',
                 /* 8.156 採寸が無い BOX・大型の品の送料の目安（既定 切）。 */
-                'subGuessBigOn'];
+                'subGuessBigOn',
+                /* 8.160 強弱のあるカード（既定 切）。 */
+                'subCardBold'];
 var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 'csvMwAmzDup','csvMwAmzMis','csvMwAmzNoRank',
                 /* 取り込んだときに何を知らせるか（6.151／7.110）。 */
@@ -8613,7 +8618,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
              /* 8.148 全件：ジャンルの最低件数（pj-sync が読む）。 */
              'subGenreMinGame','subGenreMinFigure','subGenreMinGoods','subGenreMinAcce','subGenreMinOther','subAcceWords',
              /* 8.153 送料の目安の言葉。 */
-             'subGuessOk','subGuessNg','subGuessBigOk','subGuessBigNg',
+             'subGuessOk','subGuessNg','subGuessBigOk','subGuessBigNg','subCardRateHi',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
              'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce',
                  /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
@@ -21697,6 +21702,26 @@ function subAxSellHtml(x){
     none:'順位も MW の記録もない' }[k]||'';
   return '分からない'+(why?('<br><span class="note2" style="margin:0">'+esc(why)+'</span>'):'');
 }
+/* 8.160 強弱のあるカードの見本を、運営専用の宛先（管理-ログ）へ送る（会員には出さない）。 */
+function subCardSample(){
+  var el=$('subCardSampleNote');
+  if(roleDenyPrice('subCardSampleNote'))return;
+  csvSecretFill();
+  if(!syncUrl()||!syncApiKey()){ if(el)el.textContent='pj-sync のURLとキーを⚙設定に入れてください。'; return; }
+  var btn=$('subCardSampleBtn'); if(btn)btn.disabled=true;
+  if(el)el.textContent='見本を送っています…';
+  return mwPost('/sub/card/sample',{})
+    .then(function(d){
+      d=d||{};
+      if(!el)return;
+      if(d.ok) el.innerHTML='管理用のチャンネルに<b>いまの形と新しい形を'+mwN((d.picks||[]).length)+'枚ずつ</b>送りました'
+        +((d.picks||[]).length?('（'+esc(d.picks.map(function(x){ return x.ja+(x.pct===null||x.pct===undefined?'':(' '+x.pct+'%')); }).join('・'))+'）'):'')
+        +(d.made_unsure?'。Amazon 未確認の品が無いので、ふつうの品から Amazon の値段を外した見本にしました':'')+'。';
+      else el.textContent='⚠ 送れませんでした：'+String(d.detail||d.error||'');
+    })
+    ['catch'](function(e){ if(el)el.textContent='⚠ 送れませんでした：'+String((e&&e.message)||e)+'（pj-sync をデプロイしたか確かめてください）'; })
+    .then(function(){ if(btn)btn.disabled=false; });
+}
 function subAxBigHtml(d){
   var rows=(d&&d.big_if_rows)||[];
   var n=+((d&&d.big_if_n)||0);
@@ -34723,7 +34748,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v411';   // sw.js の const V と必ず同じ値にする
+var APP_V='v412';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

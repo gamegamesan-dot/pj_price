@@ -329,11 +329,121 @@
     if (s(opt.picUrl).trim()) e.image = { url: s(opt.picUrl).trim() };
     return e;
   }
+  /* ===== 8.160（カジの依頼・モニターの声「強弱がなく、どこを見たら良いか分からない」）強弱のあるカード =====
+     ⚙ subCardBold（既定は切）。配信の中身（どの品・値段・数）は変えず、見た目だけ変える。
+     Discord の埋め込みは行ごとの背景色や罫線が使えないので、
+       ① 並べ方：いちばん上に判断に使う数字（見込みの Amazon 粗利・利益率・購入できる数）、区切りの線の下に補足
+       ② 太字：粗利と利益率だけ
+       ③ 枠：粗利の金額はインラインコード（`¥2,506`）
+       ④ 目印の絵文字：💰 粗利／📈 利益率／📦 購入できる数／🚚 送料／🛒 購入 の5つだけ
+       ⑤ 左端の色の帯：利益率で3段（高い＝緑／ふつう＝青／Amazon 未確認・送料が目安の品＝灰）。境目は ⚙ subCardRateHi（既定 50%）
+       ⑥ ANSI の色付きコードブロックは使わない（スマホで色が出ない）
+     すべて本文（description）に1行ずつ置く（inline の項目はスマホで1列に崩れるため使わない）。
+     JAN の形（短いカードはインラインコード・今までの形はコードブロック）はそのまま。 */
+  var BOLD_HI_DEF = 50;              // 利益率（%）がこれ以上なら緑（⚙ subCardRateHi）
+  var BOLD_COLOR = { hi: 0x1f8a3d, mid: 0x2f6fde, unsure: 0x9aa3ad };
+  var BOLD_SEP = "──────────";
+  var BOLD_EMOJI = ["💰", "📈", "📦", "🚚", "🛒"];
+  function rateHiOf(v) {
+    var n = Number(v);
+    return (v === undefined || v === null || s(v).trim() === "" || !isFinite(n) || n < 0) ? BOLD_HI_DEF : Math.round(n);
+  }
+  function pctOf(x) {
+    var r = x || {};
+    if (r.gross === null || r.gross === undefined || !isFinite(Number(r.gross))) return null;
+    return (num(r.price) > 0) ? Math.round(num(r.gross) / num(r.price) * 100) : null;
+  }
+  /* 色の段：'hi'（高い）／'mid'（ふつう）／'unsure'（Amazon 未確認・送料が目安）。 */
+  function toneOf(it, o) {
+    var x = it || {}, opt = o || {};
+    var pct = pctOf(x);
+    if (pct === null || !(num(x.amz_price) > 0)) return "unsure";
+    var S = shopMod();
+    if (S && typeof S.shipWay === "function" && S.shipWay(x, opt).guess) return "unsure";
+    return pct >= rateHiOf(opt.rateHi) ? "hi" : "mid";
+  }
+  function cardBold(it, o) {
+    var x = it || {}, opt = o || {};
+    var jan = s(x.jan);
+    var left = Math.max(0, Math.round(
+      (x.left === undefined || x.left === null) ? num(x.qty) : num(x.left)));
+    var top = [], sub = [];
+    var pct = pctOf(x);
+    /* ① いちばん上：判断に使う数字。 */
+    if (pct !== null || (x.gross !== null && x.gross !== undefined)) {
+      top.push("💰 見込みの Amazon 粗利 **`" + yen(x.gross) + "`**");
+      if (pct !== null) top.push("📈 利益率 **" + pct + "%**");
+    } else {
+      top.push("💰 見込みの Amazon 粗利 確認中（Amazon の値段を確かめています）");
+    }
+    /* 「残り◯点」を先に（スマホで折り返しても数が先に見えるように）。上限の文はかっこで後ろに。 */
+    var cap = s(opt.maxText).trim() ? s(opt.maxText).trim().slice(0, 200)
+      : (num(opt.maxQty) > 0 ? ("お一人 " + Math.round(num(opt.maxQty)) + "点まで") : "");
+    top.push("📦 購入できる数：" + (left ? ("残り " + left + "点" + (cap ? ("（" + cap + "）") : "")) : "**完売しました**"));
+    /* ② 区切りの下：補足（普通の太さ）。 */
+    var px = "仕入れ価格 " + yen(x.price);
+    if (num(x.amz_price) > 0) px += "／Amazon " + yen(x.amz_price) + amzShort(x);
+    sub.push(px);
+    if (jan && !opt.free) sub.push(opt.compact ? ("JAN `" + jan + "`") : ("JAN\n```\n" + jan + "\n```"));
+    var gj = s(opt.genreJa).trim();
+    var kj = gj ? "" : kishuJa(x.kishu);
+    if (gj) sub.push("ジャンル：" + gj);
+    else if (kj) sub.push("機種：" + s(kj).slice(0, 60));
+    if (s(x.cond).trim())
+      sub.push("状態：" + mdShort(s(x.cond).trim() + (s(x.cond_note).trim() ? ("（" + s(x.cond_note).trim() + "）") : "")).slice(0, 200));
+    var G = guideMod();
+    var gopt = opt.guide || {};
+    var S2 = shopMod();
+    if (S2 && typeof S2.shipWay === "function") {
+      var w2 = S2.shipWay(x, opt), g2 = {};
+      for (var gk in gopt) if (Object.prototype.hasOwnProperty.call(gopt, gk)) g2[gk] = gopt[gk];
+      g2.shipKey = w2.key; g2.shipName = w2.name; g2.shipSure = !!w2.sure;
+      gopt = g2;
+    }
+    var want = (G && typeof G.itemsOf === "function") ? G.itemsOf(s(opt.planKey), gopt) : [];
+    if (G && want.indexOf("badge") >= 0 && typeof G.badgeOf === "function") {
+      var bd = G.badgeOf(x, gopt, opt.now);
+      if (bd && bd.ok && s(bd.mark))
+        sub.push(bd.mark + " " + s(bd.name) + (s(bd.why) ? ("（" + s(bd.why).replace(/、/g, "・") + "）") : ""));
+    }
+    if (G && want.indexOf("sell") >= 0) {
+      var q3 = Math.round(num(opt.sellQ3));
+      if (q3 > 0) sub.push("売れ行き：3か月で約 " + (q3 >= 20 ? Math.round(q3 / 10) * 10 : q3) + "回");
+      else if (typeof G.sellOf === "function") {
+        var so = G.sellOf(x, gopt);
+        if (so && so.ok && s(so.why)) sub.push("売れ行き：" + s(so.why));
+      }
+    }
+    var sl = (G && typeof G.shortOf === "function") ? G.shortOf(x, gopt, s(opt.planKey), opt.now) : [];
+    for (var i = 0; i < sl.length; i++) sub.push(sl[i].name + "：" + mdShort(sl[i].value).slice(0, 300));
+    sub.push("🚚 送料：" + mdShort(opt.compact ? shipOne(x, opt) : shipText(x, opt)).slice(0, 300));
+    if (s(x.note).trim()) sub.push("メモ：" + mdShort(x.note).slice(0, 300));
+    if (!opt.slim && pct !== null && G && typeof G.grossNote === "function")
+      sub.push("※" + mdShort(G.grossNote()).replace(/^（|）$/g, ""));
+    var u = x.one_id ? oneUrl(opt.domain, x.one_id) : buyUrl(opt.domain, jan);
+    if (opt.free) sub.push("🛒 " + mdShort(s(opt.freeBuy || "有料プランの会員になると購入できます")).slice(0, 300));
+    else sub.push("🛒 " + (left ? (u ? ("[購入する](" + u + ")") : "**準備中**（本番はここに購入リンクが入ります）")
+                                : "**完売しました**（次の配信をお待ちください）"));
+    var mark = s(opt.mark);
+    var tone = toneOf(x, opt);
+    var e = {
+      title: ((mark ? (mark + "｜") : "") + nameJa(x.name) || jan).slice(0, 200),
+      description: (top.join("\n") + "\n" + BOLD_SEP + "\n" + sub.join("\n")).slice(0, 4000),
+      url: (!opt.free && (jan || x.asin)) ? amzUrl(jan, x.asin) : undefined,
+      color: left ? BOLD_COLOR[tone] : SOLD_COLOR,
+      fields: [],
+      footer: opt.note ? { text: s(opt.note).slice(0, 2048) } : undefined
+    };
+    if (s(opt.picUrl).trim()) e.image = { url: s(opt.picUrl).trim() };
+    return e;
+  }
   /* 1商品ぶんの箱。
      it … { jan, name, asin, price, gross, left, qty, size_tier, size_g }
      o  … { domain, maxQty, shipJa, head, color, mark, note } */
   function card(it, o) {
     var x = it || {}, opt = o || {};
+    /* 8.160 強弱のあるカード（⚙ subCardBold・既定は切）。無料の人に見せるカードも同じ形（JAN・購入リンクは出さない）。 */
+    if (opt.bold) return cardBold(x, opt);
     /* 8.141 短いカード（無料の人に見せるカードは今までの形）。 */
     if (opt.compact && !opt.free) return cardShort(x, opt);
     var jan = s(x.jan);
@@ -475,6 +585,9 @@
     nameJa: nameJa, oneUrl: oneUrl, card: card, cardLen: cardLen, split: split, kishuJa: kishuJa,
     /* 8.141 短いカード。 */
     cardShort: cardShort, shipOne: shipOne, amzShort: amzShort,
+    /* 8.160 強弱のあるカード。 */
+    cardBold: cardBold, toneOf: toneOf, pctOf: pctOf, rateHiOf: rateHiOf,
+    BOLD_HI_DEF: BOLD_HI_DEF, BOLD_COLOR: BOLD_COLOR, BOLD_SEP: BOLD_SEP, BOLD_EMOJI: BOLD_EMOJI,
     goneText: goneText, backText: backText, GONE_CH_DEF: GONE_CH_DEF,
               buyUrl: buyUrl, domainOf: domainOf, shipText: shipText,
               amzWhen: amzWhen, jstShort: jstShort, CARD_V: CARD_V, amzUrl: amzUrl, shipTier: shipTier,

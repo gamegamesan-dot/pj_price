@@ -11999,6 +11999,9 @@ async function subSettings(env) {
        で売った場合〜」）を外す。既定オフ（出ているカードを書き換える前に、
        何件が対象かを予定の画面で見てから入れる）。 */
     cardSlim: !!st.subCardSlim,
+    /* 8.160（カジの依頼）強弱のあるカード（⚙ subCardBold・既定は切）と、緑にする利益率の境目（⚙ subCardRateHi・既定 50%）。 */
+    cardBold: !!st.subCardBold,
+    cardRateHi: SUBCARD.rateHiOf(st.subCardRateHi),
     /* 8.89（カジの依頼）Shopify で「非公開・海外向けカタログに無い」を
        管理 API で確かめた品だけを、新しく配信する（既定オン）。 */
     visGate: st.subVisGate === undefined ? true : !!st.subVisGate,
@@ -14085,6 +14088,8 @@ function subCardOf(x, p, cfg, note) {
                            guide: cfg.guide, planKey: p.key,
                            /* 8.141 ⚙「カードの共通の説明文を外す」がオンなら短いカード（1項目1行）。 */
                            compact: !!cfg.cardSlim, genreJa: subGenreJa(x, p),
+                           /* 8.160 強弱のあるカード（⚙・既定は切）。 */
+                           bold: !!cfg.cardBold, rateHi: cfg.cardRateHi,
                            /* 8.141 売れ行き「3か月で約◯回」（Amazon の順位からの推定・shared/rankspd.js）。 */
                            sellQ3: subSellQ3(x, cfg) });
 }
@@ -16690,6 +16695,51 @@ async function oneAmzPut(env, body) {
   res.ok = true;
   return res;
 }
+/* ===== 8.160（カジの依頼）強弱のあるカードの見本 =====
+   POST /sub/card/sample … いま出ている会員用の商品から、粗利が高い品・ふつうの品・Amazon 未確認（送料が目安）の品の
+   3つを選び、**いまの形**と**新しい形**を3枚ずつ、運営専用の宛先（管理-ログ・会員に見えない）へ送る。
+   ・会員のチャンネルには何も送らない・D1 にも書かない（⚙ subCardBold が切のままでも見られる）
+   ・Amazon 未確認の品が無いときは、ふつうの品から Amazon の値段を外した見本を作る（そう書く） */
+async function jobSubCardSample(env) {
+  const run = newRun("sub-card-sample");
+  const res = { ok: false, picks: [], sent: 0 };
+  try {
+    const cfg = await subSettings(env);
+    const rows = (await subRows(env, cfg)).filter((x) => Number(x.stock) > 0);
+    if (!rows.length) { res.error = "no_rows"; res.detail = "出ている会員用の商品がありません"; return res; }
+    const p = (cfg.plans || []).find((q) => SUBPLAN.isAll(q.key)) || (cfg.plans || [])[0] || { key: "all", q: 1, qText: "" };
+    const cfgNew = Object.assign({}, cfg, { cardBold: true });
+    const toneOfX = (x) => {
+      const c = subCardOf(x, p, cfgNew);
+      return c.color === SUBCARD.BOLD_COLOR.hi ? "hi" : (c.color === SUBCARD.BOLD_COLOR.mid ? "mid" : "unsure");
+    };
+    for (const x of rows) { x.left = Math.max(1, (Number(x.qty) || 0) - (Number(x.sold) || 0)); x.tone = toneOfX(x); }
+    const byGross = (a, b) => (Number(b.gross) || 0) - (Number(a.gross) || 0);
+    const hi = rows.filter((x) => x.tone === "hi").sort(byGross)[0];
+    const mid = rows.filter((x) => x.tone === "mid").sort(byGross)[0];
+    let uns = rows.filter((x) => x.tone === "unsure")[0];
+    let made = false;
+    if (!uns && (mid || hi)) {
+      uns = Object.assign({}, mid || hi, { amz_price: 0, gross: null, tone: "unsure" });
+      made = true;
+    }
+    const picks = [["粗利が高い品", hi], ["ふつうの品", mid], ["Amazon 未確認・送料が目安の品", uns]].filter((a) => a[1]);
+    const note = (ja) => "見本（会員には出していません）・" + ja + (ja.indexOf("Amazon 未確認") === 0 && made ? "（ふつうの品から Amazon の値段を外して作りました）" : "");
+    const oldCards = picks.map(([ja, x]) => subCardOf(x, p, Object.assign({}, cfg, { cardBold: false }), note(ja)));
+    const newCards = picks.map(([ja, x]) => subCardOf(x, p, cfgNew, note(ja)));
+    res.picks = picks.map(([ja, x]) => ({ ja, tone: x.tone, pct: SUBCARD.pctOf(x) }));
+    const hiPct = cfg.cardRateHi;
+    const h1 = "【見本 8.160】いまのカード（" + picks.length + "枚）。会員のチャンネルには出していません。";
+    const h2 = "【見本 8.160】強弱のあるカード（" + picks.length + "枚）。左の帯：緑＝利益率 " + hiPct + "% 以上／青＝" + hiPct
+      + "% 未満／灰＝Amazon 未確認・送料が目安の品。⚙「強弱のあるカード」は" + (cfg.cardBold ? "入" : "切") + "です。";
+    if (await notifyRaw(env, run, h1, oldCards, { ops: true })) res.sent++;
+    if (await notifyRaw(env, run, h2, newCards, { ops: true })) res.sent++;
+    res.ok = res.sent === 2;
+    if (!res.ok) { res.error = "send"; res.detail = "運営用の宛先に送れませんでした（Webhook の登録を確かめてください）"; }
+    res.made_unsure = made;
+  } catch (e) { res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200); }
+  return res;
+}
 /* 1点ものの1枚のカード。 */
 /* planKey … どのプランに出すカードか（8.29 の「出す項目」に使う）。 */
 function oneCardOf(x, cfg, picUrl, planKey0) {
@@ -16712,6 +16762,8 @@ function oneCardOf(x, cfg, picUrl, planKey0) {
     /* 8.141 ⚙「カードの共通の説明文を外す」がオンなら短いカード（1項目1行）。
        1点ものは機種が無いので、ジャンルは商品名の言葉から（分からなければグッズ）。 */
     compact: !!(cfg || {}).cardSlim,
+    /* 8.160 強弱のあるカード（⚙・既定は切）。 */
+    bold: !!(cfg || {}).cardBold, rateHi: (cfg || {}).cardRateHi,
     genreJa: subGenreJa(y, null), sellQ3: subSellQ3(y, cfg || {}), tiers: (cfg || {}).tiers, gameG: (cfg || {}).gameG, addG: (cfg || {}).addG,
     thinKishu: (cfg || {}).thinKishu, boxOn: (cfg || {}).boxOn, guess: (cfg || {}).shipGuess,
   });
@@ -19773,7 +19825,9 @@ async function jobSubFree(env, opt) {
       domain: fc.cfg.domain, maxQty: 0, free: true,
       shipFixed: SHOPCSV.planShipRange(fc.cfg.tiers), gameG: fc.cfg.gameG, addG: fc.cfg.addG,
       thinKishu: fc.cfg.thinKishu, tiers: fc.cfg.tiers, boxOn: fc.cfg.boxOn, slim: true, guess: fc.cfg.shipGuess,
-      guide: fc.cfg.guide, planKey: "light" }));
+      guide: fc.cfg.guide, planKey: "light",
+      /* 8.160 強弱のあるカード（⚙・既定は切）。 */
+      bold: !!fc.cfg.cardBold, rateHi: fc.cfg.cardRateHi }));
     const head = subFreeHead(fc, cards.length, res.day);
     const msgs = cards.length ? SUBCARD.split(cards, head)
       : [{ content: head + "\n（今日お見せできる商品はありません）", embeds: [] }];
@@ -26961,6 +27015,9 @@ export default {
         return json(await jobSubBox(env, { approve: b && b.approve === true }),
                     200, origin);
       }
+      /* 8.160 強弱のあるカードの見本（運営専用の宛先へ・会員には出さない）。 */
+      if (request.method === "POST" && url.pathname === "/sub/card/sample")
+        return json(await jobSubCardSample(env), 200, origin);
       if (request.method === "POST" && url.pathname === "/sub/auto/try")
         return json(await jobSubAuto(env, { dry: true }), 200, origin);
       if (request.method === "POST" && url.pathname === "/sub/send") {
@@ -27909,7 +27966,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   jobSubAuto, subAutoRow, subAutoCands, subAutoStatus, subStopSync,
   shopHostOf, shopKeyKind, shopReady, shopPut, shopQty, shopReset,
   shopWhyJa, subShopOpt, subMwOut, subNetOf, subRowMap, SHOP_API_V,
-  SUB_AUTO_SLOT, SUB_AUTO_LAST, SUB_AUTO_WHY, SUB_AUTO_OK, SUB_AUTO_OK_PREV, subAutoWhyDetail, SUB_Q3_BINS, subQ3Bin, subSellKind, SUB_SELL_MW_FLAT, SUB_ROWS_MAX,
+  SUB_AUTO_SLOT, SUB_AUTO_LAST, SUB_AUTO_WHY, SUB_AUTO_OK, SUB_AUTO_OK_PREV, subAutoWhyDetail, jobSubCardSample, SUB_Q3_BINS, subQ3Bin, subSellKind, SUB_SELL_MW_FLAT, SUB_ROWS_MAX,
   /* 8.81 箱ものの送料用の重さ（tests/boxship.mjs が読む）。 */
   jobSubBox, subBoxPlan, subShipInfo, subSettings, shopOverNames,
   /* 8.82 プランの上限と、出ているカードの「お一人◯点まで」。 */
