@@ -47,6 +47,13 @@ console.log('=== ① 通った品の控え・入にしたら通る品（Worker�
   ok(W.subQ3Bin(0,'amz')==='none'&&W.subQ3Bin(5,'')==='none'&&W.subQ3Bin(2,'amz')==='q1'&&W.subQ3Bin(3,'mw')==='q3'&&W.subQ3Bin(10,'amz')==='q10'&&W.subQ3Bin(30,'amz')==='q30','★★8.158 段（分からない・1〜2・3〜9・10〜29・30以上）');
   const dt=DIAG.autoWhyDetailText(JSON.stringify(wd)).join('\n');
   ok(/入にしたら通る品の売れ行き（3か月の販売数の目安）：分からない \d+／1〜2 \d+／3〜9 \d+／10〜29 \d+／30以上 \d+/.test(dt)&&/いま通った品の売れ行き：/.test(dt)&&!/ポケモン|ワンピース/.test(dt),'★★8.158 診断の文（商品名を出さない）');
+  /* 8.159 出どころと「分からない」のわけ。 */
+  ok(qs(wd.no_dim.big_if_kind)===2&&qs(wd.ok_kind)===r1.ok_n&&rows.every((x)=>'sell_kind' in x&&'mw_speed' in x&&'mw_days' in x&&'amz_est' in x),'★★★8.159 出どころとわけを数える・画面の行に MW の1日の減り・記録の日数・順位からの推定');
+  ok(W.subSellKind({ src:'mw', amz_est:12 })==='mw_amz'&&W.subSellKind({ src:'mw', amz_est:0 })==='mw_only'&&W.subSellKind({ src:'amz' })==='amz'
+     &&W.subSellKind({ src:'', rank:1351107 })==='rank_out'&&W.subSellKind({ src:'', rank:0, mw_days:30 })==='mw_flat'
+     &&W.subSellKind({ src:'', rank:0, mw_days:3 })==='mw_new'&&W.subSellKind({})==='none','★★★8.159 分け方（MW の減り・順位から・順位が表より下・MW が7日以上減っていない・記録が7日未満・何もない）');
+  const dt2=DIAG.autoWhyDetailText(JSON.stringify(Object.assign({},wd,{ no_dim:Object.assign({},wd.no_dim,{ big_if_kind:{ mw_only:22, rank_out:1, mw_flat:20, none:4 } }) }))).join('\n');
+  ok(/MW の在庫の減りだけ（Amazon の順位からは出せない） 22/.test(dt2)&&/分からない：Amazon の順位が表より下（0個に近い） 1/.test(dt2)&&/MW の在庫が7日以上減っていない（0個に近い） 20/.test(dt2)&&/Amazon の3か月の販売数ではない/.test(dt2),'★★8.159 診断の文（出どころとわけ・MW の数字の意味）');
   await W.jobSubAuto(env,{ dry:true });
   const pv=await env.DB.prepare(`SELECT v FROM sync_state WHERE k='sub.auto.ok.prev'`).first();
   ok(pv&&JSON.parse(pv.v).at===o1.at,'★★2回目は前の回の控えを prev に移す');

@@ -12542,8 +12542,10 @@ function subSellQ3(x, cfg) {
     return Math.max(0, Math.round(Number(e.q3) || 0));
   } catch (e) { return 0; }
 }
-/* 8.158 売れ行きの目安（3か月の販売数・出どころ mw＝MW の在庫の減り／amz＝Amazon の順位／''＝分からない）。 */
+/* 8.158 売れ行きの目安（3か月の販売数・出どころ mw＝MW の在庫の減り／amz＝Amazon の順位／''＝分からない）。
+   8.159 行を作るときに控えた sell_info があればそれを使う（順位は平均・MW の記録の日数も入る）。 */
 function subSellInfo(x, cfg) {
+  if (x && x.sell_info) return x.sell_info;
   try {
     const e = RANKSPD.estOf(Object.assign({}, x, { genre: MWFEE.genreOf(x) }), (cfg || {}).rank_spd || null);
     return { q3: Math.max(0, Math.round(Number(e.q3) || 0)), src: String(e.src || "") };
@@ -12551,6 +12553,22 @@ function subSellInfo(x, cfg) {
 }
 /* 8.158 3か月の販売数の目安の段（診断・画面で同じ段）。カードの言葉は 30以上「早い」・10〜29「ふつう」・10未満「ゆっくり」。 */
 const SUB_Q3_BINS = [["none", "分からない"], ["q1", "1〜2"], ["q3", "3〜9"], ["q10", "10〜29"], ["q30", "30以上"]];
+/* 8.159（カジの質問）売れ行きの「分からない」を分ける（数字が出ないわけ）。
+     rank_out … Amazon の順位はあるが表より下（ほとんど売れていない＝0個に近い）
+     mw_flat  … Amazon の順位なし・MW の在庫が7日以上減っていない（0個に近い）
+     mw_new   … Amazon の順位なし・MW の記録が7日未満（まだ分からない）
+     none     … Amazon の順位も MW の記録もない（分からない）
+   数字が出る品は mw_amz（MW の減り・Amazon の順位からも出せる）／mw_only（MW の減りだけ）／amz。 */
+const SUB_SELL_MW_FLAT = 7;
+function subSellKind(si) {
+  const o = si || {};
+  if (o.src === "mw") return Number(o.amz_est) > 0 ? "mw_amz" : "mw_only";
+  if (o.src === "amz") return "amz";
+  if (Number(o.rank) > 0) return "rank_out";
+  if (Number(o.mw_days) >= SUB_SELL_MW_FLAT) return "mw_flat";
+  if (Number(o.mw_days) > 0) return "mw_new";
+  return "none";
+}
 function subQ3Bin(q3, src) {
   const q = Number(q3) || 0;
   if (!src || !(q > 0)) return "none";
@@ -14203,9 +14221,11 @@ function subAutoWhyDetail(raw, rows, cfg) {
                           /* 8.156 ⚙で BOX・大型の目安を入にしたら：通る（big_if）・送料を引くと足りない（big_if_low）・ジャンルごと */
                           big_if: 0, big_if_low: 0, big_if_by_g: {},
                           /* 8.158 入にしたら通る品の売れ行き（3か月の販売数の目安の段ごと・出どころごと） */
-                          big_if_q3: {}, big_if_src: {} },
+                          big_if_q3: {}, big_if_src: {},
+                          /* 8.159 出どころと「分からない」のわけ（subSellKind） */
+                          big_if_kind: {} },
                 /* 8.158 くらべる用：いま通った品の売れ行き（同じ段） */
-                ok_q3: {},
+                ok_q3: {}, ok_kind: {},
                 loss: { n: 0, mfn: 0 },
                 /* 8.156 MW の日本語の名前で確かめて止めなかった品（mw）・そのうち通った品（mw_ok_n）・海外版の言葉で止めた品（oversea） */
                 name_mw: { mw: 0, mw_ok_n: 0, oversea: 0, by_g: {} } };
@@ -14222,8 +14242,9 @@ function subAutoWhyDetail(raw, rows, cfg) {
     if (Number(x.big_if) === 1) {
       out.no_dim.big_if++; add(out.no_dim.big_if_by_g, SUBPLAN.genreOf(x, gm).g);
       add(out.no_dim.big_if_q3, subQ3Bin(x.big_if_q3, x.big_if_src)); add(out.no_dim.big_if_src, String(x.big_if_src || "none"));
+      add(out.no_dim.big_if_kind, subSellKind(x.big_if_sell || subSellInfo(x, cfg)));
     }
-    if (!why.length) { const se = subSellInfo(x, cfg); add(out.ok_q3, subQ3Bin(se.q3, se.src)); }
+    if (!why.length) { const se = subSellInfo(x, cfg); add(out.ok_q3, subQ3Bin(se.q3, se.src)); add(out.ok_kind, subSellKind(se)); }
     else if (Number(x.big_if) === 2) out.no_dim.big_if_low++;
     if (!why.length) continue;
     const g = SUBPLAN.genreOf(x, gm).g;
@@ -15406,6 +15427,11 @@ function subAutoRow(r, cfg, ctx) {
   x.speed = speed;
   x.speed_ok = !!stt.speedSrc;
   x.est = (es.src === "amz") ? (Number(es.day) || 0) : 0;
+  /* 8.159（カジの質問）売れ行きの数字の出どころ（診断・運営の画面だけ・配信には使わない）。
+     mw … MW の卸の在庫の減り（1日あたり × 90日・Amazon の販売数ではない）／amz … Amazon の順位からの推定 */
+  x.sell_info = { q3: Math.max(0, Math.round(Number(es.q3) || 0)), src: String(es.src || ""),
+    amz_est: Math.max(0, Math.round(Number(es.est) || 0)), rank: Math.round(Number(es.rank) || 0),
+    mw_speed: speed, mw_win: String(stt.speedSrc || ""), mw_days: Math.max(0, Math.round(Number(stt.days) || 0)) };
   x.is_game = genre === "ゲーム";
   x.no_back = !!stt.noBack;
   /* 出せる数。印のある行は控えた上限、無い行はおすすめ値。 */
@@ -15472,7 +15498,7 @@ function subAutoRow(r, cfg, ctx) {
       x.big_if_way = String(shIf.name || "");
       /* 8.158（カジの質問）売れ行き（3か月の販売数の目安・カードの「売れ行き」と同じ見方）。 */
       const se = subSellInfo(x, cfg);
-      x.big_if_q3 = se.q3; x.big_if_src = se.src;
+      x.big_if_q3 = se.q3; x.big_if_src = se.src; x.big_if_sell = se;
     }
   }
   return x;
@@ -16082,6 +16108,10 @@ async function jobSubAuto(env, opt) {
         .map((x) => subAutoView(x, { genre: SUBPLAN.genreOf(x, gmB).g,
           /* 8.158 売れ行き（3か月の販売数の目安・出どころ）と Amazon の順位。 */
           q3: Number(x.big_if_q3) || 0, sell_src: String(x.big_if_src || ""), rank: Number(x.rank) || 0,
+          /* 8.159 出どころの中身（MW の1日の減り・直近7日か全期間か・MW の記録の日数・Amazon の順位からの推定）と分け方。 */
+          sell_kind: subSellKind(x.big_if_sell || {}), mw_speed: Number((x.big_if_sell || {}).mw_speed) || 0,
+          mw_win: String((x.big_if_sell || {}).mw_win || ""), mw_days: Number((x.big_if_sell || {}).mw_days) || 0,
+          amz_est: Number((x.big_if_sell || {}).amz_est) || 0,
           big_ship: Number(x.big_if_ship) || 0, big_way: String(x.big_if_way || ""),
           after: (x.gross === null || x.gross === undefined) ? null
             : Math.round(Number(x.gross) - (Number(x.big_if_ship) || 0)) }));
@@ -27879,7 +27909,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   jobSubAuto, subAutoRow, subAutoCands, subAutoStatus, subStopSync,
   shopHostOf, shopKeyKind, shopReady, shopPut, shopQty, shopReset,
   shopWhyJa, subShopOpt, subMwOut, subNetOf, subRowMap, SHOP_API_V,
-  SUB_AUTO_SLOT, SUB_AUTO_LAST, SUB_AUTO_WHY, SUB_AUTO_OK, SUB_AUTO_OK_PREV, subAutoWhyDetail, SUB_Q3_BINS, subQ3Bin, SUB_ROWS_MAX,
+  SUB_AUTO_SLOT, SUB_AUTO_LAST, SUB_AUTO_WHY, SUB_AUTO_OK, SUB_AUTO_OK_PREV, subAutoWhyDetail, SUB_Q3_BINS, subQ3Bin, subSellKind, SUB_SELL_MW_FLAT, SUB_ROWS_MAX,
   /* 8.81 箱ものの送料用の重さ（tests/boxship.mjs が読む）。 */
   jobSubBox, subBoxPlan, subShipInfo, subSettings, shopOverNames,
   /* 8.82 プランの上限と、出ているカードの「お一人◯点まで」。 */

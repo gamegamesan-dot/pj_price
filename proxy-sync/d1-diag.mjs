@@ -323,6 +323,15 @@ function srcText(m) {
   const ks = Object.keys(x);
   return ks.length ? ks.map((k) => (ja[k] || k) + " " + x[k]).join("／") : "（控えなし）";
 }
+const SELL_KIND = [["mw_amz", "MW の在庫の減り（Amazon の順位からも出せる）"], ["mw_only", "MW の在庫の減りだけ（Amazon の順位からは出せない）"],
+  ["amz", "Amazon の順位から"], ["rank_out", "分からない：Amazon の順位が表より下（0個に近い）"],
+  ["mw_flat", "分からない：順位なし・MW の在庫が7日以上減っていない（0個に近い）"],
+  ["mw_new", "分からない：順位なし・MW の記録が7日未満（まだ分からない）"], ["none", "分からない：順位も MW の記録もない"]];
+function kindText(m) {
+  const x = m || {};
+  if (!Object.keys(x).length) return "（控えなし）";
+  return SELL_KIND.map(([k, ja]) => ja + " " + (x[k] || 0)).join("／");
+}
 export function autoWhyDetailText(v) {
   let o = null;
   try { o = JSON.parse(String(v || "") || "null"); } catch (e) { o = null; }
@@ -346,7 +355,11 @@ export function autoWhyDetailText(v) {
       + (byg(d.big_if_by_g, (x) => x) || "なし") + "）・80サイズの送料を引くと粗利が足りない " + (d.big_if_low || 0) + "件",
     /* 8.158 売れ行き（3か月の販売数の目安）の段ごと。くらべる用にいま通った品も。 */
     "8.158 入にしたら通る品の売れ行き（3か月の販売数の目安）：" + q3Text(d.big_if_q3) + "　出どころ：" + srcText(d.big_if_src),
-    "8.158 くらべる用・いま通った品の売れ行き：" + q3Text(o.ok_q3)
+    "8.158 くらべる用・いま通った品の売れ行き：" + q3Text(o.ok_q3),
+    /* 8.159 出どころの中身と「分からない」のわけ。 */
+    "8.159 入にしたら通る品の出どころとわけ：" + kindText(d.big_if_kind),
+    "8.159 くらべる用・いま通った品の出どころとわけ：" + kindText(o.ok_kind),
+    "　（MW の在庫の減り＝MW の卸の在庫が1日に減った点数×90日。Amazon の3か月の販売数ではない。1日 1.1点なら 99・1.0点なら 90）"
   ];
 }
 /* ===== 8.157（カジの依頼）自動配信で通った品の増え方（数だけ）=====

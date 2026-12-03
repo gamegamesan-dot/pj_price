@@ -21681,6 +21681,22 @@ function subAxRender(){
   subAxStopRender();
 }
 var SUB_AX_GENRE_JA={ game:'ゲーム', acce:'周辺機器', figure:'フィギュア', goods:'グッズ', other:'その他' };
+/* 8.159（カジの質問）売れ行きの数字の出どころが分かるように。
+   MW … MW の卸の在庫の減り（1日あたり×90日・Amazon の販売数ではない）／Amazon … 順位からの推定／分からない … わけ。 */
+function subAxSellHtml(x){
+  var k=String(x.sell_kind||''), q=+x.q3||0;
+  var win=x.mw_win==='week'?'直近7日':(x.mw_win==='all'?'全期間':'');
+  if(k==='mw_amz'||k==='mw_only'||(x.sell_src==='mw'&&q>0))
+    return '約'+mwN(q)+'個<br><span class="note2" style="margin:0">MW の在庫の減り 1日'+(+x.mw_speed||0)+'点'+(win?('・'+win):'')
+      +'（Amazon の販売数ではありません）'+(+x.amz_est>0?('／Amazon の順位からは 約'+mwN(+x.amz_est)+'個'):'／Amazon の順位からは出せません')+'</span>';
+  if(k==='amz'||(x.sell_src==='amz'&&q>0))
+    return '約'+mwN(q)+'個<br><span class="note2" style="margin:0">Amazon の順位から</span>';
+  var why={ rank_out:'Amazon の順位が表より下（0個に近い）',
+    mw_flat:'順位なし・MW の在庫が'+mwN(+x.mw_days||0)+'日減っていない（0個に近い）',
+    mw_new:'順位なし・MW の記録が'+mwN(+x.mw_days||0)+'日分だけ（まだ分からない）',
+    none:'順位も MW の記録もない' }[k]||'';
+  return '分からない'+(why?('<br><span class="note2" style="margin:0">'+esc(why)+'</span>'):'');
+}
 function subAxBigHtml(d){
   var rows=(d&&d.big_if_rows)||[];
   var n=+((d&&d.big_if_n)||0);
@@ -21701,7 +21717,7 @@ function subAxBigHtml(d){
         +'<td style="text-align:right">'+((x.gross===null||x.gross===undefined)?'—':yen(+x.gross))+'</td>'
         +'<td style="text-align:right">'+yen(+x.big_ship||0)+'</td>'
         +'<td style="text-align:right">'+((x.after===null||x.after===undefined)?'—':yen(+x.after))+'</td>'
-        +'<td style="text-align:right">'+((+x.q3>0&&x.sell_src)?('約'+mwN(+x.q3)+'個'+(x.sell_src==='mw'?'（MW）':'')):'分からない')+'</td>'
+        +'<td style="text-align:right">'+subAxSellHtml(x)+'</td>'
         +'<td style="text-align:right">'+(+x.rank>0?(mwN(+x.rank)+'位'):'—')+'</td></tr>';
     }).join('')+'</table></div>';
 }
@@ -34707,7 +34723,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v410';   // sw.js の const V と必ず同じ値にする
+var APP_V='v411';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
