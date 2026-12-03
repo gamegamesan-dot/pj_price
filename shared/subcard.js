@@ -33,6 +33,9 @@
   var EMB_CHARS = 5600;            // 1通の字数（6,000 の手前）
   var COLOR = 0x1f8a3d;            // 会員用のカードの色（緑）
   var SOLD_COLOR = 0x8a8a8a;       // 完売の色（灰）
+  /* 8.162（カジの依頼）無料の人に見せるカード（#試し-無料10点）の「購入」の文。
+     前は「有料プランの会員になると購入できます」。 */
+  var FREE_BUY_DEF = "モニター会員は全てのリストを閲覧いただけます。有料会員になるとご購入いただけます。";
   /* 会員用では出してはいけない項目（§8.2 の NT_MEMBER_NG と同じ）。
      うっかり足さないように名前で持つ。テストで見張る。 */
   var MEMBER_NG = ["卸値", "社", "MW在庫", "備考", "画像"];
@@ -424,7 +427,7 @@
     if (!opt.slim && pct !== null && G && typeof G.grossNote === "function")
       sub.push("※" + mdShort(G.grossNote()).replace(/^（|）$/g, ""));
     var u = x.one_id ? oneUrl(opt.domain, x.one_id) : buyUrl(opt.domain, jan);
-    if (opt.free) sub.push("🛒 " + mdShort(s(opt.freeBuy || "有料プランの会員になると購入できます")).slice(0, 300));
+    if (opt.free) sub.push("🛒 " + mdShort(s(opt.freeBuy || FREE_BUY_DEF)).slice(0, 300));
     else sub.push("🛒 " + (left ? (u ? ("[購入する](" + u + ")") : "**準備中**（本番はここに購入リンクが入ります）")
                                 : "**完売しました**（次の配信をお待ちください）"));
     var mark = s(opt.mark);
@@ -533,7 +536,7 @@
     var u = x.one_id ? oneUrl(opt.domain, x.one_id) : buyUrl(opt.domain, jan);
     /* 8.132 無料の人に見せるカードは、購入リンクの代わりに案内だけ（住所は出さない）。 */
     if (opt.free)
-      f.push({ name: "購入", value: s(opt.freeBuy || "有料プランの会員になると購入できます").slice(0, 300),
+      f.push({ name: "購入", value: s(opt.freeBuy || FREE_BUY_DEF).slice(0, 300),
                inline: false });
     else
     f.push({ name: "購入リンク",
@@ -596,7 +599,7 @@
               amzWhen: amzWhen, jstShort: jstShort, CARD_V: CARD_V, amzUrl: amzUrl, shipTier: shipTier,
               shipJa: shipJa, leftText: leftText, yen: yen,
               EMB_MAX: EMB_MAX, EMB_CHARS: EMB_CHARS, COLOR: COLOR,
-              SOLD_COLOR: SOLD_COLOR, MEMBER_NG: MEMBER_NG, SHIP_JA: SHIP_JA };
+              SOLD_COLOR: SOLD_COLOR, MEMBER_NG: MEMBER_NG, SHIP_JA: SHIP_JA, FREE_BUY_DEF: FREE_BUY_DEF };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.PJ_SUBCARD = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);

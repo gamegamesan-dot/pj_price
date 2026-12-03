@@ -90,7 +90,7 @@ let env;
   const txt=JSON.stringify(posts.map((x)=>x.body));
   ok(!/"name":"JAN"/.test(txt)&&!/4902370551/.test(txt),'★★★JAN を出さない（会員用の商品の住所が JAN から分かるため）');
   ok(!/omakase-ship\.myshopify\.com|\/products\/sub-|購入する\]\(/.test(txt)&&embeds.every((e)=>!e.url),'★★★購入リンク・見出しのリンクを出さない');
-  ok(embeds.every((e)=>(e.fields||[]).some((f)=>f.name==='購入'&&/有料プランの会員になると購入できます/.test(f.value))),'★★購入の欄は「有料プランの会員になると購入できます」');
+  ok(embeds.every((e)=>(e.fields||[]).some((f)=>f.name==='購入'&&f.value==='モニター会員は全てのリストを閲覧いただけます。有料会員になるとご購入いただけます。')),'★★購入の欄は「モニター会員は全てのリストを閲覧いただけます。有料会員になるとご購入いただけます。」（8.162）');
   ok(/今日の商品/.test(body.content)&&/無料でご覧いただける10点/.test(body.content)&&/モニター希望/.test(body.content)&&/3日間・お一人1回/.test(body.content)
      &&/有料プランの会員/.test(body.content)&&/\nhttps:\/\/example\.com\/pages\/omakase-search$/.test(body.content),'★★★1通目に案内（全件を見るには DM・買うには有料プラン・申し込みページ）');
   /* 8.134（カジの依頼）購入できる数は「残り◯点」だけ・送料は「会員便 ¥200〜¥1,200」の1行だけ。 */
@@ -188,5 +188,39 @@ console.log('=== ⑥ 作り ===');
      '★決まりは shared/subfree.js の1か所。15分ごとの回で見る');
   const c=SUBCARD.card({ jan:'4902370551001', name:'テスト', qty:2, price:3000 },{ domain:'omakase-ship.myshopify.com' });
   ok(c.fields.some((f)=>f.name==='JAN')&&c.fields.some((f)=>f.name==='購入リンク')&&!!c.url,'★★会員のカードは今までどおり（JAN・購入リンク・見出しのリンクあり）');
+}
+console.log('=== ⑦ 8.162 いま出ているカードを、品はそのままで今の文に書き換える ===');
+{
+  const e2=await mk(30);
+  dc=[];
+  const r0=await api(e2,'/sub/free/run',{});
+  const st0=await stateOf(e2);
+  const ids0=dc.filter((x)=>x.m==='POST').map((x,i)=>st0.msgs[i]);
+  await setCfg(e2,{ subFreeOn:false });                     // カジの環境：⚙ subFreeOn は切
+  dc=[];
+  const d=await api(e2,'/sub/free/retext',{ dry:true });
+  console.log('   '+JSON.stringify({ ok:d.ok, n:d.n, msgs:d.msgs, day:d.day, first:d.items&&d.items[0] }));
+  ok(d.ok&&d.dry&&d.n===10&&dc.length===0&&d.items.map((x)=>x.jan).join()===st0.hist[st0.day].join(),'★★★試し（dry）は Discord に何も送らず、控えの日の同じ品・同じ並びで中身を返す');
+  ok(d.items.every((x)=>x.price===3000&&x.left===2),'★★値段と残りの数は、いまの会員用の商品の値');
+  dc=[];
+  const r=await api(e2,'/sub/free/retext',{});
+  console.log('   '+JSON.stringify({ ok:r.ok, edited:r.edited, calls:dc.map((x)=>x.m+':'+x.id) }));
+  ok(r.ok&&r.edited===st0.msgs.filter(Boolean).length&&dc.every((x)=>x.m==='PATCH')&&dc.map((x)=>x.id).join()===st0.msgs.filter(Boolean).slice(0,dc.length).join(),'★★★同じメッセージを書き換えるだけ（PATCH・新しく送らない＝通知は鳴らない）。⚙ subFreeOn が切でも使える');
+  const emb=dc.flatMap((x)=>x.body.embeds||[]);
+  ok(emb.length===10&&emb.every((e)=>(e.fields||[]).some((f)=>f.name==='購入'&&f.value===SUBCARD.FREE_BUY_DEF)),'★★★カードの「購入」は新しい文');
+  const pre=JSON.stringify(r0), post0=dc[0].body.content;
+  ok(/今日の商品/.test(post0)&&dc.every((x)=>x.body.allowed_mentions&&x.body.allowed_mentions.parse.length===0),'★★1通目の案内も同じ形（だれにも通知しない）');
+  const st1=await stateOf(e2);
+  ok(JSON.stringify(st1.hist)===JSON.stringify(st0.hist)&&st1.day===st0.day&&JSON.stringify(st1.msgs)===JSON.stringify(st0.msgs),'★★控え（日・品・メッセージ）は変えない（次の日の選び方に響かない）');
+  /* 控えの品が見つからないときは書き換えない（品が変わるため）。 */
+  await e2.DB.prepare(`DELETE FROM mw_sub WHERE jan=?1`).bind(st0.hist[st0.day][0]).run();
+  dc=[];
+  const m=await api(e2,'/sub/free/retext',{});
+  ok(!m.ok&&m.error==='missing'&&dc.length===0,'★★★控えの品が1つでも見つからなければ、何も書き換えない');
+  const e3=await mk(3);
+  const n0=await api(e3,'/sub/free/retext',{ dry:true });
+  ok(!n0.ok&&n0.error==='no_msgs','★控えが無いとき');
+  const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  ok(/id="subFreeRetextBtn"/.test(html)&&/mwPost\('\/sub\/free\/retext',\{ dry:true \}\)/.test(html)&&/window\.confirm\('いま出ている無料のカード/.test(html),'★★⚙のボタン（先に中身を出して、確かめてから書き換える）');
 }
 T.done();

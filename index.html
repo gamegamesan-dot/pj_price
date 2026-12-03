@@ -2005,6 +2005,10 @@ body.staff #syncOnHandFix{display:none !important}
           <button class="btn cfgprice" id="subFreePeekBtn" onclick="subFreePeekGo();return false" style="flex:1">今日の10点を見る</button>
           <button class="btn cfgprice" id="subFreeRunBtn" onclick="subFreeRunGo();return false" style="flex:1">いま出す（試し）</button>
         </div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn cfgprice" id="subFreeRetextBtn" onclick="subFreeRetextGo();return false" style="flex:1">いま出ているカードを今の文に書き換える（品はそのまま）</button>
+        </div>
+        <div class="note2" id="subFreeRetextNote" style="margin:2px 0 0">8.162 無料のチャンネルに<b>いま出ているカード</b>を、最後に出した日の<b>同じ品・同じ並び</b>で作り直し、同じメッセージを書き換えます（<b>通知は鳴りません</b>・新しく送りません）。値段と残りの数は、いまの会員用の商品の値です。押すと先に中身を出すので、確かめてから「書き換える」を選んでください。⚙「無料のチャンネルに出す」が切でも使えます。</div>
         <div class="note2" id="subFreeMsg" style="margin-top:2px"></div>
         <div id="subFreeBox"></div>
         <!-- 8.11（【Y】）会員向け Discord の配信。いまはモニターだけ動かす。 -->
@@ -23021,6 +23025,26 @@ function subFreePeekGo(){
     subFreeMsg('今日の'+mwN((d.rows||[]).length)+'点（まだ出していません。利益・販売価格はこの画面だけ）');
   })['catch'](function(e){ subFreeMsg('⚠ '+esc(e.message),1); });
 }
+/* 8.162（カジの依頼）いま出ている無料のカードを、品はそのままで今の文に書き換える。先に中身（dry）を見せて確かめる。 */
+function subFreeRetextGo(){
+  if(roleDenyPrice('subFreeMsg'))return;
+  subFreeMsg('いま出ているカードの中身を作っています…（まだ書き換えません）');
+  return mwPost('/sub/free/retext',{ dry:true }).then(function(d){
+    if(!d||d.error||!d.ok){ subFreeMsg('⚠ 書き換えられません：'+esc(String((d||{}).detail||(d||{}).error||'')),1); return; }
+    $('subFreeBox').innerHTML='<div class="okbox"><b>書き換える中身</b>（'+esc(String(d.day||''))+' に出した '+mwN(+d.n||0)+'点・同じ並び・メッセージ '+mwN(+d.msgs||0)+'通）'
+      +'<div style="overflow-x:auto"><table style="width:100%;font-size:12px;border-collapse:collapse"><tr><th style="text-align:left">商品（JAN）</th><th>販売価格</th><th>残り</th></tr>'
+      +(d.items||[]).map(function(x){ return '<tr data-freere="'+esc(String(x.jan))+'"><td>'+esc(String(x.name||''))+'<br><span class="note2" style="margin:0">'+esc(String(x.jan))+'</span></td>'
+        +'<td style="text-align:right">'+yen(+x.price||0)+'</td><td style="text-align:right">'+mwN(+x.left||0)+'点</td></tr>'; }).join('')
+      +'</table></div></div>';
+    if(!window.confirm('いま出ている無料のカード（'+(d.n||0)+'点・'+(d.msgs||0)+'通）を今の文に書き換えます。品と並びはそのままで、通知は鳴りません。よろしいですか？')){
+      subFreeMsg('書き換えませんでした（中身だけ出しています）'); return; }
+    subFreeMsg('書き換えています…');
+    return mwPost('/sub/free/retext',{}).then(function(r){
+      if(!r||!r.ok){ subFreeMsg('⚠ 書き換えられませんでした：'+esc(String((r||{}).detail||(r||{}).why||(r||{}).error||'')),1); return; }
+      subFreeMsg('✓ いま出ている無料のカード '+mwN(+r.n||0)+'点（'+mwN(+r.edited||0)+'通）を今の文に書き換えました（通知なし）');
+    });
+  })['catch'](function(e){ subFreeMsg('⚠ '+esc(e.message),1); });
+}
 function subFreeRunGo(){
   if(roleDenyPrice('subFreeMsg'))return;
   subFreeMsg('出しています…');
@@ -34803,7 +34827,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v413';   // sw.js の const V と必ず同じ値にする
+var APP_V='v414';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

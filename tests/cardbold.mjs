@@ -61,8 +61,8 @@ console.log('=== ③ 左の帯の色 ===');
 
 console.log('=== ④ 無料の人のカード・1点もの・完売 ===');
 {
-  const f=C.card(base,Object.assign({},O,{ bold:true, free:true, freeBuy:'有料プランの会員になると購入できます' }));
-  ok(!/4902370550733/.test(JSON.stringify(f))&&!f.url&&/🛒 有料プランの会員になると購入できます/.test(f.description)&&/💰/.test(f.description),'★★★無料の人のカードは JAN・購入リンク・見出しのリンクを出さない（数字は同じ形）');
+  const f=C.card(base,Object.assign({},O,{ bold:true, free:true }));
+  ok(!/4902370550733/.test(JSON.stringify(f))&&!f.url&&/🛒 モニター会員は全てのリストを閲覧いただけます。有料会員になるとご購入いただけます。/.test(f.description)&&/💰/.test(f.description),'★★★無料の人のカードは JAN・購入リンク・見出しのリンクを出さない（数字は同じ形）');
   const one=C.card(Object.assign({},base,{ one_id:7, cond:'中古', cond_note:'箱にキズ', note:'限定版' }),Object.assign({},O,{ bold:true, picUrl:'attachment://p.jpg' }));
   ok(/状態：中古（箱にキズ）/.test(one.description)&&/メモ：限定版/.test(one.description)&&/products\/one-7/.test(one.description)&&one.image.url==='attachment://p.jpg','★★1点もの（状態・メモ・写真・購入リンク）');
   const so=C.card(Object.assign({},base,{ left:0 }),Object.assign({},O,{ bold:true }));

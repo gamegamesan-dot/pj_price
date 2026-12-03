@@ -19809,6 +19809,63 @@ function subFreeHead(fc, n, day) {
   return t.replace(/\{n\}/g, String(n)).replace(/\{date\}/g, d)
     .replace(/\{url\}/g, fc.url ? ("\n" + fc.url) : "").slice(0, 1800);
 }
+/* 無料の人に見せるカードの作り方（毎日の回と 8.162 の書き換えで同じにする）。 */
+function subFreeCardOpt(fc) {
+  return {
+    domain: fc.cfg.domain, maxQty: 0, free: true,
+    shipFixed: SHOPCSV.planShipRange(fc.cfg.tiers), gameG: fc.cfg.gameG, addG: fc.cfg.addG,
+    thinKishu: fc.cfg.thinKishu, tiers: fc.cfg.tiers, boxOn: fc.cfg.boxOn, slim: true, guess: fc.cfg.shipGuess,
+    guide: fc.cfg.guide, planKey: "light",
+    /* 8.160 強弱のあるカード（⚙・既定は切）。 */
+    bold: !!fc.cfg.cardBold, rateHi: fc.cfg.cardRateHi };
+}
+/* ===== 8.162（カジの依頼）いま出ている無料のカードを、品はそのままで今の文に書き換える =====
+   POST /sub/free/retext { dry } … 控え（sync_state 'sub.free'）の最後の日の品（同じ並び）でカードを作り直し、
+   同じメッセージを書き換える（PATCH・通知は鳴らない）。⚙ subFreeOn が切でも使える。
+   ・メッセージは読まない（pj-sync はメッセージを読む許可を持たない・8.11）。品と並び・見出しの日付は控えのとおり
+   ・値段と残りの数は、いまの会員用の商品の値（Shopify と同じ）
+   ・控えの品が1つでも見つからない・メッセージが足りない（新しく送ると通知が鳴る）ときは何も書き換えない
+   ・控え（日・品・メッセージ）は変えない（次の日の選び方に響かない）
+   dry:true は作るだけ（Discord に何も送らない）。 */
+async function jobSubFreeRetext(env, opt) {
+  const o = opt || {};
+  const run = newRun("sub-free-retext");
+  const res = { ok: false, dry: !!o.dry, day: "", n: 0, edited: 0, fail: 0, items: [] };
+  try {
+    const fc = await subFreeCfg(env);
+    const st = await subFreeState(env);
+    const ch = String(st.ch || "").replace(/\D/g, "");
+    const ids = (st.msgs || []).map((x) => String(x || "")).filter((x) => /^\d+$/.test(x));
+    const keys = (st.hist && st.day && Array.isArray(st.hist[st.day])) ? st.hist[st.day].map(String) : [];
+    res.day = String(st.day || "");
+    if (!ch || !ids.length || !keys.length) { res.error = "no_msgs"; res.detail = "書き換えるカードの控えがありません（無料のチャンネルにまだ出していないか、控えが消えています）"; return res; }
+    const rows = await subRows(env, fc.cfg);
+    const by = {};
+    for (const r of rows) by[String(r.jan)] = r;
+    const miss = keys.filter((k) => !by[k]);
+    if (miss.length) { res.error = "missing"; res.detail = "控えの品のうち " + miss.length + "点が会員用の商品に見つかりません（品が変わるので書き換えません）"; return res; }
+    const list = keys.map((k) => { const r = by[k]; return Object.assign({}, r, { left: Math.max(0, (Number(r.qty) || 0) - (Number(r.sold) || 0)) }); });
+    const cards = list.map((x) => SUBCARD.card(x, subFreeCardOpt(fc)));
+    const msgs = SUBCARD.split(cards, subFreeHead(fc, cards.length, res.day));
+    res.n = cards.length;
+    res.items = list.map((x) => ({ jan: x.jan, name: String(x.name || "").slice(0, 60), price: Number(x.price) || 0, left: x.left }));
+    if (msgs.length > ids.length) { res.error = "more_msgs"; res.detail = "文が長くなってメッセージが " + msgs.length + "通要ります（いまは " + ids.length + "通・新しく送ると通知が鳴るので書き換えません）"; return res; }
+    if (o.dry) { res.ok = true; res.msgs = msgs.length; return res; }
+    for (let i = 0; i < msgs.length; i++) {
+      const body = Object.assign({ allowed_mentions: { parse: [] } }, msgs[i]);
+      const r = await dcApi(env, run, "PATCH", "/channels/" + ch + "/messages/" + ids[i], body);
+      if (r.ok) res.edited++;
+      else { res.fail++; res.why = "Discord が " + (r.status || 0) + (r.code ? ("/" + r.code) : "") + " を返しました"; }
+    }
+    res.ok = !res.fail;
+    run.notes.push("無料のカードの書き換え：" + res.edited + "通・失敗 " + res.fail);
+  } catch (e) {
+    run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200);
+  } finally {
+    try { if (!o.dry) await saveRun(env, run); } catch (e) {}
+  }
+  return res;
+}
 async function jobSubFree(env, opt) {
   const o = opt || {};
   const res = { ok: false, day: (/^\d{4}-\d{2}-\d{2}$/.test(String(o.day || "")) ? String(o.day) : subJst().day),
@@ -19821,13 +19878,7 @@ async function jobSubFree(env, opt) {
     const plan = await subFreePlan(env, fc, res.day);
     /* 8.134（カジの依頼）「購入できる数」は「残り◯点」だけ（お一人◯点までは出さない）、
        送料は「会員便 ¥200〜¥1,200」の1行だけ（重さごとの段は出さない）。 */
-    const cards = plan.rows.map((x) => SUBCARD.card(x, {
-      domain: fc.cfg.domain, maxQty: 0, free: true,
-      shipFixed: SHOPCSV.planShipRange(fc.cfg.tiers), gameG: fc.cfg.gameG, addG: fc.cfg.addG,
-      thinKishu: fc.cfg.thinKishu, tiers: fc.cfg.tiers, boxOn: fc.cfg.boxOn, slim: true, guess: fc.cfg.shipGuess,
-      guide: fc.cfg.guide, planKey: "light",
-      /* 8.160 強弱のあるカード（⚙・既定は切）。 */
-      bold: !!fc.cfg.cardBold, rateHi: fc.cfg.cardRateHi }));
+    const cards = plan.rows.map((x) => SUBCARD.card(x, subFreeCardOpt(fc)));
     const head = subFreeHead(fc, cards.length, res.day);
     const msgs = cards.length ? SUBCARD.split(cards, head)
       : [{ content: head + "\n（今日お見せできる商品はありません）", embeds: [] }];
@@ -27089,6 +27140,11 @@ export default {
         return json(await subFreePeek(env), 200, origin);
       if (request.method === "POST" && url.pathname === "/sub/free/run")
         return json(await jobSubFree(env, { force: true }), 200, origin);
+      /* 8.162 いま出ている無料のカードを、品はそのままで今の文に書き換える（dry で中身だけ）。 */
+      if (request.method === "POST" && url.pathname === "/sub/free/retext") {
+        const b = await request.json().catch(() => ({}));
+        return json(await jobSubFreeRetext(env, { dry: !!(b && b.dry) }), 200, origin);
+      }
       /* 8.127 手で直した出品（自動で触らない）の一覧・登録・外す。 */
       if (request.method === "GET" && url.pathname === "/hold")
         return json(await holdList(env), 200, origin);
