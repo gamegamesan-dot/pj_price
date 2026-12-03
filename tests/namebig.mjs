@@ -92,6 +92,6 @@ console.log('=== ④ ⚙ ===');
 {
   const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
   ok(/id="subGuessBigOn">/.test(html)&&/id="subGuessBigOk"/.test(html)&&/id="subGuessBigNg"/.test(html),'★★⚙の入切（既定 切）と言葉の欄');
-  ok((html.match(/'subGuessBigOk','subGuessBigNg'/g)||[]).length===2&&/'subGuessBigOn'\]/.test(html),'★★pj-sync に渡す一覧に入っている');
+  ok((html.match(/'subGuessBigOk','subGuessBigNg'/g)||[]).length===2&&/'subGuessBigOn'[,\]]/.test(html),'★★pj-sync に渡す一覧に入っている');
 }
 await T.done();
