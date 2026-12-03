@@ -33,7 +33,9 @@ console.log('=== ① 診断 ===');
   ok(x.n===9&&g.all===4&&f.all===2&&s.all===3,'★★ジャンルごとに数える（8.139 の案と同じ見方）');
   ok(g.no_asin===1&&g.asin_dup===1&&g.has_asin===2,'★★★ASIN なし・JAN 重複で人が選ぶまで');
   ok(g.px_ok===2&&f.px_never===1&&f.px_red===1&&s.px_none===1&&s.fee_miss===1&&s.px_old===1,'★★★値段の取れない理由（まだ・赤で対象外・新品なし・手数料がまだ・3日より古い）');
-  ok(g.dim3===1&&g.dim_thin===1&&f.dim_cm3===1&&f.dim_g===1&&s.dim_none===1&&s.dim_guess>=1,'★★★採寸の内訳（3辺・薄物・容積だけ・重さだけ・何も無い・言葉で目安）');
+  ok(g.dim3===1&&g.dim_thin===1&&f.dim_cm3===1&&f.dim_g===1,'★★★採寸の内訳（3辺・薄物・容積だけ・重さだけ）');
+  /* 8.153 採寸が無い「アクリルスタンド」（小さなグッズ）は送料の目安で出すので、目安の件数に入る。 */
+  ok(s.dim_guess_used===1&&s.dim_none===0,'★★★8.153 送料の目安で出す品を数える（何も無い、には入れない）');
   const txt=DIAG.autoWhyText(x,[{ n:24, done:1400, priced:1200, none:200, calls_prc:70, left_max:3000 }]).join('\n');
   console.log(txt.split('\n').map((l)=>'   '+l).join('\n'));
   ok(/ゲーム 4件/.test(txt)&&/赤（出品できない）で対象外 1/.test(txt)&&/直近24時間の Amazon の取り込み：24回/.test(txt),'★★文（ジャンル・理由・直近24時間の取り込み）');

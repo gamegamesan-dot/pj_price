@@ -2109,6 +2109,12 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="rowv cfgprice"><label for="subAcceWords">周辺機器と見なす言葉（足す分・読点か改行で区切る）</label><textarea id="subAcceWords" rows="2" placeholder="既定：コントローラ・ヘッドセット・保護フィルム・充電器・ケーブル・アダプタ など" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
         <div class="chk cfgprice"><input type="checkbox" id="subAllMove"><label for="subAllMove" style="flex:1"><b>全件のチャンネルに出ているカードを、ジャンルのチャンネルに移す</b>（既定 切・入にした次の配信で、ジャンルのチャンネルに新しいカードを出す。全件のカードは消さない）</label></div>
         <div class="note2" id="subGenreMinNote" style="margin:0 0 6px">8.148 全件のチャンネル1本で<b>新しく出す品</b>（自動配信で選ぶ品も）を、まず<b>ゲーム → フィギュア → 周辺機器 → グッズ → その他の順にこの件数まで</b>（それぞれ粗利の大きい順）選び、残りを粗利の大きい順に足します。既定はゲーム 8・フィギュア 4・ほか 0（ゲームとフィギュアを優先）。その品が足りなければ、足りない分はほかのジャンルから粗利の大きい順に選びます。ジャンルは「ジャンル別のチャンネル」と同じ見方です。8.151 ジャンル別のチャンネルのときも、自動配信の1回の上限の中で、この件数をそのジャンルのチャンネルから先に取ります。</div>
+        <!-- 8.153（カジの依頼）採寸が無い小さくて軽いグッズは、商品名の言葉で送料の目安を出して自動配信に使う（1段階大きめ）。 -->
+        <div class="note2" style="margin:10px 0 2px"><b>採寸が無い小さなグッズの送料の目安</b></div>
+        <div class="chk cfgprice"><input type="checkbox" id="subGuessOn" checked><label for="subGuessOn" style="flex:1"><b>採寸が無い小さくて軽いグッズは、送料の目安で出す</b>（既定 入・1段階大きめに見積もる）</label></div>
+        <div class="rowv cfgprice"><label for="subGuessOk">目安で出す言葉（読点か改行で区切る・空なら既定）</label><textarea id="subGuessOk" rows="2" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8">缶バッジ、缶バッヂ、カンバッジ、アクリルキーホルダー、アクキー、アクリルスタンド、アクスタ、アクリルチャーム、ステッカー、ブロマイド、マグネット、キーホルダー、ラバーストラップ、ラバスト、ポストカード</textarea></div>
+        <div class="rowv cfgprice"><label for="subGuessNg">目安では出さない言葉（大きさに幅がある品・採寸が取れるまで待つ）</label><textarea id="subGuessNg" rows="2" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8">BOX、ＢＯＸ、ボックス、セット、コンプリート、全種、アソート、大、BIG、ビッグ、ぬいぐるみ、タペストリー、クッション、抱き枕、フィギュア</textarea></div>
+        <div class="note2" id="subGuessNote" style="margin:0 0 6px">Amazon に採寸（3辺）が無い品のうち、商品名に<b>上の言葉</b>があって<b>下の言葉が無い</b>品だけ、商品名の言葉から送り方を決めて自動配信に出します。送り方は<b>1段階大きい送り方</b>、Shopify の重さ（会員便の段）も<b>1段階上</b>で見積もります（取り違えで赤字にしないため）。採寸が取れたら採寸で決め直します。目安で出した品は、自動配信の試しと診断に件数が出ます。</div>
         <!-- 8.147（カジの依頼）会員向けの #欠品のお知らせ に、MW の取り込みで見つけた欠品を自動で流す（配信済みの品だけ・同じ JAN は1回）。 -->
         <div class="note2" style="margin:10px 0 2px"><b>欠品のお知らせ（会員向け）</b></div>
         <div class="chk cfgprice"><input type="checkbox" id="subGoneOn" checked><label for="subGoneOn" style="flex:1"><b>欠品を「欠品のお知らせ」のチャンネルに流す</b>（既定 入）</label></div>
@@ -4159,6 +4165,8 @@ var ADV_SUB=['subHour','subDomain',
              'subChGone',
              /* 8.148 全件：ジャンルの最低件数（pj-sync が読む）。 */
              'subGenreMinGame','subGenreMinFigure','subGenreMinGoods','subGenreMinAcce','subGenreMinOther','subAcceWords',
+             /* 8.153 送料の目安の言葉。 */
+             'subGuessOk','subGuessNg',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
              'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce',
              /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
@@ -4281,7 +4289,9 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 /* 8.147 欠品のお知らせ（入／切・再入荷）。 */
                 'subGoneOn','subGoneBack',
                 /* 8.151 全件のカードをジャンルのチャンネルに移す（既定 切）。 */
-                'subAllMove'];
+                'subAllMove',
+                /* 8.153 採寸が無い小さなグッズの送料の目安（既定 入）。 */
+                'subGuessOn'];
 var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 'csvMwAmzDup','csvMwAmzMis','csvMwAmzNoRank',
                 /* 取り込んだときに何を知らせるか（6.151／7.110）。 */
@@ -8596,6 +8606,8 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
              'subChGone',
              /* 8.148 全件：ジャンルの最低件数（pj-sync が読む）。 */
              'subGenreMinGame','subGenreMinFigure','subGenreMinGoods','subGenreMinAcce','subGenreMinOther','subAcceWords',
+             /* 8.153 送料の目安の言葉。 */
+             'subGuessOk','subGuessNg',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
              'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce',
                  /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
@@ -20069,13 +20081,18 @@ function mwSubWayChange(jan){
    **商品の形**（採寸・機種・手の上書き）で決める。
    決まりと表は shared/shopcsv.js の1か所だけ（カード・CSV のタグ・
    pj-sync の予定が、ぜんぶ同じものを読む）。ここは**出し方だけ**。 */
+/* 8.153 ⚙の送料の目安（決まりは shared/shopcsv.js の guessOptOf・pj-sync と同じ読み方）。 */
+function subGuessOpt(){
+  return PJ_SHOPCSV.guessOptOf({ subGuessOn:!!(($('subGuessOn')||{}).checked),
+    subGuessOk:String(($('subGuessOk')||{}).value||''), subGuessNg:String(($('subGuessNg')||{}).value||'') });
+}
 function mwShipOpt(){
   var v=function(id){ var el=$(id); return el?el.value:''; };
   /* 8.81 ⚙「箱ものは送料用の重さで実額を取る」のあいだは、会員便の段に
      箱ものの段（送り方ごとの実額）を足した表を使う（pj-sync と同じ作り方）。 */
   var on=subBoxOn();
   return { gameG:mwSubGameG(), addG:mwSubAddG(),
-           thinKishu:v('mwSubThinKishu'), boxOn:on,
+           thinKishu:v('mwSubThinKishu'), boxOn:on, guess:subGuessOpt(),
            tiers:on?subBoxTiers():PJ_SHOPCSV.tiersOf(v('mwSubTiers')) };
 }
 /* ===== 8.81（カジの依頼）箱ものの「送料用の重さ」=====
@@ -20412,6 +20429,8 @@ function mwSubOpt(){
            /* 8.27：薄物とみなす機種（⚙）。送料の区分のタグと、
               「採寸で箱と分かった行は一律にしない」の判定に使う。 */
            thinKishu:String(($('mwSubThinKishu')||{}).value||''),
+           /* 8.153 採寸が無い小さなグッズの送料の目安（pj-sync と同じ）。 */
+           guess:subGuessOpt(),
            /* 8.81 箱ものは「送料用の重さ」を出す（管理 API と同じ重さ）。 */
            boxOn:subBoxOn(),
            /* 8.83 お一人の上限のタグ（⚙がオンのとき。数は⚙の上限。
@@ -34652,7 +34671,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v404';   // sw.js の const V と必ず同じ値にする
+var APP_V='v405';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

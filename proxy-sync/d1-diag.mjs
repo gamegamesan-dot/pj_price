@@ -321,7 +321,7 @@ export function autoWhy(rows, st, now) {
   const G = ["game", "figure", "goods", "other"];
   const mk = () => ({ all: 0, no_asin: 0, asin_dup: 0, has_asin: 0,
     px_ok: 0, px_never: 0, px_none: 0, px_red: 0, px_old: 0, px_other: 0, fee_miss: 0, fee_mfn: 0, fee_kind: {},
-    dim3: 0, dim_cm3: 0, dim_g: 0, dim_none: 0, dim_thin: 0, dim_hand: 0, dim_guess: 0 });
+    dim3: 0, dim_cm3: 0, dim_g: 0, dim_none: 0, dim_thin: 0, dim_hand: 0, dim_guess: 0, dim_guess_used: 0 });
   const out = { n: 0, by: {} };
   for (const g of G) out.by[g] = mk();
   for (const r of (rows || [])) {
@@ -347,7 +347,10 @@ export function autoWhy(rows, st, now) {
     else x.px_other++;
     /* 採寸（送り方が決まるか：shared/shopcsv.js の shipWay と同じ見方）。 */
     const w = SHOPCSV.shipWay({ ship_way: r.ship_way, kishu: r.kishu, size_long: r.size_long, size_wid: r.size_wid,
-      size_hei: r.size_hei, size_cm3: r.size_cm3, size_g: r.size_g }, { thinKishu: o.mwSubThinKishu });
+      size_hei: r.size_hei, size_cm3: r.size_cm3, size_g: r.size_g, name: r.name }, { thinKishu: o.mwSubThinKishu,
+      /* 8.153 送料の目安（⚙ subGuess*）。目安で出す品は別に数える。 */
+      guess: SHOPCSV.guessOptOf(o), tiers: SHOPCSV.tiersOf(o.mwSubTiers || "") });
+    if (w.guess) { x.dim_guess_used++; continue; }
     const n3 = [r.size_long, r.size_wid, r.size_hei].filter((v) => Number(v) > 0).length;
     if (r.ship_way && w.sure) x.dim_hand++;
     else if (n3 >= 3) x.dim3++;
@@ -372,7 +375,8 @@ export function autoWhyText(x, runs) {
     out.push("　　値段：取れている " + b.px_ok + "・値段はあるが手数料がまだ " + b.fee_miss + "・まだ取っていない " + b.px_never
       + "・新品の出品なし " + b.px_none + "・赤（出品できない）で対象外 " + b.px_red + "・3日より古い " + b.px_old + "・そのほか " + b.px_other);
     out.push("　　採寸：3辺あり " + b.dim3 + "・手で選んだ " + b.dim_hand + "・ゲームの薄物 " + b.dim_thin + "・容積だけ " + b.dim_cm3
-      + "・重さだけ " + b.dim_g + "・何も無い " + b.dim_none + "（採寸が無い品のうち商品名の言葉で送り方の目安が出せる " + b.dim_guess + "）");
+      + "・重さだけ " + b.dim_g + "・何も無い " + b.dim_none + "（採寸が無い品のうち商品名の言葉で送り方の目安が出せる " + b.dim_guess + "）"
+      + "・8.153 送料の目安で出す " + (b.dim_guess_used || 0));
   }
   const r = ((runs || [])[0]) || null;
   if (r) out.push("直近24時間の Amazon の取り込み：" + (r.n || 0) + "回・値段を聞いた " + (r.done || 0) + "件（取れた " + (r.priced || 0)

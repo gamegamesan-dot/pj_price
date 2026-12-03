@@ -394,6 +394,8 @@
     }
     /* 容積だけのとき。厚さが分からないのでクリックポストは名乗らない。 */
     var cm3 = num(r.size_cm3);
+    /* 8.153 容積だけの行も、小さくて軽いグッズなら目安を使う（容積の目安は sure にならないため）。 */
+    if (cm3 > 0 && guessWay(r, o)) return guessWay(r, o);
     if (cm3 > 0) {
       var e = cm3 <= 2500 ? SHIP_WAYS[2]
         : (cm3 <= 8000 ? SHIP_WAYS[3]
@@ -403,10 +405,73 @@
                why: "容積の目安（" + Math.round(cm3) + "cm3・厚さが分かりません）",
                way: e };
     }
+    /* 8.153（カジの依頼）採寸が無い**小さくて軽いグッズ**は、商品名の言葉で送り方の目安を出す（⚙ guess）。 */
+    var gw = guessWay(r, o);
+    if (gw) return gw;
     /* 何も分からない。タグだけは今までどおり重さで分ける。 */
     return { key: "", name: "", thin: !!(g && g <= 250), sure: false,
              why: g ? ("重さ " + g + "g だけ（採寸がありません）")
                     : "大きさも重さも分かりません", way: null };
+  }
+  /* ===== 8.153（カジの依頼）採寸が無い小さくて軽いグッズの送料の目安 =====
+     opt.guess … { on, ok:[言葉], ng:[言葉] }（⚙ subGuessOn・subGuessOk・subGuessNg・pj-sync の guessOptOf）
+       ・使うのは商品名に ok の言葉（缶バッジ・アクリルキーホルダー・ステッカー・ブロマイド・マグネット・アクリルスタンド など）があって、
+         ng の言葉（BOX・大・ぬいぐるみ・タペストリー・クッション など大きさに幅がある品）が無い品だけ
+       ・送り方は shared/shipguess.js の種類（無ければクリックポスト）から**1段階大きい送り方**、
+         重さは会員便の段の**1段階上**（取り違えで赤字にしないため）
+       ・返りは sure:true・guess:true（診断と画面で「目安」と分かる） */
+  var GUESS_OK = ["缶バッジ", "缶バッヂ", "カンバッジ", "アクリルキーホルダー", "アクキー", "アクリルスタンド", "アクスタ",
+    "アクリルチャーム", "ステッカー", "ブロマイド", "マグネット", "キーホルダー", "ラバーストラップ", "ラバスト", "ポストカード"];
+  var GUESS_NG = ["BOX", "ＢＯＸ", "ボックス", "セット", "コンプリート", "全種", "アソート", "大", "BIG", "ビッグ",
+    "ぬいぐるみ", "タペストリー", "クッション", "抱き枕", "フィギュア"];
+  function guessWords(v, d) {
+    /* 空（未設定・消した）は既定の言葉。⚙では一覧を書き換えて足し引きする。 */
+    if (v === undefined || v === null || !s(v).trim()) return d.slice();
+    return s(v).split(/[、,\n\r]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+  function guessOptOf(cfg) {
+    var o = cfg || {};
+    var on = (o.subGuessOn === undefined || o.subGuessOn === null || o.subGuessOn === "") ? true
+      : !!(o.subGuessOn === true || o.subGuessOn === 1 || o.subGuessOn === "1" || o.subGuessOn === "true");
+    return { on: on, ok: guessWords(o.subGuessOk, GUESS_OK), ng: guessWords(o.subGuessNg, GUESS_NG) };
+  }
+  function sgMod2() {
+    var g = (typeof globalThis !== "undefined") ? globalThis : root;
+    if (g && g.PJ_SHIPGUESS) return g.PJ_SHIPGUESS;
+    if (typeof require === "function") { try { return require("./shipguess.js"); } catch (e) { return null; } }
+    return null;
+  }
+  function hasAny(name, words) {
+    var t0 = s(name).toLowerCase();
+    for (var i = 0; i < (words || []).length; i++) if (words[i] && t0.indexOf(s(words[i]).toLowerCase()) >= 0) return words[i];
+    return "";
+  }
+  function tierUp(grams, tiers) {
+    var a = (tiers && tiers.length) ? tiers : SHIP_TIERS, g0 = num(grams);
+    for (var i = 0; i < a.length; i++) {
+      if (!a[i].g || g0 <= a[i].g) {
+        var nx = a[i + 1];
+        if (nx) return nx.g ? nx.g : (a[i].g ? a[i].g + 1 : g0);
+        return a[i].g ? a[i].g : g0;
+      }
+    }
+    return g0;
+  }
+  function guessWay(it, opt) {
+    var o = opt || {}, gp = o.guess;
+    if (!gp || !gp.on) return null;
+    var nm = s((it || {}).name);
+    if (!nm || hasAny(nm, gp.ng) || !hasAny(nm, gp.ok)) return null;
+    var S = sgMod2();
+    var k = (S && typeof S.kindOf === "function") ? S.kindOf(nm, {}) : null;
+    var base = wayOf(k && k.way) || SHIP_WAYS[0];
+    var idx = 0;
+    for (var i = 0; i < SHIP_WAYS.length; i++) if (SHIP_WAYS[i].key === base.key) idx = i;
+    var w = SHIP_WAYS[Math.min(SHIP_WAYS.length - 1, idx + 1)];
+    var g0 = Math.round(num((it || {}).size_g) || num(k && k.g) || 100);
+    var g1 = Math.round(tierUp(g0, o.tiers));
+    return { key: w.key, name: w.name, thin: !!w.thin, sure: true, guess: true, g: g1,
+             why: "送料の目安（商品名「" + hasAny(nm, gp.ok) + "」・1段階大きめ・採寸が取れるまで）", way: w };
   }
   /* 単位。ゲームソフトは「本」、それ以外は「点」（カジの依頼1）。 */
   function shipUnit(it, opt) {
@@ -723,6 +788,9 @@
   function weightOf(r, opt) {
     var b = boxWayOf(r, opt);
     if (b) return boxG(b.key);
+    /* 8.153 送料の目安で出す品は、目安の重さ（会員便の段の1段階上）。 */
+    var w0 = shipWay(r, opt);
+    if (w0 && w0.guess) return w0.g;
     return realG(r, opt);
   }
   /* **実際の重さ**（8.81 より前の weightOf）。 */
@@ -1375,7 +1443,7 @@
     SHIP_TIERS: SHIP_TIERS, tierOf: tierOf, shipSteps: shipSteps,
     tiersOf: tiersOf, SHIP_WAYS: SHIP_WAYS, SHIP_UNSURE: SHIP_UNSURE,
     wayOf: wayOf, dimsOf: dimsOf, wayFits: wayFits, fitWay: fitWay,
-    thinKishu: thinKishu, isThinKind: isThinKind, shipWay: shipWay,
+    thinKishu: thinKishu, isThinKind: isThinKind, shipWay: shipWay, guessWay: guessWay, guessOptOf: guessOptOf, GUESS_OK: GUESS_OK, GUESS_NG: GUESS_NG,
     cpFits: cpFits, PACK_TXT: PACK_TXT,
     shipUnit: shipUnit, shipLine: shipLine,
     CP: CP, NOTE_JA: NOTE_JA, kishuJa: kishuJa,

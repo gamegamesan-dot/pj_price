@@ -11965,6 +11965,8 @@ async function subSettings(env) {
        ・boxMin    … 箱もので段が足りないときに知らせる下限 */
     addG: subAddG(st),
     thinKishu: String(st.mwSubThinKishu || ""),
+    /* 8.153（カジの依頼）採寸が無い小さくて軽いグッズの送料の目安（⚙ subGuessOn・subGuessOk・subGuessNg）。 */
+    shipGuess: SHOPCSV.guessOptOf(st),
     /* 8.101 商品違いの疑い（Amazon の売値が MW 定価の何倍を超えたら疑うか）。 */
     misX: MWMATCH.xOf(st.mwMisX),
     tiersText: String(st.mwSubTiers || ""),
@@ -12451,7 +12453,7 @@ function subRowMap(r, cfg) {
       size_hei: Number(r.size_hei) || 0,
       size_cm3: Number(r.size_cm3) || 0,
       size_g: Number(r.size_g) || 0,
-    }, { thinKishu: (cfg || {}).thinKishu, gameG: (cfg || {}).gameG }),
+    }, { thinKishu: (cfg || {}).thinKishu, gameG: (cfg || {}).gameG, guess: (cfg || {}).shipGuess, tiers: (cfg || {}).tiers }),
   };
 }
 /* 送ったカードの控え（JAN → 行）。 */
@@ -14037,7 +14039,7 @@ function subCardOf(x, p, cfg, note) {
                               ⚙のプランごとの送料の文（subShip<Key>）は使わない。 */
                            shipFixed: SHOPCSV.planShipText(p.key, cfg.tiers),
                            gameG: cfg.gameG,
-                           addG: cfg.addG, thinKishu: cfg.thinKishu,
+                           addG: cfg.addG, thinKishu: cfg.thinKishu, guess: cfg.shipGuess,
                            tiers: cfg.tiers,
                            /* 8.81 箱ものは送り方と実額をそのまま出す
                               （プランの送料の文は薄物だけ）。 */
@@ -14099,7 +14101,7 @@ async function dcChInfo(env, run, ch, cache) {
 /* 8.27（カジの依頼3）画面の「案」と「予定」に出す送料の区分。
    配る前にカジが気づけるように、区分・決め方・足りない段を返す。 */
 function subShipInfo(x, cfg) {
-  const o = { gameG: cfg.gameG, addG: cfg.addG, thinKishu: cfg.thinKishu,
+  const o = { gameG: cfg.gameG, addG: cfg.addG, thinKishu: cfg.thinKishu, guess: cfg.shipGuess,
               tiers: cfg.tiers, boxOn: cfg.boxOn };
   const w = SHOPCSV.shipWay(x, o);
   /* 8.81 g は **Shopify に入れる重さ**（箱ものは送料用の重さ）。
@@ -14123,6 +14125,8 @@ function subShipInfo(x, cfg) {
     : ((w.sure && w.name && !w.thin && yen1 && !boxed && yen1 < cfg.boxMin)
       ? ("会員便の段が ¥" + yen1 + "（" + w.name + "には足りません）") : "");
   return { key: w.key, name: w.name, sure: !!w.sure, why: w.why,
+           /* 8.153 送料の目安で決めた品（採寸が取れるまで）。 */
+           guess: !!w.guess,
            grams: g, yen1: yen1, warn: warn,
            /* 8.81 箱もの（送料用の重さ）か・実際の重さ・実額。 */
            box: boxed, real_g: Math.round(SHOPCSV.realG(x, o)),
@@ -14998,7 +15002,7 @@ function subShopOpt(st, cfg, date) {
            type: (o.mwSubType === undefined || o.mwSubType === null)
              ? "ゲームソフト" : String(o.mwSubType).trim(),
            gameG: (cfg || {}).gameG, addG: (cfg || {}).addG,
-           thinKishu: (cfg || {}).thinKishu,
+           thinKishu: (cfg || {}).thinKishu, guess: (cfg || {}).shipGuess,
            /* 8.81 箱ものは「送料用の重さ」を Shopify に入れる。 */
            boxOn: !!(cfg || {}).boxOn,
            /* 8.136 全件のチャンネルに1本化しているあいだは grade-◯ を付けない（上限のタグは全プランぶん）。 */
@@ -15325,6 +15329,7 @@ function subAutoRow(r, cfg, ctx) {
   const sh = subShipInfo(x, cfg);
   x.ship = sh.name;
   x.ship_sure = !!sh.sure;
+  x.ship_guess = !!sh.guess;
   x.ship_short = sh.short ? String(sh.short_ja || "不足") : "";
   x.buy_ship = (cfg.netBuyShip === false) ? 0
     : Math.max(0, Math.round(Number(sh.yen1) || 0));
@@ -15506,6 +15511,8 @@ async function jobSubAuto(env, opt) {
     const okRows = rows.filter((x) => !x.why.length);
     const stopped = rows.filter((x) => x.why.length);
     res.ok_n = okRows.length;
+    /* 8.153 送料の目安（採寸が無い小さなグッズ）で通った件数（診断・画面で分かるように）。 */
+    res.guess_n = okRows.filter((x) => x.ship_guess).length;
     /* 振り分けの決まり（shared/subplan.js の whyNot）で対象外になる行。
        止めた行とは別に、件数だけ報告する。 */
     for (const x of okRows) {
@@ -16518,7 +16525,7 @@ function oneCardOf(x, cfg, picUrl, planKey0) {
        1点ものは機種が無いので、ジャンルは商品名の言葉から（分からなければグッズ）。 */
     compact: !!(cfg || {}).cardSlim,
     genreJa: subGenreJa(y, null), sellQ3: subSellQ3(y, cfg || {}), tiers: (cfg || {}).tiers, gameG: (cfg || {}).gameG, addG: (cfg || {}).addG,
-    thinKishu: (cfg || {}).thinKishu, boxOn: (cfg || {}).boxOn,
+    thinKishu: (cfg || {}).thinKishu, boxOn: (cfg || {}).boxOn, guess: (cfg || {}).shipGuess,
   });
 }
 /* 8.141 カードに出すジャンル（ゲーム・フィギュア・グッズ）。ジャンル別のプランならそのジャンル、
@@ -19577,7 +19584,7 @@ async function jobSubFree(env, opt) {
     const cards = plan.rows.map((x) => SUBCARD.card(x, {
       domain: fc.cfg.domain, maxQty: 0, free: true,
       shipFixed: SHOPCSV.planShipRange(fc.cfg.tiers), gameG: fc.cfg.gameG, addG: fc.cfg.addG,
-      thinKishu: fc.cfg.thinKishu, tiers: fc.cfg.tiers, boxOn: fc.cfg.boxOn, slim: true,
+      thinKishu: fc.cfg.thinKishu, tiers: fc.cfg.tiers, boxOn: fc.cfg.boxOn, slim: true, guess: fc.cfg.shipGuess,
       guide: fc.cfg.guide, planKey: "light" }));
     const head = subFreeHead(fc, cards.length, res.day);
     const msgs = cards.length ? SUBCARD.split(cards, head)
