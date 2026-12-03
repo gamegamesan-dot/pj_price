@@ -14251,8 +14251,9 @@ function osFixJans(fx){
 }
 /* 1件の「いちばん新しい値」の品。{ it, amz:'new'|'old'|'none', mw:'new'|'old'|'gone', stock } */
 function osLatestItem(it0,L){
-  var it=Object.assign({},it0), r={ it:it, amz:'none', mw:'old', stock:(+it.qty||0)>0 };
-  if(L&&(+L.amz_low||0)>0){ it.amzLow=+L.amz_low; r.amz='new'; }
+  var it=Object.assign({},it0), r={ it:it, amz:'none', mw:'old', stock:(+it.qty||0)>0, amzAt:'' };
+  /* 8.161 Amazon の最安値を取った日時（pj-sync の mw_amz.price_at）。鮮度を数えるのに使う。 */
+  if(L&&(+L.amz_low||0)>0){ it.amzLow=+L.amz_low; r.amz='new'; r.amzAt=String(L.amz_at||''); }
   else if((+it.amzLow||0)>0)r.amz='old';
   else it.amzLow=0;
   if(L){
@@ -14261,12 +14262,43 @@ function osLatestItem(it0,L){
   }
   return r;
 }
+/* 8.161 最安値を取ってからの日数の段（'d3' 3日以内／'d7' 4〜7日／'d8' 8日以上／'none' 日時が分からない）。 */
+function osAgeKey(at,now){
+  var t=Date.parse(String(at||''));
+  if(!isFinite(t))return 'none';
+  var d=((+now||Date.now())-t)/86400000;
+  return d<=3?'d3':(d<=7?'d7':'d8');
+}
+/* 8.161 日本時間の「12/3 14時」。 */
+function osJstShort(at){
+  var t=Date.parse(String(at||''));
+  if(!isFinite(t))return '';
+  var d=new Date(t+9*3600000);
+  return (d.getUTCMonth()+1)+'/'+d.getUTCDate()+' '+d.getUTCHours()+'時';
+}
+/* 8.161 値段が大きく変わったわけ。出品リストの値（直す前）で出した仕入れの元と比べる。 */
+function osBigWhy(z,b,it,o){
+  if(!b)return '出品リストに行が無い（比べる元なし）';
+  var z0=OSS.pxOf(b.it,o);
+  if(z.src==='amz')return z0.src==='amz'?'Amazon の最安値が変わった':'Amazon 仕入れに切り替わった';
+  if(z.src==='mw'){
+    var w0=+b.it.wholesale||0, w1=+it.wholesale||0;
+    if(z0.src==='amz')return 'MW 仕入れに切り替わった';
+    if(w0>0&&w1>0&&w1<w0)return 'MW の卸値が下がった';
+    if(w0>0&&w1>0&&w1>w0)return 'MW の卸値が上がった';
+    return 'MW（卸値は出品リストと同じ）';
+  }
+  return '値段が出せない';
+}
 function osRedoCalc(fx,rows,lat,o){
   var res={ go:[], act:0, draft:0, why:{ amz:0, stock:0, none:0 }, src:{ mw:0, amz:0, none:0 }, pxCh:0, stCh:0, big:[], bigOld:0,
             miss:0, noFix:false, amzNew:0, amzOld:0, amzNone:0, mwNew:0, mwOld:0, mwGone:0, base:{ shop:0, fix:0 },
             noRow:0, shopMissing:0, latOk:!!lat, shopOk:!!(lat&&lat.shop_ok), px1:0, pxOld:0,
             /* v395 の守り：新しい値が読めなかったときは CSV を作らせない（古い値で Shopify を上書きしない）。 */
-            amzBad:lat?'':'pj-sync から新しい値を読めませんでした' };
+            amzBad:lat?'':'pj-sync から新しい値を読めませんでした',
+            /* 8.161 Amazon 仕入れで出す品の最安値の新しさ（3日以内・4〜7日・8日以上・日時なし）と、Amazon の値が無い品の名前。 */
+            age:{ d3:0, d7:0, d8:0, none:0 }, noAmz:[] };
+  var now=(o&&+o.now)||Date.now();
   var byJan={};
   (rows||[]).forEach(function(r){ var it=csvOsItem(r), h=OSS.handleOf(it.jan);
     if(h in byJan)return;
@@ -14294,6 +14326,11 @@ function osRedoCalc(fx,rows,lat,o){
     else st='active';
     if(st==='active'){ res.act++; if(z.src==='amz')res.src.amz++; else if(z.amz)res.src.mw++; else res.src.none++; }
     else { res.draft++; res.why[why]++; }
+    /* 8.161 鮮度：Amazon 仕入れで出す品の最安値を取ってからの日数。 */
+    if(st==='active'&&z.src==='amz')res.age[osAgeKey(lx.amzAt,now)]++;
+    /* 8.161 Amazon の値が無い品（pj-sync にも出品リストにも無い）。名前と、出す／下書きの別。 */
+    if(lx.amz==='none')res.noAmz.push({ h:h, name:String((b&&(b.r.titleJa||b.r.titleEn))||(sh&&sh.title)||f.title||'').slice(0,60),
+      st:st, why:why, price:price });
     if(price!==was){
       res.pxCh++;
       if(Math.abs(price-was)===1)res.px1++;
@@ -14303,7 +14340,9 @@ function osRedoCalc(fx,rows,lat,o){
     if(st!==wasSt)res.stCh++;
     if(Math.abs(price-was)>=500)
       res.big.push({ h:h, name:String((b&&(b.r.titleJa||b.r.titleEn))||(sh&&sh.title)||f.title||'').slice(0,30), was:was, now:price, src:z.src, st:st,
-                     amzOld:lx.amz==='old', noRow:!b });
+                     amzOld:lx.amz==='old', noRow:!b,
+                     /* 8.161 値段が変わったわけ（出品リストの値と比べる）と、Amazon の最安値・取った日時。 */
+                     why:osBigWhy(z,b,it,o), amz:z.amz||0, amzAt:lx.amzAt||'', ws:+it.wholesale||0, ws0:b?(+b.it.wholesale||0):0 });
     var px={ jan:jan, price:price, live:st==='active'?1:0, src:z.src||'', amz_low:it.amzLow||0, wholesale:it.wholesale||0 };
     res.go.push({ jan:jan, title:(sh&&sh.title)||f.title||OSS.titleOf(it), price:price, live:st==='active',
       /* 出品リストの行がある品は今までどおり /os/put（数量も入れる）。無い品は /os/px（値段・出すかだけ。数量は推測しない）。 */
@@ -14344,6 +14383,8 @@ function osRedoHtml(res,o){
     +'・在庫なし '+mwN(res.why.stock)+(res.why.none?('・値段が出せない '+mwN(res.why.none)):'')+'）'
     +'<br>Amazon の最安値：<b>いちばん新しい値（pj-sync）'+mwN(res.amzNew)+'件</b>・'
     +(res.amzOld?('<b style="color:var(--bad)">新しい値が取れず出品リストの値で代えた '+mwN(res.amzOld)+'件</b>'):'出品リストの値で代えた 0件')+'・どちらも無い '+mwN(res.amzNone)+'件'
+    +'<br><b>Amazon 仕入れで出す '+mwN(res.src.amz)+'件の最安値の新しさ</b>：取ってから 3日以内 <b>'+mwN(res.age.d3)+'</b>・4〜7日 <b>'+mwN(res.age.d7)+'</b>・'
+    +(res.age.d8?('<b style="color:var(--bad)">8日以上 '+mwN(res.age.d8)+'</b>'):'8日以上 0')+(res.age.none?('・取った日時が分からない '+mwN(res.age.none)):'')
     +'<br>卸値：pj-sync の取り込み '+mwN(res.mwNew)+'件・MW から消えた（在庫なし）'+mwN(res.mwGone)+'件・出品リストの値 '+mwN(res.mwOld)+'件'
     +'<br>比べる元：いまの Shopify の値段 '+mwN(res.base.shop)+'件・12/1 の控え '+mwN(res.base.fix)+'件'
     +'<br>いまから：値段が変わる '+mwN(res.pxCh)+'件（うち ¥1 だけ '+mwN(res.px1)+'件・12/1 の値段が前の式（途中で丸める）と同じ '+mwN(res.pxOld)+'件）・状態が変わる '+mwN(res.stCh)+'件'
@@ -14352,10 +14393,22 @@ function osRedoHtml(res,o){
     +(res.miss?('<br>Shopify にまだ無い品（12/1 の控えに無い）'+mwN(res.miss)+'件は入れません（ふつうの書き出しで出してください）'):'')
     +'<br><b>値段が ¥500 以上変わる品 '+mwN(res.big.length)+'件</b>（直す前の数え方では '+mwN(res.bigOld)+'件）'
     +(res.big.length?('<div style="overflow-x:auto"><table style="width:100%;font-size:12px;border-collapse:collapse">'
-      +'<tr><th style="text-align:left">Handle</th><th style="text-align:left">商品</th><th>いま</th><th>新しい式</th><th>仕入れ</th><th>状態</th></tr>'
+      +'<tr><th style="text-align:left">Handle</th><th style="text-align:left">商品</th><th>いま</th><th>新しい式</th><th style="text-align:left">仕入れ（変わったわけ）</th><th style="text-align:left">Amazon の最安値（取った日時）</th><th>状態</th></tr>'
       +res.big.map(function(x){ return '<tr data-osredo="'+esc(x.h)+'"><td>'+esc(x.h)+'</td><td>'+esc(x.name)+'</td>'
         +'<td style="text-align:right">'+yen(x.was)+'</td><td style="text-align:right"><b>'+yen(x.now)+'</b></td>'
-        +'<td>'+(x.src==='amz'?'Amazon':(x.src==='mw'?'MW':'—'))+(x.amzOld?'（Amazon は出品リストの値）':'')+'</td><td>'+(x.st==='active'?'出す':'下書き')+'</td></tr>'; }).join('')
+        +'<td>'+(x.src==='amz'?'Amazon':(x.src==='mw'?'MW':'—'))+(x.amzOld?'（Amazon は出品リストの値）':'')
+          +(x.why?('<br><span class="note2" style="margin:0">'+esc(x.why)+((x.src==='mw'&&x.ws0&&x.ws&&x.ws0!==x.ws)?('（卸値 '+yen(x.ws0)+'→'+yen(x.ws)+'）'):'')+'</span>'):'')+'</td>'
+        +'<td>'+(x.amz?(yen(x.amz)+(x.amzAt?('<br><span class="note2" style="margin:0">'+esc(osJstShort(x.amzAt))+'</span>'):'')):'—')+'</td>'
+        +'<td>'+(x.st==='active'?'出す':'下書き')+'</td></tr>'; }).join('')
+      +'</table></div>'):'')
+    /* 8.161 Amazon の値が無い品（名前・出す／下書き）。 */
+    +(res.noAmz.length?('<br><b>Amazon の最安値が無い品 '+mwN(res.noAmz.length)+'件</b>（出す '
+      +mwN(res.noAmz.filter(function(x){ return x.st==='active'; }).length)+'・下書き '+mwN(res.noAmz.filter(function(x){ return x.st!=='active'; }).length)
+      +'）：MW の式だけで値段を決めます（Amazon と比べる 120% の歯止めは効きません）'
+      +'<div style="overflow-x:auto"><table style="width:100%;font-size:12px;border-collapse:collapse">'
+      +'<tr><th style="text-align:left">Handle</th><th style="text-align:left">商品</th><th>値段</th><th>状態</th></tr>'
+      +res.noAmz.map(function(x){ return '<tr data-osnoamz="'+esc(x.h)+'"><td>'+esc(x.h)+'</td><td>'+esc(x.name||'—')+'</td>'
+        +'<td style="text-align:right">'+yen(x.price)+'</td><td>'+(x.st==='active'?'出す':('下書き'+(x.why==='stock'?'（在庫なし）':(x.why==='none'?'（値段が出せない）':''))))+'</td></tr>'; }).join('')
       +'</table></div>'):'')
     +'</div>';
 }
@@ -34750,7 +34803,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v412';   // sw.js の const V と必ず同じ値にする
+var APP_V='v413';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

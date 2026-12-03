@@ -101,6 +101,42 @@ console.log('=== ② 予定を見る（いちばん新しい値）===');
   ok(it.length===4&&px.length===1&&px[0].jan==='4570101051127'&&px[0].live===1&&!('qty' in px[0])&&/5件控えました/.test(t.note),'★★★控える：行がある品は /os/put・無い品は /os/px（数量は推測しない）');
 }
 
+console.log('=== ③ 8.161 Amazon の最安値の新しさ・変わったわけ・Amazon の値が無い品 ===');
+{
+  const t=await p.evaluate(()=>{
+    const o=Object.assign({},osOpt(),{ now:Date.parse('2026-12-10T00:00:00Z') });
+    const P=(w,a)=>PJ_OSSCSV.pxOf({ wholesale:w, amzLow:a },o).price;
+    const fx=osFixRows('Handle,Title,Variant Price,Status\n'
+      +'os-4902370550101,Shop G1,'+P(3000,8000)+',active\n'
+      +'os-4902370550102,Shop G2,'+P(3000,3600)+',draft\n'
+      +'os-4902370550103,Shop G3,'+P(3000,9000)+',active\n'
+      +'os-4902370550104,Shop G4,'+P(3000,0)+',active\n'
+      +'os-4902370550105,Shop G5,'+P(3000,0)+',active\n');
+    const sh=(pr)=>({ status:'ACTIVE', title:'', on:true, price:pr });
+    const lat={ shop_ok:true, map:{
+      '4902370550101':{ wholesale:3000, stock:5, mw_live:1, amz_low:2787, amz_at:'2026-12-08T00:00:00Z', shop:sh(P(3000,8000)) },   // 2日・Amazon に切り替わった
+      '4902370550102':{ wholesale:3000, stock:5, mw_live:1, amz_low:3000, amz_at:'2026-11-30T00:00:00Z', shop:sh(P(3000,3600)) },   // 10日・Amazon 仕入れ
+      '4902370550103':{ wholesale:2000, stock:5, mw_live:1, amz_low:9000, amz_at:'2026-12-05T00:00:00Z', shop:sh(P(3000,9000)) },   // MW の卸値が下がった
+      '4902370550104':{ wholesale:3000, stock:5, mw_live:1, amz_low:0, shop:sh(P(3000,0)) },                                       // Amazon の値が無い・出す
+      '4902370550105':{ wholesale:0, stock:0, mw_live:0, amz_low:0, shop:sh(P(3000,0)) } } };                                     // Amazon の値が無い・在庫なし
+    const rows=csvList.filter(csvOsCan).map((r)=>Object.assign({},r,{ amzLowAmz:/0102$/.test(r.jan)?3600:(/0101$/.test(r.jan)?8000:0) }));
+    const res=osRedoCalc(fx,rows,lat,o);
+    const h=osRedoHtml(res,o);
+    const box=document.createElement('div'); box.innerHTML=h;
+    const big={}; [...box.querySelectorAll('tr[data-osredo]')].forEach((r)=>{ big[r.getAttribute('data-osredo')]=[...r.querySelectorAll('td')].map((c)=>c.textContent.trim()); });
+    const na=[...box.querySelectorAll('tr[data-osnoamz]')].map((r)=>[...r.querySelectorAll('td')].map((c)=>c.textContent.trim()));
+    return { age:res.age, noAmz:res.noAmz.map((x)=>[x.h,x.st,x.why]), big, na, text:box.textContent, ageKey:[osAgeKey('',1),osAgeKey('2026-12-07T00:00:00Z',o.now),osAgeKey('2026-12-02T23:00:00Z',o.now)] };
+  });
+  console.log('   '+JSON.stringify({ age:t.age, noAmz:t.noAmz }));
+  console.log('   '+JSON.stringify(t.big));
+  ok(t.age.d3===1&&t.age.d7===0&&t.age.d8===1&&t.age.none===0&&/最安値の新しさ：取ってから 3日以内 1・4〜7日 0・8日以上 1/.test(t.text),'★★★1 Amazon 仕入れで出す品の最安値の新しさ（3日以内・4〜7日・8日以上）');
+  ok(t.ageKey.join()==='none,d3,d8','★段の境目（日時なし・3日・7日を超える）');
+  const g1=t.big['os-4902370550101'], g3=t.big['os-4902370550103'];
+  ok(g1&&/Amazon 仕入れに切り替わった/.test(g1[4])&&/¥2,787/.test(g1[5])&&/12\/8 9時/.test(g1[5]),'★★★2 ¥500 以上の表：Amazon 仕入れに切り替わった・Amazon の最安値と取った日時（日本時間）');
+  ok(g3&&/MW の卸値が下がった（卸値 ¥3,000→¥2,000）/.test(g3[4])&&/¥9,000/.test(g3[5]),'★★★2 ¥500 以上の表：MW の卸値が下がった（卸値の前と後）');
+  ok(t.noAmz.length===2&&t.na.length===2&&/商品4/.test(t.na[0][1])&&t.na[0][3]==='出す'&&/商品5/.test(t.na[1][1])&&t.na[1][3]==='下書き（在庫なし）'&&/Amazon の最安値が無い品 2件（出す 1・下書き 1）/.test(t.text),'★★★3 Amazon の値が無い品の名前と、出す／下書きの別');
+}
+
 console.log('=== ② b pj-sync が読めないとき ===');
 {
   const t=await p.evaluate(async()=>{ window.__lat=null; window.__dl=[]; const r=await csvOsRedoPlanGo(); const dis=$('csvOsRedoCsv').disabled; csvOsRedoCsvGo();
