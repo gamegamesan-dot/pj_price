@@ -2114,6 +2114,8 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="row cfgprice"><label for="subGenreMinGame">全件：1回に先に選ぶ件数（ゲーム／フィギュア／グッズ）</label><input type="number" id="subGenreMinGame" value="8" step="1" min="0" max="200" inputmode="numeric"><input type="number" id="subGenreMinFigure" value="4" step="1" min="0" max="200" inputmode="numeric"><input type="number" id="subGenreMinGoods" value="0" step="1" min="0" max="200" inputmode="numeric"><span class="unit">件</span></div>
         <div class="row cfgprice"><label for="subGenreMinAcce">　同じく（周辺機器／その他）</label><input type="number" id="subGenreMinAcce" value="0" step="1" min="0" max="200" inputmode="numeric"><input type="number" id="subGenreMinOther" value="0" step="1" min="0" max="200" inputmode="numeric"><span class="unit">件</span></div>
         <div class="rowv cfgprice"><label for="subAcceWords">周辺機器と見なす言葉（足す分・読点か改行で区切る）</label><textarea id="subAcceWords" rows="2" placeholder="既定：コントローラ・ヘッドセット・保護フィルム・充電器・ケーブル・アダプタ など" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
+        <div class="rowv cfgprice"><label for="subAcceNot">周辺機器と見なさない言葉（作品名など・足す分・読点か改行で区切る）</label><textarea id="subAcceNot" rows="2" placeholder="既定：忘却バッテリー" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
+        <div class="note2" id="subAcceNotNote" style="margin:0 0 6px">8.164 作品名などが周辺機器の言葉（バッテリー・ケーブル・ドック など）に当たる品を、#周辺機器 に入れないための言葉です。ここの言葉を商品名から外してから、周辺機器の言葉を見ます（既定で「忘却バッテリー」は入っています）。このほか、MW の機種の記号がグッズ・フィギュアの記号の品は、商品名の言葉では周辺機器にしません。</div>
         <div class="chk cfgprice"><input type="checkbox" id="subAllMove"><label for="subAllMove" style="flex:1"><b>全件のチャンネルに出ているカードを、ジャンルのチャンネルに移す</b>（既定 切・入にした次の配信で、ジャンルのチャンネルに新しいカードを出す。全件のカードは消さない）</label></div>
         <!-- 8.163（カジの依頼）一覧だけを出すチャンネル（#リスト-一覧）。 -->
         <div class="row cfgprice"><label for="subChIdxOnly">一覧だけを出すチャンネルID（空なら今のまま）</label><input type="text" id="subChIdxOnly" value="" inputmode="numeric" style="flex:1"></div>
@@ -4181,7 +4183,7 @@ var ADV_SUB=['subHour','subDomain',
              /* 8.147 欠品のお知らせのチャンネル（pj-sync が読む）。 */
              'subChGone',
              /* 8.148 全件：ジャンルの最低件数（pj-sync が読む）。 */
-             'subGenreMinGame','subGenreMinFigure','subGenreMinGoods','subGenreMinAcce','subGenreMinOther','subAcceWords',
+             'subGenreMinGame','subGenreMinFigure','subGenreMinGoods','subGenreMinAcce','subGenreMinOther','subAcceWords','subAcceNot',
              /* 8.153 送料の目安の言葉。 */
              'subGuessOk','subGuessNg','subGuessBigOk','subGuessBigNg','subCardRateHi',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
@@ -8628,7 +8630,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
              /* 8.147 欠品のお知らせのチャンネル（pj-sync が読む）。 */
              'subChGone',
              /* 8.148 全件：ジャンルの最低件数（pj-sync が読む）。 */
-             'subGenreMinGame','subGenreMinFigure','subGenreMinGoods','subGenreMinAcce','subGenreMinOther','subAcceWords',
+             'subGenreMinGame','subGenreMinFigure','subGenreMinGoods','subGenreMinAcce','subGenreMinOther','subAcceWords','subAcceNot',
              /* 8.153 送料の目安の言葉。 */
              'subGuessOk','subGuessNg','subGuessBigOk','subGuessBigNg','subCardRateHi',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
@@ -20606,7 +20608,7 @@ function subCfgAll(){
   o.subChAll=String(($('subChAll')||{}).value||'');
   o.subLimNAll=String(($('subLimNAll')||{}).value||'');
   /* 8.139 ジャンル別のチャンネル。 */
-  ['subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce','subChIdxOnly','subAcceWords'].forEach(function(k){
+  ['subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce','subChIdxOnly','subAcceWords','subAcceNot'].forEach(function(k){
     o[k]=String(($(k)||{}).value||''); });
   return o;
 }
@@ -34853,7 +34855,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v415';   // sw.js の const V と必ず同じ値にする
+var APP_V='v416';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

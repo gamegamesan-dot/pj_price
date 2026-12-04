@@ -218,6 +218,33 @@
     if (nm.indexOf("本体") < 0) return false;
     return !hasWord(nm, acceWords(cfg)) && !hasWord(nm, ACCE_WEAK) && !hasWord(nm, ["フィルム", "保護"]);
   }
+  /* ===== 8.164（カジの報告）作品名が周辺機器の言葉に当たる =====
+     「忘却バッテリー おやすみアクリルストラップ BOX」が、強い言葉「バッテリー」で #周辺機器 に入っていた。
+       ① 作品名など、周辺機器の言葉を含むが周辺機器でない言葉（ACCE_TITLE_NOT・⚙ subAcceNot で足せる）は、
+          商品名から外してから言葉を見る
+       ② MW の機種の記号がグッズ・フィギュアの記号（⚙の表・既定の表）の品は、商品名の言葉で周辺機器にしない
+          （記号を優先。eBay のカテゴリ・Amazon の商品の種類は今までどおり見る）
+       ③ ゲーム機の記号でない品は、商品名にグッズの言葉（ACCE_GOODS：アクリル・キーホルダー・缶バッジ など）が
+          あれば、強い言葉があっても周辺機器にしない
+     ゲーム機の記号（NS・P5 など）の品の見分け方は変えない。 */
+  var ACCE_TITLE_NOT = ["忘却バッテリー"];
+  var ACCE_GOODS = ["アクリル", "キーホルダー", "ぬいぐるみ", "缶バッジ", "缶バッヂ", "ステッカー", "ポスター", "タペストリー",
+    "ラバーストラップ", "ラバスト", "ブロマイド", "クリアファイル"];
+  function acceNotWords(cfg) {
+    var add = s((cfg || {}).subAcceNot).split(/[、,\n\r]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    return ACCE_TITLE_NOT.concat(add);
+  }
+  /* 商品名から、周辺機器でない言葉（作品名など）を外す（大文字小文字は見ない）。 */
+  function acceName(name, cfg) {
+    var t = s(name), ws = acceNotWords(cfg);
+    for (var i = 0; i < ws.length; i++) {
+      var w = s(ws[i]);
+      if (!w) continue;
+      var lo = t.toLowerCase(), wl = w.toLowerCase(), at = lo.indexOf(wl);
+      while (at >= 0) { t = t.slice(0, at) + " " + t.slice(at + w.length); lo = t.toLowerCase(); at = lo.indexOf(wl); }
+    }
+    return t;
+  }
   function acceWords(cfg) {
     var add = s((cfg || {}).subAcceWords).split(/[、,\n\r]+/).map(function (x) { return x.trim(); }).filter(Boolean);
     return ACCE_STRONG.concat(add);
@@ -228,14 +255,21 @@
     return "";
   }
   /* 周辺機器か（{ by } か null）。gameKishu … 機種がゲーム機か。 */
-  function acceOf(r, gameKishu, cfg, goodsKind) {
+  /* goodsKishu … 8.164 機種の記号がグッズ・フィギュアの記号か（商品名の言葉で周辺機器にしない）。 */
+  function acceOf(r, gameKishu, cfg, goodsKind, goodsKishu) {
     var cat = s(r.cat || r.ebay_cat).replace(/\D/g, "");
     if (cat && ACCE_CATS.indexOf(cat) >= 0) return { by: "eBay のカテゴリ" };
-    var nm = s(r.name);
-    if (hasWord(nm, acceWords(cfg))) return { by: "商品名" };
+    /* 8.164 ① 作品名などを外してから言葉を見る。 */
+    var nm = acceName(r.name, cfg);
     var k = s(r.kishu).trim().toLowerCase();
-    /* 弱い言葉は、商品名でグッズの種類（アクリル・缶バッジ など・shared/shipguess.js）と分かる品には使わない。 */
-    if (!goodsKind && (gameKishu || ACCE_KISHU.indexOf(k) >= 0) && hasWord(nm, ACCE_WEAK) && !hasWord(nm, ACCE_NOT)) return { by: "商品名" };
+    if (!goodsKishu) {
+      /* 8.164 ③ ゲーム機の記号でない品は、グッズの言葉があれば強い言葉でも周辺機器にしない。 */
+      var sw = hasWord(nm, acceWords(cfg));
+      if (sw && (gameKishu || !hasWord(nm, ACCE_GOODS))) return { by: "商品名", word: sw };
+      /* 弱い言葉は、商品名でグッズの種類（アクリル・缶バッジ など・shared/shipguess.js）と分かる品には使わない。 */
+      var ww = (!goodsKind && (gameKishu || ACCE_KISHU.indexOf(k) >= 0) && !hasWord(nm, ACCE_NOT)) ? hasWord(nm, ACCE_WEAK) : "";
+      if (ww) return { by: "商品名", word: ww };
+    }
     if (ACCE_PT.test(s(r.ptype).toUpperCase())) return { by: "商品の種類" };
     return null;
   }
@@ -306,8 +340,8 @@
     var S = sgMod();
     var kd0 = (S && typeof S.kindOf === "function") ? S.kindOf(s(r.name), {}) : null;
     if (!(kd0 && kd0.ja === "フィギュア")) {
-      var ac = acceOf(r, !!(k && m[k] === "game"), cfg, !!kd0);
-      if (ac) return { g: "acce", by: ac.by };
+      var ac = acceOf(r, !!(k && m[k] === "game"), cfg, !!kd0, !!(k && (m[k] === "goods" || m[k] === "figure")));
+      if (ac) return { g: "acce", by: ac.by, word: ac.word || "" };
     }
     if (k && m[k]) return { g: m[k], by: "機種" };
     var kd = (S && typeof S.kindOf === "function") ? S.kindOf(s(r.name), {}) : null;
@@ -1319,7 +1353,8 @@
               ALL: ALL, PAID: PAID, allOn: allOn, N_ALL: N_ALL, allN: allN,
               /* 8.139 ジャンル別のチャンネル。 */
               GENRES: GENRES, GENRE_JA: GENRE_JA, genreMapDef: genreMapDef, genreMap: genreMap, genreOf: genreOf,
-              genreTo: genreTo, genreOn: genreOn, genrePlans: genrePlans, idxOnlyCh: idxOnlyCh, IDX_CATS: IDX_CATS, isAll: isAll, ALL_GROSS_MIN: ALL_GROSS_MIN, allGrossMin: allGrossMin, allPlan: allPlan, qAllText: qAllText, genreBalance: genreBalance, genreMinOf: genreMinOf, GENRE_MIN_DEF: GENRE_MIN_DEF, list4: list4, retiredChs: retiredChs, RETIRED_JA: RETIRED_JA,
+              genreTo: genreTo, genreOn: genreOn, genrePlans: genrePlans, idxOnlyCh: idxOnlyCh, IDX_CATS: IDX_CATS,
+              ACCE_TITLE_NOT: ACCE_TITLE_NOT, ACCE_GOODS: ACCE_GOODS, acceName: acceName, acceNotWords: acceNotWords, isAll: isAll, ALL_GROSS_MIN: ALL_GROSS_MIN, allGrossMin: allGrossMin, allPlan: allPlan, qAllText: qAllText, genreBalance: genreBalance, genreMinOf: genreMinOf, GENRE_MIN_DEF: GENRE_MIN_DEF, list4: list4, retiredChs: retiredChs, RETIRED_JA: RETIRED_JA,
     fitWhy: fitWhy, whyNone: whyNone,
     NORMAL_NG: NORMAL_NG, ngWords: ngWords, normalOf: normalOf,
     cleanName: cleanName,

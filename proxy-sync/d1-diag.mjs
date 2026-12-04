@@ -535,6 +535,44 @@ export function genrePostedSql(ch) {
   const c = String(ch || "").replace(/\D/g, "");
   return "SELECT jan FROM sub_post WHERE ch = '" + c + "' AND COALESCE(msg_id,'') <> ''";
 }
+/* ===== 8.164（カジの報告）#周辺機器 に出ているカードの決めた元（数・記号・当たった言葉・JAN の下4桁だけ）=====
+   作品名「忘却バッテリー」が周辺機器の言葉「バッテリー」に当たって #周辺機器 に入っていた。
+   いま #周辺機器 に出ているカードを、いまの決まり（shared/subplan.js の genreOf）で見直して、
+     ・周辺機器のまま（決めた元：機種／商品名（当たった言葉）／eBay のカテゴリ／商品の種類）
+     ・ほかのジャンルに変わる（次の配信で #周辺機器 のカードを片づけて、正しいチャンネルに出し直す）
+   を出す。商品名は出さない（公開のログのため）。JAN は下4桁（カードの JAN と見比べる用）。 */
+export function accePostedSql(ch) {
+  const c = String(ch == null ? "" : ch).replace(/\D/g, "");
+  if (!c) return "";
+  return "SELECT p.jan AS jan, s.kishu AS kishu, COALESCE(a.name, s.name, '') AS name, COALESCE(a.ptype,'') AS ptype "
+    + "FROM sub_post p LEFT JOIN mw_stock s ON s.id = (SELECT t.id FROM mw_stock t WHERE t.jan = p.jan "
+    + "ORDER BY CASE WHEN t.pick=1 AND t.gone_at IS NULL THEN 0 WHEN t.gone_at IS NULL THEN 1 ELSE 2 END, t.id ASC LIMIT 1) "
+    + "LEFT JOIN mw_amz a ON a.jan = p.jan WHERE p.ch = '" + c + "' AND COALESCE(p.msg_id,'') <> '' ORDER BY p.at ASC LIMIT 500";
+}
+export function acceLook(rows, st) {
+  const o = st || {};
+  const gmap = SUBPLAN_D.genreMap(o);
+  const out = { n: 0, stay: 0, move: 0, rows: [] };
+  for (const r of (rows || [])) {
+    const jan = String(r.jan || "");
+    if (!/^[0-9]{8,}$/.test(jan)) continue;          // 1点ものは別の決まり
+    out.n++;
+    const g = SUBPLAN_D.genreOf(r, gmap, o);
+    if (g.g === "acce") out.stay++; else out.move++;
+    out.rows.push({ j4: jan.slice(-4), kishu: String(r.kishu || "（なし）"), g: g.g, by: String(g.by || "なし"), word: String(g.word || "") });
+  }
+  return out;
+}
+export function acceLookText(x) {
+  const o = x || { n: 0, rows: [] };
+  const ja = { game: "ゲーム", acce: "周辺機器", figure: "フィギュア", goods: "グッズ", other: "その他" };
+  const out = ["#周辺機器 に出ているカード " + o.n + "枚：いまの決まりで 周辺機器のまま " + o.stay + "・ほかのジャンルに変わる " + o.move];
+  for (const r of (o.rows || []))
+    out.push("・JAN 下4桁 " + clean(r.j4, 4) + "／記号 " + clean(r.kishu, 30) + "／" + (ja[r.g] || r.g)
+      + "（決めた元：" + clean(r.by, 20) + (r.word ? ("・言葉「" + clean(r.word, 20) + "」") : "") + "）"
+      + (r.g === "acce" ? "" : " ← 変わる"));
+  return out;
+}
 export function genreCount(rows, st, posted) {
   const o = st || {};
   const ps = {};
@@ -956,6 +994,15 @@ function main() {
       try { set = (JSON.parse(((st.rows || [])[0] || {}).v || "{}").settings) || {}; } catch (e) { set = {}; }
       const pw = q(genrePostedSql(set.subChAll));
       for (const line of genreText(genreCount(w.rows, set, pw.ok ? pw.rows : []))) console.log(line);
+      /* 8.164 #周辺機器 に出ているカードの決めた元。 */
+      console.log("\n=== 8.164 #周辺機器 に出ているカード（決めた元・商品名は出さない）===");
+      const asql = accePostedSql(set.subChAllAcce);
+      if (!asql) console.log("⚙に周辺機器のチャンネルID が入っていません");
+      else {
+        const aw = q(asql);
+        if (!aw.ok) console.log("読めませんでした：" + clean(aw.err, 200));
+        else for (const line of acceLookText(acceLook(aw.rows, set))) console.log(line);
+      }
     }
   }
   if (args.includes("--ship-short")) {
