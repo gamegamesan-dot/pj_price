@@ -2122,7 +2122,9 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="chk cfgprice"><input type="checkbox" id="subIdxGenre"><label for="subIdxGenre" style="flex:1">ジャンルのチャンネルにも一覧（ピン留め）と「今週の新着」を出す（既定 切・一覧は上のチャンネルにまとめる）</label></div>
         <div class="note2" id="subIdxOnlyNote" style="margin:0 0 6px">8.163 ID を入れると、そのチャンネルには<b>カードを出さず</b>、一覧（ピン留め）と「今週の新着」だけを出します。一覧はジャンルのチャンネルのカードをまとめ、<b>ゲーム → フィギュア → グッズ → 周辺機器 → その他</b>の見出しに分け、各行の「カード」はジャンルのチャンネルのカードに飛びます。カードはジャンルのチャンネルにだけ出します（チャンネルID が空のジャンルの品は出しません）。ジャンルのチャンネルが1つも入っていないときは効きません。#リスト-全件 の ID を入れれば、今の一覧のメッセージをそのまま使って書き換えます。<br>
         <button type="button" class="btn" id="subIdxCleanBtn" onclick="subIdxCleanGo();return false">一覧だけのチャンネルに残っているカードを片づける（ジャンルのチャンネルに移った品だけ）</button> <span id="subIdxCleanNote" class="note2" style="margin:0"></span><br>
-        押すと先に件数を出し、確かめてから消します。消すのは、<b>同じ品のカードがジャンルのチャンネルに出ている品</b>のカードだけです（移っていない品のカードは残します・自動では消しません）。</div>
+        押すと先に件数を出し、確かめてから消します。消すのは、<b>同じ品のカードがジャンルのチャンネルに出ている品</b>のカードと、<b>新しく出す条件に合わず、次の配信でも移らない品</b>（配信前のチェックで止めている・粗利が下限に満たない・送料が足りない・Shopify の非公開を確かめていない）のカードです。<b>次の配信で移る品のカードは残します</b>。自動では消しません。<br>
+        <button type="button" class="btn" id="subIdxRebuildBtn" onclick="subIdxRebuildGo();return false">一覧だけのチャンネルを並べ直す（上から 今週の新着 → 一覧）</button> <span id="subIdxRebuildNote" class="note2" style="margin:0"></span><br>
+        8.165 一覧だけのチャンネルに、上から<b>「今週の新着」→「今週の一覧 1/N … N/N」</b>の順で出し直し、前の一覧のページと前の「今週の新着」を消します（pj が出した通だけ）。そのあとは、いちばん上の「今週の新着」と一覧のページを<b>書き換えるだけ</b>なので、順は変わりません（「今週の新着」の通知は鳴らなくなります・ピン留めはしません）。「ピン留めしました」の通知や、人が出した通は pj からは消せないので、手で消してください。</div>
         <div class="note2" id="subGenreMinNote" style="margin:0 0 6px">8.148 全件のチャンネル1本で<b>新しく出す品</b>（自動配信で選ぶ品も）を、まず<b>ゲーム → フィギュア → 周辺機器 → グッズ → その他の順にこの件数まで</b>（それぞれ粗利の大きい順）選び、残りを粗利の大きい順に足します。既定はゲーム 8・フィギュア 4・ほか 0（ゲームとフィギュアを優先）。その品が足りなければ、足りない分はほかのジャンルから粗利の大きい順に選びます。ジャンルは「ジャンル別のチャンネル」と同じ見方です。8.151 ジャンル別のチャンネルのときも、自動配信の1回の上限の中で、この件数をそのジャンルのチャンネルから先に取ります。</div>
         <!-- 8.153（カジの依頼）採寸が無い小さくて軽いグッズは、商品名の言葉で送料の目安を出して自動配信に使う（1段階大きめ）。 -->
         <div class="note2" style="margin:10px 0 2px"><b>採寸が無い小さなグッズの送料の目安</b></div>
@@ -23042,14 +23044,35 @@ function subIdxCleanGo(){
   if(el)el.textContent='件数を数えています…（まだ消しません）';
   return mwPost('/sub/idx/clean',{ dry:true }).then(function(d){
     if(!d||!d.ok){ if(el)el.textContent='⚠ '+String((d||{}).detail||(d||{}).error||'数えられませんでした'); return; }
-    if(!(+d.n>0)){ if(el)el.textContent='片づけるカードはありません（ジャンルのチャンネルに移っていないカード '+mwN(+d.keep||0)+'枚は残します）'; return; }
-    if(!window.confirm('一覧だけのチャンネルに残っているカードのうち、ジャンルのチャンネルに移った '+d.n+'枚を消します（移っていない '+(d.keep||0)+'枚は残します）。よろしいですか？')){
-      if(el)el.textContent='消しませんでした（移った品 '+mwN(+d.n)+'枚・移っていない品 '+mwN(+d.keep||0)+'枚）'; return; }
+    /* 8.165 内訳：移った品・移らない品（新しく出す条件に合わない・わけごと）。残すのは次の配信で移る品だけ。 */
+    var sb=d.stuck_by||{}, sbt=Object.keys(sb).map(function(k){ return k+' '+sb[k]+'枚'; }).join('・');
+    var brk='ジャンルのチャンネルに移った品 '+(+d.moved||0)+'枚・移らない品（新しく出す条件に合わない） '+(+d.stuck||0)+'枚'+(sbt?('（'+sbt+'）'):'');
+    if(!(+d.n>0)){ if(el)el.textContent='片づけるカードはありません（次の配信で移る品のカード '+mwN(+d.keep||0)+'枚は残します）'; return; }
+    if(!window.confirm('一覧だけのチャンネルに残っているカード '+d.n+'枚を消します。\n'+brk+'\n次の配信で移る品のカード '+(d.keep||0)+'枚は残します。\n移らない品は、条件が合うようになったら、ジャンルのチャンネルに新しいカードとして出ます。よろしいですか？')){
+      if(el)el.textContent='消しませんでした（'+brk+'・次の配信で移る品 '+mwN(+d.keep||0)+'枚）'; return; }
     if(el)el.textContent='消しています…';
     return mwPost('/sub/idx/clean',{}).then(function(r){
       if(!el)return;
       el.textContent=(r&&r.ok)?('✓ '+mwN(+r.del||0)+'枚を片づけました'+(+r.left?('（残り '+mwN(+r.left)+'枚はもう一度押してください）'):''))
         :('⚠ 片づけられませんでした：'+String((r||{}).why||(r||{}).detail||(r||{}).error||''));
+    });
+  })['catch'](function(e){ if(el)el.textContent='⚠ '+String((e&&e.message)||e); });
+}
+/* 8.165 一覧だけのチャンネルを並べ直す（上から 今週の新着 → 一覧）。先に件数（dry）を出して確かめる。 */
+function subIdxRebuildGo(){
+  var el=$('subIdxRebuildNote');
+  if(roleDenyPrice('subIdxRebuildNote'))return;
+  if(el)el.textContent='中身を数えています…（まだ何も送りません）';
+  return mwPost('/sub/idx/rebuild',{ dry:true }).then(function(d){
+    if(!d||!d.ok){ if(el)el.textContent='⚠ '+String((d||{}).detail||(d||{}).error||'数えられませんでした'); return; }
+    var cats=(d.cats||[]).map(function(c){ return c.cat+' '+c.n+'件'; }).join(' → ');
+    if(!window.confirm('一覧だけのチャンネルを並べ直します。\n新しく出す：今週の新着 1通（'+(d.week_n||0)+'件）＋ 一覧 '+(d.pages||0)+'通（'+(d.n||0)+'件・'+cats+'）\n消す：前の一覧と前の今週の新着 '+(d.old||0)+'通（pj が出した通だけ）\nよろしいですか？')){
+      if(el)el.textContent='並べ直しませんでした（一覧 '+mwN(+d.pages||0)+'通・'+mwN(+d.n||0)+'件）'; return; }
+    if(el)el.textContent='並べ直しています…';
+    return mwPost('/sub/idx/rebuild',{}).then(function(r){
+      if(!el)return;
+      el.textContent=(r&&r.ok)?('✓ 並べ直しました（新しく '+mwN(+r.posted||0)+'通・前の '+mwN(+r.del||0)+'通を消しました'+(+r.del_fail?('・消せなかった '+mwN(+r.del_fail)+'通は手で消してください'):'')+'）')
+        :('⚠ 並べ直せませんでした：'+String((r||{}).detail||(r||{}).error||''));
     });
   })['catch'](function(e){ if(el)el.textContent='⚠ '+String((e&&e.message)||e); });
 }
@@ -23622,7 +23645,7 @@ if($('shopTokenReset'))$('shopTokenReset').addEventListener('click',function(e){
    押すとまず pj-sync に「消すカード」をチャンネルごと・理由ごとに数えてもらい（GET /sub/prune）、
    確認の画面に出してから消す（POST /sub/prune {bulk:true}）。1回 300件まで（残りはもう一度押す）。 */
 var SUB_PRUNE_JA={ expired:'購入期限を過ぎた', sold_out:'売り切れた', gone:'リストから外れた',
-  off_plan:'プランから外した', moved:'ジャンルのチャンネルに移した（一覧だけのチャンネルから）', closed:'受付終了にしてあった', test:'テスト配信（モニターの開始日より前）' };
+  off_plan:'プランから外した', moved:'ジャンルのチャンネルに移した（一覧だけのチャンネルから）', stuck:'新しく出す条件に合わない（一覧だけのチャンネルから）', closed:'受付終了にしてあった', test:'テスト配信（モニターの開始日より前）' };
 function subPruneSay(t,bad){
   var el=$('subPruneNote'); if(!el)return;
   el.innerHTML=(bad?'<b style="color:var(--bad)">':'')+t+(bad?'</b>':'');
@@ -34855,7 +34878,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v416';   // sw.js の const V と必ず同じ値にする
+var APP_V='v417';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

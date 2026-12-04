@@ -20056,6 +20056,8 @@ function subIdxLine(c, cfg, row) {
                            (cfg || {}).guide || {}).mark,
     /* その日に新しく出したカードか（B の「今週の新着」に使う）。 */
     is_new: subJst(c.at).day === subJst().day,
+    /* 8.165 カードを出した日（日本時間）。一覧だけのチャンネルの「今週の新着」（いちばん最近の日の品）に使う。 */
+    day: subJst(c.at).day,
   };
 }
 async function subIdxRows(env, cfg, plan, rows, ones) {
@@ -20076,7 +20078,7 @@ async function subIdxRows(env, cfg, plan, rows, ones) {
         left: Math.max(0, Number(one.left) || 0),
         msg_id: String(c.msg_id || ""), off_at: String(c.off_at || ""),
         sold_out: Number(c.sold_out) || 0, mark: "",
-        is_new: subJst(c.at).day === subJst().day,
+        is_new: subJst(c.at).day === subJst().day, day: subJst(c.at).day,
       });
       continue;
     }
@@ -20172,12 +20174,28 @@ async function subIdxOne(env, run, cfg, plan, rows, ones, res, over) {
   }
   /* 8.54 1ページめをピン留めする。**できるまで毎回ためす**
      （新しく出した回だけでなく、書き換えの回も・中身が同じ回も）。 */
-  if (pages.length) await subIdxPin(env, run, ch,
+  /* 8.165 並べ直した一覧だけのチャンネル（st.layout 2）はピン留めしない（チャンネルそのものが一覧・
+     「ピン留めしました」の通知を増やさない）。 */
+  const fixed = Number(st.layout) === 2;
+  if (pages.length && !fixed) await subIdxPin(env, run, ch,
     String((out[0] || {}).msg_id || ""), st, r);
   r.pinned = st.pin ? 1 : 0;
   st.pages = out;
   st.at = now;
   try { await subIdxSave(env, ch, st).run(); } catch (e) {}
+  /* 8.165 並べ直した一覧だけのチャンネルは、いちばん上の決まった1通（st.week）を書き換える（新しく送らない）。 */
+  if (fixed) {
+    const wk = SUBINDEX.weekTop(items, opt, ch, (cfg.idx || {}).week);
+    const wb = { content: String(wk.text || "").slice(0, 1900), allowed_mentions: { parse: [] } };
+    const wh = SUBINDEX.hashOf(wb.content);
+    const w0 = st.week || {};
+    if (String(w0.msg_id || "") && String(w0.hash || "") !== wh) {
+      const e = await dcApi(env, run, "PATCH", "/channels/" + ch + "/messages/" + String(w0.msg_id), wb);
+      if (e.ok) { st.week = { msg_id: String(w0.msg_id), hash: wh, day: wk.day }; r.week = 2; }
+      else { r.fail++; r.week_why = "「今週の新着」を書き換えられませんでした"; }
+      try { await subIdxSave(env, ch, st).run(); } catch (e2) {}
+    }
+  } else
   /* B … 配信した日の「今週の新着」1通（その日の最初だけ通知が鳴る）。
      モニターは「今週の配信」（8.43）に一覧のリンクを足すので出さない。 */
   if ((cfg || {}).idxWeek && String(plan.key || "") !== "monitor"
@@ -20397,8 +20415,11 @@ async function subIdxTargets(env, cfg, rows, ones, only) {
       }
       items = items.concat(its);
     }
+    /* 8.165 各ジャンルの見出しの下に、そのジャンルのチャンネルへのリンク。 */
+    const catCh = {};
+    for (const ch of Object.keys(genreChs)) catCh[SUBPLAN.GENRE_JA[genreChs[ch].genre]] = ch;
     out.push({ plan: { key: "idx_only", name: "一覧", ch: io }, items: items,
-               opt: { gdIdxCats: SUBPLAN.IDX_CATS.join(",") } });
+               opt: { gdIdxCats: SUBPLAN.IDX_CATS.join(","), catCh: catCh } });
   }
   const skipGenre = (ch) => !!(io && genreChs[String(ch)] && !c.idxGenre);
   const done = {};
@@ -20459,6 +20480,111 @@ async function subIndexPlan(env) {
   } catch (e) { res.error = String((e && e.message) || e); }
   return res;
 }
+/* ===== 8.165（カジの依頼）一覧だけのチャンネルを、いつも同じ順に並べ直す =====
+   POST /sub/idx/rebuild { dry } … 一覧だけのチャンネル（⚙ subChIdxOnly）に、上から
+     「今週の新着」→「今週の一覧 1/N → … → N/N」
+   の順で**新しく出し直し**、前の一覧のページと前の「今週の新着」（どちらも pj-sync が出した通・控えの ID だけ）を消す。
+   そのあとは（控えの layout 2）
+     ・「今週の新着」はいちばん上の1通を**書き換える**（新しく送らない＝順が変わらない・通知は鳴らない）
+     ・一覧のページは今までどおり書き換える。ページが増えたらいちばん下に足す（順のまま）
+     ・ピン留めはしない（「ピン留めしました」の通知を増やさない）
+   途中で送れなかったら、新しく出した通を消して元のままにする。dry は件数だけ（Discord に何も送らない）。
+   pj-sync は Discord のメッセージを読まない（8.11）ので、控えに無い通（人が出した通・ピン留めの通知）は消せない。 */
+async function jobSubIdxRebuild(env, opt) {
+  const o = opt || {};
+  const run = newRun("sub-idx-rebuild");
+  const res = { ok: false, dry: !!o.dry, pages: 0, n: 0, week_n: 0, old: 0, del: 0, del_fail: 0, posted: 0 };
+  try {
+    const cfg = await subSettings(env);
+    const ch = String(cfg.idxOnly || "");
+    if (!ch) { res.error = "no_idx_only"; res.detail = "⚙「一覧だけを出すチャンネルID」が空か、ジャンルのチャンネルが入っていません"; return res; }
+    if (!env.DISCORD_BOT_TOKEN) { res.error = "no_token"; res.detail = "DISCORD_BOT_TOKEN が登録されていません"; return res; }
+    const rows = await subRows(env, cfg);
+    const ones = await oneRows(env, {});
+    const tg = (await subIdxTargets(env, cfg, rows, ones, "idx_only"))[0];
+    if (!tg) { res.error = "no_target"; return res; }
+    const info = await dcChInfo(env, run, ch);
+    const iopt = Object.assign({}, cfg.idx || {}, { guild: info.guild, gdPinCh: (cfg.guide || {}).gdPinCh }, tg.opt || {});
+    const pages = SUBINDEX.pagesOf(tg.items, iopt, ch).slice(0, SUB_IDX_MAX);
+    const wk = SUBINDEX.weekTop(tg.items, iopt, ch, (cfg.idx || {}).week);
+    const st = await subIdxState(env, ch);
+    let noteWas = "";
+    try { noteWas = String((await stateGet(env, SUB_NOTE_KEY + ch)) || ""); } catch (e) { noteWas = ""; }
+    const oldIds = (st.pages || []).map((x) => String((x || {}).msg_id || "")).filter((x) => /^\d+$/.test(x));
+    if (st.week && /^\d+$/.test(String(st.week.msg_id || ""))) oldIds.push(String(st.week.msg_id));
+    const noteId = (noteWas.split("|")[1] || "");
+    if (/^\d+$/.test(noteId) && oldIds.indexOf(noteId) < 0) oldIds.push(noteId);
+    res.pages = pages.length; res.n = tg.items.filter((x) => SUBINDEX.liveOf(x)).length; res.week_n = wk.n; res.old = oldIds.length;
+    res.cats = SUBINDEX.groupsOf(tg.items, iopt).map((g) => ({ cat: g.cat, n: g.rows.length }));
+    if (!pages.length) { res.error = "no_items"; res.detail = "一覧に出す品がありません"; return res; }
+    if (o.dry) { res.ok = true; return res; }
+    const fresh = [];
+    const send = async (body) => {
+      const m = await dcApi(env, run, "POST", "/channels/" + ch + "/messages", body);
+      const id = m.ok ? String(((m.data || {}).id) || "") : "";
+      if (id) { fresh.push(id); res.posted++; }
+      return id;
+    };
+    const wb = { content: String(wk.text || "").slice(0, 1900), allowed_mentions: { parse: [] } };
+    const now = nowIso();
+    let bad = !(await send(wb));
+    const out = [];
+    for (let i = 0; i < pages.length && !bad; i++) {
+      const pg = pages[i];
+      const body = { content: (String(pg.title || "") + (pg.note ? ("\n" + String(pg.note)) : "")).slice(0, 1900),
+                     embeds: (pg.embeds || []).map((e) => ({ title: String(e.title || "").slice(0, 250),
+                       description: String(e.description || "").slice(0, SUBINDEX.EMBED_MAX), color: 0x2b6cb0 })),
+                     allowed_mentions: { parse: [] } };
+      const id = await send(body);
+      if (!id) { bad = true; break; }
+      out.push({ msg_id: id, hash: SUBINDEX.hashOf(body), at: now });
+      await sleep(SUB_GAP_MS);
+    }
+    if (bad) {
+      /* 途中で送れなかった：新しく出した通を消して、元のままにする。 */
+      for (const id of fresh) await dcApi(env, run, "DELETE", "/channels/" + ch + "/messages/" + id);
+      res.error = "send"; res.detail = "Discord に送れませんでした（元のままです）"; res.posted = 0;
+      return res;
+    }
+    for (const id of oldIds) {
+      const d = await dcApi(env, run, "DELETE", "/channels/" + ch + "/messages/" + id);
+      if (d.ok || dcMsgGone(d) || Number(d.status) === 404) res.del++; else res.del_fail++;
+      await sleep(SUB_GAP_MS);
+    }
+    await subIdxSave(env, ch, { layout: 2, pin: 1, at: now, pages: out,
+      week: { msg_id: fresh[0], hash: SUBINDEX.hashOf(wb.content), day: wk.day } }).run();
+    try { await stateSet(env, SUB_NOTE_KEY + ch, "").run(); } catch (e) {}
+    res.ok = true;
+    run.notes.push("一覧の並べ直し：新しく " + res.posted + "通・前の通を消した " + res.del + "・消せなかった " + res.del_fail);
+  } catch (e) { run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200); }
+  finally { try { if (!o.dry) await saveRun(env, run); } catch (e) {} }
+  return res;
+}
+/* 8.165 その品を、いまジャンルのチャンネルに**新しく出せない**わけ（'' なら出せる）。
+   一覧だけのチャンネルに残っているカードのうち「次の配信でも移らない品」を見分けるのに使う
+   （subPick の「新しく出す条件」と同じ見方：配信前のチェックで止めている・粗利の下限・送料が足りない・Shopify の非公開）。 */
+function subMoveWhy(r, cfg, stops) {
+  const c = cfg || {};
+  if ((stops || {})[String((r || {}).jan)]) return "stop";
+  const g = (r || {}).gross;
+  const gmin = Number((((c.plans || []).filter((p) => SUBPLAN.isAll(p.key))[0]) || {}).grossMin) || 0;
+  if (g === null || g === undefined || !isFinite(Number(g)) || Number(g) < gmin) return "low";
+  if (subShipInfo(r, c).short) return "ship";
+  if (shopVisBlock(r, c)) return "vis";
+  return "";
+}
+const SUB_MOVE_WHY_JA = { stop: "配信前のチェックで止めている", low: "粗利の目安が下限に満たない・分からない",
+  ship: "会員便の送料が足りない", vis: "Shopify で非公開を確かめていない" };
+/* いま止めている品（sub_stop の off_at が空）。{ JAN: 理由の記号 }。表が無ければ空。 */
+async function subStopNow(env) {
+  const out = {};
+  try {
+    if (!(await colOk(env, "sub_stop", "why"))) return out;
+    const q = await env.DB.prepare(`SELECT jan, why FROM sub_stop WHERE COALESCE(off_at,'') = '' AND COALESCE(why,'') <> ''`).all();
+    for (const x of ((q && q.results) || [])) out[String(x.jan)] = String(x.why || "");
+  } catch (e) { /* 無ければ見ない */ }
+  return out;
+}
 /* ===== 8.163（カジの依頼）一覧だけのチャンネルに残っているカードの片づけ =====
    POST /sub/idx/clean { dry } … 一覧だけのチャンネル（⚙ subChIdxOnly）に残っているカードのうち、
    **同じ品のカードがジャンルのチャンネルに出ている品**だけを消す（DELETE・自分が出したカードだけ・sub_del に控える）。
@@ -20471,8 +20597,16 @@ async function jobSubIdxClean(env, opt) {
     const cfg = await subSettings(env);
     if (!cfg.idxOnly) { res.error = "no_idx_only"; res.detail = "⚙「一覧だけを出すチャンネルID」が空か、ジャンルのチャンネルが入っていません"; return res; }
     const rows = await subRows(env, cfg);
-    const list = await subPruneList(env, cfg, rows, { idxClean: true });
+    const list = await subPruneList(env, cfg, rows, { idxClean: true, stops: await subStopNow(env) });
     res.n = list.length;
+    /* 8.165 内訳：ジャンルのチャンネルに移った品・移らない品（わけごと）。残すのは次の配信で移る品だけ。 */
+    res.moved = list.filter((x) => x.why === "moved").length;
+    res.stuck = list.filter((x) => x.why === "stuck").length;
+    res.stuck_by = {};
+    for (const x of list) if (x.why === "stuck") {
+      const k = SUB_MOVE_WHY_JA[x.stuck] || x.stuck;
+      res.stuck_by[k] = (res.stuck_by[k] || 0) + 1;
+    }
     const all = await env.DB.prepare(
       `SELECT COUNT(*) AS n FROM sub_post WHERE ch = ?1 AND COALESCE(msg_id,'') <> ''`).bind(cfg.idxOnly).first();
     res.keep = Math.max(0, (Number((all || {}).n) || 0) - res.n);   // 移っていない（残す）カード
@@ -20569,6 +20703,8 @@ const SUB_PRUNE_WHY = { expired: "購入期限を過ぎた", sold_out: "売り�
   gone: "リストから外れた（在庫が無い・販売終了）", off_plan: "そのプランから外した",
   /* 8.163 一覧だけのチャンネルに残っていたカード（ジャンルのチャンネルに移したあと）。 */
   moved: "ジャンルのチャンネルに移した（一覧だけのチャンネルから片づけ）",
+  /* 8.165 新しく出す条件に合わず、ジャンルのチャンネルに移らない品（一覧だけのチャンネルから片づけ）。 */
+  stuck: "新しく出す条件に合わない（一覧だけのチャンネルから片づけ）",
   closed: "受付終了にしてあった", test: "テスト配信（モニターの開始日より前）" };
 async function subDelOk(env) { return await colOk(env, "sub_del", "why"); }
 /* 毎時の見回りが見るカードの範囲。この機能を入れる前に出したカード（11/15 のテスト配信など）は、
@@ -20649,7 +20785,7 @@ async function subPruneList(env, cfg, rows, opt) {
     const r = byJan[jan];
     /* まとめて消す前は、入れたあとに出したカードだけを見る */
     if (isFinite(since) && !(isFinite(at) && at >= since)) continue;
-    let why = "";
+    let why = "", stuckWhy = "";
     /* 8.114（カジの報告）テスト配信は、**最後に書き換えた日も**開始日より前で、いまそのチャンネルに
        出る品でないカードだけ（開始日より前に最初に送り、今週の配信で書き換えたカードは消さない）。 */
     const ed = Date.parse(String(p.edited_at || ""));
@@ -20664,7 +20800,12 @@ async function subPruneList(env, cfg, rows, opt) {
     else if (!r) why = "gone";
     else if (o.idxClean && io && ch === io) {
       if (liveIn[jan]) why = "moved";
-      else continue;                                // 移っていない品は消さない
+      else {
+        /* 8.165 次の配信でも移らない品（新しく出す条件に合わない）。次の配信で移る品は消さない。 */
+        const mw = subMoveWhy(r, cfg, o.stops);
+        if (!mw) continue;
+        why = "stuck"; stuckWhy = mw;
+      }
     }
     else if (chPlan[ch] && !(fitCh[jan] && fitCh[jan][ch])) why = "off_plan";
     else if (chPlan[ch] || r) {
@@ -20674,9 +20815,9 @@ async function subPruneList(env, cfg, rows, opt) {
           || left <= 0) why = "sold_out";
     }
     if (!why) continue;
-    if (o.idxClean && why !== "moved") continue;    // 8.163 片づけのボタンは、移った品のカードだけ
+    if (o.idxClean && why !== "moved" && why !== "stuck") continue;    // 8.163・8.165 片づけのボタンは、移った品・移らない品のカードだけ
     out.push({ jan: jan, ch: ch, plan: String(p.plan || ""), msg_id: String(p.msg_id || ""),
-               at: String(p.at || ""), why: why });
+               at: String(p.at || ""), why: why, stuck: stuckWhy });
   }
   return out;
 }
@@ -20697,7 +20838,8 @@ async function subPrune(env, run, cfg, rows, opt) {
   if (!(await subDelOk(env))) { res.skip = "no_table"; res.why = "sub_del がありません（migrate-0077-sub-del.sql）"; return res; }
   if (!env.DISCORD_BOT_TOKEN) { res.skip = "no_token"; res.why = "DISCORD_BOT_TOKEN が登録されていません"; return res; }
   const since = (o.bulk || o.idxClean) ? "" : await subPruneSince(env);
-  const list = await subPruneList(env, cfg, rows, { bulk: !!o.bulk, since: since, idxClean: !!o.idxClean });
+  const list = await subPruneList(env, cfg, rows, { bulk: !!o.bulk, since: since, idxClean: !!o.idxClean,
+    stops: o.idxClean ? await subStopNow(env) : null });
   res.since = since;
   const max = Math.max(1, Number(o.max) || SUB_PRUNE_MAX);
   const offCol = await colOk(env, "sub_post", "off_at");
@@ -27220,6 +27362,11 @@ export default {
         return json(await subFreePeek(env), 200, origin);
       if (request.method === "POST" && url.pathname === "/sub/free/run")
         return json(await jobSubFree(env, { force: true }), 200, origin);
+      /* 8.165 一覧だけのチャンネルを並べ直す（dry で件数だけ）。 */
+      if (request.method === "POST" && url.pathname === "/sub/idx/rebuild") {
+        const b = await request.json().catch(() => ({}));
+        return json(await jobSubIdxRebuild(env, { dry: !!(b && b.dry) }), 200, origin);
+      }
       /* 8.163 一覧だけのチャンネルに残っているカードの片づけ（dry で件数だけ）。 */
       if (request.method === "POST" && url.pathname === "/sub/idx/clean") {
         const b = await request.json().catch(() => ({}));
@@ -28107,7 +28254,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   jobSubAuto, subAutoRow, subAutoCands, subAutoStatus, subStopSync,
   shopHostOf, shopKeyKind, shopReady, shopPut, shopQty, shopReset,
   shopWhyJa, subShopOpt, subMwOut, subNetOf, subRowMap, SHOP_API_V,
-  subIdxTargets, jobSubIdxClean,
+  subIdxTargets, jobSubIdxClean, jobSubIdxRebuild, subMoveWhy,
   SUB_AUTO_SLOT, SUB_AUTO_LAST, SUB_AUTO_WHY, SUB_AUTO_OK, SUB_AUTO_OK_PREV, subAutoWhyDetail, jobSubCardSample, SUB_Q3_BINS, subQ3Bin, subSellKind, SUB_SELL_MW_FLAT, SUB_ROWS_MAX,
   /* 8.81 箱ものの送料用の重さ（tests/boxship.mjs が読む）。 */
   jobSubBox, subBoxPlan, subShipInfo, subSettings, shopOverNames,

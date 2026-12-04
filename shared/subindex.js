@@ -71,6 +71,8 @@
       /* 仕入れ値と粗利を一覧に出すか（⚙ gdIdxYen・既定は出す）。 */
       yen: !(o.gdIdxYen === false || o.gdIdxYen === 0 || o.gdIdxYen === "0"),
       guild: s(o.guild).replace(/\D/g, ""),
+      /* 8.165 見出しごとのチャンネル（{ 見出し: チャンネルID }）。一覧だけのチャンネルで、各ジャンルの見出しの下にリンクを出す。 */
+      catCh: (o.catCh && typeof o.catCh === "object") ? o.catCh : null,
       __idxOpt: true
     };
   }
@@ -174,6 +176,39 @@
       return num(y.gross) - num(x.gross);
     });
   }
+  /* 8.165 見出しの下に置く、そのジャンルのチャンネルへのリンクの行（無ければ ''）。 */
+  function catLink(o, cat) {
+    var id = s(((o || {}).catCh || {})[cat]).replace(/\D/g, "");
+    return id ? ("カードは <#" + id + "> にあります") : "";
+  }
+  /* 8.165 一覧だけのチャンネルのいちばん上に置く「今週の新着」（決まった1通を書き換える）。
+     その日のぶんだけでなく、**いちばん最近カードを出した日**の品を出す（配信の無い日も中身が残るように）。
+     rows の day（日本時間の日付）を見る。day が無ければ is_new。返り { text, n, day }。 */
+  function latestDay(rows) {
+    var d = "";
+    (rows || []).forEach(function (r) { if (liveOf(r) && s(r.day) > d) d = s(r.day); });
+    return d;
+  }
+  function weekTop(rows, opt, ch, max) {
+    var o = optOf(opt);
+    var day = latestDay(rows);
+    var live = (rows || []).filter(function (r) { return liveOf(r) && (day ? s(r.day) === day : r.is_new); });
+    var n = Math.max(1, Math.round(num(max) || 10));
+    var dj = day ? (String(Number(day.slice(5, 7))) + "/" + String(Number(day.slice(8, 10)))) : "";
+    var L = ["**今週の新着 " + live.length + "件**" + (dj ? ("（" + dj + " に出した品）") : "")];
+    if (!live.length) L.push("いまはありません。次の配信でここに出ます。");
+    var foot = "ぜんぶの一覧は、この下にジャンルごとに並んでいます。";
+    var rows2 = sortRows(live).slice(0, n), shown = 0;
+    var len = L[0].length + foot.length + 30;
+    for (var i = 0; i < rows2.length; i++) {
+      var t = "・" + lineOf(rows2[i], o, ch);
+      if (len + t.length + 1 > WEEK_MAX) break;
+      L.push(t); len += t.length + 1; shown++;
+    }
+    if (live.length > shown) L.push("・ほか " + (live.length - shown) + "件");
+    L.push(foot);
+    return { text: L.join("\n"), n: live.length, day: day };
+  }
   /* Discord の1通ぶんに分ける。
      返り [{ title, embeds:[{ title, description }], n }] */
   function pagesOf(rows, opt, ch) {
@@ -182,17 +217,21 @@
     var all = [];                       // embed の候補（カテゴリを分けたぶんも）
     gs.forEach(function (g) {
       var lines = g.rows.map(function (r) { return lineOf(r, o, ch); });
-      var part = [], len = 0, parts = [];
+      /* 8.165 そのジャンルのチャンネルへのリンク（見出しのすぐ下の1行・分けたぶんにも付ける）。
+         embed の見出し（title）ではチャンネルのリンクが効かないので、説明の1行目に置く。 */
+      var link = catLink(o, g.cat);
+      var base = link ? (link.length + 1) : 0;
+      var part = [], len = base, parts = [];
       lines.forEach(function (t) {
         if (part.length && len + t.length + 1 > EMBED_MAX) {
-          parts.push(part); part = []; len = 0;
+          parts.push(part); part = []; len = base;
         }
         part.push(t); len += t.length + 1;
       });
       if (part.length) parts.push(part);
       parts.forEach(function (p, i) {
         all.push({ cat: g.cat, n: g.rows.length, i: i, of: parts.length,
-                   lines: p });
+                   lines: link ? [link].concat(p) : p });
       });
     });
     var pages = [], cur = [], len = 0;
@@ -269,7 +308,9 @@
               optOf: optOf, nameOf: nameOf, catOf: catOf, jump: jump,
               liveOf: liveOf, lineOf: lineOf, groupsOf: groupsOf,
               sortRows: sortRows, markRank: markRank, pagesOf: pagesOf,
-              emptyPage: emptyPage, weekText: weekText, hashOf: hashOf };
+              emptyPage: emptyPage, weekText: weekText, hashOf: hashOf,
+              /* 8.165 一覧だけのチャンネルの並び。 */
+              catLink: catLink, latestDay: latestDay, weekTop: weekTop };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.PJ_SUBINDEX = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);

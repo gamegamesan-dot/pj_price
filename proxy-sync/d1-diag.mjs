@@ -573,6 +573,86 @@ export function acceLookText(x) {
       + (r.g === "acce" ? "" : " ← 変わる"));
   return out;
 }
+/* ===== 8.165（カジの依頼）一覧だけのチャンネルに残っているカードが、なぜジャンルのチャンネルに移らないか（数だけ）=====
+   ジャンルのチャンネルに**新しく出す**条件（pj-sync の subPick・jobSubAuto）に当てて分ける（先に当たったものに数える）。
+     no_cand … 候補から外れた（配信の印・読み込み・値段・数のどれかが無い）
+     mw_out  … MW の在庫が無い・欠品
+     stop    … 自動配信の配信前のチェックで止めている（sub_stop・理由ごと）
+     low     … 粗利の目安が全件の下限（⚙ subAllGrossMin・既定 ¥300）に満たない・分からない
+     vis     … Shopify で非公開を確かめていない（⚙ subVisGate が入のとき）
+     wait    … 条件は合っている（次の配信で移る見込み・1回の上限待ち）
+   商品名・JAN は出さない。 */
+export function idxLeftSql(ch) {
+  const c = String(ch == null ? "" : ch).replace(/\D/g, "");
+  if (!c) return "";
+  const mfn = "COALESCE(a.fee_total,0) <= 0 AND COALESCE(a.fee_kind,'')='fba_ng' AND COALESCE(a.fee_mfn,0)=1 AND COALESCE(a.fee_ref,0) > 0";
+  return "SELECT p.jan AS jan, p.at AS at, COALESCE(b.on_sale,0) AS on_sale, COALESCE(b.loaded_at,'') AS loaded_at, COALESCE(b.price,0) AS price, "
+    + "COALESCE(b.max_qty,0) AS max_qty, COALESCE(b.shop_vis,'') AS shop_vis, s.kishu AS kishu, COALESCE(a.name, s.name, '') AS name, COALESCE(a.ptype,'') AS ptype, "
+    + "COALESCE(s.stock,0) AS stock, COALESCE(s.gone_at,'') AS gone_at, a.price AS amz_price, "
+    + "CASE WHEN " + mfn + " THEN COALESCE(a.fee_ref,0) + COALESCE(a.fee_tax,0) ELSE a.fee_total END AS fee_total, "
+    + "COALESCE(st.why,'') AS stop_why, COALESCE(st.off_at,'') AS stop_off, CASE WHEN st.jan IS NULL THEN 0 ELSE 1 END AS stop_has, "
+    + "(SELECT COUNT(*) FROM sub_post g WHERE g.jan = p.jan AND g.ch <> p.ch AND COALESCE(g.msg_id,'') <> '') AS other_n "
+    + "FROM sub_post p LEFT JOIN mw_sub b ON b.jan = p.jan "
+    + "LEFT JOIN mw_stock s ON s.id = (SELECT t.id FROM mw_stock t WHERE t.jan = p.jan "
+    + "ORDER BY CASE WHEN t.pick=1 AND t.gone_at IS NULL THEN 0 WHEN t.gone_at IS NULL THEN 1 ELSE 2 END, t.id ASC LIMIT 1) "
+    + "LEFT JOIN mw_amz a ON a.jan = p.jan LEFT JOIN sub_stop st ON st.jan = p.jan "
+    + "WHERE p.ch = '" + c + "' AND COALESCE(p.msg_id,'') <> '' ORDER BY p.at ASC LIMIT 500";
+}
+export function idxLeft(rows, st) {
+  const o = st || {};
+  const gmin = SUBPLAN_D.allGrossMin(o);
+  const visOn = (o.subVisGate === undefined) ? true : !!o.subVisGate;
+  const gmap = SUBPLAN_D.genreMap(o);
+  const routed = {};
+  for (const g of SUBPLAN_D.GENRES) if (String(o[g.cfgCh] == null ? "" : o[g.cfgCh]).replace(/\D/g, "")) routed[g.g] = 1;
+  const out = { n: 0, one: 0, moved: 0, why: { no_cand: 0, mw_out: 0, stop: 0, low: 0, vis: 0, no_ch: 0, wait: 0 }, stop_by: {}, genre: {}, old: {},
+                gmin: gmin, lim_n: String(o.subLimNAll == null ? "" : o.subLimNAll), auto_max: String(o.subAutoMax == null ? "" : o.subAutoMax) };
+  const add = (m, k) => { m[k] = (m[k] || 0) + 1; };
+  for (const r of (rows || [])) {
+    const jan = String(r.jan || "");
+    if (!/^[0-9]{8,}$/.test(jan)) { out.one++; continue; }     // 1点ものは別の決まり
+    out.n++;
+    add(out.old, String(r.at || "").slice(0, 10) || "（なし）");
+    if (Number(r.other_n) > 0) { out.moved++; continue; }      // もうジャンルのチャンネルにカードがある（片づけのボタンで消える）
+    const g = SUBPLAN_D.genreOf(r, gmap, o).g;
+    let k = "wait";
+    if (!(Number(r.on_sale) === 1 && String(r.loaded_at || "") && Number(r.price) > 0 && Number(r.max_qty) > 0)) k = "no_cand";
+    else if (String(r.gone_at || "") || !(Number(r.stock) > 0)) k = "mw_out";
+    else if (Number(r.stop_has) === 1 && !String(r.stop_off || "") && String(r.stop_why || "")) { k = "stop"; add(out.stop_by, String(r.stop_why).split(",")[0]); }
+    else {
+      const gr = (Number(r.amz_price) > 0 && Number(r.fee_total) > 0 && Number(r.price) > 0)
+        ? Math.round(Number(r.amz_price) - Number(r.fee_total) - Number(r.price)) : null;
+      if (gr === null || gr < gmin) k = "low";
+      else if (visOn && String(r.shop_vis || "") !== "ok") k = "vis";
+      else if (!routed[g]) k = "no_ch";
+    }
+    out.why[k]++;
+    add(out.genre, g);
+  }
+  return out;
+}
+export function idxLeftText(x) {
+  const o = x || { n: 0, why: {} };
+  const ja = { game: "ゲーム", acce: "周辺機器", figure: "フィギュア", goods: "グッズ", other: "その他" };
+  const sj = { no_stock: "MW で在庫切れ", mis: "商品違いの疑い", no_px: "相場が取れていない", loss: "利益がマイナス", low: "目標利益の下限を下回る",
+               name: "商品名が崩れている", poster: "ポスター", ng_kind: "出さない種類", no_dim: "採寸がない", no_pic: "写真がない", shop: "Shopify に商品を作れなかった" };
+  const top = (m, f) => Object.keys(m || {}).sort((a, b) => m[b] - m[a]).map((k) => (f ? f(k) : k) + " " + m[k]).join("／");
+  const w = o.why || {};
+  return [
+    "一覧だけのチャンネルに残っているカード " + o.n + "枚" + (o.one ? ("（ほかに1点もの " + o.one + "枚）") : "")
+      + "：最初に出した日 " + (top(o.old) || "なし"),
+    "・もうジャンルのチャンネルにカードがある（片づけのボタンで消える） " + (o.moved || 0),
+    "・候補から外れた（配信の印・読み込み・値段・数が無い） " + (w.no_cand || 0),
+    "・MW の在庫が無い・欠品 " + (w.mw_out || 0),
+    "・配信前のチェックで止めている（新しくは出さない） " + (w.stop || 0) + (w.stop ? ("：" + top(o.stop_by, (k) => clean(sj[k] || k, 20))) : ""),
+    "・粗利の目安が下限（¥" + o.gmin + "）に満たない・分からない " + (w.low || 0),
+    "・Shopify で非公開を確かめていない " + (w.vis || 0),
+    "・ジャンルのチャンネルID が空 " + (w.no_ch || 0),
+    "・条件は合っている（次の配信で移る見込み） " + (w.wait || 0),
+    "移らない品のジャンル：" + (top(o.genre, (k) => ja[k] || k) || "なし"),
+    "⚙ 1回に新しく出す件数（全件・ジャンルごと） " + (clean(o.lim_n, 6) || "空（既定 20）") + "／自動配信の1回の上限 " + (clean(o.auto_max, 6) || "空（既定 20）")
+  ];
+}
 export function genreCount(rows, st, posted) {
   const o = st || {};
   const ps = {};
@@ -994,6 +1074,15 @@ function main() {
       try { set = (JSON.parse(((st.rows || [])[0] || {}).v || "{}").settings) || {}; } catch (e) { set = {}; }
       const pw = q(genrePostedSql(set.subChAll));
       for (const line of genreText(genreCount(w.rows, set, pw.ok ? pw.rows : []))) console.log(line);
+      /* 8.165 一覧だけのチャンネルに残っているカードが移らないわけ。 */
+      console.log("\n=== 8.165 一覧だけのチャンネルに残っているカード（移らないわけ・数だけ）===");
+      const lsql = idxLeftSql(SUBPLAN_D.idxOnlyCh(set));
+      if (!lsql) console.log("⚙に一覧だけを出すチャンネルID が入っていません");
+      else {
+        const lw = q(lsql);
+        if (!lw.ok) console.log("読めませんでした：" + clean(lw.err, 200));
+        else for (const line of idxLeftText(idxLeft(lw.rows, set))) console.log(line);
+      }
       /* 8.164 #周辺機器 に出ているカードの決めた元。 */
       console.log("\n=== 8.164 #周辺機器 に出ているカード（決めた元・商品名は出さない）===");
       const asql = accePostedSql(set.subChAllAcce);
