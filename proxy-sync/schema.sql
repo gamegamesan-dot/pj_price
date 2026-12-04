@@ -1371,6 +1371,18 @@ CREATE TABLE IF NOT EXISTS mon_pass (
   note     TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mon_pass_h ON mon_pass(code_h);
+/* 8.166 その人だけの申し込みリンクの合言葉（migrate-0086）。氏名・住所・メールは持たない。 */
+CREATE TABLE IF NOT EXISTS mem_link (
+  token      TEXT PRIMARY KEY,
+  dc         TEXT NOT NULL,
+  src        TEXT,
+  made_at    TEXT NOT NULL,
+  exp_at     TEXT NOT NULL,
+  used_at    TEXT,
+  used_order TEXT,
+  used_cust  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_mem_link_dc ON mem_link(dc, exp_at);
 CREATE INDEX IF NOT EXISTS idx_mon_state ON mon(state, end_at);
 CREATE INDEX IF NOT EXISTS idx_mon_code  ON mon(code);
 

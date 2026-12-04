@@ -1,0 +1,77 @@
+{%- comment -%}
+  会員の申し込みを、本人の Discord と自動でつなぐ（pj_price 8.166）
+  Shopify ストア：Omakase Ship ／ テーマ：Rise
+
+  使い方（layout/theme.liquid の </body> のすぐ上に1行）
+    {%- render 'member-link' -%}
+
+  すること（**会員の申し込みの商品ページだけ**で動きます。下の pj_link_handles）
+    ・Discord のボタンで出した「あなた専用の申し込みリンク」（…?country=JP&pj=ML-XXXX-XXXX-XXXX-XXXX）の
+      合言葉（pj）を読む。ログインなどでページを開き直しても使えるように、ブラウザに7日だけ覚える
+    ・合言葉を、注文のメモに入れる
+        カートの attributes … pj_link（注文の「追加の詳細」・webhook の note_attributes）
+        商品の行の properties … _pj_link（webhook の line_items[].properties。「今すぐ購入」でも付くように両方に入れる）
+    ・pj-sync（/mem/hook）がどちらかを読んで、会員番号と Discord をつなぐ
+  しないこと
+    ・ほかの商品ページ・カート・コレクションでは何もしない
+    ・顧客の名前・メール・住所は読まない（読むのは URL の pj と、このページのフォームだけ）
+    ・合言葉の形（ML- で始まる19文字）でない値は捨てる
+
+  定期購入（selling plan）の選び方・「カートに入れる」は、テーマと Shopify Subscriptions のままです。
+{%- endcomment -%}
+{%- liquid
+  assign pj_link_handles = 'omakase-search-member' | split: ','
+  assign pj_link_on = false
+  if template.name == 'product' and product != blank
+    if pj_link_handles contains product.handle
+      assign pj_link_on = true
+    endif
+  endif
+-%}
+{%- if pj_link_on -%}
+<script>
+/* pj-member-link:start */
+(function () {
+  var KEY = 'pj_link';
+  var RE = /^ML-[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}$/;
+  var KEEP_MS = 7 * 86400000;
+  var tok = '';
+  try {
+    var q = String(new URLSearchParams(window.location.search).get('pj') || '').trim().toUpperCase();
+    if (RE.test(q)) {
+      tok = q;
+      try { window.localStorage.setItem(KEY, JSON.stringify({ t: tok, at: Date.now() })); } catch (e) {}
+    } else {
+      var s = null;
+      try { s = JSON.parse(window.localStorage.getItem(KEY) || 'null'); } catch (e) { s = null; }
+      if (s && RE.test(String(s.t || '')) && Date.now() - Number(s.at || 0) < KEEP_MS) tok = String(s.t);
+      else if (s) { try { window.localStorage.removeItem(KEY); } catch (e) {} }
+    }
+  } catch (e) { tok = ''; }
+  if (!tok) return;
+  var ROOT = (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) || '/';
+  /* カートの attributes（カートに入れてからお会計に進む道）。 */
+  try {
+    window.fetch(ROOT + 'cart/update.js', { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ attributes: { pj_link: tok } }) })['catch'](function () {});
+  } catch (e) {}
+  /* 商品の行の properties（「今すぐ購入」の道でも付くように、フォームに隠しの欄を足す）。 */
+  function mark() {
+    var fs = document.querySelectorAll('form[action*="/cart/add"]');
+    for (var i = 0; i < fs.length; i++) {
+      if (fs[i].querySelector('input[name="properties[_pj_link]"]')) continue;
+      var el = document.createElement('input');
+      el.type = 'hidden'; el.name = 'properties[_pj_link]'; el.value = tok;
+      fs[i].appendChild(el);
+    }
+  }
+  mark();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mark);
+  /* テーマがフォームを描き直したあとにも足す（種類を切り替えたとき など）。 */
+  document.addEventListener('click', mark, true);
+  document.addEventListener('change', mark, true);
+})();
+/* pj-member-link:end */
+</script>
+{%- endif -%}

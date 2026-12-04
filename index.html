@@ -1975,6 +1975,10 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="chk cfgprice"><input type="checkbox" id="monBtnOn"><label for="monBtnOn" style="flex:1"><b>「モニターを始める」を受け付ける</b>（<b>申し込みページの URL を入れるまで入にできません</b>）</label></div>
         <div class="note2" id="monBtnOnNote" style="margin:0 0 6px"></div>
         <div class="rowv cfgprice"><label for="monBtnUrl">申し込みページの URL（月額の商品を公開してから入れます）</label><input type="text" id="monBtnUrl" value="" placeholder="https://…" inputmode="url" autocapitalize="off" spellcheck="false"></div>
+        <!-- 8.166（カジの依頼）その人だけの申し込みリンクで、注文と Discord を自動でつなぐ。 -->
+        <div class="chk cfgprice"><input type="checkbox" id="memLinkOn"><label for="memLinkOn" style="flex:1"><b>その人だけの申し込みリンクで、注文と Discord を自動でつなぐ</b>（既定 切・テーマに部品 member-link を入れてから入にします）</label></div>
+        <div class="row cfgprice"><label for="memLinkDays">申し込みリンクの期限（日・空なら 7）</label><input type="number" id="memLinkDays" min="1" max="60" step="1" inputmode="numeric" placeholder="7" style="width:120px"></div>
+        <div class="note2" id="memLinkNote" style="margin:0 0 6px">8.166 入にすると、Discord の「モニターの状態を見る」の返事・モニターの DM（終わる前・終わったとき）に、<b>その人だけの申し込みリンク</b>（上の URL に合言葉を付けたもの・1回だけ・期限つき）を出します。#はじめに のボタンの文を出し直すと、<b>「会員の手続き（有料プラン）」</b>のボタンも出ます（モニターを経ない人も同じリンクをもらえます）。リンクから申し込んだ注文は、ライト・スタンダード・プレミアムのどれでも、お支払いのあと会員番号と Discord を自動でつなぎます。<b>つなげなかった注文</b>（合言葉が無い・期限切れ・別の人が使った）は運営のチャンネルに知らせるので、「手でつなぐ」でつないでください。半額コード（MON-…）の注文は今までどおりつながります。<br><b>先にテーマに部品を入れてください</b>：pj の <code>shopify/snippets/member-link.liquid</code> をテーマの snippets に足し、<code>layout/theme.liquid</code> の <code>&lt;/body&gt;</code> のすぐ上に <code>{%- render 'member-link' -%}</code> を1行入れます（会員の申し込みの商品ページだけで動きます）。控えるのは合言葉・Discord の番号・注文の番号・会員番号だけで、氏名・住所・メールは持ちません。</div>
         <div class="row cfgprice"><label for="monBtnCh">ボタンを出すチャンネルID</label><input type="text" id="monBtnCh" value="" inputmode="numeric" style="flex:1"></div>
         <div class="row cfgprice"><label for="monBtnHours">モニターの時間／半額コードの期限（終了のあと）</label><input type="number" id="monBtnHours" value="72" step="1" min="1" max="720" inputmode="numeric"><span class="unit">時間</span><input type="number" id="monBtnCodeDays" value="3" step="1" min="0" max="60" inputmode="numeric"><span class="unit">日</span></div>
         <div class="row cfgprice"><label for="monBtnMinAge">断るアカウントの古さ（ボットだけ）／終了の前の知らせ</label><input type="number" id="monBtnMinAge" value="7" step="1" min="0" max="3650" inputmode="numeric"><span class="unit">日未満</span><input type="number" id="monBtnWarnH" value="24" step="1" min="0" max="240" inputmode="numeric"><span class="unit">時間前</span></div>
@@ -4247,7 +4251,7 @@ var ADV_SUB=['subHour','subDomain',
              /* 8.125 モニターをボタンで始める（pj-sync が読む）。 */
              'monBtnUrl','monBtnCh','monBtnHours','monBtnCodeDays','monBtnMinAge','monBtnWarnH','monAllCh',
              /* 8.150 合言葉で始める（招待リンク・期限）。 */
-             'monPassInvite','monPassDays',
+             'monPassInvite','monPassDays','memLinkDays',
              /* 8.132 無料のチャンネル（毎日10点・pj-sync が読む）。 */
              'subFreeCh','subFreeN','subFreeGapDays','subFreeTopPct','subFreeLowPct','subFreeNote','subFreeLeftMin',
              /* 6.193 海外向け Shopify（os-）。osFixPct は pj-sync が読む
@@ -4305,6 +4309,8 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 'monRoleOn',
                 /* 8.150 X の DM で申し込んだ人を合言葉で始める（既定は切）。 */
                 'monPassOn',
+                /* 8.166 その人だけの申し込みリンクで自動でつなぐ（既定 切）。 */
+                'memLinkOn',
                 /* 8.136（段C）全件のチャンネルに1本化（既定 切）。 */
                 'subAllOn',
                 /* 8.147 欠品のお知らせ（入／切・再入荷）。 */
@@ -8682,7 +8688,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  /* 8.125 モニターをボタンで始める。 */
                  'monBtnUrl','monBtnCh','monBtnHours','monBtnCodeDays','monBtnMinAge','monBtnWarnH','monAllCh',
              /* 8.150 合言葉で始める（招待リンク・期限）。 */
-             'monPassInvite','monPassDays',
+             'monPassInvite','monPassDays','memLinkDays',
                  /* 8.132 無料のチャンネル（毎日10点）。 */
                  'subFreeCh','subFreeN','subFreeGapDays','subFreeTopPct','subFreeLowPct','subFreeNote','subFreeLeftMin',
                  /* 8.37 売り方ごとの「赤字にならない売値」。 */
@@ -34878,7 +34884,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v417';   // sw.js の const V と必ず同じ値にする
+var APP_V='v418';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

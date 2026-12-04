@@ -17903,6 +17903,10 @@ async function memSettings(env) {
     /* 8.118 紹介のお礼の率（％・既定40）と、数える最長の月数（既定12）。 */
     refRate: num(st.memRefRate, MEM_REF_RATE, 0, 100),
     refMonths: num(st.memRefMonths, MEM_REF_MONTHS, 1, 120),
+    /* 8.166（カジの依頼）その人だけの申し込みリンクで、注文と Discord を自動でつなぐ（⚙ memLinkOn・既定 切）。
+       リンクの期限は ⚙ memLinkDays（既定7日）。 */
+    linkOn: !!st.memLinkOn,
+    linkDays: num(st.memLinkDays, MEM_LINK_DAYS, 1, 60),
   };
 }
 /* そのプランで付けるロール（積み上げ）。⚙に入っていないものは入れない。 */
@@ -18773,6 +18777,9 @@ async function memHook(env, request) {
   if (r.ok && r.cust && r.plan) {
     try { const mj = await monCodeUsed(env, run, o, cfg, r); if (mj) r.mon = { linked: !!mj.linked, same: !!mj.same, warn: (mj.warn || []).length }; }
     catch (e) { run.errors++; run.notes.push("mon-join: " + String((e && e.message) || e).slice(0, 120)); }
+    /* 8.166 その人だけの申し込みリンクの合言葉が付いていれば、その人の Discord とつなぐ（⚙ memLinkOn・失敗しても webhook は落とさない）。 */
+    try { const lj = await memLinkUsed(env, run, o, cfg, r, r.mon || null); if (lj) r.link = { linked: !!lj.linked, same: !!lj.same, why: String(lj.why || "") }; }
+    catch (e) { run.errors++; run.notes.push("link-join: " + String((e && e.message) || e).slice(0, 120)); }
   }
   /* 期限が延びたら、その場でロールも合わせる（つないである会員だけ）。 */
   if (r.ok && !r.same && r.cust && cfg.on)
@@ -18917,7 +18924,8 @@ function monCodeLine(row, cfg, now) {
   if (isFinite(to) && t > to) return "半額のコードの期限（" + dcT(to, "f") + "）は過ぎました。";
   return "ライトプランを半額で始められるコード：`" + code + "`\n"
     + "（最初の1か月が半額・" + (isFinite(to) ? (dcT(to, "f") + " まで・") : "") + "1回だけ）"
-    + ((cfg || {}).url ? ("\nお申し込みはこちら：" + cfg.url) : "");
+    /* 8.166 その人だけの申し込みリンクを出すとき（cfg.link）は、文の最後にそのリンクを出す（ここには出さない）。 */
+    + (((cfg || {}).url && !(cfg || {}).link) ? ("\nお申し込みはこちら：" + cfg.url) : "");
 }
 function monTextStart(row, cfg, now) {
   const end = Date.parse(String((row || {}).end_at || ""));
@@ -18926,7 +18934,8 @@ function monTextStart(row, cfg, now) {
     + monCodeLine(row, cfg, now) + "\n"
     + (Number((cfg || {}).warnH) > 0
       ? "終了の前に DM でお知らせします。DM を切っている方は「モニターの状態を見る」でいつでも確かめられます。"
-      : "残りの時間とコードは「モニターの状態を見る」でいつでも確かめられます。");
+      : "残りの時間とコードは「モニターの状態を見る」でいつでも確かめられます。")
+    + memLinkTail(row, cfg);
 }
 /* 8.134（カジの依頼）ロールで始めたときに本人へ送る DM：全件のチャンネルの場所（リンク）・終わりの日時・
    購入には有料プランが要ること。半額コードは今までどおり前日の知らせで渡す。
@@ -18947,25 +18956,207 @@ function monTextWarn(row, cfg, now) {
   const end = Date.parse(String((row || {}).end_at || ""));
   return "Omakase Search のモニターは、" + dcT(end, "f") + "（" + dcT(end, "R") + "）で終わります。\n"
     + MON_PLAN_LINE + "\n"
-    + monCodeLine(row, cfg, now);
+    + monCodeLine(row, cfg, now) + memLinkTail(row, cfg);
 }
 function monTextEnd(row, cfg, now) {
   return "Omakase Search のモニターが終わりました。ご利用ありがとうございました。\n"
     + MON_PLAN_LINE + "\n"
-    + monCodeLine(row, cfg, now);
+    + monCodeLine(row, cfg, now) + memLinkTail(row, cfg);
 }
 function monTextState(row, cfg, now) {
   const r = row || null, t = Number(now || Date.now());
-  if (!r) return (cfg || {}).monOn
+  if (!r) return ((cfg || {}).monOn
     ? "まだモニターを始めていません。「モニターを始める」を押すと始められます（お一人1回）。"
-    : "いまはモニターを受け付けていません。";
+    : "いまはモニターを受け付けていません。") + memLinkTail(null, cfg);
   const st = String(r.state || "");
   if (st === "retry") return "もう一度「モニターを始める」を押せます。";
   const end = Date.parse(String(r.end_at || ""));
   if (st === "active" && isFinite(end) && t < end)
-    return "モニター中です。" + dcT(end, "f") + "（" + dcT(end, "R") + "）まで見られます。\n" + monCodeLine(r, cfg, t);
+    return "モニター中です。" + dcT(end, "f") + "（" + dcT(end, "R") + "）まで見られます。\n" + monCodeLine(r, cfg, t) + memLinkTail(r, cfg);
   return "モニターは " + dcT(Date.parse(String(r.ended_at || r.end_at || "")) || end, "f") + " に終わりました"
-    + "（モニターはお一人1回です）。\n" + monCodeLine(r, cfg, t);
+    + "（モニターはお一人1回です）。\n" + monCodeLine(r, cfg, t) + memLinkTail(r, cfg);
+}
+/* ===== 8.166（カジの依頼）その人だけの申し込みリンクで、注文と Discord を自動でつなぐ =====
+   v417 まで、自動でつながるのは半額コード（MON-…・ライトだけ）を使った注文だけで、スタンダード・プレミアムや
+   コードなしのライトは、カジが⚙で手でつないでいた。
+     ① Discord のボタン（モニターの状態を見る・会員の手続き）を押した人に、**その人だけの合言葉**を付けた
+        申し込みリンクを出す（申し込みページの URL ＋ ?pj=<合言葉>）
+     ② テーマの部品（shopify/snippets/member-link.liquid）が、合言葉を注文のメモ（カートの attributes の pj_link と、
+        商品の行の properties の _pj_link）に入れる
+     ③ Shopify の注文の知らせ（/mem/hook）で合言葉を読み、会員番号と Discord をつなぐ（ロールは今までの付け直しで付く）
+   カートの直リンク（/cart/<variant>:1）は定期購入（selling plan）に使えない（Shopify の説明・2026-12-04 に確認）ので、
+   申し込みページ（商品ページ）を通す。
+   ・合言葉は1回使い切り・期限つき（⚙ memLinkDays・既定7日）。期限が1日より多く残っていれば同じ合言葉を出す
+   ・控えるのは 合言葉・Discord の番号・作った時刻と期限・使った注文の番号と会員番号だけ（氏名・住所・メールは持たない）
+   ・知らせとログには、合言葉・会員番号・Discord の番号を下4桁だけ出す
+   ・つながらなかった注文（合言葉が無い・期限切れ・別の人が使った・見つからない）は運営に知らせる（手でつなぐ）
+   ・⚙ memLinkOn（既定 切）が切のあいだは、何も変わらない */
+const MEM_LINK_DAYS = 7;
+const MEM_LINK_REUSE_MS = 86400000;          // 期限がこれより多く残っていれば、同じ合言葉を出す
+const MEM_LINK_RE = /^ML-[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}$/;
+const MEM_LINK_KEYS = ["pj_link", "_pj_link"];
+const MEM_BTN_JOIN = "pj_mem_join";
+async function memLinkOk(env) { return await colOk(env, "mem_link", "token"); }
+function memLinkNew() {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";       // 読み違えやすい字（0・O・1・I）は使わない
+  const u = new Uint8Array(16);
+  crypto.getRandomValues(u);
+  let s = "";
+  for (let i = 0; i < 16; i++) s += abc[u[i] % abc.length];
+  return "ML-" + s.slice(0, 4) + "-" + s.slice(4, 8) + "-" + s.slice(8, 12) + "-" + s.slice(12);
+}
+function memLinkLast4(tok) { return "…" + String(tok || "").replace(/[^A-Z0-9]/g, "").slice(-4); }
+function memLinkUrl(base, tok) {
+  const b = String(base || "");
+  if (!b || !MEM_LINK_RE.test(String(tok || ""))) return "";
+  return b + (b.indexOf("?") >= 0 ? "&" : "?") + "pj=" + tok;
+}
+/* その人の合言葉（まだ使っていなくて、期限が1日より多く残っているものがあればそれ。無ければ新しく作る）。 */
+async function memLinkFor(env, cfg, dc, src, nowMs) {
+  const d = String(dc || "").replace(/\D/g, "");
+  if (!d) return null;
+  const now = Number(nowMs || Date.now());
+  const keep = new Date(now + MEM_LINK_REUSE_MS).toISOString();
+  const was = await env.DB.prepare(
+    `SELECT token, exp_at FROM mem_link WHERE dc=? AND used_at IS NULL AND exp_at > ? ORDER BY exp_at DESC LIMIT 1`).bind(d, keep).first();
+  if (was && MEM_LINK_RE.test(String(was.token || ""))) return { token: String(was.token), exp: Date.parse(String(was.exp_at)) };
+  const tok = memLinkNew();
+  const exp = now + Math.max(1, Number((cfg || {}).linkDays) || MEM_LINK_DAYS) * 86400000;
+  await env.DB.prepare(`INSERT INTO mem_link (token,dc,src,made_at,exp_at) VALUES (?,?,?,?,?)`)
+    .bind(tok, d, String(src || "").slice(0, 10), new Date(now).toISOString(), new Date(exp).toISOString()).run();
+  return { token: tok, exp: exp };
+}
+/* その Discord がいま会員か（つないである会員の行）。 */
+async function memRowByDc(env, dc) {
+  if (!(await memOk(env))) return null;
+  return await env.DB.prepare(`SELECT * FROM mem WHERE dc=? ORDER BY at DESC LIMIT 1`).bind(String(dc)).first();
+}
+/* 返事や DM の文に、その人だけの申し込みリンクを入れた cfg を作る（入っていなければ cfg のまま）。
+   もう会員の人・⚙が切・申し込みページの URL が無い・表が無いときは入れない。 */
+async function memLinkCfg(env, cfg, dc, src) {
+  const c = cfg || {};
+  try {
+    if (!c.linkOn || !String(c.url || "") || !String(dc || "") || !(await memLinkOk(env))) return c;
+    const mr = await memRowByDc(env, dc);
+    if (mr && MEM_PAID.indexOf(String(mr.plan || "")) >= 0 && memActive(mr, c, Date.now())) return c;
+    const l = await memLinkFor(env, c, dc, src, Date.now());
+    if (!l) return c;
+    return Object.assign({}, c, { link: { url: memLinkUrl(c.url, l.token), exp: l.exp } });
+  } catch (e) { return c; }
+}
+/* 会員に出す文（その人だけの申し込みリンク）。URL は行の最後に置く（後ろに字を続けない・8.126）。 */
+function memLinkLine(link) {
+  const l = link || {};
+  if (!String(l.url || "")) return "";
+  return "有料プランのお申し込みは、あなた専用のリンクからどうぞ（" + dcT(l.exp, "f") + " まで・1回だけ使えます）。\n"
+    + "このリンクから申し込むと、お支払いのあと、会員のチャンネルが自動で開きます。ほかの人には渡さないでください。\n"
+    + l.url;
+}
+/* モニターの文の後ろに足す分（もう入会した人には出さない）。 */
+function memLinkTail(row, cfg) {
+  const l = (cfg || {}).link;
+  if (!l || String((row || {}).used_order || "")) return "";
+  return "\n" + memLinkLine(l);
+}
+const MEM_PLAN_JA = { light: "ライト", standard: "スタンダード", premium: "プレミアム" };
+/* ボタン「会員の手続き」の返事（モニターを経ない人も同じ）。 */
+async function memJoinText(env, it) {
+  const cfg0 = await monSettings(env);
+  if (!cfg0.linkOn || !cfg0.url || !(await memLinkOk(env))) return "いまは会員の手続きを受け付けていません。";
+  const m = (it || {}).member || {}, u = m.user || (it || {}).user || {};
+  const dc = String(u.id || "").replace(/\D/g, "");
+  if (!dc || String((it || {}).guild_id || "") !== cfg0.guild)
+    return "このボタンは Omakase Search のサーバーの中で押してください。";
+  const mr = await memRowByDc(env, dc);
+  if (mr && MEM_PAID.indexOf(String(mr.plan || "")) >= 0 && memActive(mr, cfg0, Date.now()))
+    return "会員の手続きは済んでいます（" + (MEM_PLAN_JA[String(mr.plan)] || "") + "プラン）。";
+  const cfg = await memLinkCfg(env, cfg0, dc, "join");
+  if (!cfg.link) return "いまは会員の手続きを受け付けられません。少ししてからもう一度押してください。";
+  const row = (await monOk(env)) ? await monRow(env, dc) : null;
+  const code = (row && String(row.code || "") && !String(row.used_order || "")) ? (monCodeLine(row, cfg, Date.now()) + "\n") : "";
+  return "**有料プランのお申し込み**\n"
+    + "ライト・スタンダード・プレミアムから選べます。プランの内容と料金は、リンク先のページでご確認ください。\n"
+    + code + memLinkLine(cfg.link);
+}
+/* 注文に付いてきた合言葉（カートの attributes・商品の行の properties のどちらか）。無ければ ''。 */
+function memLinkOfOrder(order) {
+  const o = order || {};
+  const pick = (arr) => {
+    for (const x of (Array.isArray(arr) ? arr : [])) {
+      if (MEM_LINK_KEYS.indexOf(String((x || {}).name || "")) < 0) continue;
+      const v = String((x || {}).value || "").trim().toUpperCase();
+      if (v) return v;
+    }
+    return "";
+  };
+  let v = pick(o.note_attributes);
+  if (!v) for (const it of (Array.isArray(o.line_items) ? o.line_items : [])) { v = pick((it || {}).properties); if (v) break; }
+  return v.slice(0, 40);
+}
+/* 支払いの注文が来たとき：合言葉を読んで、会員番号と Discord をつなぐ。
+   mon … 半額コードでつないだ結果（monCodeUsed の返り・無ければ null）。同じ人なら知らせを重ねない。 */
+async function memLinkUsed(env, run, order, cfg, paid, mon) {
+  if (!(cfg || {}).linkOn || !(await memLinkOk(env))) return null;
+  const o = order || {};
+  const oid = String(o.id || o.order_id || "").replace(/\D/g, "");
+  const cust = String(((o.customer || {}).id) || "").replace(/\D/g, "");
+  if (!oid || !cust) return null;
+  const res = { ok: true, linked: false, why: "" };
+  const planJa = MEM_PLAN_JA[String((paid || {}).plan || "")] || "";
+  const tok = memLinkOfOrder(o);
+  const mr = await memRow(env, cust);
+  const had = String((mr || {}).dc || "");
+  const tell = async (why) => {
+    res.why = why;
+    await notify(env, run, "⚠ 入会の注文を Discord とつなげませんでした：会員 " + monLast4(cust) + (planJa ? ("／" + planJa) : "")
+      + "\n理由：" + why + "\n⚙「会員」の「手でつなぐ」で、会員番号と Discord をつないでください。", { ops: true });
+    return res;
+  };
+  if (!tok) {
+    /* 合言葉が無い注文。もうつないである会員・2回目からの支払い・半額コードでつないだ注文は何も言わない。 */
+    if (had || (mon && mon.linked)) return res;
+    const prior = await env.DB.prepare(`SELECT COUNT(*) AS n FROM mem_order WHERE cust=? AND order_id<>?`).bind(cust, oid).first();
+    if (Number((prior || {}).n) > 0 || (paid || {}).same) return res;
+    return await tell("申し込みリンクの合言葉がありません（リンクを使わずに申し込んだか、テーマの部品が入っていません）");
+  }
+  if (!MEM_LINK_RE.test(tok)) return had ? res : await tell("合言葉の形が違います");
+  const row = await env.DB.prepare(`SELECT * FROM mem_link WHERE token=?`).bind(tok).first();
+  if (!row) return had ? res : await tell("合言葉（" + memLinkLast4(tok) + "）が見つかりません");
+  const dc = String(row.dc || "");
+  if (String(row.used_at || "")) {
+    /* 同じ注文の2通目の知らせ（orders/create と orders/paid）・同じ会員の次の支払いは何もしない。 */
+    if (String(row.used_order || "") === oid || String(row.used_cust || "") === cust) { res.same = true; res.linked = had === dc; return res; }
+    return had ? res : await tell("合言葉（" + memLinkLast4(tok) + "）は、別の会員（" + monLast4(row.used_cust) + "）がもう使っています");
+  }
+  const at = Date.parse(String(o.created_at || o.processed_at || "")) || Date.now();
+  if (at > Date.parse(String(row.exp_at || ""))) {
+    if (had) return res;
+    return await tell("合言葉（" + memLinkLast4(tok) + "）の期限が切れています（Discord " + monLast4(dc) + " に出したリンクです）");
+  }
+  const now = nowIso();
+  const w = await env.DB.prepare(`UPDATE mem_link SET used_at=?, used_order=?, used_cust=? WHERE token=? AND used_at IS NULL`)
+    .bind(now, oid, cust, tok).run();
+  if (Number(((w || {}).meta || {}).changes || 0) !== 1) { res.same = true; return res; }
+  const warn = [];
+  if (!had) {
+    await runBatch(env, run, [
+      env.DB.prepare(`UPDATE mem SET dc=?, at=? WHERE cust=?`).bind(dc, now, cust),
+      memLog(env, cust, "link_join", "Discord " + dc + "／注文 " + oid + "／合言葉 " + memLinkLast4(tok)),
+    ]);
+    res.linked = true;
+  } else if (had === dc) res.linked = true;
+  else warn.push("この会員は、もう別の Discord（" + monLast4(had) + "）とつないであります（つなぎは変えていません）");
+  /* モニター中の人なら、モニターを終わりにする（ロールの付け直しで有料のロールに替わる）。 */
+  if (res.linked && cfg.on && await monOk(env))
+    await env.DB.prepare(`UPDATE mon SET state='joined', ended_at=?, at=? WHERE dc=? AND state='active'`).bind(now, now, dc).run();
+  /* 半額コードの知らせ（🎉 モニターから入会）がもう出ていて、同じ人なら重ねない。 */
+  if (!(mon && mon.linked && res.linked && !warn.length))
+    await notify(env, run, "🎉 入会（申し込みリンク）：会員 " + monLast4(cust) + "（Discord " + monLast4(dc) + "）" + (planJa ? ("／" + planJa) : "")
+      + (res.linked ? (cfg.on ? "\nDiscord とつなぎました（ロールは自動で付け直します）"
+                              : "\nDiscord とつなぎました。**ロールの自動が切なので、ロールは手で付けてください**") : "")
+      + (warn.length ? ("\n⚠ " + warn.join("\n⚠ ")) : ""), { ops: true });
+  res.warn = warn.length;
+  return res;
 }
 /* ---- 半額コード（その人だけ・1回だけ）---- */
 function monCodeNew() {
@@ -19044,7 +19235,7 @@ async function monStart(env, it) {
       return "このボタンは Omakase Search のサーバーの中で押してください。";
     const now = Date.now();
     const row = await monRow(env, dc);
-    if (row && String(row.state || "") !== "retry") return monTextState(row, cfg, now);
+    if (row && String(row.state || "") !== "retry") return monTextState(row, await memLinkCfg(env, cfg, dc, "mon"), now);
     /* いま会員・前に会員だった人は断る（やり直しを許した人は、運営が認めたので見ない）。 */
     if (!row) {
       const has = (Array.isArray(m.roles) ? m.roles : []).map(String);
@@ -19084,7 +19275,7 @@ async function monStart(env, it) {
       return "うまく始められませんでした。運営に知らせました。少ししてから、もう一度押してください。";
     }
     await monCodeMake(env, run, cfg, await monRow(env, dc));
-    return monTextStart(await monRow(env, dc), cfg, Date.now());
+    return monTextStart(await monRow(env, dc), await memLinkCfg(env, cfg, dc, "mon"), Date.now());
   } catch (e) {
     run.errors++; run.notes.push("mon-start: " + String((e && e.message) || e).slice(0, 120));
     return "うまく始められませんでした。少ししてから、もう一度押してください。";
@@ -19138,10 +19329,17 @@ async function dcHook(env, request, ctx) {
   if (id === MON_BTN_STATE) {
     try {
       if (!(await monOk(env))) return say("いまはモニターを受け付けていません。");
-      const cfg = await monSettings(env);
+      const cfg0 = await monSettings(env);
       const dc = String((((it.member || {}).user || {}).id) || ((it.user || {}).id) || "").replace(/\D/g, "");
+      /* 8.166 その人だけの申し込みリンクを添える（⚙ memLinkOn）。 */
+      const cfg = await memLinkCfg(env, cfg0, dc, "mon");
       return say(monTextState(dc ? await monRow(env, dc) : null, cfg, Date.now()));
     } catch (e) { return say("いまは確かめられません。少ししてからもう一度押してください。"); }
+  }
+  /* 8.166 会員の手続き（その人だけの申し込みリンクを出す）。 */
+  if (id === MEM_BTN_JOIN) {
+    try { return say(await memJoinText(env, it)); }
+    catch (e) { return say("いまは受け付けられません。少ししてからもう一度押してください。"); }
   }
   if (id === MON_BTN_START) {
     /* ロールとコードの作業は3秒を超えることがあるので、先に「考え中」を返して、あとで書き換える。 */
@@ -19174,7 +19372,7 @@ async function monEndOne(env, run, cfg, row, now) {
   const iso = new Date(t).toISOString();
   let dmOk = (r.dm_ok === undefined) ? null : r.dm_ok, noteAt = null;
   if (!used) {
-    const d = await monDm(env, run, dc, monTextEnd(Object.assign({}, r, { ended_at: iso }), cfg, t));
+    const d = await monDm(env, run, dc, monTextEnd(Object.assign({}, r, { ended_at: iso }), await memLinkCfg(env, cfg, dc, "mon"), t));
     out.dm = d.ok; dmOk = d.ok ? 1 : 0; noteAt = iso;
   }
   await env.DB.prepare(
@@ -19223,7 +19421,7 @@ async function jobMonTick(env, opt) {
         if (c.ok) { res.code++; cur = await monRow(env, row.dc); }
       }
       if (cfg.warnH > 0 && !used && !String(cur.warn_at || "") && end - now <= cfg.warnH * 3600000) {
-        const wtxt = monTextWarn(cur, cfg, now);
+        const wtxt = monTextWarn(cur, await memLinkCfg(env, cfg, cur.dc, "mon"), now);
         const d = await monDm(env, run, cur.dc, wtxt);
         await env.DB.prepare(`UPDATE mon SET warn_at=?, dm_ok=?, at=? WHERE dc=?`)
           .bind(nowIso(), d.ok ? 1 : 0, nowIso(), String(cur.dc)).run();
@@ -19490,7 +19688,8 @@ function monMsgBody(cfg) {
         : ("ボタンを押すと、" + cfg.hours + "時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\n"))
       + "・お一人1回だけです\n"
       + "・モニターの方は、ライトプランの最初の1か月を半額で始められます\n"
-      + "・残りの時間と半額のコードは「モニターの状態を見る」でいつでも確かめられます",
+      + "・残りの時間と半額のコードは「モニターの状態を見る」でいつでも確かめられます"
+      + ((cfg.linkOn && cfg.url) ? "\n・有料プランのお申し込みは「会員の手続き（有料プラン）」から（あなた専用の申し込みリンクが出ます）" : ""),
     allowed_mentions: { parse: [] },
     components: [{ type: 1, components: monMsgBtns(cfg) }] };
 }
@@ -19503,6 +19702,8 @@ function monMsgBtns(cfg) {
   if (c.passOn) out.push({ type: 2, style: 3, label: "合言葉でモニターを始める", custom_id: MON_BTN_PASS });
   if (!c.passOn || c.want) out.push({ type: 2, style: c.passOn ? 2 : 3, label: "モニターを始める", custom_id: MON_BTN_START });
   out.push({ type: 2, style: 2, label: "モニターの状態を見る", custom_id: MON_BTN_STATE });
+  /* 8.166 会員の手続き（その人だけの申し込みリンク・⚙ memLinkOn が入で、申し込みページの URL があるとき）。 */
+  if (c.linkOn && c.url) out.push({ type: 2, style: 1, label: "会員の手続き（有料プラン）", custom_id: MEM_BTN_JOIN });
   return out;
 }
 async function monPost(env) {
@@ -26381,7 +26582,7 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   "mw_csv_runs", "mw_move", "mw_stat",
   "mw_notify", "mw_pic_ng", "mw_rst_runs", "mw_runs", "mw_same", "mw_stock", "mw_sub", "one_item",
   "ebay_cat", "ebay_stat",
-  "auto_hold", "mem", "mem_log", "mem_order", "mon", "mon_pass",
+  "auto_hold", "mem", "mem_link", "mem_log", "mem_order", "mon", "mon_pass",
   "os_item", "os_pick", "sub_draft",
   "ship", "ship_cat", "sub_buy", "sub_del", "sub_post", "sub_order", "sub_stop",
   "order_queue", "orders",
@@ -26420,6 +26621,8 @@ const SCHEMA_FIX = [
   /* 8.108 英題の作り直し（いまの題名・売れた数・ウォッチ・閲覧数）。 */
   ["ebay_stat", "migrate-0075-title-fix.sql"],
   ["ebay_cat", "migrate-0066-ebay-cat.sql"],
+  /* 8.166 申し込みリンクの合言葉の表（mem_link）。「mem」より前に置く（前から順に見るので、後ろだと mem に当たる）。 */
+  ["mem_link", "migrate-0086-mem-link.sql"],
   ["mem", "migrate-0065-mem.sql"],
   ["mem_order", "migrate-0065-mem.sql"],
   ["mem_log", "migrate-0065-mem.sql"],
@@ -28090,6 +28293,7 @@ export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
   monSettings, monOffWhy, monUrlOf, dcSigOk, dcBornMs, dcHook, monStart, monTextStart, monTextRoleStart, monTextWarn, monTextEnd,
   monTextState, monCodeLine, monCodeNew, monDiscInput, monCodeMake, monEndOne, jobMonTick, monCodeUsed,
   monList, monPost, monRetry, monEndNow, monMsgBody, MON_BTN_START, MON_BTN_STATE,
+  MEM_BTN_JOIN, MEM_LINK_RE, memLinkNew, memLinkUrl, memLinkFor, memLinkCfg, memLinkLine, memJoinText, memLinkOfOrder, memLinkUsed,
   /* 8.120 */
   subBuyHook, subBuyCancel, subBuyRefund, subWeekOf, subWeekAll, subBuyPlan,
   /* 8.118 */
