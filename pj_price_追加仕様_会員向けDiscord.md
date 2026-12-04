@@ -11058,7 +11058,7 @@ https://…/products/omakase-search-member?country=JP&pj=ML-XXXX-XXXX-XXXX-XXXX
 ### テーマに入れるもの（テーマ「Riseのコピー」）
 
 1. `shopify/snippets/member-link.liquid` を、テーマの **snippets** に同じ名前で足す
-2. `layout/theme.liquid` の `</body>` のすぐ上に `{%- render 'member-link' -%}` を1行足す
+2. `layout/theme.liquid` の `</body>` のすぐ上に、部品 member-link を呼ぶ1行（render 'member-link'・書き方は部品の先頭のコメントにある）を足す
 3. 商品テンプレート・定期購入のウィジェット（selling_plan）は触らない。部品は商品のフォーム（`/cart/add`）に隠しの欄を1つ足すだけ
 4. 申し込みの商品のハンドルが `omakase-search-member` でないときは、部品の先頭の `pj_link_handles` を直す
 
