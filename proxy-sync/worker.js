@@ -15313,6 +15313,191 @@ async function jobSubBox(env, opt) {
   return Object.assign(await saveRun(env, run), res);
 }
 
+/* ===== 8.167（カジの依頼）いま出ている品の上限を、いまの⚙で計算し直す =====
+   ⚙（MW在庫の何%・想定購入数・MW が先に売る日数）を変えても、もう出している品
+   （on_sale=1）は控えた上限（max_qty）のまま（自動配信は印のある行の上限を動かさない）。
+   POST /sub/qty/redo { dry } … いまの⚙の式（shared/subplan.js の qtyOf）で出し直す。
+     ・**増える方向だけ**（減らすと、カートに入れた会員が買えなくなる）
+     ・手で上限を決めた行は変えない（カジが印を付けた行＝auto_at が空／画面から直した行＝by_role が auto でない）
+     ・MW で在庫が切れている行は変えない（在庫が戻れば、今までどおり残りの数に戻る）
+     ・Shopify の在庫を「新しい上限 − 取り込んだ注文の点数」に入れてから、控え（mw_sub・sub_post）を直し、
+       出ているカードを書き換える（PATCH・通知は鳴らない）。Shopify に入らなかった品は何も変えない
+     ・1回 SUB_QTY_REDO_MAX 件・SUB_QTY_REDO_MS で区切り、残りを返す（画面が続きを頼む）
+     ・カードを書き換えられなかった品は控えて（SUB_QTY_REDO_CARDS）、次に押したときにやり直す
+   dry:true は数えるだけ（Shopify も Discord も呼ばない・何も書かない）。
+   商品名は管理者の画面に返すだけ（実行の記録・Discord には出さない）。 */
+const SUB_QTY_REDO_MS = 30000;
+const SUB_QTY_REDO_MAX = 12;
+const SUB_QTY_REDO_CARD_MAX = 30;       // 1回にやり直すカードの品の数
+const SUB_QTY_REDO_CARDS = "sub.qty.redo.cards";
+async function subQtyRedoRows(env, st) {
+  const shopCols = await subShopColsOk(env);
+  const mvq = await mwStatSql(env, "s");
+  const sCol = shopCols
+    ? "COALESCE(b.auto_at,'') AS auto_at, COALESCE(b.shop_iid,'') AS shop_iid,"
+      + " COALESCE(b.shop_zero_at,'') AS shop_zero_at,"
+    : "'' AS auto_at, '' AS shop_iid, '' AS shop_zero_at,";
+  const q = await env.DB.prepare(
+    `SELECT b.jan AS jan, b.max_qty AS max_qty,
+            COALESCE(b.by_role,'') AS by_role, ${sCol}
+            s.stock AS stock, s.gone_at AS gone_at, s.note AS note,
+            s.name AS mw_name, a.name AS amz_name,
+            (SELECT COALESCE(SUM(o.qty),0) FROM sub_order o
+              WHERE o.jan = b.jan) AS sold${mvq.cols}
+       FROM mw_sub b
+            ${MW_ONE_JOIN}
+            LEFT JOIN mw_amz a ON a.jan = b.jan${mvq.join}
+      WHERE COALESCE(b.on_sale,0)=1
+        AND COALESCE(b.loaded_at,'') <> ''
+        AND COALESCE(b.price,0) > 0
+        AND COALESCE(b.max_qty,0) > 0
+      ORDER BY b.at DESC, b.jan ASC LIMIT ${SUB_ROWS_MAX}`).all();
+  const sale = mwSaleWords(st);
+  const out = { cols: shopCols, rows: [], by: {} };
+  for (const r of ((q && q.results) || [])) {
+    const jan = String(r.jan || "");
+    if (!jan) continue;
+    const gone = !!String(r.gone_at || "");
+    const stock = gone ? 0 : (Number(r.stock) || 0);
+    /* 売れる速さは自動配信と同じ出し方（MW の在庫の減り。出せなければ 0）。 */
+    const stt = MWSTAT.calc(Object.assign({}, r, { stock: stock }),
+      { saleWords: sale }) || {};
+    const mark = !String(r.auto_at || "");
+    const edit = !mark && String(r.by_role || "") !== "auto";
+    const x = { jan: jan, max: Number(r.max_qty) || 0,
+      sold: Math.max(0, Number(r.sold) || 0), stock: stock,
+      speed: (Number(stt.speed) > 0) ? Number(stt.speed) : 0,
+      hand: mark || edit, hand_mark: mark, hand_edit: edit,
+      out: gone || !(stock > 0) || !!String(r.shop_zero_at || ""),
+      shop_iid: String(r.shop_iid || ""),
+      name: String(r.amz_name || r.mw_name || "") };
+    out.rows.push(x);
+    out.by[jan] = x;
+  }
+  return out;
+}
+async function jobSubQtyRedo(env, opt) {
+  const o = opt || {};
+  const dry = o.dry === true;
+  const run = newRun("sub-qty-redo");
+  const res = { ok: false, dry: dry, all: 0, up_n: 0, add: 0, same: 0, down: 0,
+                hand: 0, hand_mark: 0, hand_edit: 0, out: 0, items: [],
+                done: 0, fail: 0, left: 0, cards: 0, card_fail: 0, card_wait: 0,
+                errors: [] };
+  const fin = async () => dry ? res : Object.assign(await saveRun(env, run), res);
+  try {
+    if (!(await mwSubOk(env)) || !(await subPostOk(env))) {
+      res.error = "no_table";
+      res.detail = "mw_sub か sub_post がありません（migrate-0051・0053）";
+      return res;
+    }
+    const cfg = await subSettings(env);
+    let st = {};
+    try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+    const po = cfg.pick || SUBPLAN.pickOpt(st);
+    res.opt = { stockPct: Number(po.stockPct) || 0, wantQty: Number(po.wantQty) || 0,
+                qtyDays: Number(po.qtyDays) || 0 };
+    const got = await subQtyRedoRows(env, st);
+    const plan = SUBPLAN.qtyRedo(got.rows, po, SUB_MAX_QTY);
+    res.all = plan.all; res.up_n = plan.up_n; res.add = plan.add;
+    res.same = plan.same; res.down = plan.down; res.hand = plan.hand;
+    res.out = plan.out;
+    res.hand_mark = got.rows.filter((x) => x.max > 0 && x.hand_mark).length;
+    res.hand_edit = got.rows.filter((x) => x.max > 0 && x.hand_edit).length;
+    res.items = plan.up.slice(0, SUB_ROWS_MAX).map((u) => Object.assign({}, u,
+      { name: String((got.by[u.jan] || {}).name || "").slice(0, 60),
+        stock: Number((got.by[u.jan] || {}).stock) || 0 }));
+    /* 前に書き換えられなかったカード（いまも出している品だけ）。 */
+    let wait = [];
+    try {
+      const w = JSON.parse(String(await stateGet(env, SUB_QTY_REDO_CARDS) || "[]"));
+      if (Array.isArray(w)) wait = w.map(String).filter((j) => got.by[j]);
+    } catch (e) { wait = []; }
+    res.card_wait = wait.length;
+    if (dry) { res.ok = true; return res; }
+    if (!plan.up_n && !wait.length) {
+      res.ok = true;
+      run.notes.push("上限の計算し直し：変わる品はありません（" + plan.all + "件）");
+      return await fin();
+    }
+    const done = [];
+    if (plan.up_n) {
+      const rdy = await shopReady(env, run, st);
+      if (!rdy.ok) {
+        res.error = "shop"; res.detail = shopWhyJa(rdy);
+        res.left = plan.up_n;
+        return await fin();
+      }
+      const dl = Date.now() + SUB_QTY_REDO_MS;
+      const why = {};
+      for (const u of plan.up) {
+        if (res.done + res.fail >= SUB_QTY_REDO_MAX || Date.now() > dl) {
+          res.left++; continue;
+        }
+        const m = got.by[u.jan] || {};
+        /* 先に Shopify（会員が買える数）。入らなかった品は何も変えない。 */
+        const z = await shopQty(env, run, rdy, u.jan, m.shop_iid, u.left_next);
+        if (!z.ok) {
+          res.fail++;
+          const k = (z.why === "none") ? "Shopify に商品がありません" : shopWhyJa(z);
+          why[k] = (why[k] || 0) + 1;
+          continue;
+        }
+        const stmts = [env.DB.prepare(
+          got.cols
+            ? `UPDATE mw_sub SET max_qty=?2,
+                      shop_iid=COALESCE(NULLIF(?3,''), shop_iid)
+                WHERE jan=?1 AND COALESCE(on_sale,0)=1
+                  AND COALESCE(max_qty,0) < ?2`
+            : `UPDATE mw_sub SET max_qty=?2
+                WHERE jan=?1 AND COALESCE(on_sale,0)=1
+                  AND COALESCE(max_qty,0) < ?2 AND ?3 = ?3`)
+          .bind(u.jan, u.next, String(z.iid || "")),
+          /* 送ったカードの控えの数も合わせる（注文のまとめの「残り」が見る）。 */
+          env.DB.prepare(
+            `UPDATE sub_post SET qty=?2 WHERE jan=?1 AND COALESCE(qty,0) < ?2`)
+            .bind(u.jan, u.next)];
+        await runBatch(env, run, stmts);
+        done.push(u.jan);
+        res.done++;
+      }
+      for (const k of Object.keys(why).slice(0, 5))
+        res.errors.push("Shopify：" + k + "（" + why[k] + "件）");
+    }
+    /* カードの「残り」を書き換える（PATCH・通知は鳴らない）。 */
+    const seen = {};
+    const all = wait.concat(done).filter((j) => (seen[j] ? false : (seen[j] = 1)));
+    const now = all.slice(0, SUB_QTY_REDO_CARD_MAX + done.length);
+    let later = all.slice(now.length);
+    if (now.length) {
+      if (!env.DISCORD_BOT_TOKEN) {
+        later = all;
+        res.errors.push("Discord：ボットの鍵（DISCORD_BOT_TOKEN）が無いので、"
+          + "カードは書き換えていません（次の配信で書き換わります）");
+      } else {
+        const e = await subEditLeft(env, run, now, { liveOnly: true });
+        res.cards = Number(e.edited) || 0;
+        res.card_fail = Number(e.fail) || 0;
+        const bad = {};
+        for (const j of (e.fail_jans || [])) bad[String(j)] = 1;
+        later = Object.keys(bad).concat(later.filter((j) => !bad[j]));
+      }
+    }
+    res.card_wait = later.length;
+    await stateSet(env, SUB_QTY_REDO_CARDS, JSON.stringify(later.slice(0, 400))).run();
+    run.notes.push("上限の計算し直し：" + res.done + "件を増やしました"
+      + (res.fail ? ("・Shopify に入らなかった " + res.fail + "件") : "")
+      + (res.left ? ("・残り " + res.left + "件") : "")
+      + "・カード " + res.cards + "枚を書き換え"
+      + (res.card_wait ? ("・書き換えが残っている品 " + res.card_wait + "件") : ""));
+    res.ok = true;
+  } catch (e) {
+    run.errors++; run.notes.push("sub-qty-redo: " + String((e && e.message) || e));
+    res.error = String((e && e.message) || e);
+  }
+  return await fin();
+}
+
 /* ---- ① 候補を引く ----
    条件は「Amazon 刈取」の⚙（機種・新品・出荷日数・MW在庫の下限・備考の
    NG 語）と同じ（毎時37分の取り直しが見ている行と同じ集まり）。
@@ -22337,12 +22522,18 @@ async function subEditLeft(env, run, jans, opt) {
   const posts = [];
   /* 8.82 そのカードに書いてある「お一人◯点まで」（列があるときだけ）。 */
   const qColE = (await subQColOk(env)) ? ", max_q" : "";
+  const offColE = (await colOk(env, "sub_post", "off_at")) ? ", off_at" : "";
   for (let i = 0; i < list.length; i += step) {
     const part = list.slice(i, i + step);
     const q = await env.DB.prepare(
-      `SELECT jan, ch, plan, msg_id, price, qty, sold${qColE} FROM sub_post
+      `SELECT jan, ch, plan, msg_id, price, qty, sold${qColE}${offColE} FROM sub_post
         WHERE jan IN (${part.map(() => "?").join(",")})`).bind(...part).all();
-    for (const y of ((q && q.results) || [])) posts.push(y);
+    for (const y of ((q && q.results) || [])) {
+      /* 8.167 上限の計算し直しは、いま出ているカードだけ（消えたカード・受付終了のカードは触らない）。 */
+      if ((opt || {}).liveOnly
+          && (!String(y.msg_id || "") || String(y.off_at || ""))) continue;
+      posts.push(y);
+    }
   }
   /* 8.19 指紋の列（migrate-0057）。無い D1 でも落とさない。 */
   const hasH = await colOk(env, "sub_post", "card_h");
@@ -22390,7 +22581,12 @@ async function subEditLeft(env, run, jans, opt) {
       out.gone = (out.gone || 0) + 1;
       continue;
     }
-    if (!e.ok) continue;
+    /* 8.167 書き換えられなかった品を数える（上限の計算し直しが、次にやり直すため）。 */
+    if (!e.ok) {
+      out.fail = (out.fail || 0) + 1;
+      (out.fail_jans = out.fail_jans || []).push(String(y.jan));
+      continue;
+    }
     out.edited++;
     if (!x.one_id && x.card_q) await subQSave(env, y.jan, y.ch, x.card_q);
     if (!left) out.sold_out++;
@@ -27565,6 +27761,11 @@ export default {
         return json(await subFreePeek(env), 200, origin);
       if (request.method === "POST" && url.pathname === "/sub/free/run")
         return json(await jobSubFree(env, { force: true }), 200, origin);
+      /* 8.167 いま出ている品の上限を、いまの⚙で計算し直す（dry で一覧だけ・増える方向だけ）。 */
+      if (request.method === "POST" && url.pathname === "/sub/qty/redo") {
+        const b = await request.json().catch(() => ({}));
+        return json(await jobSubQtyRedo(env, { dry: !!(b && b.dry) }), 200, origin);
+      }
       /* 8.165 一覧だけのチャンネルを並べ直す（dry で件数だけ）。 */
       if (request.method === "POST" && url.pathname === "/sub/idx/rebuild") {
         const b = await request.json().catch(() => ({}));
@@ -28225,7 +28426,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { SUB_QTY_REDO_MAX, jobSubQtyRedo, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

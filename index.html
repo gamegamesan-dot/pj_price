@@ -2249,6 +2249,12 @@ body.staff #syncOnHandFix{display:none !important}
              通常版でないことを示す言葉を足せる（表は shared/subplan.js）。 -->
         <div class="rowv cfgprice"><label for="subNormalNg">通常版でない言葉（足す分）</label><input type="text" id="subNormalNg" value="" placeholder="例：アルティメット、スペシャルパック"><div class="note2" style="margin-top:2px">モニター（ゲームソフト<b>通常版のみ</b>）から外す言葉です。読点・カンマ・空白で区切ります。<br>はじめから入っている言葉：限定版・特装版・初回限定・初回生産・完全生産限定・数量限定・豪華版・コレクターズ・同梱・セット・BOX・ボックス・DXパック・デラックスエディション・プレミアムエディション・アニバーサリーエディション・特別版・ツインパック・ダブルパック・トリプルパック<br>「薔薇と椿 〜お豪華絢爛版〜」のように<b>作品名に「版」が入るもの</b>は通常版として残し、案に「<b>通常版か要確認</b>」の印を出します。</div></div>
         <div class="note2" style="margin:0 0 6px">販売数の上限は <b>（MW在庫 − 売れる速さ×日数）× ◯%</b> と <b>会員の想定購入数</b>の<b>小さいほう</b>です（1点も出せない商品は案に出しません）。<br>1回の件数はプランごとの「1回の件数／1商品の数」で決まります。</div>
+        <!-- 8.167（カジの依頼）いま出ている品の上限を、いまの⚙で計算し直す（増える方向だけ） -->
+        <div class="cfgprice" style="margin:0 0 6px">
+          <button type="button" class="btn" id="subQtyRedoBtn" onclick="subQtyRedoGo();return false">いま出ている品の上限を、いまの⚙で計算し直す（増える方向だけ）</button> <span id="subQtyRedoNote" class="note2" style="margin:0"></span>
+          <div class="note2" style="margin:2px 0 0">上の3つ（MW在庫の何%・想定購入数・MW が先に売る日数）を変えても、<b>もう出している品は前の上限のまま</b>です。押すと、まず<b>変わる品の一覧（今の上限 → 新しい上限）</b>を出し、OK で書き換えます。<b>減る品・手で上限を決めた品・MW で在庫が切れている品は変えません</b>。Shopify の在庫（会員が買える数）とカードの「残り」も一緒に合わせます（カードは書き換えで、通知は鳴りません）。先に上の欄を<b>保存</b>してから押してください。</div>
+          <div id="subQtyRedoBox"></div>
+        </div>
       </div>
     </details>
     <details class="cfgg" id="cfgMemRuleBox" data-cfgg="memrule">
@@ -23082,6 +23088,58 @@ function subIdxRebuildGo(){
     });
   })['catch'](function(e){ if(el)el.textContent='⚠ '+String((e&&e.message)||e); });
 }
+/* 8.167（カジの依頼）いま出ている品の上限を、いまの⚙で計算し直す（増える方向だけ）。
+   先に一覧（dry）を出して確かめ、OK で書き換える。1回に直す数に上限があるので、残りがあるあいだ続きを頼む。 */
+function subQtyRedoHtml(d){
+  var o=d.opt||{};
+  var h='<div class="okbox"><b>いまの⚙</b>：MW在庫の '+mwN(+o.stockPct||0)+'%・想定購入数 '+mwN(+o.wantQty||0)+'点・MW が先に売る '+mwN(+o.qtyDays||0)+'日ぶんを引く'
+    +'<br>いま出ている品 <b>'+mwN(+d.all||0)+'件</b> のうち、<b>上限が増える品 <span id="subQtyRedoUp">'+mwN(+d.up_n||0)+'</span>件</b>（合わせて ＋'+mwN(+d.add||0)+'点）'
+    +'<br><span class="note2" style="margin:0">変えない品：同じ '+mwN(+d.same||0)+'件・減る（そのまま）'+mwN(+d.down||0)+'件・手で上限を決めた '+mwN(+d.hand||0)+'件'
+    +'（カジが印を付けた '+mwN(+d.hand_mark||0)+'件・画面から直した '+mwN(+d.hand_edit||0)+'件）・MW で在庫切れ '+mwN(+d.out||0)+'件'
+    +(+d.card_wait?('・前の回にカードを書き換えられなかった品 '+mwN(+d.card_wait)+'件（押すとやり直します）'):'')+'</span>';
+  if((d.items||[]).length){
+    h+='<div style="overflow-x:auto;max-height:340px;overflow-y:auto"><table style="width:100%;font-size:12px;border-collapse:collapse"><tr><th style="text-align:left">商品（JAN）</th><th>MW在庫</th><th>注文</th><th>今の上限</th><th>新しい上限</th><th>残り</th></tr>'
+      +d.items.map(function(x){ return '<tr data-qtyredo="'+esc(String(x.jan))+'"><td>'+esc(String(x.name||''))+'<br><span class="note2" style="margin:0">'+esc(String(x.jan))+'</span></td>'
+        +'<td style="text-align:right">'+mwN(+x.stock||0)+'</td><td style="text-align:right">'+mwN(+x.sold||0)+'</td>'
+        +'<td style="text-align:right">'+mwN(+x.now||0)+'</td><td style="text-align:right"><b>'+mwN(+x.next||0)+'</b></td>'
+        +'<td style="text-align:right">'+mwN(+x.left_now||0)+' → <b>'+mwN(+x.left_next||0)+'</b></td></tr>'; }).join('')
+      +'</table></div>';
+  }
+  return h+'</div>';
+}
+function subQtyRedoGo(){
+  var el=$('subQtyRedoNote'), box=$('subQtyRedoBox');
+  if(roleDenyPrice('subQtyRedoNote'))return;
+  if(el)el.textContent='計算しています…（まだ何も変えません）';
+  return mwPost('/sub/qty/redo',{ dry:true }).then(function(d){
+    if(!d||!d.ok){ if(el)el.textContent='⚠ '+String((d||{}).detail||(d||{}).error||'計算できませんでした'); return; }
+    if(box)box.innerHTML=subQtyRedoHtml(d);
+    if(!(+d.up_n>0)&&!(+d.card_wait>0)){ if(el)el.textContent='上限が増える品はありません（何も変えていません）'; return; }
+    if(!window.confirm('いま出ている品の上限を、いまの⚙で計算し直します。\n上限が増える品：'+(d.up_n||0)+'件（合わせて ＋'+(d.add||0)+'点）'
+      +(+d.card_wait?('\nカードの書き換えのやり直し：'+d.card_wait+'件'):'')
+      +'\nShopify の在庫（会員が買える数）とカードの「残り」も合わせます（通知は鳴りません）。\n減る品・手で上限を決めた品・MW で在庫切れの品は変えません。\nよろしいですか？')){
+      if(el)el.textContent='変えませんでした（一覧だけ出しています）'; return; }
+    var tot={ done:0, fail:0, cards:0, errs:[] }, round=0;
+    var step=function(){
+      round++;
+      if(el)el.textContent='書き換えています…（'+mwN(tot.done)+'件 済み）';
+      return mwPost('/sub/qty/redo',{}).then(function(r){
+        if(!r||!r.ok){ if(el)el.textContent='⚠ 途中で止まりました（'+mwN(tot.done)+'件は済み）：'+String((r||{}).detail||(r||{}).error||''); return; }
+        tot.done+=(+r.done||0); tot.fail=(+r.fail||0); tot.cards+=(+r.cards||0);
+        (r.errors||[]).forEach(function(e){ if(tot.errs.indexOf(e)<0)tot.errs.push(e); });
+        /* 残りがあり、この回に1件でも進んだあいだは続きを頼む（進まなければ止める）。 */
+        if(+r.left>0&&+r.done>0&&round<60)return step();
+        if(!el)return;
+        el.textContent='✓ '+mwN(tot.done)+'件の上限を増やしました（カード '+mwN(tot.cards)+'枚を書き換え・通知なし）'
+          +(tot.fail?('・Shopify に入らなかった '+mwN(tot.fail)+'件は変えていません'):'')
+          +(+r.left>0?('・残り '+mwN(+r.left)+'件はもう一度押してください'):'')
+          +(+r.card_wait>0?('・カードを書き換えられなかった品 '+mwN(+r.card_wait)+'件（もう一度押すとやり直します）'):'')
+          +(tot.errs.length?('　⚠ '+tot.errs.join('／')):'');
+      });
+    };
+    return step();
+  })['catch'](function(e){ if(el)el.textContent='⚠ '+String((e&&e.message)||e); });
+}
 /* 8.162（カジの依頼）いま出ている無料のカードを、品はそのままで今の文に書き換える。先に中身（dry）を見せて確かめる。 */
 function subFreeRetextGo(){
   if(roleDenyPrice('subFreeMsg'))return;
@@ -34884,7 +34942,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v418';   // sw.js の const V と必ず同じ値にする
+var APP_V='v419';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

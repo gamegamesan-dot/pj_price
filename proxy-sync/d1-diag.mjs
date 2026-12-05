@@ -120,6 +120,33 @@ export const Q_SUB_CARDS =
   "SELECT substr(ch,-4) AS c4, COUNT(*) AS n FROM sub_post "
   + "WHERE COALESCE(msg_id,'')<>'' AND COALESCE(off_at,'')='' AND jan NOT LIKE 'one-%' "
   + "GROUP BY ch ORDER BY ch";
+/* 8.167 出せる数の⚙（pj-sync が読む値）と、いま出ている品の上限の分布（数だけ・商品の中身は読まない）。
+   手で上限を決めた行：mark＝カジが印を付けた（auto_at が空）／edit＝画面から直した（by_role が auto でない）。 */
+export const Q_SUB_QTY =
+  "SELECT max_qty, COUNT(*) AS n, "
+  + "SUM(CASE WHEN COALESCE(auto_at,'')='' THEN 1 ELSE 0 END) AS mark, "
+  + "SUM(CASE WHEN COALESCE(auto_at,'')<>'' AND COALESCE(by_role,'')<>'auto' THEN 1 ELSE 0 END) AS edit "
+  + "FROM mw_sub WHERE COALESCE(on_sale,0)=1 AND COALESCE(loaded_at,'')<>'' "
+  + "AND COALESCE(price,0)>0 AND COALESCE(max_qty,0)>0 GROUP BY max_qty ORDER BY max_qty";
+export function subQtyCfgText(set, rows) {
+  const o = set || {};
+  const po = SUBPLAN_D.pickOpt(o);
+  const has = (k) => !(o[k] === undefined || o[k] === null || o[k] === "");
+  const src = (k) => has(k) ? ("⚙ " + clean(String(o[k]), 6)) : "⚙に値なし＝既定";
+  const out = [];
+  out.push("pj-sync が読む値：MW在庫の " + po.stockPct + "%（" + src("subStockPct") + "）・想定購入数 "
+    + po.wantQty + "点（" + src("subWantQty") + "）・MW が先に売る " + po.qtyDays + "日ぶんを引く（" + src("subQtyDays") + "）");
+  let all = 0, mark = 0, edit = 0;
+  const by = [];
+  for (const r of (rows || [])) {
+    const n = Number(r.n) || 0;
+    all += n; mark += Number(r.mark) || 0; edit += Number(r.edit) || 0;
+    by.push((Number(r.max_qty) || 0) + "点：" + n + "件");
+  }
+  out.push("いま出ている品 " + all + "件（手で上限を決めた行：カジが印を付けた " + mark + "件・画面から直した " + edit + "件）");
+  if (by.length) out.push("控えた上限ごとの件数：" + by.join("・"));
+  return out;
+}
 export const Q_SUB_KICK =
   "SELECT k, v, updated_at FROM sync_state WHERE k IN ('sub.kick','sub.kick.last')";
 /* Amazon の値段で、カートが新品の最安値より大きく下のまま残っている行の数（直したら 0）。 */
@@ -976,6 +1003,16 @@ function main() {
     else for (const r of c.rows) console.log("…" + clean(r.c4, 4) + "：" + (Number(r.n) || 0) + "件");
     const a2 = q(Q_AMZ_CART_LOW);
     if (a2.ok) console.log("カートが新品の最安値より大きく下のままの行：" + (Number(((a2.rows || [])[0] || {}).n) || 0) + "件");
+    {
+      console.log("\n=== 8.167 出せる数の⚙と、いま出ている品の上限（数だけ）===");
+      const st0 = q(Q_X);
+      let set0 = {};
+      try { set0 = (JSON.parse(((st0.rows || [])[0] || {}).v || "{}").settings) || {}; } catch (e) { set0 = {}; }
+      const qr = q(Q_SUB_QTY);
+      if (!st0.ok) console.log("⚙を読めませんでした：" + clean(st0.err, 200));
+      else for (const line of subQtyCfgText(set0, qr.ok ? qr.rows : [])) console.log(line);
+      if (!qr.ok) console.log("上限の分布は読めませんでした：" + clean(qr.err, 200));
+    }
     const k = q(Q_SUB_KICK);
     console.log("\n=== いますぐ配るの記録（数だけ）===");
     if (!k.ok) console.log("読めませんでした：" + clean(k.err, 200));

@@ -1202,6 +1202,37 @@
     /* 1点も出せないときは 0（案に出さない）。 */
     return Math.max(0, Math.round(q));
   }
+  /* ===== 8.167（カジの依頼）いま出ている品の上限を、いまの⚙で計算し直す =====
+     ⚙（MW在庫の何%・想定購入数・MW が先に売る日数）を変えても、もう出している品は
+     控えた上限のまま。ボタンで、いまの⚙の式（上の qtyOf）で出し直す。
+       ・**増える方向だけ**（減らすと、カートに入れた会員が買えなくなる）
+       ・手で上限を決めた行（hand）は変えない
+       ・MW で在庫が切れている行（out）は変えない（戻ったときは今までどおり残りの数に戻る）
+     rows … [{ jan, max, sold, stock, speed, hand, out }]
+     返り … { all, up:[{ jan, now, next, sold, left_now, left_next }], up_n, add, same, down, hand, out } */
+  function qtyRedo(rows, opt, cap) {
+    var o = opt || pickOpt(null);
+    var lim = Math.max(0, Math.round(num(cap)));
+    var res = { all: 0, up: [], up_n: 0, add: 0, same: 0, down: 0, hand: 0, out: 0 };
+    (rows || []).forEach(function (r0) {
+      var r = r0 || {};
+      var now = Math.max(0, Math.round(num(r.max)));
+      if (!s(r.jan) || !(now > 0)) return;
+      res.all++;
+      if (r.hand) { res.hand++; return; }
+      if (r.out || !(num(r.stock) > 0)) { res.out++; return; }
+      var next = qtyOf({ stock: r.stock, speed: r.speed }, null, o);
+      if (lim > 0) next = Math.min(next, lim);
+      if (next < now) { res.down++; return; }
+      if (next === now) { res.same++; return; }
+      var sold = Math.max(0, Math.round(num(r.sold)));
+      res.up.push({ jan: s(r.jan), now: now, next: next, sold: sold,
+                    left_now: Math.max(0, now - sold), left_next: Math.max(0, next - sold) });
+      res.add += next - now;
+    });
+    res.up_n = res.up.length;
+    return res;
+  }
   /* 並びの点数（大きいほど先）。会員の粗利 × 売れる速さ。 */
   var SPEED_MIN = 0.3;             // 売れる速さが出せない行の見なし
   function scoreOf(row, opt) {
@@ -1365,7 +1396,7 @@
     gradesOf: gradesOf, lowestOf: lowestOf, stacked: stacked, picks: picks,
     oneGrades: oneGrades, oneList: oneList, oneWhy: oneWhy,
     oneFits: oneFits, oneWhyNone: oneWhyNone,
-              keyUp: keyUp, PICK: PICK, pickOpt: pickOpt, qtyOf: qtyOf,
+              keyUp: keyUp, PICK: PICK, pickOpt: pickOpt, qtyOf: qtyOf, qtyRedo: qtyRedo,
               /* 8.82 上限の⚙の名前・前の数・出ているカードの数の決め方。 */
               limIds: limIds, LEGACY_Q: LEGACY_Q, legacyQ: legacyQ,
               /* 8.120 */
