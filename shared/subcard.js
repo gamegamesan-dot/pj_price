@@ -446,8 +446,31 @@
   /* 1商品ぶんの箱。
      it … { jan, name, asin, price, gross, left, qty, size_tier, size_g }
      o  … { domain, maxQty, shipJa, head, color, mark, note } */
+  /* ===== 8.169（カジの依頼）粗利の目安がマイナスになった品のカード =====
+     出ているカードを書き換えるとき、粗利の目安が⚙の線（既定 0円）を下回った品は、この形にする
+     （x.neg_out を呼ぶ側が立てる）。値段・粗利・購入リンクは出さない。Shopify の在庫は呼ぶ側が 0 にする。
+     粗利が戻れば、次の配信で元のカードに戻る（中身の指紋が変わるため）。 */
+  var NEG_HEAD = "いまは仕入れ対象外です";
+  var NEG_TEXT = "Amazon の販売価格が下がり、見込みの粗利が出なくなったため、いまはご購入いただけません。\n"
+    + "価格が戻れば、次の配信でまた購入できるようになります。";
+  function cardNeg(it, o) {
+    var x = it || {}, opt = o || {};
+    var jan = s(x.jan);
+    var d = ["⏸ **" + NEG_HEAD + "**", NEG_TEXT];
+    /* 無料の人に見せるカードは JAN を出さない（8.132）。 */
+    if (jan && !opt.free) d.push("JAN `" + jan + "`");
+    return {
+      title: (nameJa(x.name) || jan).slice(0, 200),
+      description: d.join("\n").slice(0, 4000),
+      color: SOLD_COLOR,
+      fields: [],
+      footer: opt.note ? { text: s(opt.note).slice(0, 2048) } : undefined
+    };
+  }
   function card(it, o) {
     var x = it || {}, opt = o || {};
+    /* 8.169 粗利の目安がマイナスの品（1点ものは見ない）。 */
+    if (x.neg_out && !x.one_id) return cardNeg(x, opt);
     /* 8.160 強弱のあるカード（⚙ subCardBold・既定は切）。無料の人に見せるカードも同じ形（JAN・購入リンクは出さない）。 */
     if (opt.bold) return cardBold(x, opt);
     /* 8.141 短いカード（無料の人に見せるカードは今までの形）。 */
@@ -588,7 +611,7 @@
     });
   }
   var API = {
-    nameJa: nameJa, oneUrl: oneUrl, card: card, cardLen: cardLen, split: split, kishuJa: kishuJa,
+    nameJa: nameJa, oneUrl: oneUrl, card: card, cardNeg: cardNeg, NEG_HEAD: NEG_HEAD, cardLen: cardLen, split: split, kishuJa: kishuJa,
     /* 8.141 短いカード。 */
     cardShort: cardShort, shipOne: shipOne, amzShort: amzShort,
     /* 8.160 強弱のあるカード。 */

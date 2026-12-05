@@ -12042,6 +12042,9 @@ async function subSettings(env) {
     /* 8.43（カジの依頼1）モニターの決まり（新しく◯件・人数・期限・
        速さの下限）。読み方は shared/subplan.js の pickOpt の1か所だけ。 */
     pick: SUBPLAN.pickOpt(st),
+    /* 8.169（カジの依頼）粗利の目安がこの線（円・既定 0）を下回った品は、会員に見せない
+       （カードは「いまは仕入れ対象外です」・Shopify の在庫 0・一覧と無料の10点から外す）。 */
+    negCut: subNegCutOf(st),
     /* 8.43（カジの依頼3）モニターのチャンネルに出す「今週の配信」の1通。
        既定はオン（商品名・JAN・価格は出さない・@everyone は使わない）。 */
     monNote: st.subMonNote === undefined ? true : !!st.subMonNote,
@@ -13747,6 +13750,33 @@ async function subWeekAll(env, now) {
   out.ok = true;
   return out;
 }
+/* ===== 8.169（カジの依頼）粗利の目安がマイナスの品は、会員に見せない =====
+   新しく出すときは粗利の下限で止めているが、出ているカードは書き換えだけ続くので、Amazon の値段が下がって
+   粗利の目安がマイナスになっても、そのまま残っていた（12/4 のカードが「見込みの Amazon 粗利 ¥-1,377」に）。
+   ・線は ⚙ subNegCut（円・既定 0）。粗利の目安（Amazon の販売価格 − 手数料 − 会員価格）が線を**下回る**品が当たる
+   ・粗利が**分からない**品（Amazon の値段・手数料が取れていない）は当てない（マイナスと決めつけない）
+   ・1点ものは見ない
+   当たった品は
+     ・新しくは出さない（subPick）
+     ・出ているカードは「いまは仕入れ対象外です」の形に書き換える（SUBCARD.cardNeg・値段も購入リンクも出さない）
+     ・Shopify の在庫を 0 にする（MW の在庫切れと同じ扱い＝mw_sub.shop_zero_at。粗利が戻れば、次の配信で残りの数に戻す）
+     ・一覧・今週の新着・無料の10点に出さない
+   カードは消さない（売り切れではないので、毎時の片づけの対象にしない。粗利が戻れば同じカードが元に戻る）。 */
+const SUB_NEG_CUT_DEF = 0;
+function subNegCutOf(st) {
+  const v = (st || {}).subNegCut;
+  if (v === undefined || v === null || String(v).trim() === "") return SUB_NEG_CUT_DEF;
+  const n = Number(v);
+  return (isFinite(n) && Math.abs(n) <= 999999) ? Math.round(n) : SUB_NEG_CUT_DEF;
+}
+function subNegOut(r, cfg) {
+  const x = r || {};
+  if (x.one_id) return false;
+  const g = x.gross;
+  if (g === null || g === undefined || g === "" || !isFinite(Number(g))) return false;
+  const cut = Number((cfg || {}).negCut);
+  return Number(g) < (isFinite(cut) ? cut : SUB_NEG_CUT_DEF);
+}
 /* 8.80（カジの依頼）MW で在庫が切れた品か（自動配信を使うあいだだけ見る）。
    当たった品は、出してあるカードを**完売**に書き換え、新しくは出さない。
    MW に在庫が戻れば、次の回でカードも元に戻る（中身の指紋が変わるため）。 */
@@ -13794,7 +13824,7 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
   const want = e.editOnly ? 0 : ((nm === undefined || nm === null) ? want0
     : Math.max(0, Math.min(want0, Math.round(Number(nm) || 0))));
   let newN = 0;
-  let lowGross = 0, shipShort = 0;
+  let lowGross = 0, shipShort = 0, negNew = 0, negOut = 0;
   /* 8.52 まず出せる行を**ぜんぶ**集めて、並べ替えてから件数を数える。 */
   const cand = [];
   for (const r of (rows || [])) {
@@ -13844,6 +13874,10 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
     const mid = was ? String(was.msg_id || "") : "";
     const old = (was && mid) ? was : null;
     const goneCard = !!(was && !mid);
+    /* 8.169 粗利の目安がマイナスの品は、どのプランにも**新しく出さない**
+       （出ているカードは下で「いまは仕入れ対象外です」に書き換える）。 */
+    const neg = subNegOut(r, cfg);
+    if (!old && neg) { negNew++; continue; }
     /* 8.137（カジの依頼）全件のチャンネルは、粗利の目安が⚙の下限（既定 ¥300）に満たない品・分からない品を
        **新しく出さない**（出ているカードは書き換える）。 */
     if (!old && SUBPLAN.isAll(plan.key)) {
@@ -13871,6 +13905,8 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
     const left = mwOut ? 0 : Math.max(0, (Number(r.qty) || 0) - sold);
     const x = Object.assign({}, r, {
       sent: !!old, msg_id: mid, mw_out: mwOut,
+      /* 8.169 粗利の目安がマイナス（カードは「いまは仕入れ対象外です」）。残りの数はそのまま控える。 */
+      neg_out: neg,
       /* 8.82 カードに出す「お一人◯点まで」（出ているカードは前の数のまま）。 */
       card_q: subQOf(plan, old, cfg),
       /* 8.38 前のカードが消えていたので出し直す行（画面に理由を出す）。 */
@@ -13915,12 +13951,16 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
       && (h ? (h === x.card_h)
             : (Number(was2.price) === x.price && Number(was2.qty) === x.qty)));
     x.same = !!same;
+    if (x.neg_out) negOut++;
     out.push(x);
   }
   /* 8.137 粗利が足りなくて新しく出さなかった品の数（予定の画面に出す）。 */
   out.lowGross = lowGross;
   /* 8.138 送料が足りなくて新しく出さなかった品の数。 */
   out.shipShort = shipShort;
+  /* 8.169 粗利の目安がマイナスで、新しく出さなかった品／「仕入れ対象外」のカードにする品の数。 */
+  out.negNew = negNew;
+  out.negOut = negOut;
   return out;
 }
 /* 今日の配信の予定（画面の「予定を見る」と、配信の中身の両方に使う）。 */
@@ -13963,6 +14003,8 @@ async function subPlanBuild(env) {
       n_all: !!p.nAll,
       low_gross: Number(pick.lowGross) || 0,
       ship_short: Number(pick.shipShort) || 0,
+      /* 8.169 粗利の目安がマイナスで新しく出さない品・「仕入れ対象外」のカードにする品の数。 */
+      neg_new: Number(pick.negNew) || 0, neg_out: Number(pick.negOut) || 0,
       items: pick.map((x) => {
         /* 8.27（カジの依頼3）配る前に送料の区分が見えるように返す。 */
         const sh = subShipInfo(x, cfg);
@@ -15238,7 +15280,8 @@ async function subBoxRun(env, run, rdy, cfg, st, list, deadline, max) {
     n++;
     const r = t.r;
     const item = { jan: r.jan, name: r.name, asin: r.asin, kishu: r.kishu,
-      price: r.price, max_qty: r.qty, sold: r.sold, grades: r.grades,
+      /* 8.169 粗利の目安がマイナスの品を直すときは、在庫 0 のまま（売った数＝上限として渡す）。 */
+      price: r.price, max_qty: r.qty, sold: subNegOut(r, cfg) ? r.qty : r.sold, grades: r.grades,
       size_tier: r.size_tier, size_g: r.size_g, size_cm3: r.size_cm3,
       size_long: r.size_long, size_wid: r.size_wid, size_hei: r.size_hei,
       ship_way: r.ship_way };
@@ -15515,6 +15558,165 @@ async function jobSubQtyRedo(env, opt) {
     res.error = String((e && e.message) || e);
   }
   return await fin();
+}
+
+/* ===== 8.169（カジの依頼）粗利の目安がマイナスの品の見回り =====
+   毎時の回（と ⚙のボタン POST /sub/neg/run { dry }）で、**いま出ている品**に当てる。
+   配信の回（自動配信の④）でも同じことをするが、配信は週1回のこともあるので、次の配信を待たずに隠す。
+     ・Shopify の在庫を 0 にする（まだ 0 にしていない品だけ・mw_sub.shop_zero_at に印）
+     ・出ているカードを「いまは仕入れ対象外です」に書き換える（PATCH・通知は鳴らない・中身が同じカードは呼ばない）
+     ・無料のチャンネルに今日出ている10点に当たる品があれば、そのカードも書き換える
+   **戻すのは配信の回**（自動配信の④が Shopify の在庫を残りの数に戻し、配信がカードを書き換える）。
+   ここでは戻さない（Amazon の値段が線の前後を行き来する品が、毎時出たり消えたりしないように）。
+   dry:true は数えるだけ（Shopify も Discord も呼ばない・何も書かない）。 */
+const SUB_NEG_MAX = 40;                 // 1回に Shopify の在庫を 0 にする品の上限
+const SUB_NEG_MS = 40000;
+const SUB_NEG_FREE = "sub.neg.free";    // 無料の10点で「仕入れ対象外」にした品の控え（同じ中身で何度も書き換えない）
+async function jobSubNeg(env, opt) {
+  const o = opt || {};
+  const dry = o.dry === true;
+  const run = newRun("sub-neg");
+  const res = { ok: false, dry: dry, cut: 0, all: 0, unknown: 0, neg: 0, zeroed: 0,
+                todo: 0, card_n: 0, zero: 0, fail: 0, left: 0, cards: 0, card_fail: 0,
+                free: 0, items: [], errors: [] };
+  let touched = false;
+  try {
+    if (!(await mwSubOk(env)) || !(await subPostOk(env))) { res.ok = true; res.skip = "no_table"; return res; }
+    const cfg = await subSettings(env);
+    res.cut = cfg.negCut;
+    const rows = await subRows(env, cfg);
+    res.all = rows.length;
+    res.unknown = rows.filter((r) => r.gross === null || r.gross === undefined).length;
+    const negs = rows.filter((r) => subNegOut(r, cfg));
+    res.neg = negs.length;
+    const shopCols = await subShopColsOk(env);
+    const zero = {}, iid = {};
+    if (shopCols) {
+      const q = await env.DB.prepare(
+        `SELECT jan, COALESCE(shop_iid,'') AS shop_iid,
+                COALESCE(shop_zero_at,'') AS shop_zero_at
+           FROM mw_sub WHERE COALESCE(on_sale,0)=1
+            AND COALESCE(loaded_at,'') <> ''`).all();
+      for (const r of ((q && q.results) || [])) {
+        iid[String(r.jan)] = String(r.shop_iid || "");
+        if (String(r.shop_zero_at || "")) zero[String(r.jan)] = 1;
+      }
+    }
+    /* いま出ているカードの数（受付終了・消えたカードは数えない）。 */
+    const cardN = {};
+    {
+      const offCol = (await colOk(env, "sub_post", "off_at")) ? "AND COALESCE(off_at,'') = ''" : "";
+      const q = await env.DB.prepare(
+        `SELECT jan, COUNT(*) AS n FROM sub_post
+          WHERE COALESCE(msg_id,'') <> '' ${offCol} GROUP BY jan`).all();
+      for (const r of ((q && q.results) || [])) cardN[String(r.jan)] = Number(r.n) || 0;
+    }
+    const todo = negs.filter((r) => !zero[r.jan]);
+    res.zeroed = negs.length - todo.length;
+    res.todo = todo.length;
+    res.card_n = negs.reduce((a, r) => a + (cardN[r.jan] || 0), 0);
+    /* 商品名と粗利は管理者の画面に返すだけ（実行の記録・Actions のログには出さない）。 */
+    res.items = negs.slice(0, 100).map((r) => ({ jan: r.jan,
+      name: String(r.name || "").slice(0, 60), gross: Number(r.gross) || 0,
+      price: Number(r.price) || 0, zeroed: !!zero[r.jan], cards: cardN[r.jan] || 0 }));
+    /* 無料のチャンネルに今日出ている10点のうち、当たる品。 */
+    let freeSig = "", freeWas = "", freeNeg = 0;
+    try {
+      const fs = await subFreeState(env);
+      const keys = (fs.hist && fs.day && Array.isArray(fs.hist[fs.day])) ? fs.hist[fs.day].map(String) : [];
+      const hit = {};
+      for (const r of negs) hit[r.jan] = 1;
+      const nk = (String(fs.ch || "") && (fs.msgs || []).length) ? keys.filter((k) => hit[k]) : [];
+      freeNeg = nk.length;
+      freeSig = nk.length ? (String(fs.day || "") + "|" + nk.join(",")) : "";
+      freeWas = String(await stateGet(env, SUB_NEG_FREE) || "");
+    } catch (e) { freeSig = ""; freeNeg = 0; }
+    res.free_n = freeNeg;
+    if (dry) { res.ok = true; return res; }
+    if (!negs.length) { res.ok = true; return res; }
+    /* ---- Shopify の在庫を 0 に ---- */
+    if (todo.length && shopCols) {
+      let st = {};
+      try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+      const rdy = await shopReady(env, run, st);
+      if (!rdy.ok) {
+        res.left = todo.length;
+        res.errors.push("Shopify：" + shopWhyJa(rdy) + "（在庫を 0 にできていません）");
+      } else {
+        const dl = Date.now() + SUB_NEG_MS;
+        const why = {};
+        for (const r of todo) {
+          if (res.zero + res.fail >= SUB_NEG_MAX || Date.now() > dl) { res.left++; continue; }
+          const z = await shopQty(env, run, rdy, r.jan, iid[r.jan], 0);
+          if (z.ok || z.why === "none") {
+            /* Shopify に商品が無いときも、もう買えないので印を付ける（MW の在庫切れと同じ）。 */
+            await env.DB.prepare(
+              `UPDATE mw_sub SET shop_zero_at=?2, shop_iid=COALESCE(NULLIF(?3,''),
+                      shop_iid) WHERE jan=?1`)
+              .bind(r.jan, nowIso(), String(z.iid || "")).run();
+            res.zero++;
+            touched = true;
+          } else {
+            res.fail++;
+            const k = shopWhyJa(z);
+            why[k] = (why[k] || 0) + 1;
+          }
+        }
+        for (const k of Object.keys(why).slice(0, 5))
+          res.errors.push("Shopify：在庫を 0 にできませんでした：" + k + "（" + why[k] + "件）");
+      }
+    } else if (todo.length) {
+      res.left = todo.length;
+      res.errors.push("Shopify：D1 に控えの列がありません（migrate-0067・在庫を 0 にできていません）");
+    }
+    /* ---- 出ているカードを「いまは仕入れ対象外です」に（中身が同じカードは呼ばない）---- */
+    if (env.DISCORD_BOT_TOKEN) {
+      const withCards = negs.filter((r) => cardN[r.jan]).map((r) => r.jan);
+      if (withCards.length) {
+        const e = await subEditLeft(env, run, withCards, { liveOnly: true, onlyChanged: true });
+        res.cards = Number(e.edited) || 0;
+        res.card_fail = Number(e.fail) || 0;
+        if (res.cards) touched = true;
+      }
+      /* ---- 無料のチャンネルの今日の10点 ---- */
+      if (freeSig && freeSig !== freeWas) {
+        const fr = await jobSubFreeRetext(env, {});
+        if (fr && fr.ok) {
+          res.free = freeNeg;
+          touched = true;
+          await stateSet(env, SUB_NEG_FREE, freeSig).run();
+        } else {
+          res.errors.push("無料のチャンネル：カードを書き換えられませんでした（"
+            + String((fr || {}).detail || (fr || {}).why || (fr || {}).error || "") .slice(0, 120) + "）");
+        }
+      }
+    } else {
+      res.errors.push("Discord：ボットの鍵（DISCORD_BOT_TOKEN）が無いので、カードは書き換えていません");
+    }
+    res.ok = true;
+    if (touched) {
+      run.notes.push("粗利がマイナスの品：" + res.neg + "件（線 ¥" + res.cut + "）・Shopify の在庫 0 "
+        + res.zero + "件・カード " + res.cards + "枚を「仕入れ対象外」に"
+        + (res.free ? ("・無料の10点 " + res.free + "点") : "")
+        + (res.fail ? ("・Shopify に入らなかった " + res.fail + "件") : "")
+        + (res.left ? ("・残り " + res.left + "件") : ""));
+      /* 運営に知らせる（会員のチャンネルには出さない）。 */
+      try {
+        const t = ["⏸ **粗利の目安がマイナスになった品を「いまは仕入れ対象外です」にしました**",
+          "Shopify の在庫 0：" + res.zero + "件・カードの書き換え：" + res.cards + "枚"
+            + (res.free ? ("・無料の10点 " + res.free + "点") : "")
+            + "（いま当たっている品 " + res.neg + "件・線 ¥" + res.cut + "）",
+          "粗利が戻れば、次の配信で元に戻ります。"];
+        for (const e of res.errors.slice(0, 3)) t.push("⚠ " + e);
+        await notify(env, run, t.join("\n"), { ops: true });
+      } catch (e) { /* 知らせが失敗しても止めない */ }
+    }
+  } catch (e) {
+    run.errors++; run.notes.push("sub-neg: " + String((e && e.message) || e));
+    res.error = String((e && e.message) || e);
+  }
+  if (dry || (!touched && !res.errors.length && !res.error)) return res;
+  return Object.assign(await saveRun(env, run), res);
 }
 
 /* ---- ① 候補を引く ----
@@ -16020,9 +16222,13 @@ async function jobSubAuto(env, opt) {
         + rdy.over_miss.join("・") + "」が見つかりません（会員用の商品を"
         + "外せていません。⚙の名前か ID を確かめてください）"
         + (rdy.over_ja ? ("。くわしく：" + rdy.over_ja) : ""));
+    res.shop.neg = 0;
     for (const r of liveRows) {
       const m = shopMap[r.jan] || {};
-      const isOut = subMwOut(r, cfgOut);
+      /* 8.169 粗利の目安がマイナスの品も、MW の在庫切れと同じ扱い（Shopify の在庫 0・戻れば残りの数に）。 */
+      const negR = subNegOut(r, cfg);
+      if (negR) res.shop.neg++;
+      const isOut = subMwOut(r, cfgOut) || negR;
       const zeroed = !!String(m.shop_zero_at || "");
       if (isOut && !zeroed) {
         if (dry) { res.shop.zero++; continue; }
@@ -16076,7 +16282,8 @@ async function jobSubAuto(env, opt) {
         /* 8.116 モニターにはライトと同じ品：ライトに出す品には grade-monitor も付ける。 */
         const gEff = SUBPLAN.monSameGrades(t.grades, !!((cfg.pick || {}).monSame));
         const item = { jan: x.jan, name: x.name, asin: x.asin, kishu: x.kishu,
-          price: x.price, max_qty: x.qty, sold: x.sold, grades: gEff,
+          /* 8.169 粗利の目安がマイナスの品を入れ直すときは、在庫 0 のまま（売った数＝上限として渡す）。 */
+          price: x.price, max_qty: x.qty, sold: subNegOut(x, cfg) ? x.qty : x.sold, grades: gEff,
           cost: x.cost, size_tier: x.size_tier, size_g: x.size_g,
           size_cm3: x.size_cm3, size_long: x.size_long, size_wid: x.size_wid,
           size_hei: x.size_hei, ship_way: x.ship_way };
@@ -20196,10 +20403,13 @@ async function subFreeState(env) {
 async function subFreePlan(env, fc, day) {
   const rows = await subRows(env, fc.cfg);
   const use = [];
-  let few = 0;
+  let few = 0, neg = 0;
   for (const r of rows) {
     const left = Math.max(0, (Number(r.qty) || 0) - (Number(r.sold) || 0));
     if (r.gone || !(Number(r.stock) > 0) || left <= 0) continue;
+    /* 8.169（カジの依頼）粗利の目安がマイナスの品は選ばない。前は手残り（⚙の売り方）の並びだけで選んでいたので、
+       手残りは真ん中でも Amazon の粗利がマイナスの品が入りえた。 */
+    if (subNegOut(r, fc.cfg)) { neg++; continue; }
     /* 8.134（カジの依頼）残りが少ない品は出さない（見に来たころには売り切れていることが多い）。 */
     if (left < fc.opt.leftMin) { few++; continue; }
     const net = subNetOf(r, fc.cfg);
@@ -20209,7 +20419,7 @@ async function subFreePlan(env, fc, day) {
   const pk = SUBFREE.pick(use.map((r) => ({ key: r.jan, profit: r.profit })), fc.opt, day, st.hist);
   const by = {};
   for (const r of use) by[r.jan] = r;
-  return { pick: pk, rows: pk.picked.map((k) => by[k]).filter(Boolean), cand: use.length, few: few,
+  return { pick: pk, rows: pk.picked.map((k) => by[k]).filter(Boolean), cand: use.length, few: few, neg: neg,
            no_profit: use.filter((r) => r.profit === null).length, state: st };
 }
 function subFreeHead(fc, n, day) {
@@ -20253,7 +20463,9 @@ async function jobSubFreeRetext(env, opt) {
     for (const r of rows) by[String(r.jan)] = r;
     const miss = keys.filter((k) => !by[k]);
     if (miss.length) { res.error = "missing"; res.detail = "控えの品のうち " + miss.length + "点が会員用の商品に見つかりません（品が変わるので書き換えません）"; return res; }
-    const list = keys.map((k) => { const r = by[k]; return Object.assign({}, r, { left: Math.max(0, (Number(r.qty) || 0) - (Number(r.sold) || 0)) }); });
+    /* 8.169 粗利の目安がマイナスになった品は「いまは仕入れ対象外です」のカードにする（次の日の入れ替えでは選ばれない）。 */
+    const list = keys.map((k) => { const r = by[k]; return Object.assign({}, r, { left: Math.max(0, (Number(r.qty) || 0) - (Number(r.sold) || 0)),
+      neg_out: subNegOut(r, fc.cfg) }); });
     const cards = list.map((x) => SUBCARD.card(x, subFreeCardOpt(fc)));
     const msgs = SUBCARD.split(cards, subFreeHead(fc, cards.length, res.day));
     res.n = cards.length;
@@ -20349,7 +20561,7 @@ async function subFreePeek(env) {
   const plan = await subFreePlan(env, fc, day);
   const last = await (async () => { try { return JSON.parse(String(await stateGet(env, SUB_FREE_LAST) || "") || "null"); } catch (e) { return null; } })();
   return { ok: true, day: day, on: fc.on, ch: fc.ch, at: SUBFREE.hm(fc.at), base: fc.base, opt: fc.opt,
-           cand: plan.cand, few: plan.few, no_profit: plan.no_profit, total: plan.pick.total, top: plan.pick.top, low: plan.pick.low,
+           cand: plan.cand, few: plan.few, neg: plan.neg, no_profit: plan.no_profit, total: plan.pick.total, top: plan.pick.top, low: plan.pick.low,
            band: plan.pick.band, recent: plan.pick.recent, from: plan.pick.from, to: plan.pick.to,
            rows: plan.rows.map((r) => ({ jan: r.jan, name: String(r.name || "").slice(0, 40), price: r.price, profit: r.profit, left: r.left })),
            head: subFreeHead(fc, plan.rows.length, day), last: last, done_day: String(plan.state.day || "") };
@@ -20457,6 +20669,8 @@ function subIdxLine(c, cfg, row) {
     price: price, gross: Number(x.gross) || 0,
     left: left, msg_id: String(c.msg_id || ""),
     off_at: String(c.off_at || ""), sold_out: Number(c.sold_out) || 0,
+    /* 8.169 粗利の目安がマイナスの品は一覧・今週の新着に出さない（shared/subindex.js の liveOf）。 */
+    neg_out: subNegOut(x, cfg),
     mark: SUBGUIDE.badgeOf(Object.assign({}, x, { left: left, sold: sold }),
                            (cfg || {}).guide || {}).mark,
     /* その日に新しく出したカードか（B の「今週の新着」に使う）。 */
@@ -22542,10 +22756,11 @@ async function subEditLeft(env, run, jans, opt) {
   /* 8.82 そのカードに書いてある「お一人◯点まで」（列があるときだけ）。 */
   const qColE = (await subQColOk(env)) ? ", max_q" : "";
   const offColE = (await colOk(env, "sub_post", "off_at")) ? ", off_at" : "";
+  const hColE = (await colOk(env, "sub_post", "card_h")) ? ", card_h" : "";
   for (let i = 0; i < list.length; i += step) {
     const part = list.slice(i, i + step);
     const q = await env.DB.prepare(
-      `SELECT jan, ch, plan, msg_id, price, qty, sold${qColE}${offColE} FROM sub_post
+      `SELECT jan, ch, plan, msg_id, price, qty, sold${qColE}${offColE}${hColE} FROM sub_post
         WHERE jan IN (${part.map(() => "?").join(",")})`).bind(...part).all();
     for (const y of ((q && q.results) || [])) {
       /* 8.167 上限の計算し直しは、いま出ているカードだけ（消えたカード・受付終了のカードは触らない）。 */
@@ -22577,6 +22792,8 @@ async function subEditLeft(env, run, jans, opt) {
        ここだけ素の SUBCARD.card を呼んでいたので、注文を取り込むたびに
        送料の文（⚙）やゲームソフトの重さが抜けたカードに戻っていた。 */
     const x = Object.assign({}, r, { qty: qty, sold: sold, left: left });
+    /* 8.169 粗利の目安がマイナスの品は「いまは仕入れ対象外です」のカード（配信と同じ見方）。 */
+    if (!x.one_id) x.neg_out = subNegOut(r, cfg);
     /* 8.82 注文を取り込んで書き換えるときも、出ているカードの
        「お一人◯点まで」は前の数のまま（カジが決めるまで）。 */
     if (!x.one_id) x.card_q = subQOf(p, y, cfg);
@@ -22588,6 +22805,10 @@ async function subEditLeft(env, run, jans, opt) {
                   /* 8.119 そのカードを出したチャンネルのプラン（送料の書き方が変わる）。 */
                   String(y.plan || "") || "one_pre")
       : subCardOf(x, p, cfg);
+    /* 8.169 中身が同じカードは呼ばない（毎時の見回りが、同じカードを何度も書き換えないように）。 */
+    if ((opt || {}).onlyChanged && !x.one_id && String(y.card_h || "")
+        && String(y.card_h) === subCardHash(card)) { out.same = (out.same || 0) + 1; continue; }
+    if (x.neg_out) out.neg = (out.neg || 0) + 1;
     const e = x.one_id
       ? await dcCard(env, run, y.ch, card, pic, String(y.msg_id), !x.pic)
       : await dcApi(env, run, "PATCH",
@@ -27782,6 +28003,11 @@ export default {
         return json(await subFreePeek(env), 200, origin);
       if (request.method === "POST" && url.pathname === "/sub/free/run")
         return json(await jobSubFree(env, { force: true }), 200, origin);
+      /* 8.169 粗利の目安がマイナスの品を、いま出ている品に当てる（dry で件数と一覧だけ）。 */
+      if (request.method === "POST" && url.pathname === "/sub/neg/run") {
+        const b = await request.json().catch(() => ({}));
+        return json(await jobSubNeg(env, { dry: !!(b && b.dry) }), 200, origin);
+      }
       /* 8.167 いま出ている品の上限を、いまの⚙で計算し直す（dry で一覧だけ・増える方向だけ）。 */
       if (request.method === "POST" && url.pathname === "/sub/qty/redo") {
         const b = await request.json().catch(() => ({}));
@@ -28382,6 +28608,10 @@ export default {
       } catch (e) { /* 配信で落ちても本体は止めない */ }
       /* 8.111（カジの依頼）買えなくなった会員向けのカードを消す（自動配信がオフでも動く）。
          落ちても本体は止めない。 */
+      /* 8.169（カジの依頼）粗利の目安がマイナスになった品を会員に見せない（Shopify の在庫 0・カードを
+         「いまは仕入れ対象外です」に）。配信の回を待たずに毎時見る。当たる品が無ければ何もしない。 */
+      try { await jobSubNeg(env, {}); }
+      catch (e) { /* 落ちても本体は止めない */ }
       try { await jobSubPrune(env, {}); }
       catch (e) { /* カードの片づけで落ちても本体は止めない */ }
       /* 8.56（カジの依頼）会員のロールの見回り（期限＋猶予で外す）。
@@ -28447,7 +28677,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { SUB_QTY_REDO_MAX, jobSubQtyRedo, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

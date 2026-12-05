@@ -154,6 +154,59 @@ export function subQtyCfgText(set, rows, handN) {
   if (by.length) out.push("控えた上限ごとの件数：" + by.join("・"));
   return out;
 }
+/* 8.169 いま出ている品のうち、粗利の目安（Amazon の販売価格 − 手数料 − 会員価格）がマイナスの品（数だけ）。
+   式は pj-sync（shared/subprice.js の grossOf・手数料は subFeeSel と同じ読み方）と同じ。
+   ログに出すのは 件数・JAN の下4桁・粗利の段だけ（商品名・値段・卸値は出さない）。
+   線は ⚙ subNegCut（既定 0円）。pj-sync は新しい順に 200件までを見る（ここも同じ並びで 200件）。 */
+/* REQ はこの下で作るので、使うときに読む。 */
+const subpxD = () => REQ("../shared/subprice.js");
+export const Q_SUB_NEG =
+  "SELECT b.jan AS jan, b.price AS price, a.price AS amz_price, "
+  + "CASE WHEN COALESCE(a.fee_total,0) <= 0 AND COALESCE(a.fee_kind,'')='fba_ng' AND COALESCE(a.fee_mfn,0)=1 "
+  + "AND COALESCE(a.fee_ref,0) > 0 THEN COALESCE(a.fee_ref,0) + COALESCE(a.fee_tax,0) ELSE a.fee_total END AS fee_total, "
+  + "COALESCE(b.shop_zero_at,'') AS shop_zero_at, "
+  + "(SELECT COUNT(*) FROM sub_post p WHERE p.jan = b.jan AND COALESCE(p.msg_id,'')<>'' AND COALESCE(p.off_at,'')='') AS cards "
+  + "FROM mw_sub b LEFT JOIN mw_amz a ON a.jan = b.jan "
+  + "WHERE COALESCE(b.on_sale,0)=1 AND COALESCE(b.loaded_at,'')<>'' AND COALESCE(b.price,0)>0 AND COALESCE(b.max_qty,0)>0 "
+  + "ORDER BY b.at DESC, b.jan ASC LIMIT 200";
+export function subNegCutD(set) {
+  const v = (set || {}).subNegCut;
+  if (v === undefined || v === null || String(v).trim() === "") return 0;
+  const n = Number(v);
+  return (isFinite(n) && Math.abs(n) <= 999999) ? Math.round(n) : 0;
+}
+export function subNegLook(rows, set) {
+  const cut = subNegCutD(set);
+  const out = { cut: cut, all: 0, unknown: 0, neg: 0, zeroed: 0, todo: 0, cards: 0, with_cards: 0, items: [] };
+  for (const r of (rows || [])) {
+    out.all++;
+    const g = subpxD().grossOf(Number(r.amz_price) || 0, Number(r.fee_total) || 0, Number(r.price) || 0);
+    if (g === null || g === undefined) { out.unknown++; continue; }
+    if (!(g < cut)) continue;
+    out.neg++;
+    const z = !!String(r.shop_zero_at || "");
+    const c = Number(r.cards) || 0;
+    if (z) out.zeroed++; else out.todo++;
+    out.cards += c;
+    if (c) out.with_cards++;
+    out.items.push({ j4: String(r.jan || "").slice(-4), cards: c, zeroed: z,
+      band: g <= -1000 ? "−1,000円以下" : (g <= -500 ? "−500〜−999円" : (g < 0 ? "−1〜−499円" : "0円以上（線より下）")) });
+  }
+  return out;
+}
+export function subNegLookText(o) {
+  const x = o || {};
+  const out = [];
+  out.push("線：粗利の目安が ¥" + (Number(x.cut) || 0) + " を下回った品（⚙ subNegCut・既定 0）");
+  out.push("いま出ている品 " + (x.all || 0) + "件のうち、粗利の目安がマイナスの品：" + (x.neg || 0) + "件"
+    + "（粗利が分からない品 " + (x.unknown || 0) + "件は数えない）");
+  out.push("うち カードが出ている品 " + (x.with_cards || 0) + "件（カード " + (x.cards || 0) + "枚）・Shopify の在庫を 0 にしてある "
+    + (x.zeroed || 0) + "件・まだ " + (x.todo || 0) + "件");
+  for (const it of (x.items || []).slice(0, 60))
+    out.push("NEG …" + clean(it.j4, 4) + " " + it.band + "・カード " + it.cards + "枚・Shopify " + (it.zeroed ? "在庫 0 済み" : "まだ"));
+  if ((x.items || []).length > 60) out.push("ほか " + ((x.items || []).length - 60) + "件");
+  return out;
+}
 export const Q_SUB_KICK =
   "SELECT k, v, updated_at FROM sync_state WHERE k IN ('sub.kick','sub.kick.last')";
 /* Amazon の値段で、カートが新品の最安値より大きく下のまま残っている行の数（直したら 0）。 */
@@ -1022,6 +1075,15 @@ function main() {
         for (const line of subQtyCfgText(set0, qr.ok ? qr.rows : [], qh.ok ? Number(((qh.rows || [])[0] || {}).n) || 0 : null)) console.log(line);
       }
       if (!qr.ok) console.log("上限の分布は読めませんでした：" + clean(qr.err, 200));
+    }
+    {
+      console.log("\n=== 8.169 粗利の目安がマイナスの品（いま出ている品・数だけ）===");
+      const st1 = q(Q_X);
+      let set1 = {};
+      try { set1 = (JSON.parse(((st1.rows || [])[0] || {}).v || "{}").settings) || {}; } catch (e) { set1 = {}; }
+      const nr = q(Q_SUB_NEG);
+      if (!nr.ok) console.log("読めませんでした：" + clean(nr.err, 200));
+      else for (const line of subNegLookText(subNegLook(nr.rows, set1))) console.log(line);
     }
     const k = q(Q_SUB_KICK);
     console.log("\n=== いますぐ配るの記録（数だけ）===");

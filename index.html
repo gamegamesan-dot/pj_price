@@ -2255,6 +2255,13 @@ body.staff #syncOnHandFix{display:none !important}
           <div class="note2" style="margin:2px 0 0">上の3つ（MW在庫の何%・想定購入数・MW が先に売る日数）を変えても、<b>もう出している品は前の上限のまま</b>です。押すと、まず<b>変わる品の一覧（今の上限 → 新しい上限）</b>を出し、OK で書き換えます。<b>減る品・数を手で直した品（仕入れの一覧の「点まで」の欄を直した品）・MW で在庫が切れている品は変えません</b>。「会員に出す」の印を付けただけの品は、⚙の計算に従います。Shopify の在庫（会員が買える数）とカードの「残り」も一緒に合わせます（カードは書き換えで、通知は鳴りません）。先に上の欄を<b>保存</b>してから押してください。</div>
           <div id="subQtyRedoBox"></div>
         </div>
+        <!-- 8.169（カジの依頼）粗利の目安がマイナスの品は会員に見せない（線は⚙・既定 0円） -->
+        <div class="row cfgprice"><label for="subNegCut">粗利の目安がこの額を下回った品は、会員に見せない</label><input type="number" id="subNegCut" value="0" step="100" min="-999999" max="999999" inputmode="numeric"><span class="unit">円</span></div>
+        <div class="cfgprice" style="margin:0 0 6px">
+          <button type="button" class="btn" id="subNegBtn" onclick="subNegGo();return false">粗利がマイナスの品を確かめる（いま出ている品に当てはめる）</button> <span id="subNegNote" class="note2" style="margin:0"></span>
+          <div class="note2" style="margin:2px 0 0">出ているカードの<b>見込みの Amazon 粗利</b>（Amazon の販売価格 − 手数料 − 会員価格）が上の額を<b>下回った品</b>は、新しく出さず、出ているカードを<b>「いまは仕入れ対象外です」</b>に書き換え（値段も購入リンクも出しません・通知は鳴りません）、Shopify の在庫を 0 にして、一覧・今週の新着・無料の10点からも外します。<b>毎時の回で自動で当てはめます</b>（ボタンは、いますぐ確かめたいとき用）。粗利が戻れば、<b>次の配信</b>で元のカードと在庫に戻ります。粗利が分からない品（Amazon の値段が取れていない）は対象にしません。既定は 0円（マイナスになったら隠す）。</div>
+          <div id="subNegBox"></div>
+        </div>
       </div>
     </details>
     <details class="cfgg" id="cfgMemRuleBox" data-cfgg="memrule">
@@ -4197,7 +4204,7 @@ var ADV_SUB=['subHour','subDomain',
              /* 8.148 全件：ジャンルの最低件数（pj-sync が読む）。 */
              'subGenreMinGame','subGenreMinFigure','subGenreMinGoods','subGenreMinAcce','subGenreMinOther','subAcceWords','subAcceNot',
              /* 8.153 送料の目安の言葉。 */
-             'subGuessOk','subGuessNg','subGuessBigOk','subGuessBigNg','subCardRateHi',
+             'subGuessOk','subGuessNg','subGuessBigOk','subGuessBigNg','subCardRateHi','subNegCut',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
              'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce','subChIdxOnly',
              /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
@@ -8646,7 +8653,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
              /* 8.148 全件：ジャンルの最低件数（pj-sync が読む）。 */
              'subGenreMinGame','subGenreMinFigure','subGenreMinGoods','subGenreMinAcce','subGenreMinOther','subAcceWords','subAcceNot',
              /* 8.153 送料の目安の言葉。 */
-             'subGuessOk','subGuessNg','subGuessBigOk','subGuessBigNg','subCardRateHi',
+             'subGuessOk','subGuessNg','subGuessBigOk','subGuessBigNg','subCardRateHi','subNegCut',
              /* 8.139 ジャンル別のチャンネル（pj-sync が読む）。 */
              'subChAllGame','subChAllFigure','subChAllGoods','subChAllOther','subGenreMap','subChAllAcce','subChIdxOnly',
                  /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
@@ -23133,6 +23140,45 @@ function subIdxRebuildGo(){
     });
   })['catch'](function(e){ if(el)el.textContent='⚠ '+String((e&&e.message)||e); });
 }
+/* 8.169（カジの依頼）粗利の目安がマイナスの品を確かめて、いま出ている品に当てはめる。
+   先に件数と一覧（dry）を出して確かめ、OK で当てはめる（Shopify の在庫 0・カードを「いまは仕入れ対象外です」に）。 */
+function subNegHtml(d){
+  var h='<div class="okbox"><b>いまの線</b>：粗利の目安が '+yen(+d.cut||0)+' を下回った品'
+    +'<br>いま出ている品 <b>'+mwN(+d.all||0)+'件</b> のうち、<b>当たる品 <span id="subNegN">'+mwN(+d.neg||0)+'</span>件</b>'
+    +'（Shopify の在庫を 0 にしてある '+mwN(+d.zeroed||0)+'件・これから 0 にする '+mwN(+d.todo||0)+'件・出ているカード '+mwN(+d.card_n||0)+'枚'
+    +(+d.free_n?('・無料の10点に '+mwN(+d.free_n)+'点'):'')+'）'
+    +'<br><span class="note2" style="margin:0">粗利が分からない品（対象にしません）：'+mwN(+d.unknown||0)+'件</span>';
+  if((d.items||[]).length){
+    h+='<div style="overflow-x:auto;max-height:340px;overflow-y:auto"><table style="width:100%;font-size:12px;border-collapse:collapse"><tr><th style="text-align:left">商品（JAN）</th><th>会員価格</th><th>粗利の目安</th><th>カード</th><th>Shopify</th></tr>'
+      +d.items.map(function(x){ return '<tr data-subneg="'+esc(String(x.jan))+'"><td>'+esc(String(x.name||''))+'<br><span class="note2" style="margin:0">'+esc(String(x.jan))+'</span></td>'
+        +'<td style="text-align:right">'+yen(+x.price||0)+'</td><td style="text-align:right;color:var(--bad)"><b>'+yen(+x.gross||0)+'</b></td>'
+        +'<td style="text-align:right">'+mwN(+x.cards||0)+'枚</td><td>'+(x.zeroed?'在庫 0 済み':'これから 0 に')+'</td></tr>'; }).join('')
+      +'</table></div>';
+  }
+  return h+'</div>';
+}
+function subNegGo(){
+  var el=$('subNegNote'), box=$('subNegBox');
+  if(roleDenyPrice('subNegNote'))return;
+  if(el)el.textContent='確かめています…（まだ何も変えません）';
+  return mwPost('/sub/neg/run',{ dry:true }).then(function(d){
+    if(!d||!d.ok){ if(el)el.textContent='⚠ '+String((d||{}).detail||(d||{}).error||'確かめられませんでした'); return; }
+    if(box)box.innerHTML=subNegHtml(d);
+    if(!(+d.neg>0)){ if(el)el.textContent='粗利の目安がマイナスの品はありません（何も変えていません）'; return; }
+    if(!window.confirm('粗利の目安が線を下回っている品が '+(d.neg||0)+'件あります。\nShopify の在庫を 0 にし（これから '+(d.todo||0)+'件）、出ているカード（'+(d.card_n||0)+'枚）を「いまは仕入れ対象外です」に書き換えます（通知は鳴りません）。\n粗利が戻れば、次の配信で元に戻ります。\nよろしいですか？')){
+      if(el)el.textContent='変えませんでした（一覧だけ出しています。毎時の回で自動で当てはまります）'; return; }
+    if(el)el.textContent='当てはめています…';
+    return mwPost('/sub/neg/run',{}).then(function(r){
+      if(!el)return;
+      if(!r||!r.ok){ el.textContent='⚠ 当てはめられませんでした：'+String((r||{}).detail||(r||{}).error||''); return; }
+      el.textContent='✓ Shopify の在庫 0：'+mwN(+r.zero||0)+'件・カード '+mwN(+r.cards||0)+'枚を「いまは仕入れ対象外です」に書き換えました（通知なし）'
+        +(+r.free?('・無料の10点 '+mwN(+r.free)+'点'):'')
+        +(+r.fail?('・Shopify に入らなかった '+mwN(+r.fail)+'件'):'')
+        +(+r.left?('・残り '+mwN(+r.left)+'件はもう一度押すか、次の毎時の回で'):'')
+        +((r.errors||[]).length?('　⚠ '+r.errors.join('／')):'');
+    });
+  })['catch'](function(e){ if(el)el.textContent='⚠ '+String((e&&e.message)||e); });
+}
 /* 8.167（カジの依頼）いま出ている品の上限を、いまの⚙で計算し直す（増える方向だけ）。
    先に一覧（dry）を出して確かめ、OK で書き換える。1回に直す数に上限があるので、残りがあるあいだ続きを頼む。 */
 function subQtyRedoHtml(d){
@@ -34987,7 +35033,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v420';   // sw.js の const V と必ず同じ値にする
+var APP_V='v421';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

@@ -112,6 +112,8 @@
     if (s(r.off_at)) return false;
     if (num(r.sold_out) > 0) return false;
     if (!s(r.msg_id)) return false;
+    /* 8.169 粗利の目安がマイナスの品（カードは「いまは仕入れ対象外です」）は一覧・今週の新着に出さない。 */
+    if (r.neg_out) return false;
     return num(r.left) > 0;
   }
   /* 1品1行。
