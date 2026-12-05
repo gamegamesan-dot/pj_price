@@ -856,6 +856,8 @@ CREATE TABLE IF NOT EXISTS mw_sub (
   put_at     TEXT,                         -- 最後に CSV に出した日時
   loaded_at  TEXT,                         -- Shopify に読み込んだ印（8.11）
   px_hand    INTEGER NOT NULL DEFAULT 0,   -- 1＝価格を手で直した（7.139）
+  /* 8.168（migrate-0087）1＝販売数の上限を手で直した（⚙の計算し直しで変えない）。 */
+  qty_hand   INTEGER NOT NULL DEFAULT 0,
   /* 8.27（migrate-0060）送り方の手の上書き（空＝自動で決める）。
      'cp'/'letter'/'compact'/'box60'/'box80'/'box'。表は shared/shopcsv.js。 */
   ship_way   TEXT,

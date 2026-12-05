@@ -121,14 +121,18 @@ export const Q_SUB_CARDS =
   + "WHERE COALESCE(msg_id,'')<>'' AND COALESCE(off_at,'')='' AND jan NOT LIKE 'one-%' "
   + "GROUP BY ch ORDER BY ch";
 /* 8.167 出せる数の⚙（pj-sync が読む値）と、いま出ている品の上限の分布（数だけ・商品の中身は読まない）。
-   手で上限を決めた行：mark＝カジが印を付けた（auto_at が空）／edit＝画面から直した（by_role が auto でない）。 */
+   8.168 数を手で直した行（qty_hand=1・migrate-0087）だけが、計算し直しで変わらない。
+   mark＝カジが印を付けた行（auto_at が空）は参考の数（印は配信する品を選んだ印で、数は⚙の計算に従う）。 */
 export const Q_SUB_QTY =
   "SELECT max_qty, COUNT(*) AS n, "
-  + "SUM(CASE WHEN COALESCE(auto_at,'')='' THEN 1 ELSE 0 END) AS mark, "
-  + "SUM(CASE WHEN COALESCE(auto_at,'')<>'' AND COALESCE(by_role,'')<>'auto' THEN 1 ELSE 0 END) AS edit "
+  + "SUM(CASE WHEN COALESCE(auto_at,'')='' THEN 1 ELSE 0 END) AS mark "
   + "FROM mw_sub WHERE COALESCE(on_sale,0)=1 AND COALESCE(loaded_at,'')<>'' "
   + "AND COALESCE(price,0)>0 AND COALESCE(max_qty,0)>0 GROUP BY max_qty ORDER BY max_qty";
-export function subQtyCfgText(set, rows) {
+/* 列（migrate-0087）が無い D1 では読めない（そのときは「まだありません」と出す）。 */
+export const Q_SUB_QTY_HAND =
+  "SELECT COUNT(*) AS n FROM mw_sub WHERE COALESCE(on_sale,0)=1 AND COALESCE(loaded_at,'')<>'' "
+  + "AND COALESCE(price,0)>0 AND COALESCE(max_qty,0)>0 AND COALESCE(qty_hand,0)=1";
+export function subQtyCfgText(set, rows, handN) {
   const o = set || {};
   const po = SUBPLAN_D.pickOpt(o);
   const has = (k) => !(o[k] === undefined || o[k] === null || o[k] === "");
@@ -136,14 +140,17 @@ export function subQtyCfgText(set, rows) {
   const out = [];
   out.push("pj-sync が読む値：MW在庫の " + po.stockPct + "%（" + src("subStockPct") + "）・想定購入数 "
     + po.wantQty + "点（" + src("subWantQty") + "）・MW が先に売る " + po.qtyDays + "日ぶんを引く（" + src("subQtyDays") + "）");
-  let all = 0, mark = 0, edit = 0;
+  let all = 0, mark = 0;
   const by = [];
   for (const r of (rows || [])) {
     const n = Number(r.n) || 0;
-    all += n; mark += Number(r.mark) || 0; edit += Number(r.edit) || 0;
+    all += n; mark += Number(r.mark) || 0;
     by.push((Number(r.max_qty) || 0) + "点：" + n + "件");
   }
-  out.push("いま出ている品 " + all + "件（手で上限を決めた行：カジが印を付けた " + mark + "件・画面から直した " + edit + "件）");
+  out.push("いま出ている品 " + all + "件（うち カジが印を付けた行 " + mark + "件＝数は⚙の計算に従う）");
+  out.push((handN === null || handN === undefined)
+    ? "数を手で直した行（計算し直しで変えない）：列がまだありません（migrate-0087）"
+    : ("数を手で直した行（計算し直しで変えない）：" + (Number(handN) || 0) + "件"));
   if (by.length) out.push("控えた上限ごとの件数：" + by.join("・"));
   return out;
 }
@@ -1010,7 +1017,10 @@ function main() {
       try { set0 = (JSON.parse(((st0.rows || [])[0] || {}).v || "{}").settings) || {}; } catch (e) { set0 = {}; }
       const qr = q(Q_SUB_QTY);
       if (!st0.ok) console.log("⚙を読めませんでした：" + clean(st0.err, 200));
-      else for (const line of subQtyCfgText(set0, qr.ok ? qr.rows : [])) console.log(line);
+      else {
+        const qh = q(Q_SUB_QTY_HAND);
+        for (const line of subQtyCfgText(set0, qr.ok ? qr.rows : [], qh.ok ? Number(((qh.rows || [])[0] || {}).n) || 0 : null)) console.log(line);
+      }
       if (!qr.ok) console.log("上限の分布は読めませんでした：" + clean(qr.err, 200));
     }
     const k = q(Q_SUB_KICK);

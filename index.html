@@ -2252,7 +2252,7 @@ body.staff #syncOnHandFix{display:none !important}
         <!-- 8.167（カジの依頼）いま出ている品の上限を、いまの⚙で計算し直す（増える方向だけ） -->
         <div class="cfgprice" style="margin:0 0 6px">
           <button type="button" class="btn" id="subQtyRedoBtn" onclick="subQtyRedoGo();return false">いま出ている品の上限を、いまの⚙で計算し直す（増える方向だけ）</button> <span id="subQtyRedoNote" class="note2" style="margin:0"></span>
-          <div class="note2" style="margin:2px 0 0">上の3つ（MW在庫の何%・想定購入数・MW が先に売る日数）を変えても、<b>もう出している品は前の上限のまま</b>です。押すと、まず<b>変わる品の一覧（今の上限 → 新しい上限）</b>を出し、OK で書き換えます。<b>減る品・手で上限を決めた品・MW で在庫が切れている品は変えません</b>。Shopify の在庫（会員が買える数）とカードの「残り」も一緒に合わせます（カードは書き換えで、通知は鳴りません）。先に上の欄を<b>保存</b>してから押してください。</div>
+          <div class="note2" style="margin:2px 0 0">上の3つ（MW在庫の何%・想定購入数・MW が先に売る日数）を変えても、<b>もう出している品は前の上限のまま</b>です。押すと、まず<b>変わる品の一覧（今の上限 → 新しい上限）</b>を出し、OK で書き換えます。<b>減る品・数を手で直した品（仕入れの一覧の「点まで」の欄を直した品）・MW で在庫が切れている品は変えません</b>。「会員に出す」の印を付けただけの品は、⚙の計算に従います。Shopify の在庫（会員が買える数）とカードの「残り」も一緒に合わせます（カードは書き換えで、通知は鳴りません）。先に上の欄を<b>保存</b>してから押してください。</div>
           <div id="subQtyRedoBox"></div>
         </div>
       </div>
@@ -19946,9 +19946,17 @@ function mwSubSuggest(r){
 }
 /* 仕入原価（Shopify の Cost per item に入れる）。 */
 function mwSubCostOf(r){ return SUBPX.costOf(r||{},mwSubPxOpt()); }
-/* おすすめの販売数の上限。MW の在庫数とプランの上限（10点）のうち小さいほう。 */
+/* おすすめの販売数の上限。
+   8.168（カジの依頼）**⚙の計算に従う**（案や自動配信と同じ式＝shared/subplan.js の qtyOf：
+   （MW在庫 − 売れる速さ×日数）× ◯% と 想定購入数 の小さいほう）。v419 までは「MW の在庫数と 10点の小さいほう」だった。
+   式で 0 になる品も、手で印を付けるときは 1点から（印を付けられないと困るため）。 */
 function mwSubQtySuggest(r){
-  return Math.max(1,Math.min(10,+((r||{}).stock)||1));
+  var stock=+((r||{}).stock)||0;
+  try{
+    var st=mwStat(r)||{};
+    var q=SUBPLAN.qtyOf({ stock:stock, speed:(st&&st.speed)?+st.speed:0 },null,SUBPLAN.pickOpt(subPickCfg()));
+    return Math.max(1,Math.min(99,Math.round(+q||0)));
+  }catch(e){ return Math.max(1,Math.min(10,stock||1)); }
 }
 /* 行の値（控えがあればそれ、無ければおすすめ値）。 */
 function mwSubVal(r){
@@ -19958,7 +19966,9 @@ function mwSubVal(r){
            qty:(+cur.max_qty||0)||mwSubQtySuggest(r),
            px:(+cur.price||0)||mwSubSuggest(r),
            /* 6.185（【1】）手で直した値かどうか。 */
-           hand:!!(+cur.hand||0) };
+           hand:!!(+cur.hand||0),
+           /* 8.168 販売数の上限を手で直した行か（⚙の計算し直しで変えない）。 */
+           qhand:!!(+cur.qhand||0) };
 }
 /* pj-sync から控えを読む。表が無い（migrate-0051 の前）ときは印を出さない。 */
 var mwSubTableOk=true;
@@ -19975,6 +19985,8 @@ function mwSubLoad(quiet){
           put_at:String(x.put_at||''),
           /* 6.185（【1】）1＝価格を手で直した行（書き出しで引き直さない）。 */
           hand:+x.px_hand||0,
+          /* 8.168 1＝販売数の上限を手で直した行。 */
+          qhand:+x.qty_hand||0,
           loaded_at:String(x.loaded_at||''),
           /* 8.113 海外向けにも出す印・会員に配信した日時・会員の注文の点数。 */
           os_on:+x.os_on||0, posted_at:String(x.posted_at||''), sold:+x.sold||0 };
@@ -19988,7 +20000,8 @@ function mwSubLoad(quiet){
 /* 行の印を保存する。 */
 /* hand … 1＝価格の欄を手で直した／0＝おすすめ値に戻す／
    省略＝今の印のまま（点数だけ直したときなど・6.185） */
-function mwSubSet(jan,on,qty,px,hand,way){
+/* qhand（8.168）… 1＝販売数の上限の欄を手で直した／0＝⚙の計算に戻す／省略＝今の印のまま */
+function mwSubSet(jan,on,qty,px,hand,way,qhand){
   csvSecretFill();
   if(!syncUrl()||!syncApiKey()){
     $('mwSubNote').textContent='pj-sync のURLとキーを⚙設定に入れてください。';
@@ -20011,6 +20024,7 @@ function mwSubSet(jan,on,qty,px,hand,way){
   var body={ jan:j, on:on?1:0, max_qty:q, price:p };
   var mine={ on:on?1:0, max_qty:q, price:p };
   if(hand===1||hand===0){ body.hand=hand; mine.hand=hand; }
+  if(qhand===1||qhand===0){ body.qty_hand=qhand; mine.qhand=qhand; }
   /* 8.27（カジの依頼2）送り方の手の上書き（''＝自動に戻す）。
      渡さなかった回は pj-sync 側で今の値のままになる。 */
   if(way!==undefined&&way!==null){
@@ -20039,6 +20053,35 @@ function mwSubToggle(jan){
 function mwSubChange(jan){
   if(!$('mwSubChk_'+jan).checked)return;   // 印が無いときは保存しない
   mwSubSet(jan,true,+$('mwSubQty_'+jan).value||0,+$('mwSubPx_'+jan).value||0);
+}
+/* 8.168（カジの依頼）**販売数の上限の欄を手で直したとき**。
+   その数を「手入れ」として控える（⚙の「いま出ている品の上限を計算し直す」で変えない）。
+   「会員に出す」の印だけでは手入れにならない（印は配信する品を選んだ印・数は⚙の計算に従う）。
+   印が付いていない行でも控える（あとで印を付けたときのため・値段の欄と同じ）。 */
+function mwSubQtyChange(jan){
+  var j=String(jan);
+  var on=!!($('mwSubChk_'+j)||{}).checked;
+  var q=+$('mwSubQty_'+j).value||0;
+  var p=+$('mwSubPx_'+j).value||0;
+  return Promise.resolve(mwSubSet(j,on,q,p,undefined,undefined,1)).then(function(){
+    if((mwSubMap[j]||{}).qhand)mwSubQNote(j,1);
+  });
+}
+/* 「⚙の計算に戻す」（数の手入れの印を外す）。数はそのまま。次に計算し直したとき、式のほうが多ければ増える。 */
+function mwSubQtyFree(jan){
+  var j=String(jan);
+  var cur=mwSubOf(j)||{};
+  return Promise.resolve(mwSubSet(j,!!cur.on,+$('mwSubQty_'+j).value||+cur.max_qty||0,
+                  +$('mwSubPx_'+j).value||+cur.price||0,undefined,undefined,0))
+    .then(function(){ mwSubQNote(j,0); });
+}
+function mwSubQNoteHtml(jan){
+  return '<b>数は手入れ</b>（⚙の計算し直しで変えません）'
+    +'　<a href="#" onclick="mwSubQtyFree(\''+esc(String(jan))+'\');return false">⚙の計算に戻す</a>';
+}
+function mwSubQNote(jan,on){
+  var el=$('mwSubQHand_'+jan); if(!el)return;
+  el.innerHTML=on?mwSubQNoteHtml(jan):'';
 }
 /* 6.185（【1】）**価格の欄を手で直したとき**。
    その値を「手入れ」として控え、Shopify 用 CSV を書き出すたびの
@@ -20089,7 +20132,9 @@ function mwSubLine(r){
     +'<span class="note2" id="mwOsWhen_'+esc(jan)+'" style="margin:0">'+esc(mwOsWhenText(jan))+'</span>'
     +'<input type="number" id="mwSubQty_'+esc(jan)+'" value="'+v.qty+'"'
     +' min="1" max="99" step="1" inputmode="numeric" style="flex:0 0 64px"'
-    +' onchange="mwSubChange(\''+esc(jan)+'\')"><span class="unit">点まで</span>'
+    /* 8.168 数の欄を手で直したら「手入れ」の印を立てる（⚙の計算し直しで変えない）。 */
+    +' onchange="mwSubQtyChange(\''+esc(jan)+'\')"><span class="unit">点まで</span>'
+    +'<span class="note2" id="mwSubQHand_'+esc(jan)+'" style="margin:0">'+(v.qhand?mwSubQNoteHtml(jan):'')+'</span>'
     +'<input type="number" id="mwSubPx_'+esc(jan)+'" value="'+v.px+'"'
     /* 6.178：10円単位の切り上げをやめたので、刻みも1円にする。 */
     +' min="0" step="1" inputmode="numeric" style="flex:0 0 88px"'
@@ -23094,8 +23139,8 @@ function subQtyRedoHtml(d){
   var o=d.opt||{};
   var h='<div class="okbox"><b>いまの⚙</b>：MW在庫の '+mwN(+o.stockPct||0)+'%・想定購入数 '+mwN(+o.wantQty||0)+'点・MW が先に売る '+mwN(+o.qtyDays||0)+'日ぶんを引く'
     +'<br>いま出ている品 <b>'+mwN(+d.all||0)+'件</b> のうち、<b>上限が増える品 <span id="subQtyRedoUp">'+mwN(+d.up_n||0)+'</span>件</b>（合わせて ＋'+mwN(+d.add||0)+'点）'
-    +'<br><span class="note2" style="margin:0">変えない品：同じ '+mwN(+d.same||0)+'件・減る（そのまま）'+mwN(+d.down||0)+'件・手で上限を決めた '+mwN(+d.hand||0)+'件'
-    +'（カジが印を付けた '+mwN(+d.hand_mark||0)+'件・画面から直した '+mwN(+d.hand_edit||0)+'件）・MW で在庫切れ '+mwN(+d.out||0)+'件'
+    +'<br><span class="note2" style="margin:0">変えない品：同じ '+mwN(+d.same||0)+'件・減る（そのまま）'+mwN(+d.down||0)+'件・数を手で直した '+mwN(+d.hand||0)+'件'
+    +'・MW で在庫切れ '+mwN(+d.out||0)+'件'
     +(+d.card_wait?('・前の回にカードを書き換えられなかった品 '+mwN(+d.card_wait)+'件（押すとやり直します）'):'')+'</span>';
   if((d.items||[]).length){
     h+='<div style="overflow-x:auto;max-height:340px;overflow-y:auto"><table style="width:100%;font-size:12px;border-collapse:collapse"><tr><th style="text-align:left">商品（JAN）</th><th>MW在庫</th><th>注文</th><th>今の上限</th><th>新しい上限</th><th>残り</th></tr>'
@@ -23117,7 +23162,7 @@ function subQtyRedoGo(){
     if(!(+d.up_n>0)&&!(+d.card_wait>0)){ if(el)el.textContent='上限が増える品はありません（何も変えていません）'; return; }
     if(!window.confirm('いま出ている品の上限を、いまの⚙で計算し直します。\n上限が増える品：'+(d.up_n||0)+'件（合わせて ＋'+(d.add||0)+'点）'
       +(+d.card_wait?('\nカードの書き換えのやり直し：'+d.card_wait+'件'):'')
-      +'\nShopify の在庫（会員が買える数）とカードの「残り」も合わせます（通知は鳴りません）。\n減る品・手で上限を決めた品・MW で在庫切れの品は変えません。\nよろしいですか？')){
+      +'\nShopify の在庫（会員が買える数）とカードの「残り」も合わせます（通知は鳴りません）。\n減る品・数を手で直した品・MW で在庫切れの品は変えません。\nよろしいですか？')){
       if(el)el.textContent='変えませんでした（一覧だけ出しています）'; return; }
     var tot={ done:0, fail:0, cards:0, errs:[] }, round=0;
     var step=function(){
@@ -34942,7 +34987,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v419';   // sw.js の const V と必ず同じ値にする
+var APP_V='v420';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

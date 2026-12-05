@@ -11601,6 +11601,16 @@ async function mwSubPut(env, body, role) {
       ? "\n           ship_way=CASE WHEN " + wN + " = '-' THEN mw_sub.ship_way"
         + " ELSE NULLIF(" + wN + ",'') END,"
       : "";
+    /* 8.168 販売数の上限の手入れの印（migrate-0087）。無い D1 でも落とさない。
+       -1 を入れた回は今の印のまま（点数の欄を触っていない保存）。 */
+    const qhOk = await colOk(env, "mw_sub", "qty_hand");
+    const qN = "?" + (8 + (handOk ? 1 : 0) + (wayOk ? 1 : 0));
+    const qCol = qhOk ? ",qty_hand" : "";
+    const qVal = qhOk ? (",MAX(" + qN + ",0)") : "";
+    const qSet = qhOk
+      ? "\n           qty_hand=CASE WHEN " + qN + " < 0"
+        + " THEN COALESCE(mw_sub.qty_hand,0) ELSE " + qN + " END,"
+      : "";
     const stmts = [];
     for (const x of list.slice(0, 200)) {
       const jan = String((x && x.jan) || "").replace(/\D/g, "");
@@ -11624,22 +11634,26 @@ async function mwSubPut(env, body, role) {
         : (String(x.ship_way).trim()
             ? (SHOPCSV.wayOf(x.ship_way) ? SHOPCSV.wayOf(x.ship_way).key : "-")
             : "");
+      /* 8.168 販売数の上限を手で直したか（1／0）。入っていないときは -1（今の印のまま）。 */
+      const qh = (x.qty_hand === undefined || x.qty_hand === null || x.qty_hand === "")
+        ? -1 : (((x.qty_hand === 1 || x.qty_hand === true || x.qty_hand === "1") ? 1 : 0));
       const args = [jan, on, qty, px, gr, String(role || "admin"), at];
       if (handOk) args.push(hand);
       if (wayOk) args.push(way);
+      if (qhOk) args.push(qh);
       stmts.push(env.DB.prepare(
-        `INSERT INTO mw_sub (jan,on_sale,max_qty,price,grades,by_role,at,created_at${hCol}${wCol})
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?7${hVal}${wVal})
+        `INSERT INTO mw_sub (jan,on_sale,max_qty,price,grades,by_role,at,created_at${hCol}${wCol}${qCol})
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?7${hVal}${wVal}${qVal})
          ON CONFLICT(jan) DO UPDATE SET
            on_sale=excluded.on_sale,
            max_qty=COALESCE(NULLIF(excluded.max_qty,0), mw_sub.max_qty),
-           price=COALESCE(NULLIF(excluded.price,0), mw_sub.price),${hSet}${wSet}
+           price=COALESCE(NULLIF(excluded.price,0), mw_sub.price),${hSet}${wSet}${qSet}
            grades=excluded.grades,
            by_role=excluded.by_role, at=excluded.at`)
         .bind(...args));
       res.n++;
       res.rows.push({ jan: jan, on: on, max_qty: qty, price: px, grades: gr,
-                      hand: hand, ship_way: way });
+                      hand: hand, ship_way: way, qty_hand: qh });
     }
     await runBatch(env, run, stmts);
     run.notes.push("会員に出す印：" + res.n + "件");
@@ -11689,8 +11703,11 @@ async function mwSubList(env, url) {
      migrate を流す前の D1 でも落とさないように、列があるときだけ出す。 */
   const hCol = (await colOk(env, "mw_sub", "px_hand"))
     ? ", COALESCE(b.px_hand,0) AS px_hand" : "";
-  const lCol = (await colOk(env, "mw_sub", "loaded_at"))
-    ? ", b.loaded_at AS loaded_at" : "";
+  const lCol = ((await colOk(env, "mw_sub", "loaded_at"))
+    ? ", b.loaded_at AS loaded_at" : "")
+    /* 8.168 販売数の上限の手入れの印（migrate-0087）。 */
+    + ((await colOk(env, "mw_sub", "qty_hand"))
+      ? ", COALESCE(b.qty_hand,0) AS qty_hand" : "");
   /* 8.27（カジの依頼2）送り方の手の上書きと、採寸の短辺・厚さ（migrate-0060）。
      列が無い D1 でも落とさない。 */
   const wCol = (await colOk(env, "mw_sub", "ship_way"))
@@ -11742,6 +11759,8 @@ async function mwSubList(env, url) {
     put_at: String(r.put_at || ""), put_at_jst: jstText(r.put_at),
     /* 7.139（【1】）1＝価格を手で直した行（書き出しで引き直さない）。 */
     px_hand: Number(r.px_hand) || 0,
+    /* 8.168 1＝販売数の上限を手で直した行（⚙の計算し直しで変えない）。 */
+    qty_hand: Number(r.qty_hand) || 0,
     loaded_at: String(r.loaded_at || ""), loaded_at_jst: jstText(r.loaded_at),
     /* 会員に見せる名前は Amazon の名前を優先（MW の名前の癖を避ける）。 */
     name: String(r.amz_name || r.mw_name || ""),
@@ -15318,7 +15337,9 @@ async function jobSubBox(env, opt) {
    （on_sale=1）は控えた上限（max_qty）のまま（自動配信は印のある行の上限を動かさない）。
    POST /sub/qty/redo { dry } … いまの⚙の式（shared/subplan.js の qtyOf）で出し直す。
      ・**増える方向だけ**（減らすと、カートに入れた会員が買えなくなる）
-     ・手で上限を決めた行は変えない（カジが印を付けた行＝auto_at が空／画面から直した行＝by_role が auto でない）
+     ・8.168 販売数の上限を**手で直した行**（mw_sub.qty_hand=1・migrate-0087）だけは変えない。
+       「会員に出す」の印（配信する品を選んだ印）は数を決めた印ではないので、カジが印を付けた行も
+       画面から保存した行も、⚙の計算に従う（v419 は両方を外していた）
      ・MW で在庫が切れている行は変えない（在庫が戻れば、今までどおり残りの数に戻る）
      ・Shopify の在庫を「新しい上限 − 取り込んだ注文の点数」に入れてから、控え（mw_sub・sub_post）を直し、
        出ているカードを書き換える（PATCH・通知は鳴らない）。Shopify に入らなかった品は何も変えない
@@ -15333,13 +15354,14 @@ const SUB_QTY_REDO_CARDS = "sub.qty.redo.cards";
 async function subQtyRedoRows(env, st) {
   const shopCols = await subShopColsOk(env);
   const mvq = await mwStatSql(env, "s");
-  const sCol = shopCols
-    ? "COALESCE(b.auto_at,'') AS auto_at, COALESCE(b.shop_iid,'') AS shop_iid,"
+  const sCol = (shopCols
+    ? "COALESCE(b.shop_iid,'') AS shop_iid,"
       + " COALESCE(b.shop_zero_at,'') AS shop_zero_at,"
-    : "'' AS auto_at, '' AS shop_iid, '' AS shop_zero_at,";
+    : "'' AS shop_iid, '' AS shop_zero_at,")
+    + ((await colOk(env, "mw_sub", "qty_hand"))
+      ? " COALESCE(b.qty_hand,0) AS qty_hand," : " 0 AS qty_hand,");
   const q = await env.DB.prepare(
-    `SELECT b.jan AS jan, b.max_qty AS max_qty,
-            COALESCE(b.by_role,'') AS by_role, ${sCol}
+    `SELECT b.jan AS jan, b.max_qty AS max_qty, ${sCol}
             s.stock AS stock, s.gone_at AS gone_at, s.note AS note,
             s.name AS mw_name, a.name AS amz_name,
             (SELECT COALESCE(SUM(o.qty),0) FROM sub_order o
@@ -15362,12 +15384,11 @@ async function subQtyRedoRows(env, st) {
     /* 売れる速さは自動配信と同じ出し方（MW の在庫の減り。出せなければ 0）。 */
     const stt = MWSTAT.calc(Object.assign({}, r, { stock: stock }),
       { saleWords: sale }) || {};
-    const mark = !String(r.auto_at || "");
-    const edit = !mark && String(r.by_role || "") !== "auto";
     const x = { jan: jan, max: Number(r.max_qty) || 0,
       sold: Math.max(0, Number(r.sold) || 0), stock: stock,
       speed: (Number(stt.speed) > 0) ? Number(stt.speed) : 0,
-      hand: mark || edit, hand_mark: mark, hand_edit: edit,
+      /* 8.168 手で数を決めた行だけ（qty_hand=1）。 */
+      hand: Number(r.qty_hand) === 1,
       out: gone || !(stock > 0) || !!String(r.shop_zero_at || ""),
       shop_iid: String(r.shop_iid || ""),
       name: String(r.amz_name || r.mw_name || "") };
@@ -15381,7 +15402,7 @@ async function jobSubQtyRedo(env, opt) {
   const dry = o.dry === true;
   const run = newRun("sub-qty-redo");
   const res = { ok: false, dry: dry, all: 0, up_n: 0, add: 0, same: 0, down: 0,
-                hand: 0, hand_mark: 0, hand_edit: 0, out: 0, items: [],
+                hand: 0, out: 0, items: [],
                 done: 0, fail: 0, left: 0, cards: 0, card_fail: 0, card_wait: 0,
                 errors: [] };
   const fin = async () => dry ? res : Object.assign(await saveRun(env, run), res);
@@ -15402,8 +15423,6 @@ async function jobSubQtyRedo(env, opt) {
     res.all = plan.all; res.up_n = plan.up_n; res.add = plan.add;
     res.same = plan.same; res.down = plan.down; res.hand = plan.hand;
     res.out = plan.out;
-    res.hand_mark = got.rows.filter((x) => x.max > 0 && x.hand_mark).length;
-    res.hand_edit = got.rows.filter((x) => x.max > 0 && x.hand_edit).length;
     res.items = plan.up.slice(0, SUB_ROWS_MAX).map((u) => Object.assign({}, u,
       { name: String((got.by[u.jan] || {}).name || "").slice(0, 60),
         stock: Number((got.by[u.jan] || {}).stock) || 0 }));
@@ -26864,6 +26883,8 @@ const SCHEMA_FIX = [
   ["wipe_n", "migrate-0055-mw-wipe.sql"],
   ["wipe_qty", "migrate-0055-mw-wipe.sql"],
   ["px_hand", "migrate-0054-sub-hand.sql"],
+  /* 8.168 販売数の上限を手で直した印。 */
+  ["qty_hand", "migrate-0087-sub-qty-hand.sql"],
   ["sub_post", "migrate-0053-sub-post.sql"],
   ["sub_order", "migrate-0053-sub-post.sql"],
   ["loaded_at", "migrate-0053-sub-post.sql"],
