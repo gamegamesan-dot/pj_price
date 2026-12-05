@@ -60,12 +60,16 @@ console.log('=== ① 選び方（shared/subfree.js）===');
   ok(a.picked.every((k)=>{ const p=Number(k.slice(1))*100; return p>=600&&p<=2300; }),'★★★いちばん利益の大きい品（上位）と薄すぎる品（下位）は出さない');
   ok(JSON.stringify(F.pick(rows,F.DEF,'2026-12-01',{}).picked)===JSON.stringify(a.picked),'★★同じ日なら何度選んでも同じ10点');
   const b=F.pick(rows,F.DEF,'2026-12-02',{ '2026-12-01':a.picked });
-  ok(b.picked.every((k)=>a.picked.indexOf(k)<0)&&b.recent===10,'★★★前の日に出した品は出さない');
+  /* 8.170（カジの依頼）前の日に出した品は**候補が足りるかぎり**避ける。真ん中 18件のうち 10点を前の日に出したので、
+     まだ出していない 8点をぜんぶ選び、足りない 2点だけ前の日の品で埋める（v421 までは 8点のままだった）。 */
+  const freshB=rows.map((r)=>r.key).filter((k)=>{ const p=Number(k.slice(1))*100; return p>=600&&p<=2300&&a.picked.indexOf(k)<0; });
+  ok(b.recent===10&&freshB.length===8&&freshB.every((k)=>b.picked.indexOf(k)>=0)&&b.picked.slice(0,8).every((k)=>a.picked.indexOf(k)<0),'★★★前の日に出した品は、候補が足りるかぎり出さない（まだ出していない 8点が先）');
   const c=F.pick(rows,F.DEF,'2026-12-03',{ '2026-12-01':a.picked, '2026-12-02':b.picked });
-  ok(c.picked.length===0||c.picked.every((k)=>a.picked.indexOf(k)<0&&b.picked.indexOf(k)<0),'★★2日前に出した品も出さない（2日のあいだ）');
+  const onlyA=a.picked.filter((k)=>b.picked.indexOf(k)<0);
+  ok(c.picked.length===10&&c.refill===10&&onlyA.every((k)=>c.picked.slice(0,onlyA.length).indexOf(k)>=0),'★★2日のあいだに全部出してしまったら、出した日が古い品（2日前だけに出した品）から埋める');
   const d=F.pick(rows,F.DEF,'2026-12-04',{ '2026-12-01':a.picked, '2026-12-02':b.picked });
   ok(d.picked.some((k)=>a.picked.indexOf(k)>=0),'★3日前の品は、また出せる');
-  ok(b.picked.length===8,'★★足りない日は、ある分だけ（前に出した品で埋めない）');
+  ok(b.picked.length===10&&b.refill===2,'★★8.170 足りない日は、前に出した品で埋めて10点にそろえる（足りない 2点だけ）');
   ok(F.pick(rows,{ n:10, topPct:0, lowPct:0, gapDays:0 },'2026-12-01',{}).band===30,'★⚙で 0% にすれば外さない');
   ok(F.pick([{ key:'A', profit:500 },{ key:'B', profit:null },{ key:'C', profit:300 }],F.DEF,'2026-12-01',{}).total===2,'★利益が分からない品は候補にしない');
   ok(F.pick([{ key:'A', profit:500 }],F.DEF,'2026-12-01',{}).picked.join()==='A','★候補が1件だけなら、その1件');
@@ -222,5 +226,78 @@ console.log('=== ⑦ 8.162 いま出ているカードを、品はそのまま�
   ok(!n0.ok&&n0.error==='no_msgs','★控えが無いとき');
   const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
   ok(/id="subFreeRetextBtn"/.test(html)&&/mwPost\('\/sub\/free\/retext',\{ dry:true \}\)/.test(html)&&/window\.confirm\('いま出ている無料のカード/.test(html),'★★⚙のボタン（先に中身を出して、確かめてから書き換える）');
+}
+
+console.log('=== 8.170 前の日の品は候補が足りるかぎり避ける・足りなければ埋める／いますぐ入れ替える／診断 ===');
+{
+  /* 候補が多いとき：前の日までに出した品は選ばない（今までどおり）。 */
+  const big=Array.from({length:40},(_,i)=>({ key:'K'+String(i).padStart(2,'0'), profit:i*100 }));
+  const d1=F.pick(big,F.DEF,'2026-12-01',{});
+  const d2=F.pick(big,F.DEF,'2026-12-02',{ '2026-12-01':d1.picked });
+  ok(d2.picked.length===10&&d2.refill===0&&!d2.picked.some((k)=>d1.picked.indexOf(k)>=0),'★★★候補が足りる日は、前の日に出した品を1つも選ばない（10点とも入れ替わる）');
+  /* 候補が少ないとき：まだ出していない品を先に全部選び、足りない分だけ前に出した品で埋める。 */
+  const few=Array.from({length:14},(_,i)=>({ key:'J'+String(i).padStart(2,'0'), profit:i*100 }));
+  const o=Object.assign({},F.DEF,{ topPct:0, lowPct:0 });
+  const a=F.pick(few,o,'2026-12-01',{});
+  const b=F.pick(few,o,'2026-12-02',{ '2026-12-01':a.picked });
+  const fresh=few.map((r)=>r.key).filter((k)=>a.picked.indexOf(k)<0);
+  console.log('   1日目 '+a.picked.join()+'／2日目 '+b.picked.join()+'（埋めた '+b.refill+'）');
+  ok(b.picked.length===10&&b.refill===6&&fresh.every((k)=>b.picked.indexOf(k)>=0),'★★★候補が足りない日は、まだ出していない品（4点）をぜんぶ選び、足りない6点だけ前の日の品で埋める（10点にそろえる）');
+  ok(b.picked.slice(0,4).every((k)=>fresh.indexOf(k)>=0),'★★新しい品が先・埋めた品はあと');
+  const c=F.pick(few,o,'2026-12-03',{ '2026-12-01':a.picked, '2026-12-02':b.picked });
+  const only1=a.picked.filter((k)=>b.picked.indexOf(k)<0);
+  ok(c.picked.length===10&&only1.every((k)=>c.picked.slice(0,only1.length).indexOf(k)>=0),'★★埋めるときは、出した日が古い品から（きのう出した品はなるべく後）');
+  ok(new Set(c.picked).size===10,'★同じ品を2回選ばない');
+  ok(F.pick(few.slice(0,3),o,'2026-12-02',{ '2026-12-01':['J00','J01','J02'] }).picked.length===3,'★候補が3点しか無ければ3点（無い品は作らない）');
+
+  /* いますぐ入れ替える（Actions の印）：⚙が切でも、その日の10点と日付に書き換える。 */
+  const e=await mk(60);
+  await api(e,'/sub/free/run',{});                               // 前に出した10点
+  const st0=await stateOf(e);
+  /* 控えを「12/1 に出したまま」にする（⚙は切）。 */
+  const old={ ch:st0.ch, msgs:st0.msgs, day:'2026-12-01', hist:{ '2026-12-01':st0.hist[st0.day] }, at:'2026-11-30T16:52:00Z' };
+  await e.DB.prepare(`UPDATE sync_state SET v=?1 WHERE k='sub.free'`).bind(JSON.stringify(old)).run();
+  await setCfg(e,{ subFreeOn:false });
+  dc=[];
+  let r=await W.jobSubFreeTick(e);
+  ok(r.skip==='off'&&dc.length===0,'★★★⚙が切のあいだは、毎朝の入れ替えは動かない（12/1 のまま残っていた原因）');
+  r=await W.jobSubFreeKick(e);
+  ok(r.skip==='no_kick'&&dc.length===0,'★印が無ければ何もしない');
+  await e.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('sub.free.kick','2026-12-06T00:00:00Z','x')`).run();
+  dc=[];
+  r=await W.jobSubFreeKick(e);
+  const st1=await stateOf(e);
+  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+  console.log('   '+JSON.stringify({ ok:r.ok, day:r.day, n:r.n, edited:r.edited, posted:r.posted, same_prev:r.same_prev, refill:r.refill }));
+  ok(r.ok&&r.n===10&&r.day===today&&st1.day===today&&st1.hist[today].length===10,'★★★印があれば、その日の10点に入れ替えて控える（⚙が切でも）');
+  ok(dc.length>=1&&dc.every((x)=>x.m==='PATCH'&&old.msgs.indexOf(x.id)>=0),'★★★同じメッセージを書き換えるだけ（新しく送らない＝通知は鳴らない）');
+  const md=today.slice(5).replace('-','/').replace(/^0/,'').replace('/0','/');
+  ok(new RegExp('無料でご覧いただける10点・'+md.replace('/','\\/')).test(String(dc[0].body.content||'')),'★★★見出しの日付がその日（'+md+'）になる');
+  ok(r.same_prev===0&&!st1.hist[today].some((k)=>old.hist['2026-12-01'].indexOf(k)>=0)&&r.prev_day==='2026-12-01','★★★前の回（12/1 に出したまま残っていた10点）と同じ品は1つも無い（何日前に出した品でも、いま出している品は避ける）');
+  ok(!(await e.DB.prepare(`SELECT v FROM sync_state WHERE k='sub.free.kick'`).first()),'★★印は消す（同じ回を繰り返さない）');
+  const last=JSON.parse((await e.DB.prepare(`SELECT v FROM sync_state WHERE k='sub.free.last'`).first()).v);
+  ok(last.forced===true&&last.same_prev===0&&last.refill===0&&last.n===10&&!/ゲーム|4902370/.test(JSON.stringify(last)),'★★最後の回の控えは数だけ（商品名・JAN は控えない）');
+  /* ⚙を入にすれば、次の日からは毎朝の回が入れ替える。 */
+  await setCfg(e,{ subFreeOn:true });
+  dc=[];
+  /* 次の日の 10:00（日本時間）。入れ替えの時刻（8:30）を過ぎている。 */
+  const tomo10=Date.parse(today+'T00:00:00Z')-9*3600000+86400000+10*3600000;
+  r=await W.jobSubFreeTick(e,tomo10);
+  const st2=await stateOf(e);
+  ok(r.ok&&r.n===10&&st2.day!==today&&!st2.hist[st2.day].some((k)=>st1.hist[today].indexOf(k)>=0),'★★★⚙が入なら、次の日の朝に入れ替わる（前の日の10点は選ばない）');
+
+  /* 診断（数だけ）。 */
+  const D=await import('../proxy-sync/d1-diag.mjs');
+  const t=D.subFreeLookText({ subFreeOn:false, subFreeCh:'1234567890', subAutoOn:true, subAutoEvery:'week', subAutoWeekHour:12 },
+    [{ k:'sub.free', v:JSON.stringify(old) },{ k:'sub.free.last', v:JSON.stringify({ at:'2026-11-30T16:52:10Z', day:'2026-12-01', ok:true, n:10, posted:2, edited:0, fail:0, cand:60, band:36, recent:0 }) }],
+    [],'2026-12-06T01:00:00Z').join('\n');
+  console.log(t.split('\n').map((x)=>'   '+x).join('\n'));
+  ok(/毎日入れ替える」：切/.test(t)&&/出している日 2026-12-01（今日は 2026-12-06）/.test(t)&&/今日の入れ替えがまだです/.test(t)&&/1回も走っていません/.test(t),'★★★診断で原因が分かる（⚙の入／切・出している日・入れ替えの処理が走ったか）');
+  ok(/チャンネル …7890/.test(t)&&!/1234567890/.test(t)&&!/4902370/.test(t),'★★チャンネルは下4桁・品は数だけ');
+  ok(/'sub\.free\.kick'/.test(D.subFreeKickSql('x'))&&!/name|price/.test(D.Q_SUB_FREE_RUNS),'★いますぐ入れ替える印の SQL');
+  const wf=fs.readFileSync(new URL('../.github/workflows/deploy-pj-sync.yml',import.meta.url),'utf8');
+  ok(/sub_free_now:/.test(wf)&&/if: inputs\.sub_free_now && !inputs\.dry_run/.test(wf)&&/d1-diag\.mjs --sub-free-kick/.test(wf),'★★Actions から印を置ける（dry_run のときは置かない）');
+  const w=fs.readFileSync(new URL('../proxy-sync/worker.js',import.meta.url),'utf8');
+  ok(/try \{ await jobSubFreeKick\(env\); \}/.test(w),'★15分ごとの回が印を拾う');
 }
 T.done();

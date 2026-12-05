@@ -2000,6 +2000,8 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="chk cfgprice"><input type="checkbox" id="subFreeOn"><label for="subFreeOn" style="flex:1"><b>無料のチャンネルを毎日入れ替える</b>（切のあいだは自動では出しません）</label></div>
         <div class="row cfgprice"><label for="subFreeCh">無料のチャンネルID</label><input type="text" id="subFreeCh" value="" inputmode="numeric" style="flex:1"></div>
         <div class="row cfgprice"><label for="subFreeN">見せる数／前に出した品を出さない日数</label><input type="number" id="subFreeN" value="10" step="1" min="1" max="20" inputmode="numeric"><span class="unit">点</span><input type="number" id="subFreeGapDays" value="2" step="1" min="0" max="30" inputmode="numeric"><span class="unit">日</span></div>
+        <!-- 8.170（カジの依頼）前に出した品は、候補が足りるかぎり避ける（足りない日は前に出した品で埋める）。 -->
+        <div class="note2" id="subFreeGapNote" style="margin:0 0 6px"><b>毎朝入れ替えるには、上の「無料のチャンネルを毎日入れ替える」を入にしてください</b>（切のあいだは、最後に出した10点のまま値段だけが書き換わります）。前に出した品（<b>いま出している10点</b>と、その前の◯日ぶん）は、<b>候補が足りるかぎり</b>選びません。候補が少なくて10点に届かない日は、前に出した品のうち<b>出した日が古い品から</b>埋めます。在庫が無い品・粗利の目安がマイナスの品は選びません。</div>
         <!-- 8.134（カジの依頼）残り1の品は、見に来たころには売り切れていることが多いので出さない。 -->
         <div class="row cfgprice"><label for="subFreeLeftMin">残りがこの数以上の品だけ見せる</label><input type="number" id="subFreeLeftMin" value="2" step="1" min="1" max="99" inputmode="numeric"><span class="unit">点以上</span></div>
         <div class="row cfgprice"><label for="subFreeTopPct">外す割合：利益の上位／下位</label><input type="number" id="subFreeTopPct" value="20" step="5" min="0" max="90" inputmode="numeric"><span class="unit">%</span><input type="number" id="subFreeLowPct" value="20" step="5" min="0" max="90" inputmode="numeric"><span class="unit">%</span></div>
@@ -35033,7 +35035,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v421';   // sw.js の const V と必ず同じ値にする
+var APP_V='v422';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

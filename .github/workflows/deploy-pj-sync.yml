@@ -90,6 +90,11 @@ on:
         description: '会員のカードをいますぐ配る（モニター＝ライトと同じ品・一覧の書き換え・15分以内）'
         type: boolean
         default: false
+      # 8.170（カジの依頼）無料の10点を、次の朝を待たずに入れ替える（書き換えだけ・通知は鳴らない）。
+      sub_free_now:
+        description: '無料の10点をいますぐ入れ替える（その日の10点と日付に書き換える・15分以内）'
+        type: boolean
+        default: false
       # 8.129（カジの依頼）手で直した出品（自動で触らない）を登録する／出品の様子を見る。
       # ItemID（9〜14桁の数字）だけを拾う。ログに出すのは ItemID・数量・売値・配送ポリシー・カテゴリ番号だけ。
       hold_add:
@@ -287,6 +292,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node d1-diag.mjs --sub-kick
+
+      - name: 無料の10点をいますぐ入れ替える印を置く
+        if: inputs.sub_free_now && !inputs.dry_run
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node d1-diag.mjs --sub-free-kick
 
       - name: 手で直した出品（自動で触らない）を登録する
         if: inputs.hold_add != '' && !inputs.dry_run

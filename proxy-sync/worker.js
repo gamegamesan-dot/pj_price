@@ -20417,7 +20417,18 @@ async function subFreePlan(env, fc, day) {
     use.push(Object.assign({}, r, { left: left, profit: (net === null || net === undefined) ? null : Number(net) }));
   }
   const st = await subFreeState(env);
-  const pk = SUBFREE.pick(use.map((r) => ({ key: r.jan, profit: r.profit })), fc.opt, day, st.hist);
+  /* 8.170（カジの依頼）**いま出している10点**（控えの日の品）は、何日前に出したものでも「前の日に出した品」として避ける。
+     入れ替えが何日か止まっていたあと（⚙を切にしていた・手で1回だけ出した）でも、同じ品ばかりにならないように。
+     ⚙の日数が 0（避けない）のときは今までどおり。控え（hist）そのものは書き換えない。 */
+  const hist = Object.assign({}, st.hist);
+  const shown = String(st.day || "");
+  if (shown && shown !== day && Array.isArray(st.hist[shown]) && Number(fc.opt.gapDays) > 0) {
+    const y = SUBFREE.dayAdd(day, -1);
+    const u = (Array.isArray(hist[y]) ? hist[y] : []).map(String);
+    for (const k of st.hist[shown]) if (u.indexOf(String(k)) < 0) u.push(String(k));
+    hist[y] = u;
+  }
+  const pk = SUBFREE.pick(use.map((r) => ({ key: r.jan, profit: r.profit })), fc.opt, day, hist);
   const by = {};
   for (const r of use) by[r.jan] = r;
   return { pick: pk, rows: pk.picked.map((k) => by[k]).filter(Boolean), cand: use.length, few: few, neg: neg,
@@ -20530,6 +20541,15 @@ async function jobSubFree(env, opt) {
     await stateSet(env, SUB_FREE_KEY, JSON.stringify({ ch: fc.ch, msgs: ids, day: res.fail ? String(st.day || "") : res.day,
       hist: hist, at: nowIso() })).run();
     res.n = cards.length; res.cand = plan.cand; res.band = plan.pick.band; res.recent = plan.pick.recent;
+    /* 8.170 診断で分かるように控える（数だけ）：前に出した品で埋めた数・粗利がマイナスで外した数・前の回と同じ品の数。 */
+    res.refill = Number(plan.pick.refill) || 0; res.neg = Number(plan.neg) || 0; res.few = Number(plan.few) || 0;
+    {
+      const prevDay = String(st.day || "");
+      const prev = (prevDay && prevDay !== res.day && Array.isArray(st.hist[prevDay])) ? st.hist[prevDay].map(String) : [];
+      res.prev_day = prevDay;
+      res.same_prev = plan.pick.picked.filter((k) => prev.indexOf(String(k)) >= 0).length;
+    }
+    res.at = nowIso(); res.forced = !!o.force; if (o.kick) res.kick = String(o.kick).slice(0, 30);
     res.ok = !res.fail;
     run.notes.push("無料の" + res.n + "点：新しく " + res.posted + "・書き換え " + res.edited + "・失敗 " + res.fail);
   } catch (e) {
@@ -20541,6 +20561,18 @@ async function jobSubFree(env, opt) {
   }
   if (res.fail) await notify(env, run, "⚠ 無料のチャンネルの商品を出せませんでした（" + (res.why || "") + "）", { ops: true });
   return res;
+}
+/* ===== 8.170（カジの依頼）Actions の「無料の10点をいますぐ入れ替える」の印 =====
+   次の朝を待たずに、その日の10点と見出しの日付に入れ替える（⚙ subFreeOn が切でも動く・書き換えだけ）。
+   印（sync_state 'sub.free.kick'）は始める前に消す（失敗しても同じ回を繰り返さない）。
+   結果は jobSubFree が 'sub.free.last' に控える（件数だけ・商品名は控えない）。 */
+const SUB_FREE_KICK = "sub.free.kick";
+async function jobSubFreeKick(env) {
+  let k = "";
+  try { k = String(await stateGet(env, SUB_FREE_KICK) || ""); } catch (e) { k = ""; }
+  if (!k) return { ok: true, skip: "no_kick" };
+  try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(SUB_FREE_KICK).run(); } catch (e) {}
+  return await jobSubFree(env, { force: true, kick: k });
 }
 /* 15分ごとの回：入れ替えの時刻（毎朝の配信の30分前）を過ぎて、まだその日に出していなければ出す。 */
 async function jobSubFreeTick(env, nowMs) {
@@ -28528,6 +28560,8 @@ export default {
         try { await jobShopDiscountKick(env); } catch (e) { /* 止めない */ }
         /* 8.132 無料のチャンネルの10点（毎朝の配信の30分前に入れ替える・⚙が切なら何もしない）。 */
         try { await jobSubFreeTick(env); } catch (e) { /* 止めない */ }
+        /* 8.170 Actions の「無料の10点をいますぐ入れ替える」の印があれば（無ければ何もしない）。 */
+        try { await jobSubFreeKick(env); } catch (e) { /* 止めない */ }
         /* 8.131 Actions の「配送ポリシーを書き換える」の印があれば（無ければ何もしない）。 */
         try { await jobShipPolicyKick(env); } catch (e) { /* 止めない */ }
         /* 8.130 Actions の「出品の様子を見る」の印があれば（無ければ何もしない）。 */
@@ -28678,7 +28712,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

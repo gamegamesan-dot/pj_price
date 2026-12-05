@@ -207,6 +207,62 @@ export function subNegLookText(o) {
   if ((x.items || []).length > 60) out.push("ほか " + ((x.items || []).length - 60) + "件");
   return out;
 }
+/* ===== 8.170 無料の10点（毎朝の入れ替えの様子・数だけ）=====
+   ⚙（入／切・チャンネルは下4桁・入れ替えの時刻の元）と、控え（sync_state 'sub.free'・'sub.free.last'）、
+   実行の記録（sync_runs の sub-free）を読む。商品名・JAN・値段は出さない（品は数だけ）。 */
+export const Q_SUB_FREE =
+  "SELECT k, v, updated_at FROM sync_state WHERE k IN ('sub.free','sub.free.last','sub.free.kick','sub.neg.free')";
+export const Q_SUB_FREE_RUNS =
+  "SELECT kind, started_at, errors, note FROM sync_runs WHERE kind IN ('sub-free','sub-free-retext') ORDER BY id DESC LIMIT 12";
+export function subFreeKickSql(at) {
+  const q = (x) => "'" + String(x).replace(/'/g, "''") + "'";
+  return "INSERT INTO sync_state (k,v,updated_at) VALUES ('sub.free.kick'," + q(at) + ","
+    + q(at) + ") ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
+}
+export function subFreeLookText(set, rows, runs, nowIso) {
+  const o = set || {};
+  const out = [];
+  const on = !!o.subFreeOn;
+  const ch = String(o.subFreeCh == null ? "" : o.subFreeCh).replace(/\D/g, "");
+  out.push("⚙「無料のチャンネルを毎日入れ替える」：" + (on ? "入" : "切（切のあいだは自動では入れ替えません）")
+    + "・チャンネル …" + (ch ? clean(ch.slice(-4), 4) : "（空）"));
+  out.push("入れ替えの時刻の元：自動配信 " + (o.subAutoOn ? "入" : "切") + "・" + (String(o.subAutoEvery || "") === "week" ? "毎週" : "毎日")
+    + "・時刻（毎日）" + clean(String(o.subAutoHours == null ? "" : o.subAutoHours), 30) + "・時刻（毎週）" + clean(String(o.subAutoWeekHour == null ? "" : o.subAutoWeekHour), 4)
+    + "・手の配信の時刻 " + clean(String(o.subHour == null ? "" : o.subHour), 4) + "（その30分前に入れ替える）");
+  const by = {};
+  for (const r of (rows || [])) by[String(r.k)] = r;
+  let st = null, last = null;
+  try { st = JSON.parse(String((by["sub.free"] || {}).v || "null")); } catch (e) { st = null; }
+  try { last = JSON.parse(String((by["sub.free.last"] || {}).v || "null")); } catch (e) { last = null; }
+  const today = new Date(Date.parse(nowIso || new Date().toISOString()) + 9 * 3600000).toISOString().slice(0, 10);
+  if (!st) out.push("控え（いま出している10点）：まだありません");
+  else {
+    const hist = (st.hist && typeof st.hist === "object") ? st.hist : {};
+    const days = Object.keys(hist).sort();
+    out.push("控え：出している日 " + clean(String(st.day || ""), 10) + "（今日は " + today + "）・メッセージ "
+      + (Array.isArray(st.msgs) ? st.msgs.filter(Boolean).length : 0) + "通・チャンネル …" + clean(String(st.ch || "").slice(-4), 4)
+      + "・最後に書いた " + clean(String(st.at || ""), 20));
+    out.push("出した日ごとの品の数：" + (days.length ? days.map((d) => clean(d, 10) + "＝" + (Array.isArray(hist[d]) ? hist[d].length : 0) + "点").join("・") : "（なし）"));
+    if (String(st.day || "") && String(st.day) !== today)
+      out.push("⚠ 今日の入れ替えがまだです（出している日が今日ではありません）");
+  }
+  if (by["sub.free.kick"]) out.push("いますぐ入れ替える印：残っています（まだ拾われていません）" + clean(String(by["sub.free.kick"].v || ""), 30));
+  if (!last) out.push("最後の回：記録がありません");
+  else out.push("最後の回：" + clean(String(last.at || ""), 20) + " 日付 " + clean(String(last.day || ""), 10)
+    + (last.skip ? ("・しなかった（" + clean(String(last.skip), 20) + "）") : "")
+    + "・" + (last.ok ? "できた" : "できなかった") + "・出した " + (Number(last.n) || 0) + "点（新しく送った " + (Number(last.posted) || 0)
+    + "通・書き換えた " + (Number(last.edited) || 0) + "通・失敗 " + (Number(last.fail) || 0) + "）"
+    + "・候補 " + (Number(last.cand) || 0) + "件（真ん中 " + (Number(last.band) || 0) + "件・前の日までに出した " + (Number(last.recent) || 0) + "件）"
+    + (last.refill !== undefined ? ("・前に出した品で埋めた " + (Number(last.refill) || 0) + "点") : "")
+    + (last.same_prev !== undefined ? ("・前の回（" + clean(String(last.prev_day || ""), 10) + "）と同じ品 " + (Number(last.same_prev) || 0) + "点") : "")
+    + (last.neg !== undefined ? ("・粗利がマイナスで外した " + (Number(last.neg) || 0) + "件") : "")
+    + (last.forced ? "・いますぐ入れ替え" : "")
+    + (last.error ? ("・エラー：" + clean(String(last.error), 120)) : "") + (last.why ? ("・" + clean(String(last.why), 80)) : ""));
+  if (!(runs || []).length) out.push("実行の記録（sub-free）：ありません（入れ替えの処理が1回も走っていません）");
+  else for (const r of runs) out.push("RUN " + clean(String(r.kind || ""), 20) + " " + clean(String(r.started_at || ""), 20)
+    + " エラー " + (Number(r.errors) || 0) + " " + clean(String(r.note || ""), 80));
+  return out;
+}
 export const Q_SUB_KICK =
   "SELECT k, v, updated_at FROM sync_state WHERE k IN ('sub.kick','sub.kick.last')";
 /* Amazon の値段で、カートが新品の最安値より大きく下のまま残っている行の数（直したら 0）。 */
@@ -978,6 +1034,16 @@ function main() {
       : ("印を置けませんでした（終了コード " + r.status + "）"));
     if (r.status !== 0) process.exit(1);
   }
+  if (args.includes("--sub-free-kick")) {
+    const now = new Date().toISOString();
+    const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+      local ? "--local" : "--remote", "--command", subFreeKickSql(now)],
+      { encoding: "utf8", windowsHide: true });
+    console.log(r.status === 0
+      ? ("無料の10点をいますぐ入れ替える印を置きました（" + now + "）。pj-sync の15分ごとの回が拾います。")
+      : ("印を置けませんでした（終了コード " + r.status + "）"));
+    if (r.status !== 0) process.exit(1);
+  }
   if (args.includes("--sub-kick")) {
     const now = new Date().toISOString();
     const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
@@ -1084,6 +1150,15 @@ function main() {
       const nr = q(Q_SUB_NEG);
       if (!nr.ok) console.log("読めませんでした：" + clean(nr.err, 200));
       else for (const line of subNegLookText(subNegLook(nr.rows, set1))) console.log(line);
+    }
+    {
+      console.log("\n=== 8.170 無料の10点（毎朝の入れ替えの様子・数だけ）===");
+      const st2 = q(Q_X);
+      let set2 = {};
+      try { set2 = (JSON.parse(((st2.rows || [])[0] || {}).v || "{}").settings) || {}; } catch (e) { set2 = {}; }
+      const fr = q(Q_SUB_FREE), rr = q(Q_SUB_FREE_RUNS);
+      if (!fr.ok) console.log("読めませんでした：" + clean(fr.err, 200));
+      else for (const line of subFreeLookText(set2, fr.rows, rr.ok ? rr.rows : [], new Date().toISOString())) console.log(line);
     }
     const k = q(Q_SUB_KICK);
     console.log("\n=== いますぐ配るの記録（数だけ）===");

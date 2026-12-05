@@ -77,8 +77,36 @@
     for (var j = arr.length - 1; j > 0; j--) {
       var x = Math.floor(rnd() * (j + 1)), t = arr[j]; arr[j] = arr[x]; arr[x] = t;
     }
-    var picked = arr.slice(0, Math.max(0, num(o.n)));
+    var want = Math.max(0, num(o.n));
+    var picked = arr.slice(0, want);
+    /* 8.170（カジの依頼）前の日までに出した品は**候補が足りるかぎり**避ける。
+       足りないとき（真ん中の品が少ない）は、前に出した品で埋める（出した日が古い品から・同じ日の中は日付で決まる並び）。
+       v421 までは埋めなかったので、候補が少ない日は10点に届かなかった。 */
+    var refill = 0;
+    if (picked.length < want) {
+      var lastDay = {};
+      for (var d2 = 1; d2 <= num(o.gapDays); d2++) {
+        var k2 = dayAdd(day, -d2), a2 = h[k2] || [];
+        for (var i2 = 0; i2 < a2.length; i2++) if (!lastDay[s(a2[i2])]) lastDay[s(a2[i2])] = k2;   // いちばん最近に出した日
+      }
+      var order = {};
+      var seq = band.filter(function (r) { return recent[s(r.key)]; })
+        .slice().sort(function (x1, y1) { return s(x1.key) < s(y1.key) ? -1 : 1; });
+      for (var j2 = seq.length - 1; j2 > 0; j2--) {
+        var x2 = Math.floor(rnd() * (j2 + 1)), t2 = seq[j2]; seq[j2] = seq[x2]; seq[x2] = t2;
+      }
+      for (var q2 = 0; q2 < seq.length; q2++) order[s(seq[q2].key)] = q2;
+      seq.sort(function (x1, y1) {
+        var dx = s(lastDay[s(x1.key)]), dy = s(lastDay[s(y1.key)]);
+        if (dx !== dy) return dx < dy ? -1 : 1;                 // 出した日が古い品が先
+        return order[s(x1.key)] - order[s(y1.key)];
+      });
+      var add = seq.slice(0, want - picked.length);
+      refill = add.length;
+      picked = picked.concat(add);
+    }
     return { picked: picked.map(function (r) { return s(r.key); }), total: total, top: top, low: low,
+             refill: refill,
              band: band.length, recent: band.length - cand.length,
              from: band.length ? band[band.length - 1].profit : null, to: band.length ? band[0].profit : null };
   }
