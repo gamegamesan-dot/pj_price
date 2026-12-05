@@ -13874,10 +13874,8 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
     const mid = was ? String(was.msg_id || "") : "";
     const old = (was && mid) ? was : null;
     const goneCard = !!(was && !mid);
-    /* 8.169 粗利の目安がマイナスの品は、どのプランにも**新しく出さない**
-       （出ているカードは下で「いまは仕入れ対象外です」に書き換える）。 */
+    /* 8.169 粗利の目安がマイナスの品（出ているカードは下で「いまは仕入れ対象外です」に書き換える）。 */
     const neg = subNegOut(r, cfg);
-    if (!old && neg) { negNew++; continue; }
     /* 8.137（カジの依頼）全件のチャンネルは、粗利の目安が⚙の下限（既定 ¥300）に満たない品・分からない品を
        **新しく出さない**（出ているカードは書き換える）。 */
     if (!old && SUBPLAN.isAll(plan.key)) {
@@ -13890,6 +13888,9 @@ function subPick(rows, plan, sent, reform, cfg, skip, redoAt, ex) {
          送り方を実額に合わせれば（⚙「箱ものは送料用の重さで実額を取る」）戻る。 */
       if (subShipInfo(r, cfg || {}).short) { shipShort++; continue; }
     }
+    /* 8.169 粗利の目安がマイナスの品は、どのプランにも**新しく出さない**。
+       全件のチャンネルは、上の粗利の下限で先に外れる（「粗利が足りない」の件数は今までどおり）。 */
+    if (!old && neg) { negNew++; continue; }
     /* 8.80 MW で在庫が切れた品・Shopify の在庫を戻せなかった品は完売。 */
     const mwOut = subMwOut(r, cfg) || !!((e.out || {})[String(r.jan)]);
     /* 8.80 まだ出していない品のうち、配信前のチェックで止めた行と

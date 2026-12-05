@@ -154,7 +154,7 @@ console.log('=== ⑤ 配信・一覧・片づけ・カードの書き換え ==='
   dc=[];
   const pl=await api('/sub/plan');
   const pa=(pl.plans||[]).filter((p)=>p.key==='all')[0]||{};
-  ok(pa.neg_out===1&&pa.neg_new===1,'★★予定に「仕入れ対象外のカード 1・マイナスで新しく出さない 1」');
+  ok(pa.neg_out===1&&(pa.neg_new+pa.low_gross)===1,'★★予定に「仕入れ対象外のカード 1」・新しく出さない 1（全件のチャンネルは、粗利の下限の件数に入る）');
   await api('/sub/send',{ approve:true });
   ok(!(await postOf(jd)),'★★★粗利の目安がマイナスの品は、新しく出さない');
   const mb=String((await postOf(Jn.b)).msg_id);
