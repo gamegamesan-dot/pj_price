@@ -6155,7 +6155,9 @@ const MW_LIST_MAX = 500;               // 候補一覧で**1回に**返す行数
                                        // 8.84：500件より先は offset で続きを読む
                                        // （1回の返事を大きくしすぎないため、
                                        //  1回ぶんの上限は 500 のままにする）
-const MW_STOCK_MIN = 5;                // MW在庫の下限の既定（7.74）
+const MW_STOCK_MIN = 5;
+/* 8.176 在庫CSVに出てこない MW の品を手で足した行（mw_stock の社の欄）。仕入れ元の名前ではない。 */
+const MW_MANUAL_SHA = "手動";                // MW在庫の下限の既定（7.74）
 /* ---- eBay の相場（4章の6・7.62）---- */
 const MW_MKT_MAX = 120;                // 1回に調べる JAN の数（＝Browse の呼び出し回数）
                                        // 60秒の上限でだいたいこの数まで進む
@@ -8042,7 +8044,8 @@ async function mwStockPut(env, body) {
       const a = await env.DB.prepare(
         `SELECT COUNT(*) AS n FROM mw_stock WHERE seen_at=?1`).bind(at).first();
       const b = await env.DB.prepare(
-        `SELECT COUNT(*) AS n FROM mw_stock WHERE gone_at IS NULL`).first();
+        /* 8.176 手動追加の行（sha='手動'）は CSV に出てこないので数えない。 */
+        `SELECT COUNT(*) AS n FROM mw_stock WHERE gone_at IS NULL AND sha <> '${MW_MANUAL_SHA}'`).first();
       const seen = Number((a && a.n) || 0);      // 今回の取り込みに現れた行
       const live = Number((b && b.n) || 0);      // いま生きている行（今回ぶんを含む）
       res.seen = seen;
@@ -8060,7 +8063,7 @@ async function mwStockPut(env, body) {
           try {
             const g0 = await env.DB.prepare(
               `SELECT jan,sha,idx,stock FROM mw_stock
-                WHERE gone_at IS NULL AND seen_at<>?1 LIMIT ${MOVE_MAX}`)
+                WHERE gone_at IS NULL AND seen_at<>?1 AND sha <> '${MW_MANUAL_SHA}' LIMIT ${MOVE_MAX}`)
               .bind(at).all();
             const mv2 = ((g0 && g0.results) || []).map((y) => {
               const prev = Math.max(0, Number(y.stock) || 0);
@@ -8081,7 +8084,8 @@ async function mwStockPut(env, body) {
           }
         }
         const g = await d1Retry(run, () => env.DB.prepare(
-          `UPDATE mw_stock SET gone_at=?1 WHERE gone_at IS NULL AND seen_at<>?1`)
+          /* 8.176 手動追加の行は欠品にしない（⚙・停止・CSV に出てきたかで mwManualSync が決める）。 */
+          `UPDATE mw_stock SET gone_at=?1 WHERE gone_at IS NULL AND seen_at<>?1 AND sha <> '${MW_MANUAL_SHA}'`)
           .bind(at).run());
         res.gone = Number((g && g.meta && g.meta.changes) || 0);
       }
@@ -8126,6 +8130,8 @@ async function mwStockPut(env, body) {
         `WITH w AS (
            SELECT id FROM (
              SELECT id, ROW_NUMBER() OVER (PARTITION BY jan ORDER BY
+               /* 8.176 在庫CSVの行があれば、手動追加の行より先（手動の行が無い JAN では順は変わらない）。 */
+               CASE WHEN sha = '${MW_MANUAL_SHA}' THEN 1 ELSE 0 END,
                CASE WHEN COALESCE(ship_days,99)<=${MW_SHIP_OK} THEN 0 ELSE 1 END,
                COALESCE(wholesale,999999999) ASC,
                COALESCE(stock,0) DESC,
@@ -8136,6 +8142,8 @@ async function mwStockPut(env, body) {
          UPDATE mw_stock
             SET pick = CASE WHEN id IN (SELECT id FROM w) THEN 1 ELSE 0 END
           WHERE pick <> CASE WHEN id IN (SELECT id FROM w) THEN 1 ELSE 0 END`).run());
+      /* 8.176 CSV に同じ JAN が出てきた手動追加の行を無効にする（CSV を優先）。 */
+      try { await mwManualSync(env, run); } catch (e) { run.notes.push("mw-manual: " + String((e && e.message) || e).slice(0, 120)); }
       const pkn = await d1Retry(run, () => env.DB.prepare(
         `SELECT COUNT(*) AS n FROM mw_stock WHERE pick=1`).first());
       res.picked = Number((pkn && pkn.n) || 0);
@@ -9582,8 +9590,15 @@ async function mwScanAsin(env, run, o, dl) {
   /* ランキングと商品名は動くので、**3日ごとに引き直す**（7.91）。
      大分類の順位（displayGroupRanks）を既存の行に埋めるためにも要る。 */
   const oldAt = new Date(Date.now() - MW_AMZ_TTL_D * 86400000).toISOString();
+  /* 8.176 手動追加のときは、その JAN だけを**いま**引き直す（欠品・24時間の待ちに関係なく）。 */
+  const only = (Array.isArray(o.jans) ? o.jans : []).map((x) => String(x || "").replace(/\D/g, "")).filter(Boolean).slice(0, 20);
   /* ⚠ 素の `?` だけ（7.76 の穴）。文に出てくる順で渡す。 */
-  const pick = await env.DB.prepare(
+  const pick = only.length ? await env.DB.prepare(
+    `SELECT j.jan AS jan, a.asin AS had, m.asin AS picked, m.picked_at AS picked_at
+       FROM (SELECT jan FROM (${only.map(() => "SELECT ? AS jan").join(" UNION ALL ")})) j
+       LEFT JOIN mw_amz a ON a.jan = j.jan
+       LEFT JOIN jan_map m ON m.jan = j.jan`).bind(...only).all()
+  : await env.DB.prepare(
     `SELECT s.jan AS jan, a.asin AS had,
             m.asin AS picked, m.picked_at AS picked_at
        FROM mw_stock s
@@ -9712,7 +9727,7 @@ async function mwScanPrice(env, run, o, dl) {
   const limit = Math.max(1, Math.min(MW_AMZ_MAX, mwNum(o.limit) || MW_AMZ_MAX));
   const q = mwWhere(o);
   /* cond は mw_stock にも mw_restrict にもあるので、修飾しないと落ちる。 */
-  const w = q.w.replace(/\b(gone_at|pick|kishu|cond|ship_days|stock|note)\b/g, "s.$1");
+  const w = q.w.replace(/\b(gone_at|pick|kishu|cond|ship_days|stock|note|jan)\b/g, "s.$1");
   /* ⚠ 番号付きの ?N は使わない（7.76 の穴）。素の `?` だけ、文に出てくる順。
      7.128：時刻は**文字で埋め込む**（素の `?` を増やさないため。
      値は Date から作るので外から混ぜられる余地はない）。 */
@@ -9750,7 +9765,7 @@ async function mwScanPrice(env, run, o, dl) {
      COALESCE(MAX(a.price_at),'') ASC, a.jan ASC`;
   const sql = (redOnly) =>
     `SELECT a.jan AS jan, a.asin AS asin, MAX(a.price_at) AS pat
-       FROM mw_stock s
+       FROM ${mwSrc(o)} s
        JOIN mw_amz a ON a.jan = s.jan AND COALESCE(a.asin,'') <> ''
        LEFT JOIN mw_buy b ON b.jan = s.jan
        LEFT JOIN mw_restrict r ON r.asin = a.asin AND r.cond = '${MW_RST_COND}'
@@ -9847,7 +9862,7 @@ async function mwScanFee(env, run, o, dl) {
   const st = { need: 0, done: 0, ok_n: 0, ng: 0, calls: 0, left: 0, stopped: "",
                whys: {} };
   const q0 = mwWhere(o);
-  const w = q0.w.replace(/\b(gone_at|pick|kishu|cond|ship_days|stock|note)\b/g, "s.$1");
+  const w = q0.w.replace(/\b(gone_at|pick|kishu|cond|ship_days|stock|note|jan)\b/g, "s.$1");
   const old = new Date(Date.now() - MW_FEE_TTL_D * 86400000).toISOString();
   /* 7.129（【V の続き】の4）**切り分けが済んだ行は毎回取り直さない**。
      FBA の見積もりが出せない行（fba_ng）を毎回聞きに行くと、
@@ -9870,7 +9885,7 @@ async function mwScanFee(env, run, o, dl) {
            OR abs(COALESCE(a.fee_base,0) - a.price) > a.price * ${MW_FEE_DIFF})`;
   try {
     const c = await env.DB.prepare(
-      `SELECT COUNT(*) AS n FROM mw_stock s JOIN mw_amz a ON a.jan = s.jan
+      `SELECT COUNT(*) AS n FROM ${mwSrc(o)} s JOIN mw_amz a ON a.jan = s.jan
         WHERE ${w} AND ${cond}`).bind(...q0.bind, old).first();
     st.need = Number((c && c.n) || 0);
   } catch (e) { run.notes.push("手数料：件数が数えられません " + e.message); }
@@ -9880,7 +9895,7 @@ async function mwScanFee(env, run, o, dl) {
   const take = Math.min(st.need, calls * MW_FEE_BATCH);
   const q = await env.DB.prepare(
     /* まだ一度も取っていない行 → 失敗した行 → 古い行 の順。 */
-    `SELECT a.asin AS asin, a.price AS price FROM mw_stock s
+    `SELECT a.asin AS asin, a.price AS price FROM ${mwSrc(o)} s
        JOIN mw_amz a ON a.jan = s.jan
       WHERE ${w} AND ${cond}
       GROUP BY a.asin
@@ -10411,7 +10426,7 @@ async function jobMwDrop(env, opt) {
       const marks = part.map(() => "?").join(",");
       const a = await env.DB.prepare(
         `SELECT jan, sha, name, wholesale, stock, ship_days, gone_at, list_price
-           FROM mw_stock WHERE pick=1 AND jan IN (${marks})`).bind(...part).all();
+           FROM mw_stock WHERE pick=1 AND sha <> '${MW_MANUAL_SHA}' AND jan IN (${marks})`).bind(...part).all();
       for (const x of (a && a.results) || []) mwBy[x.jan] = x;
       const b = await env.DB.prepare(
         `SELECT jan, low, low_any, n FROM mw_market WHERE jan IN (${marks})`)
@@ -11135,7 +11150,7 @@ async function mwRestrictRun(env, body, opt) {
     const q = mwWhere(o);
     /* mw_stock の列だと決めておく。cond は mw_restrict にもあるので、
        修飾しないと「あいまいな列名」で落ちる（mwAmzList と同じ処理）。 */
-    const w = q.w.replace(/\b(gone_at|pick|kishu|cond|ship_days|stock|note)\b/g, "s.$1");
+    const w = q.w.replace(/\b(gone_at|pick|kishu|cond|ship_days|stock|note|jan)\b/g, "s.$1");
     const okOld = new Date(Date.now() - MW_RST_TTL_D * 86400000).toISOString();
     const badOld = new Date(Date.now() - MW_RST_BAD_TTL_D * 86400000).toISOString();
     /* ⚠ ここは **番号付きの ?N を使わない**。
@@ -11145,7 +11160,7 @@ async function mwRestrictRun(env, body, opt) {
        素の `?` だけにして、**文に出てくる順**で渡す。 */
     const pick = await env.DB.prepare(
       `SELECT a.asin AS asin, r.checked_at AS checked_at
-         FROM mw_stock s
+         FROM ${mwSrc(o)} s
          JOIN mw_amz a ON a.jan = s.jan AND COALESCE(a.asin,'')<>''
          LEFT JOIN mw_restrict r ON r.asin = a.asin AND r.cond = ?
         WHERE ${w}
@@ -12376,6 +12391,7 @@ async function subRows(env, cfg) {
             b.put_at AS put_at, ${visCol} AS shop_vis,
             s.kishu AS kishu, s.name AS mw_name, s.stock AS stock,
             s.list_price AS list_price, s.wholesale AS wholesale, ${msq.col}
+            ${await mwManualMoqCol(env, "s")}
             /* 8.28（カジの依頼1）配る前の見落としを拾うため、
                MW の欠品（CSV から消えた行）も返す。 */
             s.gone_at AS gone_at,
@@ -12418,6 +12434,8 @@ function subRowMap(r, cfg) {
   const ngOf = (nm) => sgOpt ? SHIPGUESS.ngOf(nm, sgOpt) : "";
   return {
     jan: String(r.jan || ""),
+    /* 8.176 手動追加の品の最低購入数（表示用・判定には使わない）。ほかの品は 0。 */
+    moq: Math.max(0, Math.round(Number(r.moq) || 0)),
     name: String(r.amz_name || r.mw_name || ""),
     /* 8.156 Amazon の名前が英語だけの品を確かめる MW の名前（Amazon の名前を使っている行だけ・運営の判定用）。 */
     name_alt: String(r.amz_name || "") ? String(r.mw_name || "") : "",
@@ -16116,7 +16134,7 @@ async function jobSubNeg(env, opt) {
    NG 語）と同じ（毎時37分の取り直しが見ている行と同じ集まり）。
    画面の案は「いま一覧に出ている行」だったが、pj-sync は端末の絞り込みを
    知らないので、**条件に合う行ぜんぶ**から選ぶ。 */
-async function subAutoCands(env, cfg, st) {
+async function subAutoCands(env, cfg, st, opt) {
   const q0 = mwWhere(amzPickOpt(st));
   const w = q0.w.replace(
     /\b(gone_at|pick|kishu|cond|ship_days|stock|note)\b/g, "s.$1");
@@ -16148,6 +16166,7 @@ async function subAutoCands(env, cfg, st) {
               COALESCE(u.grades,'') AS grades, u.loaded_at AS loaded_at,
               u.put_at AS put_at, ${shopCol} ${visCol}
               s.kishu AS kishu, s.name AS mw_name, s.stock AS stock,
+              ${await mwManualMoqCol(env, "s")}
               s.gone_at AS gone_at, s.wholesale AS wholesale, s.note AS note,
               s.list_price AS list_price, ${msq.col}
               a.asin AS asin, a.name AS amz_name, a.price AS amz_price,
@@ -16164,7 +16183,7 @@ async function subAutoCands(env, cfg, st) {
                 WHERE o.jan = s.jan) AS sold,
               COALESCE(i.ok_n,0) AS pics_ok, COALESCE(b.qty,0) AS buy_qty,
               r.state AS rst${mvq.cols}
-         FROM mw_stock s JOIN mw_amz a ON a.jan = s.jan${msq.join}
+         FROM ${mwSrc(opt)} s JOIN mw_amz a ON a.jan = s.jan${msq.join}
               LEFT JOIN mw_sub u ON u.jan = s.jan
               LEFT JOIN mw_buy b ON b.jan = s.jan
               LEFT JOIN mw_restrict r ON r.asin = a.asin AND r.cond = 'new_new'
@@ -16321,6 +16340,228 @@ function subAutoCtx(st, cfg, day) {
     sale: mwSaleWords(st), needPic: cfg.autoPic,
   };
 }
+/* ===== 8.176（カジの依頼）在庫CSVに出てこない MW の品を手で足す =====
+   mw_manual に JAN・卸値（税抜）・最低購入数（MOQ）・在庫数・機種・メモを持つ。
+   ⚙「手動追加の商品を配信候補に含める」（mwManualOn・既定 切）が入で、停止していなくて、
+   在庫CSV にその JAN の生きた行が無いときだけ、mw_stock に**社＝「手動」の行**を1つ置く（pick=1）。
+   そうすると配信の判定（候補の条件・gate・whyNot）はふだんの品と同じ式を通る。
+     ・⚙が切・停止・削除 → その行を欠品にする（gone_at・pick=0）＝配信の候補から外れる（切のあいだは何も変わらない）
+     ・在庫CSV に同じ JAN が出てきた → CSV を優先し、手動の行は無効（csv_at）にして欠品にする
+     ・在庫CSV の取り込みは手動の行を欠品にしない（mwStockPut）。eBay 無在庫（jobMwDrop）は手動の行を使わない
+   MOQ は表示用（カードの「最低購入数」）。判定には使わない。メモは運営だけ（カード・Shopify には出さない）。 */
+async function mwManualOk(env) { return await colOk(env, "mw_manual", "moq"); }
+async function mwManualOn(env) {
+  try { return !!((await settingsGet(env)).settings || {}).mwManualOn; } catch (e) { return false; }
+}
+/* 8.176 「入にしたら」の判定と、⚙が切のときの値段の取り直しに使う**仮の1行**（MW の表には書かない）。
+   o.virt = { jan, kishu, wholesale, stock }。値は数字・JAN の数字・機種（' を逃がす）だけを埋め込む。 */
+function mwVirtSrc(v) {
+  const j = String((v || {}).jan || "").replace(/\D/g, "").slice(0, 13);
+  const k = String((v || {}).kishu || "").replace(/[\u0000-\u001f]/g, "").slice(0, 40).replace(/'/g, "''");
+  const w = Math.max(0, Math.round(Number((v || {}).wholesale) || 0));
+  const n = Math.max(1, Math.round(Number((v || {}).stock) || 0) || 1);
+  return `(SELECT 0 AS id, '${j}' AS jan, '${MW_MANUAL_SHA}' AS sha, 0 AS idx, '${k}' AS kishu,
+            COALESCE((SELECT x.name FROM mw_amz x WHERE x.jan = '${j}'), '') AS name, 0 AS list_price,
+            '新品' AS cond, ${w} AS wholesale, ${n} AS stock, '' AS note, '手動追加' AS ship_text, 0 AS ship_days,
+            1 AS pick, NULL AS gone_at, NULL AS back_at, '' AS seen_at, '' AS created_at)`;
+}
+function mwSrc(o) { return (o && o.virt) ? mwVirtSrc(o.virt) : "mw_stock"; }
+/* 会員のカードに出す最低購入数の列（手動の行だけ・表が無い D1 では 0）。 */
+async function mwManualMoqCol(env, al) {
+  return (await mwManualOk(env))
+    ? `(SELECT mm.moq FROM mw_manual mm WHERE mm.jan = ${al}.jan AND ${al}.sha = '${MW_MANUAL_SHA}') AS moq,`
+    : "0 AS moq,";
+}
+function mwManualJan(v) {
+  const d = String(v == null ? "" : v).replace(/\D/g, "");
+  return /^(\d{8}|\d{13})$/.test(d) ? d : "";
+}
+/* mw_manual → mw_stock の手動の行。返り { live, off, csv }。 */
+async function mwManualSync(env, run) {
+  const res = { live: 0, off: 0, csv: 0 };
+  if (!(await mwManualOk(env))) return res;
+  const on = await mwManualOn(env);
+  const now = nowIso();
+  const q = await env.DB.prepare(`SELECT * FROM mw_manual ORDER BY jan`).all();
+  const rows = (q && q.results) || [];
+  const want = {};
+  for (const m of rows) {
+    const jan = String(m.jan || "");
+    const csv = await env.DB.prepare(
+      `SELECT 1 AS x FROM mw_stock WHERE jan = ?1 AND sha <> '${MW_MANUAL_SHA}' AND gone_at IS NULL LIMIT 1`).bind(jan).first();
+    if (csv && !String(m.csv_at || "")) {
+      await env.DB.prepare(`UPDATE mw_manual SET csv_at = ?2, live = 0, at = ?2 WHERE jan = ?1`).bind(jan, now).run();
+      m.csv_at = now; res.csv++;
+      if (run) run.notes.push("手動追加 …" + jan.slice(-4) + "：在庫CSV に出てきたので無効にしました（CSV を優先）");
+    }
+    const ok = on && String(m.state || "") === "on" && !String(m.csv_at || "") && !csv;
+    if (!ok) continue;
+    want[jan] = 1;
+    const a = await env.DB.prepare(`SELECT name FROM mw_amz WHERE jan = ?1`).bind(jan).first();
+    const stock = Math.max(1, Math.round(Number(m.stock) || 0) || 1);
+    await env.DB.prepare(
+      `INSERT INTO mw_stock (jan, sha, idx, kishu, name, list_price, release, cond, wholesale, stock, note,
+                             ship_text, ship_days, row_hash, pick, seen_at, gone_at, created_at)
+       VALUES (?1, '${MW_MANUAL_SHA}', 0, ?2, ?3, 0, '', '新品', ?4, ?5, '', '手動追加', 0, 'manual', 1, ?6, NULL, ?6)
+       ON CONFLICT(jan, sha, idx) DO UPDATE SET kishu = excluded.kishu,
+         name = COALESCE(NULLIF(excluded.name,''), mw_stock.name), wholesale = excluded.wholesale,
+         stock = excluded.stock, pick = 1, seen_at = excluded.seen_at, gone_at = NULL`)
+      .bind(jan, String(m.kishu || ""), String((a && a.name) || ""), Math.round(Number(m.wholesale) || 0), stock, now).run();
+    if (!Number(m.live)) await env.DB.prepare(`UPDATE mw_manual SET live = 1, at = ?2 WHERE jan = ?1`).bind(jan, now).run();
+    res.live++;
+  }
+  /* 候補から外す手動の行（⚙が切・停止・削除・CSV に出てきた）。 */
+  const lv = await env.DB.prepare(
+    `SELECT id, jan FROM mw_stock WHERE sha = '${MW_MANUAL_SHA}' AND gone_at IS NULL`).all();
+  for (const x of (lv && lv.results) || []) {
+    if (want[String(x.jan)]) continue;
+    await env.DB.prepare(`UPDATE mw_stock SET gone_at = ?2, pick = 0 WHERE id = ?1`).bind(x.id, now).run();
+    await env.DB.prepare(`UPDATE mw_manual SET live = 0 WHERE jan = ?1`).bind(String(x.jan)).run();
+    res.off++;
+  }
+  return res;
+}
+function mwManualPub(m, a, on) {
+  const csv = !!String(m.csv_at || "");
+  const st = String(m.state || "");
+  return { jan: String(m.jan || ""), wholesale: Number(m.wholesale) || 0, moq: Number(m.moq) || 0,
+    stock: (m.stock === null || m.stock === undefined) ? null : Number(m.stock), kishu: String(m.kishu || ""),
+    memo: String(m.memo || ""), state: st, live: !!Number(m.live), csv_at: String(m.csv_at || ""),
+    made_at: String(m.made_at || ""), at: String(m.at || ""),
+    asin: String((a && a.asin) || ""), amz_name: String((a && a.name) || "").slice(0, 120),
+    asin_err: String((a && a.err) || "").slice(0, 80), asin_at: String((a && a.asin_at) || ""),
+    amz_price: Number((a && a.price) || 0) || 0, amz: !!Number((a && a.amz) || 0),
+    why: csv ? "在庫CSV に出てきたので無効（CSV を優先）" : (st !== "on" ? "停止中"
+      : (!on ? "⚙「手動追加の商品を配信候補に含める」が切" : (Number(m.live) ? "配信候補に入っています" : "次の15分ごとの回で入ります"))) };
+}
+/* 8.176 Actions から足す（mw_manual_add）。卸値は Actions のログに出さないため、在庫CSV に最後に出ていた値を使う。
+   d1-diag.mjs --mw-manual-add が sync_state の mw.manual.kick に {jan, moq, stock} を置き、15分ごとの回が1回だけ拾う。
+   結果（卸値の値は入れない）を mw.manual.last に控える。 */
+const MW_MANUAL_KICK = "mw.manual.kick", MW_MANUAL_LAST = "mw.manual.last";
+async function jobMwManualKick(env) {
+  let k = "";
+  try { k = String(await stateGet(env, MW_MANUAL_KICK) || ""); } catch (e) { k = ""; }
+  if (!k) return { ok: true, skip: "no_kick" };
+  try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(MW_MANUAL_KICK).run(); } catch (e) {}
+  let o = {};
+  try { o = JSON.parse(k) || {}; } catch (e) { o = {}; }
+  const jan = mwManualJan(o.jan);
+  const out = { at: nowIso(), jan4: jan.slice(-4), ok: false };
+  try {
+    if (!jan) { out.error = "bad_jan"; }
+    else {
+      const w = await env.DB.prepare(
+        `SELECT wholesale, seen_at FROM mw_stock WHERE jan = ?1 AND sha <> '${MW_MANUAL_SHA}' AND COALESCE(wholesale,0) > 0
+          ORDER BY seen_at DESC, id ASC LIMIT 1`).bind(jan).first();
+      if (!w) { out.error = "no_wholesale"; out.detail = "在庫CSV に卸値の記録が無いので、画面から卸値を入れて足してください"; }
+      else {
+        const r = await mwManualPut(env, { jan: jan, wholesale: Number(w.wholesale), moq: o.moq, stock: o.stock, kishu: o.kishu,
+          memo: "Actions から足した（卸値は在庫CSV に " + String(w.seen_at || "").slice(0, 10) + " に出ていた値）" });
+        out.ok = !!r.ok; out.wholesale_from = String(w.seen_at || "").slice(0, 10);
+        out.error = r.ok ? "" : String(r.error || ""); out.detail = r.ok ? "" : String(r.detail || "").slice(0, 200);
+        const row = r.row || {};
+        out.asin = String(row.asin || ""); out.asin_err = String(row.asin_err || ""); out.live = !!row.live;
+        out.why = String(row.why || ""); out.moq = Number(row.moq) || 0; out.stock = row.stock;
+        out.price = !!((r.price || {}).priced); out.fee = !!((r.fee || {}).ok_n);
+      }
+    }
+  } catch (e) { out.error = "exception"; out.detail = String((e && e.message) || e).slice(0, 200); }
+  try { await stateSet(env, MW_MANUAL_LAST, JSON.stringify(out)).run(); } catch (e) {}
+  return out;
+}
+/* GET /mw/manual */
+async function mwManualList(env) {
+  if (!(await mwManualOk(env))) return { ok: false, error: "no_table", detail: "mw_manual がありません（migrate-0089-mw-manual.sql）" };
+  const on = await mwManualOn(env);
+  const q = await env.DB.prepare(
+    `SELECT m.*, a.asin AS a_asin, a.name AS a_name, a.err AS a_err, a.asin_at AS a_asin_at, a.price AS a_price, a.amz AS a_amz
+       FROM mw_manual m LEFT JOIN mw_amz a ON a.jan = m.jan ORDER BY m.made_at DESC LIMIT 500`).all();
+  return { ok: true, on: on, rows: ((q && q.results) || []).map((r) => mwManualPub(r,
+    { asin: r.a_asin, name: r.a_name, err: r.a_err, asin_at: r.a_asin_at, price: r.a_price, amz: r.a_amz }, on)) };
+}
+async function mwManualOne(env, jan) {
+  const on = await mwManualOn(env);
+  const m = await env.DB.prepare(`SELECT * FROM mw_manual WHERE jan = ?1`).bind(jan).first();
+  if (!m) return null;
+  const a = await env.DB.prepare(`SELECT asin, name, err, asin_at, price, amz FROM mw_amz WHERE jan = ?1`).bind(jan).first();
+  return mwManualPub(m, a, on);
+}
+/* POST /mw/manual { jan, wholesale, moq, stock, kishu, memo }：足す（同じ JAN は直す）→ ASIN を引き直す → 候補に当てる
+   → 候補に入っていれば、その1品だけ可否・値段・手数料も取る（ふだんの順番を待たない）。 */
+async function mwManualPut(env, b) {
+  if (!(await mwManualOk(env))) return { ok: false, error: "no_table", detail: "mw_manual がありません（migrate-0089-mw-manual.sql）" };
+  const d = b || {};
+  const jan = mwManualJan(d.jan);
+  const why = [];
+  if (!jan) why.push("JAN（8桁か13桁）を入れてください");
+  const wholesale = Math.round(Number(String(d.wholesale == null ? "" : d.wholesale).replace(/[^\d.]/g, "")) || 0);
+  if (!(wholesale > 0 && wholesale < 10000000)) why.push("卸値（税抜・円）を入れてください");
+  const moqIn = String(d.moq == null ? "" : d.moq).trim();
+  const moq = moqIn === "" ? 1 : Math.round(Number(moqIn));
+  if (!(moq >= 1 && moq <= 9999)) why.push("最低購入数は1〜9999にしてください");
+  const stIn = String(d.stock == null ? "" : d.stock).trim();
+  const stock = stIn === "" ? null : Math.round(Number(stIn));
+  if (stock !== null && !(stock >= 0 && stock <= 999999)) why.push("在庫数は0以上の数にしてください（空でも可）");
+  const kishu = String(d.kishu || "").trim().slice(0, 40);
+  const memo = String(d.memo || "").trim().slice(0, 300);
+  if (why.length) return { ok: false, error: "bad_input", detail: why.join("／"), why: why };
+  const run = newRun("mw-manual");
+  const res = { ok: false, jan4: jan.slice(-4) };
+  try {
+    const now = nowIso();
+    await env.DB.prepare(
+      `INSERT INTO mw_manual (jan, wholesale, moq, stock, kishu, memo, state, csv_at, live, made_at, at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'on', NULL, 0, ?7, ?7)
+       ON CONFLICT(jan) DO UPDATE SET wholesale = excluded.wholesale, moq = excluded.moq, stock = excluded.stock,
+         kishu = excluded.kishu, memo = excluded.memo, state = 'on', csv_at = NULL, at = excluded.at`)
+      .bind(jan, wholesale, moq, stock, kishu, memo, now).run();
+    /* ASIN を引き直す（欠品のまま止まっていた JAN も・24時間の待ちに関係なく）。 */
+    try { res.asin = await mwScanAsin(env, run, { jans: [jan] }, Date.now() + 20000); }
+    catch (e) { res.asin_error = String((e && e.message) || e).slice(0, 160); }
+    res.sync = await mwManualSync(env, run);
+    const one = await mwManualOne(env, jan);
+    /* その1品だけ、可否・値段・手数料を取る（ふだんの取り直しと同じ関数・この JAN だけ）。
+       ⚙が切で MW の表に行が無いときは、**仮の1行**（mwVirtSrc）で取る（MW の表には書かない）。
+       在庫CSV で無効になった・停止中の品は取らない。 */
+    if (one && one.asin && (one.live || (one.state === "on" && !one.csv_at))) {
+      let st = {};
+      try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+      const o = Object.assign({}, amzPickOpt(st), { jans: [jan], limit: 1 },
+        one.live ? {} : { virt: { jan: jan, kishu: kishu, wholesale: wholesale, stock: stock } });
+      const t = Date.now();
+      try { res.rst = await mwRestrictRun(env, o, { run: run, deadline: t + 15000 }); } catch (e) { res.rst_error = String((e && e.message) || e).slice(0, 160); }
+      try { res.price = await mwScanPrice(env, run, o, Date.now() + 25000); } catch (e) { res.price_error = String((e && e.message) || e).slice(0, 160); }
+      try { res.fee = await mwScanFee(env, run, o, Date.now() + 15000); } catch (e) { res.fee_error = String((e && e.message) || e).slice(0, 160); }
+    }
+    res.row = await mwManualOne(env, jan);
+    res.ok = true;
+    run.notes.push("手動追加 …" + jan.slice(-4) + "：ASIN " + ((res.row && res.row.asin) ? "あり" : "なし") + "・" + ((res.row && res.row.why) || ""));
+  } catch (e) {
+    run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200);
+  }
+  return Object.assign(await saveRun(env, run), res);
+}
+/* POST /mw/manual/state { jan, state:'on'|'off' }：停止・再開（再開しても在庫CSVで無効になった行は戻さない）。 */
+async function mwManualState(env, b) {
+  if (!(await mwManualOk(env))) return { ok: false, error: "no_table", detail: "mw_manual がありません（migrate-0089-mw-manual.sql）" };
+  const jan = mwManualJan((b || {}).jan);
+  const st = String((b || {}).state || "");
+  if (!jan || (st !== "on" && st !== "off")) return { ok: false, error: "bad_input", detail: "JAN と状態（on／off）を入れてください" };
+  const w = await env.DB.prepare(`UPDATE mw_manual SET state = ?2, at = ?3 WHERE jan = ?1`).bind(jan, st, nowIso()).run();
+  if (!Number(((w || {}).meta || {}).changes || 0)) return { ok: false, error: "not_found", detail: "その JAN の手動追加はありません" };
+  const sync = await mwManualSync(env, null);
+  return { ok: true, sync: sync, row: await mwManualOne(env, jan) };
+}
+/* POST /mw/manual/del { jan }：手動追加を消す（MW の表の手動の行は欠品にして残す＝注文などの控えから引けるように）。 */
+async function mwManualDel(env, b) {
+  if (!(await mwManualOk(env))) return { ok: false, error: "no_table", detail: "mw_manual がありません（migrate-0089-mw-manual.sql）" };
+  const jan = mwManualJan((b || {}).jan);
+  if (!jan) return { ok: false, error: "bad_input", detail: "JAN を入れてください" };
+  const w = await env.DB.prepare(`DELETE FROM mw_manual WHERE jan = ?1`).bind(jan).run();
+  if (!Number(((w || {}).meta || {}).changes || 0)) return { ok: false, error: "not_found", detail: "その JAN の手動追加はありません" };
+  const sync = await mwManualSync(env, null);
+  return { ok: true, sync: sync };
+}
 /* ===== 8.175（カジの依頼）JAN を1つ渡すと、配信の判定の結果を全部出す（診断・読むだけ）=====
    d1-diag.mjs --jan-why <JAN> が sync_state の sub.why.kick に JAN を置くと、15分ごとの回が1回だけ拾って、
    **自動配信と同じ計算**（subAutoCands の候補の条件 → subAutoRow → SUBAUTO.gate → SUBPLAN.whyNot → プランごとの fits）で判定し、
@@ -16338,17 +16579,24 @@ async function subWhyOf(env, jan) {
   /* MW の表は**仕入れ元ごとに1行**（同じ JAN が何行もある）。候補に使うのは pick=1 の行なので、
      その行（無ければ欠品でない行・在庫の多い行）で条件を見る。ほかの行は数と状態だけ（仕入れ元の名前は出さない）。 */
   const sq = await env.DB.prepare(
-    `SELECT gone_at, pick, kishu, cond, ship_days, stock, note, seen_at FROM mw_stock WHERE jan = ?1
+    `SELECT sha, gone_at, pick, kishu, cond, ship_days, stock, note, seen_at FROM mw_stock WHERE jan = ?1
       ORDER BY pick DESC, (gone_at IS NULL) DESC, COALESCE(stock,0) DESC, id ASC`).bind(jan).all();
   const srows = (sq && sq.results) || [];
   const s0 = srows[0] || null;
-  out.mw_rows = srows.map((x) => ({ pick: Number(x.pick) || 0, gone: String(x.gone_at || "").slice(0, 10),
+  out.mw_rows = srows.map((x) => ({ manual: String(x.sha || "") === MW_MANUAL_SHA ? 1 : 0,
+    pick: Number(x.pick) || 0, gone: String(x.gone_at || "").slice(0, 10),
     stock: Number(x.stock) || 0, ship_days: subWhyNum(x.ship_days), cond: String(x.cond || "").slice(0, 4),
     seen: String(x.seen_at || "").slice(0, 10) })).slice(0, 8);
   const a0 = await env.DB.prepare(`SELECT asin, err, asin_at, checked_at FROM mw_amz WHERE jan = ?1`).bind(jan).first();
   out.amz_row = a0 ? { asin: !!String(a0.asin || ""), err: String(a0.err || "").slice(0, 80),
     asin_at: String(a0.asin_at || "").slice(0, 16), checked_at: String(a0.checked_at || "").slice(0, 16) } : null;
   out.mw = !!s0;
+  /* 8.176 手動追加の控え（卸値・メモは出さない）。 */
+  if (await mwManualOk(env)) {
+    const mm = await env.DB.prepare(`SELECT state, moq, stock, live, csv_at FROM mw_manual WHERE jan = ?1`).bind(jan).first();
+    out.manual = mm ? { state: String(mm.state || ""), moq: Number(mm.moq) || 0, live: !!Number(mm.live),
+      csv: !!String(mm.csv_at || ""), on: await mwManualOn(env) } : null;
+  }
   out.cand_fail = [];
   if (s0) {
     if (s0.gone_at) out.cand_fail.push("MW で取り扱い終了（gone_at）");
@@ -16365,9 +16613,25 @@ async function subWhyOf(env, jan) {
   if (!a0 || !String(a0.asin || "")) out.cand_fail.push("Amazon の ASIN が引けていない（mw_amz）");
   /* ② 自動配信と同じ候補の行 → 1行ぶんの計算。 */
   const raw = await subAutoCands(env, cfg, st);
-  const r = raw.filter((x) => String(x.jan) === String(jan))[0] || null;
+  let r = raw.filter((x) => String(x.jan) === String(jan))[0] || null;
   out.cand = !!r;
   out.cand_n = raw.length;
+  /* 8.176 手動追加してあるのに⚙が切で候補に入っていないときは、「⚙を入にしたら」の判定を**仮の1行**で出す
+     （MW の表にも配信にも書かない）。 */
+  if (!r && out.manual && out.manual.state === "on" && !out.manual.csv && !out.manual.live) {
+    const mm = await env.DB.prepare(`SELECT kishu, wholesale, stock FROM mw_manual WHERE jan = ?1`).bind(jan).first();
+    if (mm) {
+      const v = { jan: jan, kishu: String(mm.kishu || ""), wholesale: Number(mm.wholesale) || 0, stock: mm.stock };
+      const raw2 = await subAutoCands(env, cfg, st, { virt: v });
+      r = raw2.filter((x) => String(x.jan) === String(jan))[0] || null;
+      out.what_if = true;
+      out.cand = !!r;
+      out.virt_fail = [];
+      if (q0.kishu.length && q0.kishu.indexOf(v.kishu) < 0) out.virt_fail.push("⚙の機種の絞り込みに入っていない（手動追加の機種を直してください）");
+      if (!((Math.max(1, Math.round(Number(v.stock) || 0) || 1)) >= q0.stockMin)) out.virt_fail.push("在庫数が⚙の下限（" + q0.stockMin + "点）より少ない");
+      if (!a0 || !String(a0.asin || "")) out.virt_fail.push("Amazon の ASIN が引けていない（mw_amz）");
+    }
+  }
   if (r) {
     const x = subAutoRow(r, cfg, subAutoCtx(st, cfg, subJst().day));
     out.gate = x.why.slice();
@@ -16380,7 +16644,7 @@ async function subWhyOf(env, jan) {
       fit: !!x.fit, gross: subWhyNum(x.gross), net: subWhyNum(x.net), net_min: subWhyNum(x.net_min),
       net_unknown: !!x.net_unknown, rate: (x.rate === null || x.rate === undefined) ? null : Math.round(Number(x.rate) * 10) / 10,
       price: subWhyNum(x.price), amz_price: subWhyNum(r.amz_price), fee_total: subWhyNum(x.fee_total),
-      qty: Number(x.qty) || 0, stock: Number(x.stock) || 0, mis: !!x.mis, ng_kind: String(x.ng_kind || ""),
+      qty: Number(x.qty) || 0, stock: Number(x.stock) || 0, moq: Number(x.moq) || 0, mis: !!x.mis, ng_kind: String(x.ng_kind || ""),
       name_bad: SUBAUTO.nameBad(x.name) || "", pics_ok: Number(x.pics_ok) || 0, rst: String(x.rst || ""),
       on: !!x.on, is_game: !!x.is_game, speed: Math.round((Number(x.speed) || 0) * 100) / 100,
     };
@@ -25695,6 +25959,12 @@ function mwWhere(opt) {
   const stockMin = Math.max(1, mwNum(o.stock_min) || MW_STOCK_MIN);
   const where = ["gone_at IS NULL", "pick=1"];
   const bind = [];
+  /* 8.176 手動追加の1品だけを調べる（ASIN・可否・値段・手数料）。呼ぶ側は jan を s.jan に直す。 */
+  const jans = (Array.isArray(o.jans) ? o.jans : []).map((x) => String(x || "").replace(/\D/g, "")).filter(Boolean).slice(0, 20);
+  if (jans.length) {
+    where.push("jan IN (" + jans.map(() => "?").join(",") + ")");
+    for (const j of jans) bind.push(j);
+  }
   if (kishu.length) {
     where.push("kishu IN (" + kishu.map(() => "?").join(",") + ")");
     for (const k of kishu) bind.push(k);
@@ -27682,7 +27952,7 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   "mw_csv_runs", "mw_move", "mw_stat",
   "mw_notify", "mw_pic_ng", "mw_rst_runs", "mw_runs", "mw_same", "mw_stock", "mw_sub", "one_item",
   "ebay_cat", "ebay_stat",
-  "auto_hold", "direct_list", "mem", "mem_link", "mem_log", "mem_order", "mon", "mon_pass",
+  "auto_hold", "direct_list", "mw_manual", "mem", "mem_link", "mem_log", "mem_order", "mon", "mon_pass",
   "os_item", "os_pick", "sub_draft",
   "ship", "ship_cat", "sub_buy", "sub_del", "sub_post", "sub_order", "sub_stop",
   "order_queue", "orders",
@@ -27770,6 +28040,7 @@ const SCHEMA_FIX = [
   ["px_hand", "migrate-0054-sub-hand.sql"],
   /* 8.174 スマホからの直接出品の下書きと記録。 */
   ["direct_list", "migrate-0088-direct-list.sql"],
+  ["mw_manual", "migrate-0089-mw-manual.sql"],
   /* 8.168 販売数の上限を手で直した印。 */
   ["qty_hand", "migrate-0087-sub-qty-hand.sql"],
   ["sub_post", "migrate-0053-sub-post.sql"],
@@ -28306,6 +28577,9 @@ export default {
             || url.pathname === "/sub/free")
         && url.pathname.indexOf("/sub/") === 0)
       return forbidStaff("会員向けの配信は管理者用のキーが必要です", [], origin);
+    /* 8.176 手動追加の MW の品は管理者だけ（卸値が入るため）。 */
+    if (role !== "admin" && url.pathname.indexOf("/mw/manual") === 0)
+      return forbidStaff("手動追加の窓口は管理者用のキーが必要です", [], origin);
     /* 8.174 スマホからの直接出品は管理者だけ（eBay に出品する・仕入原価が入るため）。 */
     if (role !== "admin" && url.pathname.indexOf("/direct/") === 0)
       return forbidStaff("スマホからの直接出品は管理者用のキーが必要です", [], origin);
@@ -28673,6 +28947,15 @@ export default {
       if (request.method === "POST" && url.pathname === "/sub/free/run")
         return json(await jobSubFree(env, { force: true }), 200, origin);
       /* 8.174 スマホから eBay に直接出品（⚙ ebayDirectOn・既定 切）。 */
+      /* 8.176 在庫CSVに出てこない MW の品の手動追加（一覧・追加・停止／再開・削除）。 */
+      if (request.method === "GET" && url.pathname === "/mw/manual")
+        return json(await mwManualList(env), 200, origin);
+      if (request.method === "POST" && url.pathname === "/mw/manual")
+        return json(await mwManualPut(env, await request.json().catch(() => ({}))), 200, origin);
+      if (request.method === "POST" && url.pathname === "/mw/manual/state")
+        return json(await mwManualState(env, await request.json().catch(() => ({}))), 200, origin);
+      if (request.method === "POST" && url.pathname === "/mw/manual/del")
+        return json(await mwManualDel(env, await request.json().catch(() => ({}))), 200, origin);
       if (request.method === "GET" && url.pathname === "/direct/look")
         return json(await directLook(env, url), 200, origin);
       if (request.method === "POST" && url.pathname === "/direct/verify") {
@@ -29215,6 +29498,10 @@ export default {
         try { await jobShipPolicyKick(env); } catch (e) { /* 止めない */ }
         /* 8.130 Actions の「出品の様子を見る」の印があれば（無ければ何もしない）。 */
         try { await jobItemLookKick(env); } catch (e) { /* 止めない */ }
+        /* 8.176 手動追加の MW の品（⚙ mwManualOn・停止・在庫CSV に出てきたか）を MW の表に当てる。 */
+        try { await mwManualSync(env, null); } catch (e) { /* 止めない */ }
+        /* 8.176 Actions の「手動追加」の印があれば（判定を見るより先に足す）。 */
+        try { await jobMwManualKick(env); } catch (e) { /* 止めない */ }
         /* 8.175 Actions の「JAN の配信の判定を見る」の印があれば（無ければ何もしない・読むだけ）。 */
         try { await jobSubWhyKick(env); } catch (e) { /* 止めない */ }
         /* 8.133 カジが付けたモニターのロールを見つけて始める（⚙が切なら何もしない）。見回りより先に。 */
@@ -29363,7 +29650,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

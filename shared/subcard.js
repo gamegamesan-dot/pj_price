@@ -220,6 +220,11 @@
   }
   /* 残りの文。0 なら「完売」。 */
   /* 8.136（段C）全件のチャンネルは、プランごとの上限を1行で（maxText＝「お一人 ライト1点・スタンダード2点・プレミアム5点まで」）。 */
+  /* 8.176 手動追加の品の最低購入数（2以上のときだけ・ほかの品は出さない）。 */
+  function moqText(x) {
+    var n = Math.round(num((x || {}).moq));
+    return n >= 2 ? ("最低購入数 " + n + "点") : "";
+  }
   function leftText(left, qty, maxQty, maxText) {
     var n = Math.max(0, Math.round(num(left)));
     if (!n) return "**完売しました**";
@@ -315,6 +320,7 @@
     var sl = (G && typeof G.shortOf === "function") ? G.shortOf(x, gopt, s(opt.planKey), opt.now) : [];
     for (var i = 0; i < sl.length; i++) L.push(sl[i].name + "：" + mdShort(sl[i].value).slice(0, 300));
     L.push("購入できる数：" + mdShort(leftText(left, x.qty, opt.maxQty, opt.maxText)));
+    if (moqText(x)) L.push(moqText(x));
     L.push("送料：" + shipOne(x, opt));
     if (s(x.note).trim()) L.push("メモ：" + mdShort(x.note).slice(0, 300));
     var u = x.one_id ? oneUrl(opt.domain, x.one_id) : buyUrl(opt.domain, jan);
@@ -395,6 +401,7 @@
     if (nm > 0) top.push("手残りの目安：メルカリ 約 " + yen(nm));
     /* 📦 は「残り◯点」だけ（お一人の上限は #はじめに と各リストの説明に載せる・カジの依頼）。 */
     top.push("📦 " + (left ? ("残り " + left + "点") : "**完売しました**"));
+    if (moqText(x)) top.push("📦 " + moqText(x));
     /* ② 区切りの下：補足（普通の太さ）。 */
     var px = "仕入れ価格 " + yen(x.price);
     if (num(x.amz_price) > 0) px += "／Amazon " + yen(x.amz_price) + amzShort(x);
@@ -551,6 +558,7 @@
                value: s(gd.lines[gi].value).slice(0, 300), inline: false });
     f.push({ name: "購入できる数",
              value: leftText(left, x.qty, opt.maxQty, opt.maxText), inline: true });
+    if (moqText(x)) f.push({ name: "最低購入数", value: Math.round(num(x.moq)) + "点", inline: true });
     f.push({ name: "送料", value: shipText(x, opt), inline: true });
     /* 8.22（【2】）メモ（カジが書いた一言）。 */
     if (s(x.note).trim())

@@ -1464,3 +1464,18 @@ CREATE TABLE IF NOT EXISTS direct_list (
 );
 CREATE INDEX IF NOT EXISTS idx_direct_list_sku ON direct_list(sku);
 CREATE INDEX IF NOT EXISTS idx_direct_list_item ON direct_list(item_id);
+
+-- 8.176 在庫CSVに出てこない MW の品の手動追加（migrate-0089）。
+CREATE TABLE IF NOT EXISTS mw_manual (
+  jan        TEXT PRIMARY KEY,
+  wholesale  INTEGER NOT NULL,
+  moq        INTEGER,
+  stock      INTEGER,
+  kishu      TEXT,
+  memo       TEXT,
+  state      TEXT NOT NULL DEFAULT 'on',
+  csv_at     TEXT,
+  live       INTEGER NOT NULL DEFAULT 0,
+  made_at    TEXT NOT NULL,
+  at         TEXT NOT NULL
+);

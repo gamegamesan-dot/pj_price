@@ -984,7 +984,35 @@ export function janWhyKickSql(jan, now) {
   return "INSERT INTO sync_state (k,v,updated_at) VALUES ('sub.why.kick','" + janWhyOf(jan) + "','" + t + "') "
     + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
 }
-export const Q_SUB_WHY = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('sub.why.kick','sub.why.last')";
+export const Q_SUB_WHY = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('sub.why.kick','sub.why.last','mw.manual.kick','mw.manual.last')";
+/* 8.176 Actions から手動追加を頼む印。入力は「JAN moq=5 stock=130 kishu=P5」（卸値は受け取らない＝ログに出さない）。 */
+export function mwManualAddOf(v) {
+  const t = String(v || "");
+  const jan = janWhyOf((/(?:^|\s)(\d{8}|\d{13})(?=\s|$)/.exec(t) || [])[1] || "");
+  const num = (k) => { const m = new RegExp("(?:^|\\s)" + k + "=(\\d{1,6})(?=\\s|$)").exec(t); return m ? Number(m[1]) : null; };
+  const km = /(?:^|\s)kishu=([^\s'"\\]{1,40})(?=\s|$)/.exec(t);
+  if (!jan) return null;
+  const o = { jan: jan };
+  if (num("moq") !== null) o.moq = num("moq");
+  if (num("stock") !== null) o.stock = num("stock");
+  if (km) o.kishu = km[1];
+  return o;
+}
+export function mwManualKickSql(o, now) {
+  const t = String(now).replace(/[^0-9TZ:.\-]/g, "");
+  const v = JSON.stringify(o).replace(/'/g, "''");
+  return "INSERT INTO sync_state (k,v,updated_at) VALUES ('mw.manual.kick','" + v + "','" + t + "') "
+    + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
+}
+export function mwManualLastText(v) {
+  let o = {};
+  try { o = JSON.parse(String(v || "{}")) || {}; } catch (e) { return ["（読めませんでした）"]; }
+  if (!o.ok) return ["手動追加（Actions）：" + clean(o.at, 30) + "　JAN …" + clean(o.jan4, 4) + "　できませんでした：" + clean(o.error, 40) + " " + clean(o.detail, 160)];
+  return ["手動追加（Actions）：" + clean(o.at, 30) + "　JAN …" + clean(o.jan4, 4) + "　足しました（卸値は在庫CSV に " + clean(o.wholesale_from, 10)
+    + " に出ていた値・値はログに出さない）・最低購入数 " + (Number(o.moq) || 0) + "・在庫 " + (o.stock === null || o.stock === undefined ? "—（1 として扱う）" : o.stock)
+    + "・ASIN " + (clean(o.asin, 12) || ("なし" + (o.asin_err ? ("（" + clean(o.asin_err, 60) + "）") : "")))
+    + "・値段 " + (o.price ? "取れた" : "まだ") + "・手数料 " + (o.fee ? "取れた" : "まだ") + "・" + clean(o.why, 80)];
+}
 const GATE_JA = { no_stock: "MW で在庫切れ", mis: "商品違いの疑い", no_px: "相場が取れていない", loss: "利益がマイナス",
   low: "目標利益の下限を下回る", name: "商品名が崩れている", poster: "ポスター", ng_kind: "出さない種類",
   no_dim: "採寸がない", no_pic: "写真がない", shop: "Shopify に商品を作れなかった" };
@@ -998,14 +1026,22 @@ export function subWhyText(v) {
   out.push("① 候補の条件（Amazon 刈取の条件・mwWhere）：MW の行 " + (o.mw ? "あり" : "なし")
     + (o.mw ? ("・MW の在庫 " + (Number(o.stock) || 0) + "・出荷日数 " + (o.ship_days === null || o.ship_days === undefined ? "—" : o.ship_days)) : ""));
   if ((o.mw_rows || []).length) out.push("   MW の行（仕入れ元ごと・名前は出さない）" + o.mw_rows.length + "行："
-    + o.mw_rows.map((r, i) => (i + 1) + ")" + (r.pick ? "選んだ行" : "選んでいない") + "・" + (r.gone ? ("欠品 " + clean(r.gone, 10)) : "在庫表にある")
+    + o.mw_rows.map((r, i) => (i + 1) + ")" + (r.manual ? "手動追加の行・" : "") + (r.pick ? "選んだ行" : "選んでいない") + "・" + (r.gone ? ("欠品 " + clean(r.gone, 10)) : "在庫表にある")
       + "・在庫 " + (Number(r.stock) || 0) + "・出荷 " + (r.ship_days === null || r.ship_days === undefined ? "—" : r.ship_days) + "日・"
       + (clean(r.cond, 4) || "—") + "・最後に見た " + (clean(r.seen, 10) || "—")).join("／"));
+  if (o.manual) out.push("   手動追加（8.176）：" + ({ on: "使う", off: "停止中" }[o.manual.state] || clean(o.manual.state, 8))
+    + "・最低購入数 " + (Number(o.manual.moq) || 0) + "・" + (o.manual.csv ? "在庫CSV に出てきたので無効" : (o.manual.live ? "MW の表に入っている" : "MW の表に入っていない"))
+    + "・⚙「手動追加の商品を配信候補に含める」" + (o.manual.on ? "入" : "切"));
   if (o.mw) out.push("   Amazon（mw_amz）：" + (o.amz_row ? ("行あり・ASIN " + (o.amz_row.asin ? "あり" : "**なし**")
     + (o.amz_row.err ? ("・取れなかった理由 " + clean(o.amz_row.err, 80)) : "")
     + "・JAN→ASIN を試した " + (clean(o.amz_row.asin_at, 16) || "—") + "・最後に見た " + (clean(o.amz_row.checked_at, 16) || "—"))
     : "**行が無い**（まだ JAN→ASIN を引いていない）"));
   out.push("   " + ((o.cand_fail || []).length ? ("外れた条件：" + o.cand_fail.map((x) => clean(x, 80)).join("／")) : "外れた条件：なし"));
+  if (o.what_if) {
+    out.push("   ⚙「手動追加の商品を配信候補に含める」が切なので、**⚙を入にした場合**の判定です（MW の表・配信は変えていません）");
+    if ((o.virt_fail || []).length) out.push("   入にしても外れる条件：" + o.virt_fail.map((x) => clean(x, 80)).join("／"));
+    out.push("   入にした場合、自動配信の候補に" + (o.cand ? "入る" : "**入らない**"));
+  } else
   out.push("   自動配信の候補（" + (Number(o.cand_n) || 0) + "件）に" + (o.cand ? "入っている" : "**入っていない**"));
   if (!o.cand) return out;
   const g = o.gate || [];
@@ -1021,7 +1057,8 @@ export function subWhyText(v) {
     + (x.net_unknown ? "（出せない）" : "") + "・手残りの下限 " + yen(x.net_min)
     + "・率 " + (x.rate === null || x.rate === undefined ? "—" : (x.rate + "%")));
   out.push("   price（会員価格）" + yen(x.price) + "・Amazon の販売価格 " + yen(x.amz_price) + "・手数料 " + yen(x.fee_total)
-    + "・出せる数 " + (Number(x.qty) || 0) + "・売れる速さ " + (Number(x.speed) || 0));
+    + "・出せる数 " + (Number(x.qty) || 0) + "・売れる速さ " + (Number(x.speed) || 0)
+    + (Number(x.moq) > 0 ? ("・最低購入数 " + Number(x.moq) + "（表示だけ）") : ""));
   out.push("   商品違いの疑い " + yn(x.mis) + "・出さない種類 " + (clean(x.ng_kind, 30) || "—") + "・名前 " + (clean(x.name_bad, 10) || "ok")
     + "・写真 " + (Number(x.pics_ok) || 0) + "枚・出品の制限 " + (clean(x.rst, 12) || "—") + "・ゲーム " + yn(x.is_game)
     + "・配信中の印（on_sale）" + yn(x.on));
@@ -1185,6 +1222,20 @@ function main() {
       }
     }
   }
+  if (args.includes("--mw-manual-add")) {
+    const o = mwManualAddOf(process.env.MW_MANUAL_ADD || at("--mw-manual-add"));
+    console.log("\n=== 8.176 手動追加（Actions から・卸値は在庫CSV の最後の値）===");
+    if (!o) console.log("JAN（8桁か13桁）がありません。例：4571442048159 moq=5 stock=130");
+    else {
+      const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+        local ? "--local" : "--remote", "--command", mwManualKickSql(o, new Date().toISOString())],
+        { encoding: "utf8", windowsHide: true });
+      console.log(r.status === 0 ? ("JAN …" + o.jan.slice(-4) + " を手動追加する印を置きました（最低購入数 " + (o.moq || 1) + "・在庫 "
+          + (o.stock === undefined ? "—" : o.stock) + "）。pj-sync の15分ごとの回が足して、ASIN を引き直します。")
+        : ("印を置けませんでした（終了コード " + r.status + "）"));
+      if (r.status !== 0) process.exit(1);
+    }
+  }
   if (args.includes("--jan-why")) {
     const jan = janWhyOf(process.env.JAN_WHY || at("--jan-why"));
     console.log("\n=== 8.175 JAN の配信の判定（全件・プラン別とも）===");
@@ -1193,6 +1244,11 @@ function main() {
       const l = q(Q_SUB_WHY);
       if (!l.ok) console.log("読めませんでした：" + clean(l.err, 200));
       else {
+        const ml = (l.rows || []).filter((r) => r.k === "mw.manual.last")[0];
+        const mk = (l.rows || []).filter((r) => r.k === "mw.manual.kick")[0];
+        if (mk) console.log("（前に頼んだ手動追加を、まだしていません：" + clean(mk.updated_at, 30) + "）");
+        if (ml) { let mj = ""; try { mj = String((JSON.parse(String(ml.v || "{}")) || {}).jan4 || ""); } catch (e) { mj = ""; }
+          if (mj === jan.slice(-4)) for (const line of mwManualLastText(ml.v)) console.log(line); }
         const wait = (l.rows || []).filter((r) => r.k === "sub.why.kick")[0];
         const last = (l.rows || []).filter((r) => r.k === "sub.why.last")[0];
         if (wait) console.log("（前に頼んだぶんを、まだ見ていません：" + clean(wait.updated_at, 30) + "）");

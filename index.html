@@ -1231,6 +1231,23 @@ body.staff #syncOnHandFix{display:none !important}
            ・「全プランに配る」は**③に1つだけ**（確認の画面もそのすぐ下）
            ・毎回は使わないものは「そのほかの操作」に畳む（端末に覚える）
            ・1点ものの登録は別のまとまりにして、既定で畳む -->
+      <!-- 8.176 在庫CSVに出てこない MW の品を手で足す（管理者だけ）。⚙「手動追加の商品を配信候補に含める」が入のときだけ候補に入る。 -->
+      <details class="exp cfgprice" id="mwManBox" data-exp="mwManual" data-toc="手動追加（MW）" style="margin-top:10px">
+        <summary>在庫CSVに無い MW の品を手で足す<span class="note2" id="mwManCount" style="margin-left:6px"></span></summary>
+        <div class="note2" style="margin-top:4px">MW のサイトにはあるのに在庫CSVに出てこない品を、JAN と卸値で足します。足すと ASIN を引き直し、⚙「<b>手動追加の商品を配信候補に含める</b>」が入のときだけ、ふだんの配信の判定に入ります。在庫CSVに同じ JAN が出てきたら CSV を優先し、手動の行は無効になります。最低購入数はカードに「最低購入数」と出すだけで、判定には使いません。メモは運営だけに見えます。</div>
+        <div class="row"><label for="mwManJan">JAN</label><input type="text" id="mwManJan" inputmode="numeric" autocomplete="off" placeholder="13桁（8桁も可）" style="flex:1"></div>
+        <div class="row"><label for="mwManCost">卸値（税抜・MW の表示）</label><input type="number" id="mwManCost" inputmode="numeric" min="1" step="1"><span class="unit">円</span></div>
+        <div class="row"><label for="mwManMoq">最低購入数（MOQ）</label><input type="number" id="mwManMoq" inputmode="numeric" min="1" step="1" value="1"></div>
+        <div class="row"><label for="mwManStock">在庫数（任意）</label><input type="number" id="mwManStock" inputmode="numeric" min="0" step="1" placeholder="空なら 1"></div>
+        <div class="row"><label for="mwManKishu">機種（任意・MW の書き方）</label><input type="text" id="mwManKishu" autocomplete="off" style="flex:1"></div>
+        <div class="rowv"><label for="mwManMemo">メモ（運営だけ）</label><input type="text" id="mwManMemo" maxlength="300"></div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn primary" id="mwManAdd" style="flex:1">足す（ASIN を引き直す）</button>
+          <button class="btn" id="mwManReload" style="flex:0 0 auto">一覧を見る</button>
+        </div>
+        <div class="note2" id="mwManNote"></div>
+        <div id="mwManList"></div>
+      </details>
       <div data-toc="会員に配信する"></div>
       <div class="note2" style="margin:10px 0 0"><b>会員に配信する</b>　上から順に ①→②→③ と進みます（④に結果が出ます）。</div>
       <div class="substep" id="subStep1">
@@ -2046,6 +2063,8 @@ body.staff #syncOnHandFix{display:none !important}
         <!-- 8.132（段A・カジの依頼）無料の人に見せる商品（10点）。決まりは shared/subfree.js（pj-sync も同じ）。 -->
         <div class="note2" style="margin:10px 0 2px"><b>無料のチャンネル（毎日10点）</b></div>
         <div class="note2" style="margin:0 0 6px">誰でも入れる無料のチャンネルに、会員用の商品から<b>毎日10点だけ</b>見せます（<b>買えません</b>）。<b>利益の上位と下位を外し</b>、真ん中からその日の日付で選びます。前の日までに出した品は、しばらく出しません。<b>毎朝の配信の30分前</b>に、同じメッセージを書き換えて入れ替えます（消さない・増やさない）。カードには <b>JAN・購入リンクを出しません</b>。</div>
+        <!-- 8.176 在庫CSVに出てこない MW の品を手で足した行を、配信の候補に入れるか（既定 切・pj-sync も読む）。 -->
+        <div class="chk cfgprice"><input type="checkbox" id="mwManualOn"><label for="mwManualOn" style="flex:1"><b>手動追加の商品を配信候補に含める</b>（既定 切・切のあいだは配信は変わりません。足すのは仕入れタブの「在庫CSVに無い MW の品を手で足す」）</label></div>
         <div class="chk cfgprice"><input type="checkbox" id="subFreeOn"><label for="subFreeOn" style="flex:1"><b>無料のチャンネルを毎日入れ替える</b>（切のあいだは自動では出しません）</label></div>
         <div class="row cfgprice"><label for="subFreeCh">無料のチャンネルID</label><input type="text" id="subFreeCh" value="" inputmode="numeric" style="flex:1"></div>
         <div class="row cfgprice"><label for="subFreeN">見せる数／前に出した品を出さない日数</label><input type="number" id="subFreeN" value="10" step="1" min="1" max="20" inputmode="numeric"><span class="unit">点</span><input type="number" id="subFreeGapDays" value="2" step="1" min="0" max="30" inputmode="numeric"><span class="unit">日</span></div>
@@ -4393,7 +4412,9 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 /* 8.160 強弱のあるカード（既定 切）。 */
                 'subCardBold',
                 /* 8.174 スマホから eBay に直接出品（既定 切・pj-sync も読む）。 */
-                'ebayDirectOn'];
+                'ebayDirectOn',
+                /* 8.176 手動追加の MW の品を配信候補に含める（既定 切・pj-sync も読む）。 */
+                'mwManualOn'];
 var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 'csvMwAmzDup','csvMwAmzMis','csvMwAmzNoRank',
                 /* 取り込んだときに何を知らせるか（6.151／7.110）。 */
@@ -10311,6 +10332,92 @@ $('dpMake').onclick=dpMakeGo;
 $('dpVerify').onclick=dpVerifyGo;
 $('dpReset').onclick=dpReset;
 try{ dpShow(); }catch(e){}
+
+/* ===== 8.176（カジの依頼）在庫CSVに無い MW の品を手で足す（仕入れタブ・管理者だけ）=====
+   POST /mw/manual（足す・同じ JAN は直す）→ pj-sync が ASIN を引き直し、⚙ mwManualOn が入なら MW の表に「手動」の行を置く。
+   一覧・停止／再開・削除。卸値・メモは運営だけ（会員のカード・Shopify には出さない）。 */
+function mwManNote(t,bad){ var el=$('mwManNote'); if(!el)return; el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
+function mwManFetch(path,body){
+  csvSecretFill();
+  var o=body?{ method:'POST', headers:{'content-type':'application/json','X-PJ-Key':syncApiKey()}, body:JSON.stringify(body) }
+            :{ headers:{'X-PJ-Key':syncApiKey()} };
+  return fetch(syncUrl()+path,o).then(function(res){
+    return res.text().then(function(t){
+      var b=null; try{ b=JSON.parse(t); }catch(e){}
+      return b||{ ok:false, error:'HTTP '+res.status, detail:String(t||'').slice(0,200) };
+    });
+  });
+}
+function mwManRender(d){
+  var el=$('mwManList'); if(!el)return;
+  var rows=(d&&d.rows)||[];
+  if($('mwManCount'))$('mwManCount').textContent=rows.length?('（'+rows.length+'件）'):'';
+  if(!rows.length){ el.innerHTML='<div class="note2">手動追加はまだありません。</div>'; return; }
+  el.innerHTML='<div class="note2" style="margin:4px 0">⚙「手動追加の商品を配信候補に含める」：<b>'+(d.on?'入':'切')+'</b></div>'
+    +rows.map(function(r){
+      var j=esc(String(r.jan||''));
+      return '<div data-mwman="'+j+'" style="border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin:6px 0">'
+        +'<div><b class="num">'+j+'</b>'+(r.amz_name?('　'+esc(r.amz_name)):'')+'</div>'
+        +'<div class="note2" style="margin:2px 0">卸値 ¥'+(+r.wholesale||0).toLocaleString()+'（税抜）・最低購入数 '+(+r.moq||0)
+        +'・在庫 '+((r.stock===null||r.stock===undefined)?'—（1 として扱う）':r.stock)
+        +(r.kishu?('・機種 '+esc(r.kishu)):'')+'</div>'
+        +'<div class="note2" style="margin:2px 0">ASIN '+(r.asin?esc(r.asin):('<b style="color:var(--bad)">なし</b>'+(r.asin_err?('（'+esc(r.asin_err)+'）'):'')))
+        +(r.amz_price?('・Amazon ¥'+(+r.amz_price).toLocaleString()):'')+(r.amz?'・Amazon 本体あり':'')+'</div>'
+        +'<div class="note2" style="margin:2px 0"><b'+(r.live?' style="color:var(--good)"':'')+'>'+esc(String(r.why||''))+'</b>'
+        +(r.memo?('<br>メモ：'+esc(r.memo)):'')+'</div>'
+        +'<div style="display:flex;gap:6px;margin-top:4px">'
+        +(r.state==='on'
+          ?'<button class="btn" onclick="mwManState(\''+j+'\',\'off\');return false">停止</button>'
+          :'<button class="btn" onclick="mwManState(\''+j+'\',\'on\');return false">再開</button>')
+        +'<button class="btn" onclick="mwManDel(\''+j+'\');return false">削除</button></div></div>';
+    }).join('');
+}
+function mwManLoad(){
+  if(!syncUrl()||!syncApiKey()){ mwManNote('⚙の pj-sync の URL とキーを入れてください。',1); return Promise.resolve(); }
+  return mwManFetch('/mw/manual').then(function(d){
+    if(!d||d.error){ mwManNote('⚠ 読めませんでした：'+esc(String((d&&(d.detail||d.error))||'原因不明')),1); return; }
+    mwManRender(d);
+  })['catch'](function(e){ mwManNote('⚠ 通信できませんでした（'+esc(e.message)+'）',1); });
+}
+var mwManBusy=false;
+function mwManAddGo(){
+  if(mwManBusy)return;
+  var body={ jan:String($('mwManJan').value||'').replace(/\D/g,''), wholesale:$('mwManCost').value, moq:$('mwManMoq').value,
+             stock:$('mwManStock').value, kishu:$('mwManKishu').value, memo:$('mwManMemo').value };
+  if(!/^(\d{8}|\d{13})$/.test(body.jan)){ mwManNote('JAN（13桁か8桁）を入れてください。',1); return; }
+  if(!(+body.wholesale>0)){ mwManNote('卸値（税抜・円）を入れてください。',1); return; }
+  if(!syncUrl()||!syncApiKey()){ mwManNote('⚙の pj-sync の URL とキーを入れてください。',1); return; }
+  mwManBusy=true; $('mwManAdd').disabled=true;
+  mwManNote('足しています（ASIN を引き直しています・30秒ほどかかることがあります）…');
+  mwManFetch('/mw/manual',body).then(function(d){
+    mwManBusy=false; $('mwManAdd').disabled=false;
+    if(!d||!d.ok){ mwManNote('⚠ 足せませんでした：'+esc(String((d&&(d.detail||d.error))||'原因不明')),1); return; }
+    var r=d.row||{};
+    mwManNote('✓ …'+esc(String(r.jan||'').slice(-4))+' を足しました。ASIN '+(r.asin?esc(r.asin):'<b>なし</b>'+(r.asin_err?('（'+esc(r.asin_err)+'）'):''))
+      +'・'+esc(String(r.why||'')));
+    ['mwManJan','mwManCost','mwManStock','mwManKishu','mwManMemo'].forEach(function(id){ $(id).value=''; });
+    $('mwManMoq').value='1';
+    mwManLoad();
+  })['catch'](function(e){ mwManBusy=false; $('mwManAdd').disabled=false; mwManNote('⚠ 通信できませんでした（'+esc(e.message)+'）',1); });
+}
+function mwManState(jan,st){
+  return mwManFetch('/mw/manual/state',{ jan:jan, state:st }).then(function(d){
+    if(!d||!d.ok){ mwManNote('⚠ 変えられませんでした：'+esc(String((d&&(d.detail||d.error))||'原因不明')),1); return; }
+    mwManNote(st==='off'?'停止しました（配信の候補から外しました）。':'再開しました。');
+    return mwManLoad();
+  });
+}
+function mwManDel(jan){
+  if(!confirm('JAN …'+String(jan).slice(-4)+' の手動追加を削除します。よいですか？'))return Promise.resolve();
+  return mwManFetch('/mw/manual/del',{ jan:jan }).then(function(d){
+    if(!d||!d.ok){ mwManNote('⚠ 削除できませんでした：'+esc(String((d&&(d.detail||d.error))||'原因不明')),1); return; }
+    mwManNote('削除しました（配信の候補から外しました）。');
+    return mwManLoad();
+  });
+}
+if($('mwManAdd'))$('mwManAdd').onclick=function(){ mwManAddGo(); return false; };
+if($('mwManReload'))$('mwManReload').onclick=function(){ mwManLoad(); return false; };
+if($('mwManBox'))$('mwManBox').addEventListener('toggle',function(){ if(this.open)mwManLoad(); });
 
 /* ---- 出品リストの表示 ---- */
 function csvIssues(r){
@@ -35608,7 +35715,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v426';   // sw.js の const V と必ず同じ値にする
+var APP_V='v427';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
