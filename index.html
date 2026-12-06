@@ -826,6 +826,8 @@ body.staff #syncOnHandFix{display:none !important}
     <div class="h">スマホで出品（eBay に直接）</div>
     <div class="body">
       <div class="note2" style="margin-top:0">JAN を撮る → 仕入れ値 → 写真 → 「確認」 → 「出品する」。せどりすとの取り込みと CSV はこれまでどおり使えます。</div>
+      <!-- 8.177 pj-sync 側の⚙の値（画面の⚙と食い違っていないか）。 -->
+      <div class="note2" id="dpSrvNote" style="margin-top:2px"></div>
       <div class="cfgsub">① JAN</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button class="btn primary" id="dpJanCam" style="flex:1 1 140px;padding:11px 4px">📷 バーコードを撮る</button>
@@ -4508,6 +4510,7 @@ function advDiff(){
 /* D1 から読めた値を「送ったことにする」（次の差分の基準）。 */
 function advSentMark(st){
   if(!st||typeof st!=='object')return;
+  advSentSrv=true;
   var o=Object.assign({},advSent||{},st), k;
   for(k in st)if(st[k]===null)delete o[k];   // 消した項目は控えからも消す
   advSent=o;
@@ -4558,10 +4561,16 @@ function advApply(o){
   return hit;
 }
 // 変えた時刻を控えて端末に保存し、少し待って pj-sync にも送る
-function advTouch(){ advAt=new Date().toISOString(); save(); advPushLater(); }
+/* 8.177 人がいま欄を変えたときの送り（user:true）。pj-sync は端末の時計やほかの端末の保存時刻に関係なく受ける。
+   開いたときの突き合わせ（advPull → advPush）は今までどおり時刻で比べる。 */
+var advUser=false;
+/* pj-sync の値を読めた（advSent が本物）ときだけ user:true で送る。読めずに advSent が空のままだと、
+   差分が全部の項目になり、pj-sync の新しい値を端末の古い値で上書きしてしまうため。 */
+var advSentSrv=false;
+function advTouch(){ advAt=new Date().toISOString(); save(); advUser=true; advPushLater(); }
 /* 待たずにいま送る。自動値下げ・自動反映の「設定を送る」から呼ぶ
    （Worker はこの設定でしか動かないので、目標と一緒にそろえる）。 */
-function advSyncNow(){ advAt=new Date().toISOString(); save(); advPush(); }
+function advSyncNow(){ advAt=new Date().toISOString(); save(); advUser=true; advPush(); }
 /* 8.16（【1】）設定の保存の知らせ。⚙の下のほう（advSyncNote）だけでなく、
    **会員向け配信の欄のそば**にも同じものを出す（黙って失敗しないように）。
    bad を渡すと赤で出す。 */
@@ -4608,6 +4617,7 @@ function advPush(){
         .then(function(r){ return r.json(); })
         .then(function(d){
           advSent=(d&&d.ok===true&&d.settings)?d.settings:{};
+          advSentSrv=!!(d&&d.ok===true);
           advPushDiff();
         })['catch'](function(){
           advNote('⚠ pj-sync に届きませんでした（この端末だけに保存しました）。'
@@ -4620,10 +4630,11 @@ function advPush(){
 }
 function advPushDiff(){
   var df=advDiff();
-  if(!df.n){ advNote('pj-sync と同じ値です（送るものはありません）'); return; }
+  var user=advUser&&advSentSrv; advUser=false;
+  if(!df.n){ advNote('pj-sync と同じ値です（送るものはありません）'); try{ dpSrvCheck(); }catch(e){} return; }
   fetch(syncUrl()+'/settings',{method:'POST',
     headers:{'content-type':'application/json','X-PJ-Key':syncApiKey()},
-    body:JSON.stringify({ at:advAt, settings:df.settings })})
+    body:JSON.stringify({ at:advAt, settings:df.settings, user:user })})
     .then(function(r){ return r.json(); })
     .then(function(d){
       if(!d||d.ok!==true){
@@ -4632,14 +4643,32 @@ function advPushDiff(){
         return; }
       /* 書き込みが退けられたのは、D1 にもっと新しい設定があるとき。
          別の端末であとから変えた値を上書きしないよう、そちらに合わせる。 */
-      if(d.stored===false&&d.at&&d.at>advAt){ advAdopt(d); return; }
+      if(d.stored===false&&d.at&&d.at>advAt){ advAdopt(d); try{ dpSrvShow(d.settings||{},d.at); }catch(e){} return; }
       advSentMark(d.settings||df.settings);
+      /* 8.177 送った値が pj-sync に入ったかを、返ってきた設定で確かめる（入っていなければ赤で出す）。 */
+      var miss=(d.settings&&typeof d.settings==='object')?advMissOf(df.settings,d.settings):[];
+      try{ dpSrvShow(d.settings||{},d.at); }catch(e){}
+      if(miss.length){
+        advNote('⚠ pj-sync に入っていない項目があります：'+miss.join('・')
+          +'（この端末だけに保存しました。もう一度欄を変えるか、通信を確かめてください）',1);
+        return;
+      }
       advNote('pj-sync にも保存しました（変えた '+df.n
         +'項目だけ送りました。ほかの項目はそのままです）');
     })['catch'](function(){
       advNote('⚠ pj-sync に届きませんでした（この端末だけに保存しました）。'
         +'通信を確かめて、もう一度欄を確定してください。',1);
     });
+}
+/* 8.177 送った項目のうち、pj-sync の返事の設定に入っていないもの（null＝消した項目は、無ければよい）。 */
+function advMissOf(sent,got){
+  var out=[], g=got||{};
+  Object.keys(sent||{}).forEach(function(k){
+    var v=sent[k];
+    if(v===null){ if(g[k]!==undefined&&g[k]!==null)out.push(k); return; }
+    if(JSON.stringify(g[k])!==JSON.stringify(v))out.push(k);
+  });
+  return out;
 }
 /* 開いたときに D1 と突き合わせる。新しいほうを採り、端末のほうが新しければ送る。 */
 function advPull(){
@@ -9860,7 +9889,7 @@ function dpShow(){
   var on=dpOn();
   box.style.display=on?'':'none';
   if(!on)return;
-  if(!dpLoaded){ dpLoaded=true; dpCatOpts(''); dpLoad(); }
+  if(!dpLoaded){ dpLoaded=true; dpCatOpts(''); dpLoad(); try{ dpSrvCheck(); }catch(e){} }
   if(!$('dpDate').value)$('dpDate').value=jstToday();
   dpJanShow(); dpLookShow(); dpPicRender(); dpEditRender();
 }
@@ -9961,12 +9990,67 @@ function dpPost(path,body){
       });
     });
 }
+/* 8.177 pj-sync 側の⚙「スマホから eBay に直接出品」の値を出す（画面の⚙と見比べる）。 */
+var dpSrv=null;
+function dpSrvText(v){ return v===true?'入':(v===false?'切':'まだ届いていません'); }
+function dpSrvShow(st,at){
+  var el=$('dpSrvNote'); if(!el)return;
+  var v=(st||{}).ebayDirectOn;
+  dpSrv={ v:v, at:String(at||'') };
+  var scr=!!($('ebayDirectOn')&&$('ebayDirectOn').checked);
+  if((v===true)===scr){ el.innerHTML='pj-sync の設定：<b>'+dpSrvText(v)+'</b>（画面の⚙と同じ）'; el.style.color=''; return; }
+  el.innerHTML='⚠ pj-sync の設定：<b>'+dpSrvText(v)+'</b>（画面の⚙は'+(scr?'入':'切')+'）'
+    +(at?('・pj-sync の保存 '+esc(jstText(at))):'')+'。「引く」を押すと送り直します。';
+  el.style.color='var(--bad)';
+}
+function dpSrvCheck(){
+  if(!syncUrl()||!syncApiKey()||!$('dpSrvNote'))return Promise.resolve(null);
+  return fetch(syncUrl()+'/settings',{ headers:{'X-PJ-Key':syncApiKey()} })
+    .then(function(r){ return r.json(); })
+    .then(function(d){ if(d&&d.ok===true)dpSrvShow(d.settings||{},d.at); return d; })
+    ['catch'](function(){ return null; });
+}
+/* 画面の⚙が入なのに pj-sync が切のとき、その1項目だけ送り直す（人がいま変えた扱い＝user:true）。 */
+function dpSrvFix(){
+  advAt=new Date().toISOString(); try{ save(); }catch(e){}
+  return fetch(syncUrl()+'/settings',{ method:'POST',
+    headers:{'content-type':'application/json','X-PJ-Key':syncApiKey()},
+    body:JSON.stringify({ at:advAt, user:true, settings:{ ebayDirectOn:true } }) })
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(d&&d.ok===true){ try{ advSentMark(d.settings); }catch(e){} dpSrvShow(d.settings||{},d.at); }
+      return !!(d&&d.ok===true&&d.settings&&d.settings.ebayDirectOn===true);
+    })['catch'](function(){ return false; });
+}
 function dpLookGo(){
   var d=String($('dpJan').value||'').replace(/\D/g,'');
   if(!dpJanSet(d))return;
   if(!syncUrl()||!syncApiKey()){ dpJanNote('⚙の pj-sync の URL とキーを入れてください。',1); return; }
   dpJanNote('Amazon のカタログを引いています…');
-  dpGet('/direct/look?jan='+encodeURIComponent(d)).then(function(L){
+  var scrOn=!!($('ebayDirectOn')&&$('ebayDirectOn').checked);
+  var retried=false;
+  function offText(L){
+    var sv=((L||{}).server||{});
+    var t={ on:'入', off:'切', none:'まだ届いていません' }[sv.ebayDirectOn]||'不明';
+    return '⚠ 引けませんでした：pj-sync 側の⚙「スマホから eBay に直接出品」が切です'
+      +'（<b>サーバー側の設定値：'+t+'</b>'+(sv.at?('・保存 '+esc(jstText(sv.at))):'')
+      +'／<b>画面の⚙：'+(scrOn?'入':'切')+'</b>）';
+  }
+  function look(){ return dpGet('/direct/look?jan='+encodeURIComponent(d)); }
+  look().then(function(L){
+    /* 8.177 画面の⚙は入なのに pj-sync が切：その1項目を送り直して、1回だけ引き直す。 */
+    if(L&&L.error==='off'&&scrOn&&!retried){
+      retried=true;
+      dpJanNote(offText(L)+'<br>pj-sync に⚙を送り直しています…',1);
+      return dpSrvFix().then(function(okFix){
+        if(!okFix){ dpJanNote(offText(L)+'<br>⚠ 送り直せませんでした（キーが管理者用か・通信を確かめてください）',1); return null; }
+        return look();
+      });
+    }
+    return L;
+  }).then(function(L){
+    if(L===null)return;
+    if(L&&L.error==='off'){ dpJanNote(offText(L),1); return; }
     if(!L||L.error){
       dpJanNote('⚠ 引けませんでした：'+esc(String((L&&(L.detail||L.error))||'原因不明')),1); return;
     }
@@ -35715,7 +35799,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v427';   // sw.js の const V と必ず同じ値にする
+var APP_V='v428';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

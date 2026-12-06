@@ -1626,9 +1626,14 @@ async function settingsPut(env, body, role) {
   if (!ISO_RE.test(at) || !st || typeof st !== "object" || Array.isArray(st))
     return { ok: false, error: "bad_request" };
   const cur = await settingsGet(env);
-  // いま入っている設定のほうが新しければ書かない（同じ時刻なら新しい書き込みを採る）
-  if (cur.at && cur.at > at)
+  /* いま入っている設定のほうが新しければ書かない（同じ時刻なら新しい書き込みを採る）。
+     8.177 **人がいま変えた項目**（画面が user:true で送る・変えた項目だけの差分）は、端末の時計や
+     ほかの端末の保存時刻に関係なく受ける（v426 で iPhone の⚙を入にしても pj-sync に入らず、
+     画面は入・pj-sync は切のまま食い違っていた）。保存時刻は新しいほう（遅れた時計で戻さない）。 */
+  const user = !!(body && body.user === true && body.replace !== true);
+  if (cur.at && cur.at > at && !user)
     return { ok: true, stored: false, at: cur.at, settings: cur.settings };
+  const atSave = (cur.at && cur.at > at) ? cur.at : at;
   const old = (cur && cur.settings) || {};
   const next = (body && body.replace === true) ? {} : Object.assign({}, old);
   const before = {}, keys = [], skipped = [], denied = [];
@@ -1651,7 +1656,7 @@ async function settingsPut(env, body, role) {
     keys.push(k);
     next[k] = v;
   }
-  const txt = JSON.stringify({ at, settings: next });
+  const txt = JSON.stringify({ at: atSave, settings: next });
   if (txt.length > SETTINGS_MAX) return { ok: false, error: "too_large" };
   await stateSet(env, SETTINGS_KEY, txt).run();
   /* 書き込みの履歴（7.109）。消えたときに「いつ・どの端末・どの項目」が分かる。 */
@@ -1672,7 +1677,7 @@ async function settingsPut(env, body, role) {
         .bind(SET_LOG_KEEP).run();
     } catch (e) { /* 履歴が残らなくても設定は保存する */ }
   }
-  return { ok: true, stored: true, at, settings: next,
+  return { ok: true, stored: true, at: atSave, settings: next, user: user,
            changed: keys, skipped_blank: skipped, denied };
 }
 /* 書き込みの履歴（7.109）。新しい順。 */
@@ -15613,12 +15618,19 @@ const DIRECT_PICS_MAX = 12;
 const DIRECT_ADDING_MS = 120000;      // 出品の途中で止まった下書きを、やり直せるようにするまでの時間
 async function directOk(env) { return await colOk(env, "direct_list", "item_id"); }
 async function directCfg(env) {
-  let st = {};
-  try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
-  return { on: !!st.ebayDirectOn };
+  let g = { at: "", settings: {} };
+  try { g = await settingsGet(env); } catch (e) { g = { at: "", settings: {} }; }
+  const st = g.settings || {};
+  /* 8.177 pj-sync が読んでいる値そのもの（無い・入・切）と保存時刻も返す（画面の⚙と見比べるため）。 */
+  const raw = st.ebayDirectOn;
+  return { on: raw === true, server: (raw === undefined || raw === null) ? "none" : (raw === true ? "on" : "off"), at: String(g.at || "") };
 }
-function directOffRes(why) {
-  return { ok: false, error: "off", detail: why || "⚙「スマホから eBay に直接出品」が切です" };
+function directOffRes(cfg) {
+  const c = cfg || {};
+  const sv = c.server === "none" ? "まだ届いていません（項目が無い）" : (c.server === "on" ? "入" : "切");
+  return { ok: false, error: "off", server: { ebayDirectOn: c.server || "none", at: String(c.at || "") },
+    detail: "pj-sync 側の⚙「スマホから eBay に直接出品」が切です（サーバー側の設定値：" + sv
+      + (c.at ? ("・保存 " + jstText(c.at)) : "") + "）" };
 }
 /* JAN（8桁か13桁）。 */
 function directJanOk(v) { return /^(\d{8}|\d{13})$/.test(String(v || "")); }
@@ -15626,7 +15638,7 @@ function directJanOk(v) { return /^(\d{8}|\d{13})$/.test(String(v || "")); }
 async function directLook(env, url) {
   const res = { ok: false, jan: "", found: false };
   const cfg = await directCfg(env);
-  if (!cfg.on) return directOffRes();
+  if (!cfg.on) return directOffRes(cfg);
   const jan = String(url.searchParams.get("jan") || "").replace(/\D/g, "");
   if (!directJanOk(jan)) { res.error = "bad_jan"; res.detail = "JAN（8桁か13桁）を入れてください"; return res; }
   res.jan = jan;
@@ -15828,7 +15840,7 @@ function directPub(row) {
 /* POST /direct/verify */
 async function directVerify(env, body) {
   const cfg = await directCfg(env);
-  if (!cfg.on) return directOffRes();
+  if (!cfg.on) return directOffRes(cfg);
   if (!(await directOk(env))) return { ok: false, error: "no_table", detail: "direct_list がありません（migrate-0088-direct-list.sql）" };
   const k = directCheck(body);
   if (k.why.length) return { ok: false, error: "bad_input", detail: k.why.join("／"), why: k.why };
@@ -15908,7 +15920,7 @@ async function directRecord(env, run, row, itemId) {
 /* POST /direct/add { draft } */
 async function directAdd(env, body) {
   const cfg = await directCfg(env);
-  if (!cfg.on) return directOffRes();
+  if (!cfg.on) return directOffRes(cfg);
   if (!(await directOk(env))) return { ok: false, error: "no_table", detail: "direct_list がありません（migrate-0088-direct-list.sql）" };
   const id = String((body || {}).draft || "").trim().toUpperCase();
   if (!/^[0-9A-F]{32}$/.test(id)) return { ok: false, error: "bad_draft", detail: "確かめた下書きの番号がありません（先に「確認」を押してください）" };

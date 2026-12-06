@@ -151,6 +151,30 @@ console.log('=== ⚙ が切・作業者のキー ===');
   ok(b.body.error==='bad_jan','JAN の形が違えば引かない');
 }
 
+console.log('=== 8.177 ⚙の保存：人がいま変えた項目は、pj-sync の保存時刻が新しくても受ける・切のときはサーバー側の値を返す ===');
+{
+  const env=makeEnv({});
+  const fut='2099-01-01T00:00:00.000Z', now=new Date().toISOString();
+  await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('ui.settings',?1,?2)`)
+    .bind(JSON.stringify({ at:fut, settings:{ subOn:true } }),now).run();
+  const off0=(await call(env,'/direct/look?jan=4589889290918')).body;
+  console.log('   '+JSON.stringify(off0));
+  ok(off0.error==='off'&&off0.server.ebayDirectOn==='none'&&off0.server.at===fut&&/サーバー側の設定値：まだ届いていません/.test(off0.detail),'★★★切のときは「サーバー側の設定値」（無い／入／切）と保存時刻を返す');
+  const old=(await call(env,'/settings',{ at:now, settings:{ ebayDirectOn:true } })).body;
+  ok(old.stored===false&&old.settings.ebayDirectOn===undefined,'開いたときの突き合わせ（user なし）は今までどおり、保存時刻が新しいほうを残す');
+  const u=(await call(env,'/settings',{ at:now, user:true, settings:{ ebayDirectOn:true } })).body;
+  ok(u.stored===true&&u.user===true&&u.settings.ebayDirectOn===true&&u.settings.subOn===true&&u.at===fut,'★★★人がいま変えた項目（user:true）は受ける・ほかの項目はそのまま・保存時刻は新しいほう（戻さない）');
+  const g=(await call(env,'/settings')).body;
+  ok(g.settings.ebayDirectOn===true,'pj-sync が読む値も入');
+  const on=(await call(env,'/direct/look?jan=123')).body;
+  ok(on.error==='bad_jan','入になったので、JAN の確かめまで進む');
+  const off2=(await call(env,'/settings',{ at:now, user:true, settings:{ ebayDirectOn:false } })).body;
+  const off3=(await call(env,'/direct/look?jan=4589889290918')).body;
+  ok(off2.stored&&off3.error==='off'&&off3.server.ebayDirectOn==='off'&&/サーバー側の設定値：切/.test(off3.detail),'切に戻すと「サーバー側の設定値：切」');
+  const rep=(await call(env,'/settings',{ at:now, user:true, replace:true, settings:{} })).body;
+  ok(rep.stored===false,'まるごと置き換え（replace）は user でも時刻で比べる');
+}
+
 console.log('=== 確認（Verify だけ・出品はしない）===');
 const env=await mkEnv(true);
 await env.DB.prepare(`INSERT INTO items (asin,cond,scope,title,updated_at) VALUES ('B0DIRECT01','used','ebay','',?1)`).bind(new Date().toISOString()).run();

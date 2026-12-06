@@ -297,6 +297,25 @@ export const Q_AMZ_CART_LOW =
   + "AND COALESCE(price,0)>0 AND price < low * 0.9";
 /* 8.122 ⚙の仕分けの裏づけ：設定の書き込み履歴から、**どの欄を何回変えたか**だけを数える。
    読むのは時刻と欄の名前（keys）だけ。**値（before_json／after_json）は読まない。** */
+/* 8.177 ⚙の保存（pj-sync 側の保存時刻・スマホで出品／手動追加の値・書き込みの履歴の項目名だけ）。 */
+export const Q_CFG_SAVE = "SELECT v FROM sync_state WHERE k = 'ui.settings'";
+export const Q_CFG_LOG10 = "SELECT at, role, keys FROM settings_log ORDER BY id DESC LIMIT 10";
+export function cfgSaveText(v, logRows, nowIso) {
+  let o = {};
+  try { o = JSON.parse(String(v || "{}")) || {}; } catch (e) { o = {}; }
+  const st = o.settings || {};
+  const at = String(o.at || "");
+  const now = String(nowIso || new Date().toISOString());
+  const b = (x) => (x === true ? "入" : (x === false ? "切" : "無い（まだ届いていない）"));
+  const out = ["pj-sync の⚙の保存時刻 " + (clean(at, 30) || "—") + (at && at > now ? "　**いまより先の時刻**（遅れた時計の端末からの保存を退けてしまう）" : "")];
+  out.push("スマホから eBay に直接出品（ebayDirectOn）：" + b(st.ebayDirectOn) + "・手動追加の商品を配信候補に含める（mwManualOn）：" + b(st.mwManualOn));
+  for (const r of (logRows || [])) {
+    const ks = String(r.keys || "").split(",").filter(Boolean);
+    const hit = ks.filter((k) => k === "ebayDirectOn" || k === "mwManualOn");
+    out.push("  " + clean(r.at, 24) + "・" + (clean(r.role, 8) || "—") + "・" + ks.length + "項目" + (hit.length ? ("（" + hit.join("・") + " を含む）") : ""));
+  }
+  return out;
+}
 export const Q_CFG_KEYS = "SELECT at, keys FROM settings_log ORDER BY id DESC LIMIT 1000";
 export function cfgKeysSum(rows) {
   const by = {};
@@ -1465,6 +1484,12 @@ function main() {
     console.log("\n=== モニター（ボタンで始める）の数（状態ごと）===");
     if (!w.ok) console.log("読めませんでした（表がまだ無いかもしれません）：" + clean(w.err, 200));
     else for (const line of monCountText(w.rows)) console.log(line);
+  }
+  if (args.includes("--mon-count")) {
+    console.log("\n=== 8.177 ⚙の保存（pj-sync 側の値・保存時刻・書き込みの履歴）===");
+    const cs = q(Q_CFG_SAVE), cl = q(Q_CFG_LOG10);
+    if (!cs.ok) console.log("読めませんでした：" + clean(cs.err, 200));
+    else for (const line of cfgSaveText(((cs.rows || [])[0] || {}).v, cl.ok ? cl.rows : [], new Date().toISOString())) console.log(line);
   }
   if (args.includes("--mon-count")) {
     const mp = q(Q_MON_POST);
