@@ -1433,3 +1433,34 @@ CREATE TABLE IF NOT EXISTS os_pick (
   at         TEXT,                         -- 印を変えた時刻
   created_at TEXT NOT NULL
 );
+
+-- 8.174（migrate-0088）スマホから eBay に直接出品の下書きと記録（1回の「確認」＝1行）。
+-- 氏名・住所・メールの列は無い。id は Item.UUID にも使う（eBay 側でも二重に出品されない）。
+CREATE TABLE IF NOT EXISTS direct_list (
+  id          TEXT PRIMARY KEY,
+  state       TEXT NOT NULL,             -- verified / verify_ng / adding / added / add_ng
+  sku         TEXT NOT NULL,             -- D-<ASIN か JAN>-<N|U>-<YYMMDDHHMM>
+  jan         TEXT,
+  asin        TEXT,
+  cond        TEXT,
+  qty         INTEGER,
+  cost_yen    INTEGER,                   -- 仕入れ値（税込）
+  bought_on   TEXT,                      -- 仕入日
+  weight_g    INTEGER,
+  title       TEXT,
+  title_ja    TEXT,
+  cat         TEXT,
+  price       REAL,
+  item_xml    TEXT,                      -- 確かめた Item（出品はこれをそのまま送る）
+  src_json    TEXT,
+  eps_json    TEXT,
+  fees_json   TEXT,
+  errs_json   TEXT,
+  item_id     TEXT,
+  made_at     TEXT NOT NULL,
+  verified_at TEXT,
+  added_at    TEXT,
+  at          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_direct_list_sku ON direct_list(sku);
+CREATE INDEX IF NOT EXISTS idx_direct_list_item ON direct_list(item_id);

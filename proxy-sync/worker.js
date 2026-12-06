@@ -205,6 +205,10 @@ const EBAY_READ_CALLS = ["GetMyeBaySelling", "GetItem"];
    ReviseInventoryStatus  … 売値の見直しの自動反映（売値／数量0。4件ずつ送れる）
    どちらも net(..., {write:true}) を付けた呼び出しだけが通る。 */
 const EBAY_WRITE_CALLS = ["ReviseFixedPriceItem", "ReviseInventoryStatus"];
+/* 8.174（カジの依頼）スマホから eBay に直接出品（⚙ ebayDirectOn・既定 切）。
+   VerifyAddFixedPriceItem（確かめるだけ・出品しない）と AddFixedPriceItem（出品する）。
+   どちらも write:true を付けた呼び出しだけが通る（/direct/verify・/direct/add だけが付ける）。 */
+const EBAY_ADD_CALLS = ["VerifyAddFixedPriceItem", "AddFixedPriceItem"];
 const ALLOWED = [
   { m: "POST", re: /^https:\/\/api\.amazon\.com\/auth\/o2\/token$/ },
   { m: "GET",  re: /^https:\/\/sellingpartnerapi-fe\.amazon\.com\/orders\/v0\/orders(\/|\?)/ },
@@ -262,6 +266,9 @@ const ALLOWED = [
   /* 自動値下げ（売値とベストオファーの自動拒否額）。唯一の書き込み。
      net(..., {write:true}) を付けた呼び出しだけが通る。 */
   { m: "POST", re: /^https:\/\/api\.ebay\.com\/ws\/api\.dll$/, calls: EBAY_WRITE_CALLS,
+    write: true },
+  /* 8.174 スマホからの直接出品（確かめる・出品する）。write:true の呼び出しだけ。 */
+  { m: "POST", re: /^https:\/\/api\.ebay\.com\/ws\/api\.dll$/, calls: EBAY_ADD_CALLS,
     write: true },
   /* 写真を eBay（EPS）に預ける Media API（7.41）。
      create_image_from_url は eBay 側に画像を作るので **書き込み**（write:true）。
@@ -528,6 +535,14 @@ function mwJanOfAsin(asin) {
 function isAsin(a) { return /^B[0-9A-Z]{9}$/.test(String(a || "").trim()); }
 function parseLabel(label) {
   const s = String(label || "").trim();
+  /* 8.174 スマホから直接出品した出品（D-<ASIN か JAN>-<N|U>-<YYMMDDHHMM>）。手元から発送する。
+     ASIN が分からない商品は JAN から作る見かけの ASIN（J<JAN>）を使う（本物の ASIN・MW の W<JAN> とぶつからない）。 */
+  const dl = DIRECT_SKU_RE.exec(s);
+  if (dl) {
+    const key = dl[1], isA = /^B/.test(key);
+    return { ok: true, asin: isA ? key : ("J" + key), cond: dl[2] === "N" ? "new" : "used",
+             scope: "ebay", from: "direct", dropship: false, cart: false, directJan: isA ? "" : key };
+  }
   /* 7.113：MW 無在庫（W-<JAN>）。dropship=1 として取り込む。 */
   const w = /^W-(\d{13})$/.exec(s);
   if (w) {
@@ -2520,6 +2535,7 @@ async function syncEbayActive(env, run) {
     const s0 = String(lab || "").trim();
     if (!s0) return "CustomLabel が空";
     if (/^W-/.test(s0)) return "W-（MW 無在庫）だが JAN が13桁でない";
+    if (/^D-/.test(s0)) return "D-（スマホで出品）だが形が違う";
     if (/^[EM]-/i.test(s0)) return "E-／M- だが ASIN の形でない";
     if (/^mw(game|hobby)-/i.test(s0)) return "Amazon 用の SKU（mwgame／mwhobby）";
     if (/^(game|hobby|toy|fig)-/i.test(s0)) return "せどりすとの SKU";
@@ -15561,6 +15577,381 @@ async function jobSubQtyRedo(env, opt) {
   return await fin();
 }
 
+/* ===== 8.174（カジの依頼）スマホから eBay に直接出品（せどりすとを通さない・⚙ ebayDirectOn 既定 切）=====
+   画面（出品CSVタブ「スマホで出品」）が、今の出品リストの行（src:'direct'）を作り、CSV と同じ中身（csvRowFor の列）を送る。
+     GET  /direct/look?jan=…   … JAN から ASIN・商品名・重さ・寸法（Amazon のカタログ）と Amazon の最安値（新品・中古）
+     POST /direct/verify {…}   … 写真を eBay（EPS）に預け、VerifyAddFixedPriceItem で中身と手数料を確かめる（**出品はしない**）。下書きを控える
+     POST /direct/add {draft}  … 確かめた下書きと**同じ中身**を AddFixedPriceItem で出品する
+   ・写真：Trading の UploadSiteHostedPictures は 2026-09-30 に廃止されたので、今の預け先（Media API の createImageFromUrl・epsFromUrl）を使う
+   ・二重出品の防ぎ方：①下書きの状態（verified → adding → added）を1回だけ進める ②Item.UUID＝下書きの番号（32字）
+     （eBay は同じ UUID の2回目を 488 で断り、前の ItemID を返す）③同じ SKU で出品済みの下書きがあれば、その ItemID を返す
+   ・SKU（CustomLabel）は D-<ASIN か JAN>-<N|U>-<YYMMDDHHMM>。せどりすとの SKU とも E-／M-／W- とも形が違う
+   ・出品できたら、仕入れの記録（skus：仕入日・原価・JAN）と価格の元データ（items：cost_yen・weight_g・ItemID）に残す。
+     下書きの表（direct_list）にも 数量・原価・仕入日・JAN・ItemID を残す
+   ・氏名・住所・メールは扱わない。送るのは画面が作った出品の中身だけ（項目は下の表の分だけ通す） */
+const DIRECT_SKU_RE = /^D-(B[0-9A-Z]{9}|\d{8}|\d{13})-(N|U)-(\d{10})$/;
+const DIRECT_TTL_MS = 6 * 3600000;    // 確かめてから出品できるまでの時間
+const DIRECT_PICS_MAX = 12;
+const DIRECT_ADDING_MS = 120000;      // 出品の途中で止まった下書きを、やり直せるようにするまでの時間
+async function directOk(env) { return await colOk(env, "direct_list", "item_id"); }
+async function directCfg(env) {
+  let st = {};
+  try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+  return { on: !!st.ebayDirectOn };
+}
+function directOffRes(why) {
+  return { ok: false, error: "off", detail: why || "⚙「スマホから eBay に直接出品」が切です" };
+}
+/* JAN（8桁か13桁）。 */
+function directJanOk(v) { return /^(\d{8}|\d{13})$/.test(String(v || "")); }
+/* GET /direct/look?jan=… */
+async function directLook(env, url) {
+  const res = { ok: false, jan: "", found: false };
+  const cfg = await directCfg(env);
+  if (!cfg.on) return directOffRes();
+  const jan = String(url.searchParams.get("jan") || "").replace(/\D/g, "");
+  if (!directJanOk(jan)) { res.error = "bad_jan"; res.detail = "JAN（8桁か13桁）を入れてください"; return res; }
+  res.jan = jan;
+  const run = newRun("direct-look");
+  try {
+    const f = await mwAsinFind(env, run, [jan]);
+    const g = (f.map || {})[jan] || null;
+    res.cands = ((f.cands || {})[jan] || []).slice(0, 8).map((x) => ({ asin: x.asin, name: String(x.name || "").slice(0, 120) }));
+    if (g && g.asin) {
+      res.found = true;
+      res.asin = g.asin; res.name = String(g.name || "").slice(0, 300);
+      res.gram = Number(g.gram) || 0; res.gram_src = String(g.gram_src || "");
+      res.long_cm = Number(g.long_cm) || 0; res.wid_cm = Number(g.wid_cm) || 0; res.hei_cm = Number(g.hei_cm) || 0;
+      res.rank = Number(g.rank) || 0; res.rank_cat = String(g.rank_cat || "");
+      try {
+        const low = await amazonLowest(env, run, lowestReqs([{ asin: g.asin, cond: "new" }, { asin: g.asin, cond: "used" }]));
+        const pick = (k) => { const v = low[g.asin + "|" + k]; return v ? { low: Number(v.low) || 0, n: Number(v.lowN) || 0 } : null; };
+        res.low = { new: pick("new"), used: pick("used") };
+      } catch (e) { res.low = null; res.low_err = String((e && e.message) || e).slice(0, 120); }
+    } else {
+      res.why = String((f.why || {})[jan] || "Amazon のカタログにこの JAN がありません");
+    }
+    res.ok = true;
+  } catch (e) {
+    res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200);
+  }
+  run.notes.push("スマホで出品：JAN を引く（" + (res.found ? "見つかった" : "見つからない") + "）");
+  await saveRun(env, run);
+  return res;
+}
+/* 出品の中身（CSV の列の名前で来る）→ Trading の Item。通すのはこの表の項目と Item specifics（C:）だけ。 */
+function directNum(v) { const n = Number(String(v == null ? "" : v).replace(/[^\d.]/g, "")); return isFinite(n) ? n : 0; }
+function directCheck(b) {
+  const d = b || {}, c = d.cols || {};
+  const g = (k) => String(c[k] == null ? "" : c[k]).trim();
+  const why = [];
+  const sku = String(d.sku || "").trim();
+  if (!DIRECT_SKU_RE.test(sku)) why.push("SKU の形が違います（D-<ASIN か JAN>-<N か U>-<日時10桁>）");
+  if (g("CustomLabel") && g("CustomLabel") !== sku) why.push("SKU と CustomLabel が合いません");
+  const title = g("*Title");
+  if (!title) why.push("英題がありません"); else if (title.length > 80) why.push("英題が80字を超えています（" + title.length + "字）");
+  if (!/^\d{2,9}$/.test(g("*Category"))) why.push("カテゴリの番号がありません");
+  if (!/^\d{4}$/.test(g("*ConditionID"))) why.push("状態（ConditionID）がありません");
+  if (!g("*Description")) why.push("説明文がありません");
+  else if (g("*Description").length > 400000) why.push("説明文が長すぎます");
+  const price = directNum(g("*StartPrice"));
+  if (!(price > 0 && price < 100000)) why.push("売値がありません");
+  const qty = Math.round(directNum(g("*Quantity")));
+  if (!(qty >= 1 && qty <= 99)) why.push("数量は1〜99にしてください");
+  if (!g("*Location")) why.push("⚙の「発送元（Location）」が空です");
+  const pics = (Array.isArray(d.pics) ? d.pics : []).map((u) => String(u || "").trim()).filter(Boolean);
+  if (!pics.length) why.push("写真がありません");
+  if (pics.length > DIRECT_PICS_MAX) why.push("写真は" + DIRECT_PICS_MAX + "枚までです");
+  if (pics.some((u) => !picsUrlOk(u))) why.push("写真の URL の形が違います（画像サーバーに上げた写真だけ使えます）");
+  const jan = String(d.jan || "").replace(/\D/g, "");
+  if (jan && !directJanOk(jan)) why.push("JAN の形が違います");
+  const asin = String(d.asin || "").trim().toUpperCase();
+  if (asin && !/^B[0-9A-Z]{9}$/.test(asin)) why.push("ASIN の形が違います");
+  const cost = Math.round(directNum(d.cost_yen));
+  if (!(cost > 0 && cost < 10000000)) why.push("仕入れ値（税込）を入れてください");
+  const bought = String(d.bought_on || "").trim();
+  if (bought && !/^\d{4}-\d{2}-\d{2}$/.test(bought)) why.push("仕入日の形が違います");
+  return { why: why, sku: sku, title: title, price: price, qty: qty, pics: pics, jan: jan, asin: asin, cost: cost,
+           bought: bought || new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10),
+           weight: Math.max(0, Math.round(directNum(d.weight_g))),
+           cond: /^D-[^-]+-N-/.test(sku) ? "new" : "used", cat: g("*Category"), title_ja: String(d.title_ja || "").slice(0, 200) };
+}
+function directItemXml(d, eps, uuid) {
+  const c = d.cols || {};
+  const g = (k) => String(c[k] == null ? "" : c[k]).trim();
+  const x = [];
+  x.push("<Item>");
+  x.push("<SKU>" + esc(String(d.sku || "").trim()) + "</SKU>");
+  x.push("<UUID>" + uuid + "</UUID>");
+  x.push("<Title>" + esc(g("*Title")) + "</Title>");
+  x.push("<Description>" + esc(g("*Description")) + "</Description>");
+  x.push("<PrimaryCategory><CategoryID>" + esc(g("*Category")) + "</CategoryID></PrimaryCategory>");
+  x.push("<ConditionID>" + esc(g("*ConditionID")) + "</ConditionID>");
+  if (g("ConditionDescription")) x.push("<ConditionDescription>" + esc(g("ConditionDescription").slice(0, 1000)) + "</ConditionDescription>");
+  x.push("<ListingType>FixedPriceItem</ListingType><ListingDuration>GTC</ListingDuration>");
+  x.push('<StartPrice currencyID="USD">' + directNum(g("*StartPrice")).toFixed(2) + "</StartPrice>");
+  x.push("<Quantity>" + Math.round(directNum(g("*Quantity"))) + "</Quantity>");
+  x.push("<Currency>USD</Currency><Country>JP</Country>");
+  x.push("<Location>" + esc(g("*Location")) + "</Location>");
+  if (/^\d{1,2}$/.test(g("*DispatchTimeMax"))) x.push("<DispatchTimeMax>" + g("*DispatchTimeMax") + "</DispatchTimeMax>");
+  const bo = directNum(g("MinimumBestOfferPrice"));
+  if (g("BestOfferEnabled") === "1" && bo > 0) {
+    x.push("<BestOfferDetails><BestOfferEnabled>true</BestOfferEnabled></BestOfferDetails>");
+    x.push('<ListingDetails><MinimumBestOfferPrice currencyID="USD">' + bo.toFixed(2) + "</MinimumBestOfferPrice></ListingDetails>");
+  }
+  const ship = g("ShippingProfileName"), ret = g("ReturnProfileName"), pay = g("PaymentProfileName");
+  if (ship || ret || pay) {
+    x.push("<SellerProfiles>"
+      + (ship ? ("<SellerShippingProfile><ShippingProfileName>" + esc(ship) + "</ShippingProfileName></SellerShippingProfile>") : "")
+      + (ret ? ("<SellerReturnProfile><ReturnProfileName>" + esc(ret) + "</ReturnProfileName></SellerReturnProfile>") : "")
+      + (pay ? ("<SellerPaymentProfile><PaymentProfileName>" + esc(pay) + "</PaymentProfileName></SellerPaymentProfile>") : "")
+      + "</SellerProfiles>");
+  }
+  if (g("*ReturnsAcceptedOption"))
+    x.push("<ReturnPolicy><ReturnsAcceptedOption>" + esc(g("*ReturnsAcceptedOption")) + "</ReturnsAcceptedOption></ReturnPolicy>");
+  x.push("<PictureDetails>" + (eps || []).map((u) => "<PictureURL>" + esc(u) + "</PictureURL>").join("") + "</PictureDetails>");
+  const nv = [];
+  for (const k of Object.keys(c)) {
+    const m = /^\*?C:(.+)$/.exec(k);
+    if (!m) continue;
+    const v = String(c[k] == null ? "" : c[k]).trim();
+    if (!v) continue;
+    nv.push("<NameValueList><Name>" + esc(m[1].slice(0, 65)) + "</Name><Value>" + esc(v.slice(0, 65)) + "</Value></NameValueList>");
+  }
+  if (nv.length) x.push("<ItemSpecifics>" + nv.join("") + "</ItemSpecifics>");
+  x.push("</Item>");
+  return x.join("");
+}
+function directReqXml(call, itemXml) {
+  return '<?xml version="1.0" encoding="utf-8"?>'
+    + "<" + call + 'Request xmlns="urn:ebay:apis:eBLBaseComponents">'
+    + "<ErrorLanguage>en_US</ErrorLanguage><WarningLevel>High</WarningLevel>"
+    + itemXml + "</" + call + "Request>";
+}
+/* eBay のエラーを日本語に（決まった言い方は表で・それ以外は「受け付けませんでした」＋原文）。 */
+const DIRECT_ERR_JA = [
+  [/21919137|500 pixels|picture.*(small|size)|longest side/i, "写真が小さすぎます（長辺 500px 以上の写真にしてください）"],
+  [/picture|photo|image/i, "写真に問題があります（写真を選び直してください）"],
+  [/item specific|aspect/i, "Item specifics に足りない・合わない項目があります"],
+  [/auto ?decline|best offer|22003/i, "ベストオファーの自動拒否額が売値以上です（最低売値を売値より下にしてください）"],
+  [/duplicate|identical|already (been )?(listed|used)|488/i, "同じ商品がもう出品されています（重複出品）"],
+  [/shipping profile|return profile|payment profile|business polic|seller ?profile/i, "ビジネスポリシー（配送・返品・支払い）の名前が eBay と合いません（⚙の名前を確かめてください）"],
+  [/category/i, "カテゴリに問題があります（カテゴリを選び直してください）"],
+  [/title/i, "英題に問題があります"],
+  [/condition/i, "状態（Condition）がこのカテゴリで使えません"],
+  [/startprice|price/i, "売値に問題があります"],
+  [/quantity/i, "数量に問題があります"],
+  [/sku/i, "SKU に問題があります"],
+  [/selling limit|limit/i, "出品の上限（セリングリミット）に達しています"],
+  [/token|auth|iaf|expired/i, "eBay の認証が切れています（管理者に知らせてください）"],
+  [/location|postal|country/i, "発送元（Location）に問題があります"],
+  [/return/i, "返品の設定に問題があります"],
+  [/description/i, "説明文に問題があります"],
+];
+function directErrJa(e) {
+  const t = String((e || {}).code || "") + " " + String((e || {}).short || "") + " " + String((e || {}).long || "");
+  for (const [re, ja] of DIRECT_ERR_JA) if (re.test(t)) return ja;
+  return "eBay が受け付けませんでした";
+}
+/* 応答を読む：Ack・エラーと警告・手数料・ItemID。 */
+function directParse(xml, status) {
+  const s = String(xml || "");
+  const out = { ack: xmlTag(s, "Ack") || ("HTTP" + (status || 0)), errors: [], warnings: [], fees: [], fee_total: 0,
+                item_id: xmlTag(s, "ItemID") || "" };
+  const re = /<Errors>([\s\S]*?)<\/Errors>/g;
+  let m;
+  while ((m = re.exec(s))) {
+    const b = m[1];
+    const e = { code: xmlTag(b, "ErrorCode"), sev: xmlTag(b, "SeverityCode"),
+                short: xmlTag(b, "ShortMessage").slice(0, 300), long: xmlTag(b, "LongMessage").slice(0, 600) };
+    e.ja = directErrJa(e);
+    (/warning/i.test(e.sev) ? out.warnings : out.errors).push(e);
+  }
+  /* <Fee><Name>…</Name><Fee currencyID="USD">0.35</Fee></Fee>（Fee の中に Fee があるので、名前と金額の並びで読む）。 */
+  const fr = /<Fee>\s*<Name>([^<]*)<\/Name>\s*<Fee[^>]*>([^<]*)<\/Fee>/g;
+  while ((m = fr.exec(s))) {
+    const name = String(m[1] || "").trim(), usd = Number(m[2]) || 0;
+    if (name === "ListingFee") out.fee_total = usd;
+    else if (usd > 0) out.fees.push({ name: name, usd: usd });
+  }
+  out.ok = /^(Success|Warning)$/i.test(out.ack) && !out.errors.length;
+  return out;
+}
+async function directCall(env, run, token, call, itemXml) {
+  const resp = await net(run, EBAY_API + "/ws/api.dll", {
+    method: "POST",
+    write: true,
+    headers: {
+      "X-EBAY-API-CALL-NAME": call,
+      "X-EBAY-API-COMPATIBILITY-LEVEL": "1193",
+      "X-EBAY-API-SITEID": "0",
+      "X-EBAY-API-IAF-TOKEN": token,
+      "content-type": "text/xml",
+    },
+    body: directReqXml(call, itemXml),
+  });
+  const text = await resp.text();
+  return directParse(text, resp.status);
+}
+function directUuid() {
+  const u = new Uint8Array(16);
+  crypto.getRandomValues(u);
+  return Array.from(u).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+function directPub(row) {
+  const r = row || {};
+  const js = (v, d) => { try { return JSON.parse(String(v || "")); } catch (e) { return d; } };
+  return { draft: String(r.id || ""), state: String(r.state || ""), sku: String(r.sku || ""), item_id: String(r.item_id || ""),
+           url: String(r.item_id || "") ? ("https://www.ebay.com/itm/" + String(r.item_id)) : "",
+           title: String(r.title || ""), price: Number(r.price) || 0, cat: String(r.cat || ""), qty: Number(r.qty) || 0,
+           eps: js(r.eps_json, []), fees: js(r.fees_json, null), errs: js(r.errs_json, null),
+           verified_at: String(r.verified_at || ""), added_at: String(r.added_at || "") };
+}
+/* POST /direct/verify */
+async function directVerify(env, body) {
+  const cfg = await directCfg(env);
+  if (!cfg.on) return directOffRes();
+  if (!(await directOk(env))) return { ok: false, error: "no_table", detail: "direct_list がありません（migrate-0088-direct-list.sql）" };
+  const k = directCheck(body);
+  if (k.why.length) return { ok: false, error: "bad_input", detail: k.why.join("／"), why: k.why };
+  /* 同じ SKU でもう出品してある（二度押し・やり直し）。 */
+  const done = await env.DB.prepare(`SELECT * FROM direct_list WHERE sku=? AND state='added' ORDER BY added_at DESC LIMIT 1`).bind(k.sku).first();
+  if (done) return Object.assign({ ok: false, error: "already", detail: "この SKU はもう出品してあります（ItemID " + String(done.item_id) + "）" }, directPub(done));
+  /* 同じ商品・同じ区分の出品が eBay に残っている（数量1以上）。新しく出さずに数量を足すほうへ。 */
+  const asinKey = k.asin || (k.jan ? ("J" + k.jan) : "");
+  if (asinKey) {
+    const live = await env.DB.prepare(`SELECT ebay_item_id, ebay_sku, ebay_qty FROM items WHERE asin=? AND cond=? AND COALESCE(ebay_item_id,'')<>'' AND COALESCE(ebay_qty,0)>0 LIMIT 1`)
+      .bind(asinKey, k.cond).first();
+    if (live && !body.allow_dup)
+      return { ok: false, error: "live", detail: "同じ商品・同じ状態の出品が eBay にあります（ItemID " + String(live.ebay_item_id) + "・数量 " + Number(live.ebay_qty)
+        + "）。新しく出さずに、その出品の数量を増やしてください", item_id: String(live.ebay_item_id) };
+  }
+  const run = newRun("direct-verify");
+  const res = { ok: false, sku: k.sku };
+  try {
+    const token = await ebayToken(env, run);
+    /* 写真を eBay に預ける（Media API）。1枚でも預けられなければ止める（出品の確かめはしない）。 */
+    const eps = [];
+    for (const u of k.pics) {
+      const r = await epsFromUrl(env, run, token, u);
+      if (!r.ok) { res.error = "eps"; res.detail = "写真を eBay に預けられませんでした（" + (k.pics.indexOf(u) + 1) + "枚目：" + String(r.error || r.status || "") + "）"; return Object.assign(await saveRun(env, run), res); }
+      if (!r.ok_for_ebay) { res.error = "eps_small"; res.detail = (k.pics.indexOf(u) + 1) + "枚目の写真が小さすぎます（" + r.w + "×" + r.h + "・長辺 500px 以上が要ります）"; return Object.assign(await saveRun(env, run), res); }
+      eps.push(r.eps_url);
+    }
+    const uuid = directUuid();
+    const item = directItemXml(Object.assign({}, body, { sku: k.sku }), eps, uuid);
+    const v = await directCall(env, run, token, "VerifyAddFixedPriceItem", item);
+    const now = nowIso();
+    await env.DB.prepare(
+      `INSERT INTO direct_list (id,sku,jan,asin,cond,qty,cost_yen,bought_on,weight_g,title,title_ja,cat,price,state,item_xml,src_json,eps_json,fees_json,errs_json,made_at,verified_at,at)
+       VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?20,?20)`)
+      .bind(uuid, k.sku, k.jan || null, k.asin || null, k.cond, k.qty, k.cost, k.bought, k.weight || null, k.title, k.title_ja, k.cat, k.price,
+            v.ok ? "verified" : "verify_ng", item, JSON.stringify(k.pics), JSON.stringify(eps),
+            JSON.stringify({ total: v.fee_total, list: v.fees }), JSON.stringify({ errors: v.errors, warnings: v.warnings }), now).run();
+    Object.assign(res, directPub({ id: uuid, state: v.ok ? "verified" : "verify_ng", sku: k.sku, title: k.title, price: k.price, cat: k.cat, qty: k.qty,
+      eps_json: JSON.stringify(eps), fees_json: JSON.stringify({ total: v.fee_total, list: v.fees }),
+      errs_json: JSON.stringify({ errors: v.errors, warnings: v.warnings }), verified_at: now }));
+    res.ack = v.ack; res.errors = v.errors; res.warnings = v.warnings; res.fee_total = v.fee_total; res.fee_list = v.fees;
+    res.ok = v.ok;
+    if (!v.ok) { res.error = "verify_ng"; res.detail = (v.errors[0] || {}).ja || "eBay が受け付けませんでした"; }
+    res.expires_at = new Date(Date.now() + DIRECT_TTL_MS).toISOString();
+    run.notes.push("スマホで出品：確かめ " + (v.ok ? "OK" : "NG") + "（写真 " + eps.length + "枚・警告 " + v.warnings.length + "・エラー " + v.errors.length + "）");
+  } catch (e) {
+    run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200);
+  }
+  return Object.assign(await saveRun(env, run), res);
+}
+/* 出品できたら、仕入れの記録と価格の元データに残す。 */
+async function directRecord(env, run, row, itemId) {
+  const r = row || {};
+  const lab = parseLabel(String(r.sku || ""));
+  if (!lab.ok) return;
+  const now = nowIso();
+  await runBatch(env, run, [
+    /* 仕入れの記録（個体）。Amazon の在庫の照会には入れない（active=0・D- の SKU は Amazon に無い）。 */
+    env.DB.prepare(
+      `INSERT INTO skus (seller_sku, asin, cond, cond_code, prefix, scope, purchased_on, cost, ebay_custom_label, title, active, updated_at, buy_src, jan)
+       VALUES (?1,?2,?3,?4,'direct','ebay',?5,?6,?1,?7,0,?8,'other',?9)
+       ON CONFLICT(seller_sku) DO UPDATE SET purchased_on=excluded.purchased_on, cost=excluded.cost,
+         ebay_custom_label=excluded.ebay_custom_label, title=COALESCE(NULLIF(excluded.title,''), skus.title),
+         jan=COALESCE(excluded.jan, skus.jan), updated_at=excluded.updated_at`)
+      .bind(String(r.sku), lab.asin, lab.cond, lab.cond === "new" ? "N" : "U", String(r.bought_on || ""),
+            Number(r.cost_yen) || null, String(r.title_ja || r.title || ""), now, String(r.jan || "") || null),
+    itemSeed(env, lab.asin, lab.cond, "ebay", String(r.title || "")),
+    /* 価格の元データ（推奨売値・最低売値の元）と出品の控え。手元から発送する（on_hand）。 */
+    env.DB.prepare(
+      `UPDATE items SET ebay_item_id=?3, ebay_sku=?4, ebay_qty=?5, ebay_price=?6, ebay_currency='USD',
+         cost_yen=?7, weight_g=COALESCE(?8, weight_g), on_hand=1, updated_at=?9
+       WHERE asin=?1 AND cond=?2`)
+      .bind(lab.asin, lab.cond, String(itemId), String(r.sku), Number(r.qty) || 1, Number(r.price) || null,
+            Number(r.cost_yen) || null, Number(r.weight_g) || null, now),
+  ]);
+}
+/* POST /direct/add { draft } */
+async function directAdd(env, body) {
+  const cfg = await directCfg(env);
+  if (!cfg.on) return directOffRes();
+  if (!(await directOk(env))) return { ok: false, error: "no_table", detail: "direct_list がありません（migrate-0088-direct-list.sql）" };
+  const id = String((body || {}).draft || "").trim().toUpperCase();
+  if (!/^[0-9A-F]{32}$/.test(id)) return { ok: false, error: "bad_draft", detail: "確かめた下書きの番号がありません（先に「確認」を押してください）" };
+  let row = await env.DB.prepare(`SELECT * FROM direct_list WHERE id=?`).bind(id).first();
+  if (!row) return { ok: false, error: "no_draft", detail: "確かめた下書きが見つかりません（もう一度「確認」を押してください）" };
+  const st = String(row.state || "");
+  if (st === "added") return Object.assign({ ok: true, same: true }, directPub(row));
+  /* 同じ SKU を別の下書きでもう出品してある。 */
+  const other = await env.DB.prepare(`SELECT * FROM direct_list WHERE sku=? AND state='added' AND id<>? LIMIT 1`).bind(String(row.sku), id).first();
+  if (other) return Object.assign({ ok: true, same: true, note: "この SKU はもう出品してあります" }, directPub(other));
+  const now = Date.now();
+  if (st === "adding" && now - Date.parse(String(row.at || "")) < DIRECT_ADDING_MS)
+    return { ok: false, error: "busy", detail: "いま出品しています。少し待ってから結果を確かめてください（二重には出品しません）", draft: id };
+  if (st !== "verified" && st !== "adding")
+    return { ok: false, error: "not_verified", detail: "確かめ（Verify）が通っていない下書きです。直してから、もう一度「確認」を押してください", draft: id };
+  if (now - Date.parse(String(row.verified_at || "")) > DIRECT_TTL_MS)
+    return { ok: false, error: "expired", detail: "確かめてから時間がたちました。もう一度「確認」を押してください", draft: id };
+  /* 状態を1回だけ進める（二度押しで二重に出品しない）。 */
+  const w = await env.DB.prepare(`UPDATE direct_list SET state='adding', at=?2 WHERE id=?1 AND (state='verified' OR (state='adding' AND at < ?3))`)
+    .bind(id, nowIso(), new Date(now - DIRECT_ADDING_MS).toISOString()).run();
+  if (Number(((w || {}).meta || {}).changes || 0) !== 1) {
+    row = await env.DB.prepare(`SELECT * FROM direct_list WHERE id=?`).bind(id).first();
+    if (String((row || {}).state || "") === "added") return Object.assign({ ok: true, same: true }, directPub(row));
+    return { ok: false, error: "busy", detail: "いま出品しています。少し待ってから結果を確かめてください（二重には出品しません）", draft: id };
+  }
+  const run = newRun("direct-add");
+  const res = { ok: false, draft: id };
+  try {
+    const token = await ebayToken(env, run);
+    const a = await directCall(env, run, token, "AddFixedPriceItem", String(row.item_xml || ""));
+    let itemId = a.item_id;
+    /* 同じ UUID の2回目（前の呼び出しが通っていた）：前の ItemID を使う。 */
+    const dup = a.errors.filter((e) => String(e.code) === "488")[0];
+    if (!a.ok && dup) {
+      const m = /item ID\s*=\s*(\d{9,15})/i.exec(String(dup.long || ""));
+      if (m) itemId = m[1];
+    }
+    const t = nowIso();
+    if ((a.ok || dup) && /^\d{9,15}$/.test(String(itemId || ""))) {
+      await env.DB.prepare(`UPDATE direct_list SET state='added', item_id=?2, added_at=?3, at=?3, fees_json=COALESCE(?4, fees_json), errs_json=?5 WHERE id=?1`)
+        .bind(id, String(itemId), t, a.ok ? JSON.stringify({ total: a.fee_total, list: a.fees }) : null,
+              JSON.stringify({ errors: a.errors, warnings: a.warnings })).run();
+      row = await env.DB.prepare(`SELECT * FROM direct_list WHERE id=?`).bind(id).first();
+      await directRecord(env, run, row, itemId);
+      Object.assign(res, directPub(row), { ok: true, warnings: a.warnings, same: !a.ok });
+      run.notes.push("スマホで出品：出品しました（ItemID " + itemId + "）");
+    } else {
+      await env.DB.prepare(`UPDATE direct_list SET state='add_ng', at=?2, errs_json=?3 WHERE id=?1`)
+        .bind(id, t, JSON.stringify({ errors: a.errors, warnings: a.warnings })).run();
+      res.error = "add_ng"; res.errors = a.errors; res.warnings = a.warnings; res.ack = a.ack;
+      res.detail = (a.errors[0] || {}).ja || "eBay が受け付けませんでした";
+      run.notes.push("スマホで出品：出品できませんでした（" + String((a.errors[0] || {}).code || a.ack) + "）");
+    }
+  } catch (e) {
+    /* 途中で落ちた：状態は adding のまま（2分たてば、同じ UUID でやり直せる＝二重には出ない）。 */
+    run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200)
+      + "（出品できたか分からないときは、2分ほど待ってからもう一度「出品する」を押してください。二重には出品しません）";
+  }
+  return Object.assign(await saveRun(env, run), res);
+}
+
 /* ===== 8.169（カジの依頼）粗利の目安がマイナスの品の見回り =====
    毎時の回（と ⚙のボタン POST /sub/neg/run { dry }）で、**いま出ている品**に当てる。
    配信の回（自動配信の④）でも同じことをするが、配信は週1回のこともあるので、次の配信を待たずに隠す。
@@ -27193,7 +27584,7 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   "mw_csv_runs", "mw_move", "mw_stat",
   "mw_notify", "mw_pic_ng", "mw_rst_runs", "mw_runs", "mw_same", "mw_stock", "mw_sub", "one_item",
   "ebay_cat", "ebay_stat",
-  "auto_hold", "mem", "mem_link", "mem_log", "mem_order", "mon", "mon_pass",
+  "auto_hold", "direct_list", "mem", "mem_link", "mem_log", "mem_order", "mon", "mon_pass",
   "os_item", "os_pick", "sub_draft",
   "ship", "ship_cat", "sub_buy", "sub_del", "sub_post", "sub_order", "sub_stop",
   "order_queue", "orders",
@@ -27279,6 +27670,8 @@ const SCHEMA_FIX = [
   ["wipe_n", "migrate-0055-mw-wipe.sql"],
   ["wipe_qty", "migrate-0055-mw-wipe.sql"],
   ["px_hand", "migrate-0054-sub-hand.sql"],
+  /* 8.174 スマホからの直接出品の下書きと記録。 */
+  ["direct_list", "migrate-0088-direct-list.sql"],
   /* 8.168 販売数の上限を手で直した印。 */
   ["qty_hand", "migrate-0087-sub-qty-hand.sql"],
   ["sub_post", "migrate-0053-sub-post.sql"],
@@ -27815,6 +28208,9 @@ export default {
             || url.pathname === "/sub/free")
         && url.pathname.indexOf("/sub/") === 0)
       return forbidStaff("会員向けの配信は管理者用のキーが必要です", [], origin);
+    /* 8.174 スマホからの直接出品は管理者だけ（eBay に出品する・仕入原価が入るため）。 */
+    if (role !== "admin" && url.pathname.indexOf("/direct/") === 0)
+      return forbidStaff("スマホからの直接出品は管理者用のキーが必要です", [], origin);
     /* 8.22（【2】）1点ものは管理者だけ（仕入原価・販売価格が出るため）。 */
     if (role !== "admin"
         && (url.pathname === "/one" || url.pathname.indexOf("/one/") === 0))
@@ -28178,6 +28574,17 @@ export default {
         return json(await subFreePeek(env), 200, origin);
       if (request.method === "POST" && url.pathname === "/sub/free/run")
         return json(await jobSubFree(env, { force: true }), 200, origin);
+      /* 8.174 スマホから eBay に直接出品（⚙ ebayDirectOn・既定 切）。 */
+      if (request.method === "GET" && url.pathname === "/direct/look")
+        return json(await directLook(env, url), 200, origin);
+      if (request.method === "POST" && url.pathname === "/direct/verify") {
+        const b = await request.json().catch(() => ({}));
+        return json(await directVerify(env, b || {}), 200, origin);
+      }
+      if (request.method === "POST" && url.pathname === "/direct/add") {
+        const b = await request.json().catch(() => ({}));
+        return json(await directAdd(env, b || {}), 200, origin);
+      }
       /* 8.169 粗利の目安がマイナスの品を、いま出ている品に当てる（dry で件数と一覧だけ）。 */
       if (request.method === "POST" && url.pathname === "/sub/neg/run") {
         const b = await request.json().catch(() => ({}));
@@ -28856,7 +29263,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,
