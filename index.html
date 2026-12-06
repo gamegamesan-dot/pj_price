@@ -835,6 +835,18 @@ body.staff #syncOnHandFix{display:none !important}
         <button class="btn" id="dpJanGo" style="flex:0 0 auto">引く</button>
       </div>
       <input type="file" id="dpJanFile" accept="image/*" capture="environment" style="display:none">
+      <!-- 8.178 カメラを向けるだけで読む（映像はこの端末の中だけで読む・外へは送らない）。 -->
+      <div id="dpCamBox" style="display:none;margin-top:8px">
+        <div style="position:relative;width:100%;max-width:480px;margin:0 auto;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:4/3">
+          <video id="dpVideo" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>
+          <div id="dpCamFrame" aria-hidden="true" style="position:absolute;left:10%;right:10%;top:32%;height:36%;border:3px solid #4caf50;border-radius:8px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)"></div>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn" id="dpTorch" style="flex:1;display:none">🔦 ライト</button>
+          <button class="btn" id="dpCamClose" style="flex:1">閉じる</button>
+        </div>
+        <div class="note2" id="dpCamNote" style="margin-top:4px">バーコードを緑の枠に入れてください。</div>
+      </div>
       <div id="dpJanBig" class="num" style="font-size:26px;letter-spacing:2px;margin:6px 0 2px;word-break:break-all"></div>
       <div class="note2" id="dpJanNote" style="margin-top:0"></div>
       <div class="note2" id="dpLook" style="margin-top:2px"></div>
@@ -9907,7 +9919,7 @@ function dpShow(){
   var box=$('dpBox'); if(!box||!dp)return;
   var on=dpOn();
   box.style.display=on?'':'none';
-  if(!on)return;
+  if(!on){ try{ if(dpCam&&dpCam.on)dpCamStop(); }catch(e){} return; }
   if(!dpLoaded){ dpLoaded=true; dpCatOpts(''); dpLoad(); try{ dpSrvCheck(); }catch(e){} }
   if(!$('dpDate').value)$('dpDate').value=jstToday();
   dpJanShow(); dpLookShow(); dpPicRender(); dpEditRender();
@@ -10410,7 +10422,171 @@ function dpReset(){
   ['dpConfirm','dpResult','dpMakeNote','dpPicNote','dpLook'].forEach(function(id){ $(id).innerHTML=''; });
   dpJanNote(''); dpJanShow(); dpPicRender(); dpEditRender(); dpSave();
 }
-$('dpJanCam').onclick=function(){ $('dpJanFile').click(); };
+/* ===== 8.178（カジの依頼）カメラを向けるだけで JAN を読む =====
+   「📷 バーコードを撮る」→ 画面の中に背面カメラの映像と読み取り枠 → 映ったら自動で読む。
+   ・読み取り：BarcodeDetector（EAN-13／EAN-8／UPC-A に対応している端末）→ 無ければ @zxing/browser（版を固定・findZxLoad）。
+     どちらもこの端末の中で読む（映像を外へ送らない）
+   ・同じ値を2回続けて読めたら確定。チェックデジットが合わない値は捨てる。UPC-A（12桁）は先頭に0を付けて EAN-13 に
+   ・確定したら振動（対応端末だけ）と短い音 → カメラを止める → JAN 欄に入れて「引く」
+   ・ライト（torch に対応している端末だけ）・閉じる・10秒読めなければ「手で入れる」案内
+   ・カメラの許可が無いとき：許可のしかたを日本語で出し、手入力に戻す
+   ・カメラは読んだあと・閉じたとき・画面を離れたとき（ほかのアプリ・ほかのタブ・欄が隠れた）に必ず止める */
+var DP_CAM_HINT_MS=10000, DP_CAM_TICK_MS=150, DP_CAM_NEED=2;
+var dpCam={ on:false, stream:null, track:null, zx:null, timer:0, hint:0, last:'', n:0, torch:false, busy:false };
+function dpCamNote(t,bad){ var el=$('dpCamNote'); if(!el)return; el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
+/* 読めた文字 → JAN（EAN-13／EAN-8）。UPC-A は EAN-13 に直す。チェックデジットが合わなければ ''。 */
+function dpCamJan(raw){
+  var d=String(raw||'').replace(/\D/g,'');
+  if(d.length===12)d='0'+d;
+  return dpJanOk(d)?d:'';
+}
+/* 同じ値を DP_CAM_NEED 回続けて読めたら確定（返り：確定した JAN か ''）。 */
+function dpCamSeen(raw){
+  var j=dpCamJan(raw);
+  if(!j){ return ''; }
+  if(j===dpCam.last)dpCam.n++; else { dpCam.last=j; dpCam.n=1; }
+  if(dpCam.n>=DP_CAM_NEED)return j;
+  dpCamNote('読んでいます… <b class="num">'+esc(j)+'</b>（もう一度読めたら決まります）');
+  return '';
+}
+function dpCamBeep(){
+  try{
+    var AC=window.AudioContext||window.webkitAudioContext; if(!AC)return;
+    var ac=new AC(), o=ac.createOscillator(), g=ac.createGain();
+    o.type='sine'; o.frequency.value=1200; g.gain.value=0.15;
+    o.connect(g); g.connect(ac.destination);
+    o.start(); o.stop(ac.currentTime+0.09);
+    setTimeout(function(){ try{ ac.close(); }catch(e){} },300);
+  }catch(e){}
+}
+function dpCamStop(){
+  if(dpCam.timer){ clearInterval(dpCam.timer); dpCam.timer=0; }
+  if(dpCam.hint){ clearTimeout(dpCam.hint); dpCam.hint=0; }
+  try{ if(dpCam.zx&&dpCam.zx.stop)dpCam.zx.stop(); }catch(e){}
+  dpCam.zx=null;
+  try{ if(dpCam.stream)dpCam.stream.getTracks().forEach(function(t){ t.stop(); }); }catch(e){}
+  var v=$('dpVideo'); if(v){ try{ v.pause(); }catch(e){} v.srcObject=null; }
+  dpCam.stream=null; dpCam.track=null; dpCam.on=false; dpCam.torch=false; dpCam.busy=false;
+  dpCam.last=''; dpCam.n=0;
+  if($('dpCamBox'))$('dpCamBox').style.display='none';
+  if($('dpTorch'))$('dpTorch').style.display='none';
+}
+/* 読めた：知らせて・止めて・入れて・引く。 */
+function dpCamDone(j){
+  if(!dpCam.on)return;
+  try{ if(navigator.vibrate)navigator.vibrate(80); }catch(e){}
+  dpCamBeep();
+  dpCamStop();
+  if(dpJanSet(j)){ dpJanNote('読み取りました。'); dpLookGo(); }
+}
+function dpCamHit(raw){
+  if(!dpCam.on)return;
+  var j=dpCamSeen(raw);
+  if(j)dpCamDone(j);
+}
+/* 欄が見えなくなった（タブを変えた・⚙を切った）ら止める。 */
+function dpCamGone(){
+  var box=$('dpBox');
+  return !box||box.style.display==='none'||!box.offsetParent||document.hidden;
+}
+function dpCamDenied(m){
+  var how='iPhone：画面の左上の「ぁあ」（または「AA」）→「Webサイトの設定」→「カメラ」を「許可」にしてください。'
+    +'出ないときは「設定」アプリ →「Safari」→「カメラ」を「確認」か「許可」に。'
+    +'Android：アドレスバーの鍵のマーク →「権限」→「カメラ」を許可。';
+  dpCamStop();
+  dpJanNote('⚠ カメラを使えませんでした'+(m?('（'+esc(m)+'）'):'')+'。<br>'+how
+    +'<br>そのあいだは <b>JAN を手で入れて「引く」</b>を押してください。',1);
+  try{ $('dpJan').focus(); }catch(e){}
+}
+function dpCamStart(){
+  if(dpCam.on)return;
+  dpJanNote('');
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    /* カメラの映像が使えない端末は、今までどおり写真から読む。 */
+    $('dpJanFile').click(); return;
+  }
+  if(location.protocol!=='https:'&&location.hostname!=='localhost'&&location.protocol!=='file:'){
+    dpCamDenied('カメラは https のページでしか使えません'); return;
+  }
+  dpCam.on=true; dpCam.last=''; dpCam.n=0;
+  $('dpCamBox').style.display='';
+  dpCamNote('カメラを起動しています…（はじめてのときは、カメラの許可を聞かれます）');
+  navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:{ ideal:'environment' }, width:{ ideal:1280 }, height:{ ideal:720 } } })
+    .then(function(stream){
+      if(!dpCam.on){ stream.getTracks().forEach(function(t){ t.stop(); }); return; }
+      dpCam.stream=stream;
+      dpCam.track=(stream.getVideoTracks&&stream.getVideoTracks()[0])||null;
+      var v=$('dpVideo');
+      v.setAttribute('playsinline',''); v.muted=true; v.srcObject=stream;
+      try{ var pp=v.play(); if(pp&&pp['catch'])pp['catch'](function(){}); }catch(e){}
+      /* ライト（torch）に対応している端末だけボタンを出す（iPhone の Safari は対応していない）。 */
+      try{
+        var cap=(dpCam.track&&dpCam.track.getCapabilities)?dpCam.track.getCapabilities():{};
+        $('dpTorch').style.display=(cap&&cap.torch)?'':'none';
+      }catch(e){ $('dpTorch').style.display='none'; }
+      dpCamNote('バーコードを緑の枠に入れてください（自動で読みます）。');
+      dpCam.hint=setTimeout(function(){
+        if(dpCam.on)dpCamNote('読めないときは、バーコードを明るい所で、まっすぐ・大きめに写してください。'
+          +'それでも読めなければ「閉じる」を押して <b>JAN を手で入れて</b>ください。',1);
+      },DP_CAM_HINT_MS);
+      return dpCamLoop(v);
+    })['catch'](function(e){
+      var n=String((e&&e.name)||''), m=String((e&&e.message)||e||'');
+      if(/NotAllowed|Permission|Security/i.test(n+' '+m))dpCamDenied('許可されていません');
+      else if(/NotFound|NotReadable|Overconstrained/i.test(n+' '+m))dpCamDenied('カメラが見つからないか、ほかのアプリが使っています');
+      else dpCamDenied(m.slice(0,80));
+    });
+}
+/* 読み取りの繰り返し。BarcodeDetector（対応していれば）→ @zxing/browser。 */
+function dpCamLoop(v){
+  var BD=window.BarcodeDetector;
+  var useBD=function(){
+    var det=new BD({ formats:['ean_13','ean_8','upc_a'] });
+    dpCam.timer=setInterval(function(){
+      if(!dpCam.on)return;
+      if(dpCamGone()){ dpCamStop(); return; }
+      if(dpCam.busy||!(v.readyState>=2))return;
+      dpCam.busy=true;
+      Promise.resolve(det.detect(v)).then(function(list){
+        dpCam.busy=false;
+        (list||[]).forEach(function(x){ dpCamHit(x&&x.rawValue); });
+      },function(){ dpCam.busy=false; });
+    },DP_CAM_TICK_MS);
+  };
+  var useZx=function(){
+    return findZxLoad().then(function(Z){
+      if(!dpCam.on)return;
+      var reader=new Z.BrowserMultiFormatOneDReader(undefined,{ delayBetweenScanAttempts:DP_CAM_TICK_MS });
+      /* 欄が隠れたら止める見張り（zxing は自分で回るので別に見る）。 */
+      dpCam.timer=setInterval(function(){ if(dpCam.on&&dpCamGone())dpCamStop(); },500);
+      return Promise.resolve(reader.decodeFromVideoElement(v,function(result){
+        if(!result||!dpCam.on)return;
+        dpCamHit(result.getText?result.getText():result.text);
+      })).then(function(ctl){ if(dpCam.on)dpCam.zx=ctl; else { try{ ctl.stop(); }catch(e){} } });
+    })['catch'](function(e){
+      dpCamDenied(window.ZXingBrowser?'映像から読み取りを始められませんでした':'読み取りの部品を読み込めませんでした（通信を確かめてください）');
+    });
+  };
+  if(BD&&BD.getSupportedFormats){
+    return Promise.resolve(BD.getSupportedFormats()).then(function(f){
+      if((f||[]).indexOf('ean_13')>=0)useBD(); else return useZx();
+    },function(){ return useZx(); });
+  }
+  return useZx();
+}
+$('dpJanCam').onclick=function(){ dpCamStart(); return false; };
+$('dpCamClose').onclick=function(){ dpCamStop(); dpJanNote('カメラを閉じました。JAN を手で入れて「引く」でも探せます。'); try{ $('dpJan').focus(); }catch(e){} return false; };
+$('dpTorch').onclick=function(){
+  if(!dpCam.track)return false;
+  dpCam.torch=!dpCam.torch;
+  Promise.resolve(dpCam.track.applyConstraints({ advanced:[{ torch:dpCam.torch }] }))['catch'](function(){
+    dpCam.torch=false; $('dpTorch').style.display='none'; });
+  $('dpTorch').textContent=dpCam.torch?'🔦 ライトを消す':'🔦 ライト';
+  return false;
+};
+/* 画面を離れたら必ず止める（ほかのアプリ・ほかのタブ・閉じる）。 */
+document.addEventListener('visibilitychange',function(){ if(document.hidden&&dpCam.on)dpCamStop(); });
+window.addEventListener('pagehide',function(){ if(dpCam.on)dpCamStop(); });
 $('dpJanFile').addEventListener('change',function(){
   var f=this.files&&this.files[0]; this.value='';
   if(!f)return;
@@ -35818,7 +35994,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v429';   // sw.js の const V と必ず同じ値にする
+var APP_V='v430';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
