@@ -16335,9 +16335,19 @@ async function subWhyOf(env, jan) {
   const cfg = await subSettings(env);
   /* ① 候補の条件（mwWhere・Amazon 刈取の条件）。どれで外れたか。 */
   const q0 = mwWhere(amzPickOpt(st));
-  const s0 = await env.DB.prepare(
-    `SELECT gone_at, pick, kishu, cond, ship_days, stock, note FROM mw_stock WHERE jan = ?1`).bind(jan).first();
-  const a0 = await env.DB.prepare(`SELECT asin FROM mw_amz WHERE jan = ?1`).bind(jan).first();
+  /* MW の表は**仕入れ元ごとに1行**（同じ JAN が何行もある）。候補に使うのは pick=1 の行なので、
+     その行（無ければ欠品でない行・在庫の多い行）で条件を見る。ほかの行は数と状態だけ（仕入れ元の名前は出さない）。 */
+  const sq = await env.DB.prepare(
+    `SELECT gone_at, pick, kishu, cond, ship_days, stock, note, seen_at FROM mw_stock WHERE jan = ?1
+      ORDER BY pick DESC, (gone_at IS NULL) DESC, COALESCE(stock,0) DESC, id ASC`).bind(jan).all();
+  const srows = (sq && sq.results) || [];
+  const s0 = srows[0] || null;
+  out.mw_rows = srows.map((x) => ({ pick: Number(x.pick) || 0, gone: String(x.gone_at || "").slice(0, 10),
+    stock: Number(x.stock) || 0, ship_days: subWhyNum(x.ship_days), cond: String(x.cond || "").slice(0, 4),
+    seen: String(x.seen_at || "").slice(0, 10) })).slice(0, 8);
+  const a0 = await env.DB.prepare(`SELECT asin, err, asin_at, checked_at FROM mw_amz WHERE jan = ?1`).bind(jan).first();
+  out.amz_row = a0 ? { asin: !!String(a0.asin || ""), err: String(a0.err || "").slice(0, 80),
+    asin_at: String(a0.asin_at || "").slice(0, 16), checked_at: String(a0.checked_at || "").slice(0, 16) } : null;
   out.mw = !!s0;
   out.cand_fail = [];
   if (s0) {

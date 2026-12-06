@@ -63,6 +63,16 @@ console.log('=== ② 候補に入らない品（どの条件で外れたか）==
   ok(o3.cand===false&&o3.cand_fail.some((x)=>/出荷日数/.test(x))&&o3.cand_fail.some((x)=>/ASIN/.test(x)),'外れた条件（出荷日数・ASIN が引けていない）');
   const t3=DIAG.subWhyText(JSON.stringify(o3)).join('\n');
   ok(/入っていない/.test(t3)&&!/②/.test(t3),'候補に入っていなければ、そこで止める');
+  /* 同じ JAN に仕入れ元の行が2つ（古い行は欠品・印なし）。選んだ行で見る。 */
+  await env.DB.prepare(`INSERT INTO mw_stock (jan,sha,idx,kishu,name,stock,wholesale,row_hash,seen_at,created_at,pick,cond,ship_days,ship_text,note,gone_at)
+    VALUES (?1,'ろ',0,'PS5','x',66,999,'h',?2,?2,0,'新品',0,'即日','',?2)`).bind(J1,at).run();
+  const om=await W.subWhyOf(env,J1);
+  ok(om.cand===true&&om.cand_fail.length===0&&om.mw_rows.length===2&&om.mw_rows[0].pick===1&&om.mw_rows[0].stock===130,'★★仕入れ元の行が複数あっても、選んだ行（pick=1）で条件を見る');
+  const tm=DIAG.subWhyText(JSON.stringify(om)).join('\n');
+  ok(/MW の行（仕入れ元ごと・名前は出さない）2行：1\)選んだ行・在庫表にある・在庫 130/.test(tm)&&/2\)選んでいない・欠品/.test(tm)&&!/ろ/.test(tm),'仕入れ元ごとの行は数と状態だけ（名前は出さない）');
+  ok(/Amazon（mw_amz）：行あり・ASIN あり/.test(tm),'Amazon の行と ASIN の有無');
+  const o4=await W.subWhyOf(env,J3);
+  ok(/行が無い/.test(DIAG.subWhyText(JSON.stringify(o4)).join('')),'Amazon の行が無いときは「まだ引いていない」');
   const o2=await W.subWhyOf(env,J2);
   ok(o2.cand===false&&o2.cand_fail.some((x)=>/在庫が⚙の下限/.test(x)),'MW の在庫が下限より少ない');
   const o0=await W.subWhyOf(env,'4900000000000');

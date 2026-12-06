@@ -997,6 +997,14 @@ export function subWhyText(v) {
   if (!o.ok) return out;
   out.push("① 候補の条件（Amazon 刈取の条件・mwWhere）：MW の行 " + (o.mw ? "あり" : "なし")
     + (o.mw ? ("・MW の在庫 " + (Number(o.stock) || 0) + "・出荷日数 " + (o.ship_days === null || o.ship_days === undefined ? "—" : o.ship_days)) : ""));
+  if ((o.mw_rows || []).length) out.push("   MW の行（仕入れ元ごと・名前は出さない）" + o.mw_rows.length + "行："
+    + o.mw_rows.map((r, i) => (i + 1) + ")" + (r.pick ? "選んだ行" : "選んでいない") + "・" + (r.gone ? ("欠品 " + clean(r.gone, 10)) : "在庫表にある")
+      + "・在庫 " + (Number(r.stock) || 0) + "・出荷 " + (r.ship_days === null || r.ship_days === undefined ? "—" : r.ship_days) + "日・"
+      + (clean(r.cond, 4) || "—") + "・最後に見た " + (clean(r.seen, 10) || "—")).join("／"));
+  if (o.mw) out.push("   Amazon（mw_amz）：" + (o.amz_row ? ("行あり・ASIN " + (o.amz_row.asin ? "あり" : "**なし**")
+    + (o.amz_row.err ? ("・取れなかった理由 " + clean(o.amz_row.err, 80)) : "")
+    + "・JAN→ASIN を試した " + (clean(o.amz_row.asin_at, 16) || "—") + "・最後に見た " + (clean(o.amz_row.checked_at, 16) || "—"))
+    : "**行が無い**（まだ JAN→ASIN を引いていない）"));
   out.push("   " + ((o.cand_fail || []).length ? ("外れた条件：" + o.cand_fail.map((x) => clean(x, 80)).join("／")) : "外れた条件：なし"));
   out.push("   自動配信の候補（" + (Number(o.cand_n) || 0) + "件）に" + (o.cand ? "入っている" : "**入っていない**"));
   if (!o.cand) return out;

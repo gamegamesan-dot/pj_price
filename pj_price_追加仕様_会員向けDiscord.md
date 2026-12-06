@@ -11363,7 +11363,7 @@ Shopify の在庫を戻すのは自動配信の回（⚙ `subAutoOn`）。手の
 
 - Actions の入力 `jan_why`（JAN 1つ）→ `d1-diag.mjs --jan-why` が sync_state の `sub.why.kick` に JAN を置く（dry_run のときは置かない）。pj-sync の15分ごとの回（`jobSubWhyKick`）が1回だけ拾い、結果を `sub.why.last` に控える。**15分後に同じ JAN でもう一度流すと結果が出る**
 - 計算は**自動配信と同じ**（`subAutoCtx` を自動配信と共有）
-  1. 候補の条件（Amazon 刈取の条件・mwWhere）：MW の行の有無・どの条件で外れたか（取り扱い終了・仕入れ候補の印・機種の絞り込み・新品・出荷日数・MW の在庫の下限・備考の注意の言葉・ASIN）・自動配信の候補に入っているか
+  1. 候補の条件（Amazon 刈取の条件・mwWhere）：MW の行（**仕入れ元ごとの行の数と状態**。条件は選んだ行〔pick=1〕で見る・仕入れ元の名前は出さない）・Amazon の行（ASIN の有無・取れなかった理由・試した時刻）・どの条件で外れたか（取り扱い終了・仕入れ候補の印・機種の絞り込み・新品・出荷日数・MW の在庫の下限・備考の注意の言葉・ASIN）・自動配信の候補に入っているか
   2. 配信前のチェック（shared/subauto.js の gate）：no_stock・mis・no_px・loss・low・name・poster・ng_kind・no_dim・no_pic
   3. 振り分けの決まり（shared/subplan.js の whyNot）：出さない種類・会員便の送料不足・会員向きでない・出品できない・Amazon 本体あり・仕入れる印・販売価格なし（と出せる数）
   4. 値：amz・buy_qty・ship_sure（送り方）・fit・gross・net（手残りの下限）・率・price・Amazon の販売価格・手数料・出せる数・売れる速さ・商品違いの疑い・写真・出品の制限・配信中の印
@@ -11373,6 +11373,6 @@ Shopify の在庫を戻すのは自動配信の回（⚙ `subAutoOn`）。手の
 
 | 試験 | 件数 | 見ること |
 | --- | --- | --- |
-| `tests/janwhy.mjs` | 17 | 印を1回だけ拾う・読むだけ（外に何も送らない）・候補の条件で外れた理由・gate と whyNot・値・プランごと・診断の文・商品名／JAN の全体／卸値を出さない |
+| `tests/janwhy.mjs` | 21 | 印を1回だけ拾う・読むだけ（外に何も送らない）・候補の条件で外れた理由・gate と whyNot・値・プランごと・診断の文・商品名／JAN の全体／卸値を出さない |
 
 デプロイ：画面は変わらない、pj-sync は要る、D1 は要らない。
