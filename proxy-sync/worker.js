@@ -20191,7 +20191,8 @@ async function monList(env) {
   return res;
 }
 /* ボタンのメッセージを出す（2回目からは同じメッセージを書き換える。消さない）。 */
-const MON_PASS_HOW = "X（@omakase_bottsun）の DM か、Discord の「お問い合わせ」のチケットでお申し込みください。";
+/* 8.173（カジの決定）モニターの受け付けは X の DM だけ（Discord のお問い合わせからは受けない・受け入れの判断ができないため）。 */
+const MON_PASS_HOW = "X（@omakase_bottsun）の DM でお申し込みください（アカウントの状況などにより、お受けできない場合があります）。";
 function monMsgBody(cfg) {
   return { content: "**モニター（" + cfg.hours + "時間・無料）**\n"
       + (cfg.passOn

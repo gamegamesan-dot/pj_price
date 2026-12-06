@@ -230,8 +230,8 @@ console.log('=== Liquid に同じ決まりが入っているか ===');
      '★★★案内のページに「このプランではご覧いただけません」がある');
   ok(/why=plan/.test(page),'★★?why=plan で文を切り替える');
   /* 8.172（カジの依頼）モニターの申し込みの入口。 */
-  ok(/X（@omakase_bottsun）の DM か、Discord の「お問い合わせ」からお申し込みください。/.test(page)&&!/Discord で運営に DM でお問い合わせください/.test(page),
-     '★★8.172 モニターの説明：X の DM か Discord の「お問い合わせ」から');
+  ok(/X（@omakase_bottsun）の DM でお申し込みください（お受けできない場合があります）。/.test(page)&&!/お問い合わせ/.test(page)&&!/Discord で運営に DM でお問い合わせください/.test(page),
+     '★★8.173 モニターの説明：X の DM だけ（お受けできない場合がある）');
 }
 
 
