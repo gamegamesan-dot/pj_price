@@ -1089,6 +1089,24 @@ export function subWhyText(v) {
     : "（入のプランがありません）"));
   return out;
 }
+/* 8.179 カテゴリ候補（英語の言葉 → eBay の上位3件）。言葉は「|」で区切る（商品名・卸値は入れない）。 */
+export function catFindKickSql(v, now) {
+  const qs = String(v || "").split("|").map((x) => x.replace(/[^A-Za-z0-9 .,&()\/+-]/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8);
+  const t = String(now).replace(/[^0-9TZ:.\-]/g, "");
+  return qs.length ? ("INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','" + qs.join("|").replace(/'/g, "''") + "','" + t + "') "
+    + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at") : "";
+}
+export const Q_CAT_FIND = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('cat.find.kick','cat.find.last')";
+export function catFindText(v) {
+  let o = {};
+  try { o = JSON.parse(String(v || "{}")) || {}; } catch (e) { return ["（読めませんでした）"]; }
+  const out = ["調べた時刻 " + clean(o.at, 30)];
+  for (const r of (o.rows || [])) {
+    out.push("「" + clean(r.q, 120) + "」" + (r.ok ? "" : ("　調べられませんでした：" + clean(r.err, 120))));
+    (r.cands || []).forEach((c, i) => out.push("   " + (i + 1) + ". " + clean(c.code, 12) + "　" + clean(c.name, 80) + (c.path ? ("（" + clean(c.path, 200) + "）") : "")));
+  }
+  return out;
+}
 export const Q_ITEM_LOOK = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('item.look.kick','item.look.last')";
 const ACT_JA = { "": "何もしない", zero: "数量0", up: "値上げ", relist: "数量1に戻す", restock: "売値を直して数量1に戻す",
                  hold: "手で直した出品なので触らない" };
@@ -1239,6 +1257,25 @@ function main() {
         console.log(r.status === 0 ? "\n出品の様子を見る印を置きました。pj-sync の15分ごとの回が拾います（次に item_check を流すと出ます）。"
           : ("\n印を置けませんでした（終了コード " + r.status + "）"));
       }
+    }
+  }
+  if (args.includes("--cat-find")) {
+    console.log("\n=== 8.179 カテゴリ候補（英語の言葉 → eBay の上位3件・読むだけ）===");
+    const l = q(Q_CAT_FIND);
+    if (!l.ok) console.log("読めませんでした：" + clean(l.err, 200));
+    else {
+      const wait = (l.rows || []).filter((r) => r.k === "cat.find.kick")[0];
+      const last = (l.rows || []).filter((r) => r.k === "cat.find.last")[0];
+      if (wait) console.log("（前に頼んだぶんを、まだ調べていません：" + clean(wait.updated_at, 30) + "）");
+      if (!last) console.log("（まだ調べていません）");
+      else for (const line of catFindText(last.v)) console.log(line);
+    }
+    const sql = catFindKickSql(process.env.CAT_FIND || at("--cat-find"), new Date().toISOString());
+    if (sql && process.env.CAT_KICK !== "false") {
+      const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+        local ? "--local" : "--remote", "--command", sql], { encoding: "utf8", windowsHide: true });
+      console.log(r.status === 0 ? "\nカテゴリ候補を調べる印を置きました。pj-sync の15分ごとの回が調べます（次に cat_find を流すと出ます）。"
+        : ("\n印を置けませんでした（終了コード " + r.status + "）"));
     }
   }
   if (args.includes("--mw-manual-add")) {

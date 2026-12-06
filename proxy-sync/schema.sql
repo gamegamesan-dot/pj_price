@@ -604,6 +604,8 @@ CREATE TABLE IF NOT EXISTS mw_img (
   err        TEXT,
   at         TEXT,
   created_at TEXT,
+  up         INTEGER NOT NULL DEFAULT 0,   -- 8.179 1 = 拡大して使った（migrate-0090）
+  up_from    INTEGER,                      -- 8.179 拡大する前の長辺
   PRIMARY KEY (jan, pos)
 );
 CREATE INDEX IF NOT EXISTS idx_mw_img_jan ON mw_img(jan);

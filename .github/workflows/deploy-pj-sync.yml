@@ -112,6 +112,11 @@ on:
         default: ''
       # 8.175（カジの依頼）JAN を1つ渡すと、配信の判定（gate・whyNot・プランごと）を出す（読むだけ）。
       # 1回目で印を置き、15分後に同じ JAN で流すと結果が出る。ログには JAN の下4桁と判定・数字だけ（商品名・卸値は出さない）。
+      # 8.179（カジの依頼）英語の言葉から eBay のカテゴリ候補（上位3件）を調べる（読むだけ・言葉は「|」区切り）。
+      cat_find:
+        description: 'カテゴリ候補を調べる英語の言葉（「|」区切り・8件まで・結果は15分後にもう一度流すと出る）'
+        type: string
+        default: ''
       # 8.176（カジの依頼）在庫CSVに出てこない MW の品を手動追加する（JAN・最低購入数・在庫数・機種だけ。卸値は在庫CSV の最後の値＝ログに出さない）。
       mw_manual_add:
         description: '手動追加する MW の品（例：4571442048159 moq=5 stock=130 kishu=P5・卸値は在庫CSV の最後の値・15分以内）'
@@ -350,6 +355,15 @@ jobs:
           # 8.130 pj-sync に「出品の様子を見る」を頼む印も置く（dry_run のときは置かない）。
           ITEM_KICK: ${{ !inputs.dry_run }}
         run: node d1-diag.mjs --item-check
+
+      - name: カテゴリ候補を調べる（読むだけ）
+        if: inputs.cat_find != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CAT_FIND: ${{ inputs.cat_find }}
+          CAT_KICK: ${{ !inputs.dry_run }}
+        run: node d1-diag.mjs --cat-find
 
       - name: 在庫CSVに無い MW の品を手動追加する印を置く
         if: inputs.mw_manual_add != '' && !inputs.dry_run

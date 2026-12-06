@@ -3185,6 +3185,11 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" style="margin-top:0">ふだんは使わないので隠しています。オンにすると出品CSVタブに「無在庫（新品・カタログ画像）で出す」の欄（①〜④とスコープの確認）が出ます。しくみは消していないので、いつでも戻せます。</div>
       <!-- 8.174 スマホから eBay に直接出品（既定 切）。pj-sync も読む（ADV_SUBCHK で送る）。 -->
       <div class="chk"><input type="checkbox" id="ebayDirectOn"><label for="ebayDirectOn" style="flex:1"><b>スマホから eBay に直接出品</b>（せどりすとを通さない・既定 切）</label></div>
+      <!-- 8.179 MW の小さい写真（長辺 300〜499px）を長辺 1000px に拡大して使う（既定 切・pj-sync も読む）。 -->
+      <div class="chk"><input type="checkbox" id="mwPicUpOn"><label for="mwPicUpOn" style="flex:1"><b>MWの小さい写真を拡大して使う</b>（既定 切）</label></div>
+      <div class="note2" style="margin-top:0">入にすると、MW の写真を取り込むとき、長辺が 300〜499px の写真を長辺 1000px に拡大して使います（300px 未満は今までどおり外します）。拡大した写真を使った行には「拡大」の印が付き、出品リストの絞り込みで探せます。切のあいだは今までどおりです。</div>
+      <!-- 8.179 その種類の商品（MW の機種＋言葉）の既定カテゴリ。カテゴリ候補から選んだときに足せる。 -->
+      <div class="rowv"><label for="mwCatRules">MW の種類ごとの既定カテゴリ</label><textarea id="mwCatRules" rows="3" placeholder="NS|microSD|96991" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px"></textarea><div class="note2" style="margin-top:2px">1行に「<b>MW の機種|商品名に入っている言葉|カテゴリ番号</b>」（機種が空ならどの機種でも）。MW 無在庫を出品リストに入れるとき、上から順に当てはまった行のカテゴリを使います（pj-sync に登録してあるカテゴリだけ）。出品リストのカテゴリ候補から選ぶときに足せます。空なら今までどおりです。</div></div>
       <div class="note2" style="margin-top:0">入にすると出品CSVタブに「スマホで出品」の欄が出ます（管理者だけ）。JAN を撮って、仕入れ値と写真を入れ、確かめてから eBay に API で出品します。せどりすとの取り込みと CSV はそのまま使えます。</div>
       </div>
     </details>
@@ -4429,7 +4434,11 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 'ebayDirectOn',
                 /* 8.176 手動追加の MW の品を配信候補に含める（既定 切・pj-sync も読む）。 */
                 'mwManualOn'];
+/* 8.179 MW の種類ごとの既定カテゴリ（端末と pj-sync に控える）。 */
+var ADV_CATRULE=['mwCatRules'];
 var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
+                /* 8.179 MW の小さい写真を拡大して使う（既定 切・pj-sync が読む）。 */
+                'mwPicUpOn',
                 'csvMwAmzDup','csvMwAmzMis','csvMwAmzNoRank',
                 /* 取り込んだときに何を知らせるか（6.151／7.110）。 */
                 'mwNtDrop','mwNtBuy','mwNtNew',
@@ -4478,7 +4487,7 @@ var ADV_PRICE=['csvPackGame','csvPackFig','csvWeightCart','csvWeightLoose',
 function advCsvCfg(){
   return ADV_SHIP.concat(ADV_AMZ).concat(ADV_MD).concat(ADV_RV).concat(ADV_PB)
     .concat(ADV_PRICE).concat(ADV_AMZRANK).concat(ADV_AMZFILT)
-    .concat(ADV_AMZCALC).concat(ADV_AMZCOND).concat(ADV_SUB);
+    .concat(ADV_AMZCALC).concat(ADV_AMZCOND).concat(ADV_SUB).concat(ADV_CATRULE);
 }
 function advDefaults(){
   return { targetMode:TARGET_MODE_DEFAULT, baseProfit:String(BASE_PROFIT_DEFAULT),
@@ -8307,10 +8316,38 @@ function csvCatSugBlock(r){
 function csvCatSugLabel(s){
   return (s.name||('カテゴリ '+s.code))+'（'+s.code+'）';
 }
+/* 8.179 上位3件（英題がいまのものと同じときだけ）。 */
+function csvCatSugList(r){
+  var s=r&&r.catSug;
+  if(!s||String(s.t||'')!==String(r.titleEn||'').trim())return [];
+  var a=(r.catSugs&&r.catSugs.length)?r.catSugs:[{ code:s.code, name:s.name, path:s.path }];
+  return a.slice(0,3);
+}
 /* 行に出す1行。いまのカテゴリと同じときは出さない（うるさくしない）。 */
 function csvCatSugHtml(r){
   var s=csvCatSugOf(r);
   if(!s||s.same)return '';
+  /* 8.179 未登録のカテゴリが1件目に出た行は、上位3件を並べて選べるようにする。 */
+  var L=csvCatSugList(r);
+  if(L.length>1||!s.known){
+    return '<div class="note2" style="margin-top:4px;color:'+(s.known?'#2f6fb0':'var(--bad)')+'">'
+      +'カテゴリ候補（eBay・上位'+L.length+'件。自動では使いません）'
+      +(s.known?'':'　<b>新しいカテゴリ（未登録）</b>：1件目は未登録のカテゴリです')
+      +(s.ok?'　（このままでよいとしました）':'')
+      +L.map(function(c,i){
+        var kn=ebCatKnown(c.code), cur=String(c.code)===String(r.cat||'');
+        return '<div style="display:flex;gap:6px;align-items:flex-start;margin-top:3px">'
+          +'<div style="flex:1 1 0;min-width:0;color:var(--text)">'+(i+1)+'. '+esc(csvCatSugLabel(c))
+          +(kn?'':'　<span style="color:var(--bad)">未登録</span>')+(cur?'　（いまのカテゴリ）':'')
+          +(c.path?('<div class="note2" style="margin:0">'+esc(c.path)+'</div>'):'')+'</div>'
+          +(cur?'':('<button class="btn" data-catpick="'+esc(r.id)+'|'+i+'" style="padding:4px 8px;font-size:12px;flex:0 0 auto">'
+            +(kn?'これにする':'登録してこれにする')+'</button>'))
+          +'</div>';
+      }).join('')
+      +(s.known?'':('<div class="note2" style="margin:2px 0 0">⚙「eBayカテゴリ（pj-sync に登録）」で '
+        +esc(s.code)+' を足すか、「登録してこれにする」を押すと、この行も出せるようになります。</div>'))
+      +'</div>';
+  }
   return '<div class="note2" style="margin-top:4px;color:'
     +(s.known?'#2f6fb0':'var(--bad)')+'">'
     +'カテゴリ候補：'+esc(csvCatSugLabel(s))
@@ -8350,6 +8387,9 @@ function csvCatSugAsk(r){
       if(!c||!c.code)return { none:true };
       r.catSug={ code:String(c.code), name:String(c.name||''),
                  path:String(c.path||''), t:t, at:new Date().toISOString() };
+      /* 8.179 上位3件も控える（行に並べて、人が選ぶ。1件目を自動では使わない）。 */
+      r.catSugs=(d.rows||[]).filter(function(x){ return x&&x.code; }).slice(0,3).map(function(x){
+        return { code:String(x.code), name:String(x.name||''), path:String(x.path||'') }; });
       return { ok:true };
     })['catch'](function(e){ return { err:ebCatWhy(null,e) }; });
 }
@@ -8386,6 +8426,59 @@ function csvCatSugRun(rows){
     });
   }
   step();
+}
+/* 8.179 候補から選ぶ。未登録なら pj-sync に登録してから使う。MW の行なら「この種類の既定」にも足せる。 */
+var CSV_CAT_WORDS=['microSDXC','microSDHC','microSD','SDカード','ドック','スタンド','ホルダー','フィルム','ガラス','ケース','カバー',
+  'ケーブル','充電','アダプター','グリップ','ポーチ','バッグ','ストラップ','ヤスリ','ニッパー','工具','ツール','ピンセット',
+  'コントローラー','ヘッドセット','イヤホン','キーボード','マウス'];
+function csvCatWordGuess(r){
+  var nm=String((r||{}).titleJa||''), low=nm.toLowerCase(), hit='';
+  CSV_CAT_WORDS.forEach(function(w){ if(!hit&&low.indexOf(w.toLowerCase())>=0)hit=w; });
+  return hit;
+}
+function csvCatRuleAdd(kishu,word,code){
+  var el=$('mwCatRules'); if(!el)return false;
+  var line=String(kishu||'').trim()+'|'+String(word||'').trim()+'|'+String(code);
+  var have=String(el.value||'').split(/\r?\n/).map(function(x){ return x.trim(); }).filter(Boolean);
+  if(have.some(function(x){ var a=x.split('|'); return String(a[0]||'').trim().toLowerCase()===String(kishu||'').trim().toLowerCase()
+      &&String(a[1]||'').trim()===String(word||'').trim(); }))
+    have=have.filter(function(x){ var a=x.split('|'); return !(String(a[0]||'').trim().toLowerCase()===String(kishu||'').trim().toLowerCase()
+      &&String(a[1]||'').trim()===String(word||'').trim()); });
+  have.push(line);
+  el.value=have.join('\n');
+  cfgSaveNote();
+  return true;
+}
+function csvCatPick(id,idx){
+  var r=csvRowById(id); if(!r)return Promise.resolve();
+  var c=csvCatSugList(r)[+idx||0]; if(!c)return Promise.resolve();
+  var apply=function(){
+    csvCatApply(r,c.code,true);
+    r.catSugOk=false; r.catSugOkCode='';
+    csvSaveList(); csvRender();
+    /* MW の行は「同じ機種＋同じ種類」の既定にも足せる（足すかは人が決める）。 */
+    if(String(r.buySource||'')==='mw'){
+      var w0=csvCatWordGuess(r);
+      var w=window.prompt('この種類の商品（MW の機種「'+String(r.mwKishu||'（空）')+'」で、商品名にこの言葉が入るもの）の既定カテゴリにしますか？\n'
+        +'言葉を確かめて OK を押すと、⚙「MW の種類ごとの既定カテゴリ」に '+c.code+' を足します（空にするか「キャンセル」なら足しません）。',w0);
+      if(w&&String(w).trim()){
+        csvCatRuleAdd(r.mwKishu||'',String(w).trim(),c.code);
+        csvCatSugSay('カテゴリ '+c.code+' を、この行と「'+String(r.mwKishu||'どの機種でも')+'｜'+String(w).trim()+'」の既定にしました');
+        return;
+      }
+    }
+    csvCatSugSay('この行のカテゴリを '+c.code+' にしました');
+  };
+  if(ebCatKnown(c.code)){ apply(); return Promise.resolve(); }
+  csvCatSugSay('カテゴリ '+c.code+' を pj-sync に登録しています（必須の Item specifics を取っています）…');
+  return fetch(syncUrl()+'/ebay/cat/add',{ method:'POST',
+    headers:{'content-type':'application/json','X-PJ-Key':syncApiKey()},
+    body:JSON.stringify({ code:c.code, name:c.name||'', path:c.path||'', ja:'', tpl:'261055' }) })
+    .then(function(x){ return x.json(); })
+    .then(function(d){
+      if(!d||d.ok!==true){ csvCatSugSay('⚠ 登録できませんでした：'+ebCatWhy(d)); return; }
+      return ebCatPull(true).then(function(){ apply(); });
+    })['catch'](function(e){ csvCatSugSay('⚠ 登録できませんでした：'+ebCatWhy(null,e)); });
 }
 function csvCatSugUse(id){
   var r=csvRowById(id); if(!r)return;
@@ -8704,7 +8797,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'csvShipProfile','csvShipProfileRe','csvRetProfile','csvPayProfile','csvLocation',
                  'csvImgBase','csvImgToken','csvTitleApi','csvTitleKey',
                  'csvGenreOrigin','csvCostMin',
-                 'csvCatCustom','csvMakerOrigin',
+                 'csvCatCustom','csvMakerOrigin','mwCatRules',
                  'syncApi','syncKey','syncWeight','syncWeightGame','syncTol',
                  'syncSoldCut','syncDropMax','syncLimit','csvWeightCart','csvSort',
                  // フィギュアのみ（箱なし・封筒で送る）
@@ -9283,6 +9376,8 @@ $('syncSkipAcc').addEventListener('change',function(){
   csvSaveCfg(); syncRender(); advTouch(); });    // 値付けに入るので送る（6.73）
 // 登録カテゴリを書き換えたら、出品文タブの選択肢も作り直す
 $('csvCatCustom').addEventListener('input',csvAddCatOpts);
+/* 8.179 種類ごとの既定カテゴリは、変えたら端末と pj-sync に控える。 */
+$('mwCatRules').addEventListener('change',function(){ cfgSaveNote(); });
 // 入力が終わった時点で、欄の表示からも前後の空白を消す
 CSV_CFG_TRIM.forEach(function(id){
   $(id).addEventListener('change',function(){
@@ -11070,7 +11165,12 @@ function csvBadgeHtml(r){
     badge+=b('写真の切り替え待ち','var(--bad)');
   if(r.condId!==1000)badge+=b('中古・要撮影','var(--mute)');
   if(r.rows>1)badge+=b(r.rows+'行をまとめ','var(--mute)');
+  /* 8.179 MW の小さい写真を拡大して使った行。 */
+  if(csvPicUp(r))badge+=b('拡大','#6b4fa0');
   return badge;
+}
+function csvPicUp(r){
+  return !!((r&&r.picUp)||((r&&r.pics)||[]).some(function(p){ return !!(p&&p.up); }));
 }
 /* ---- Item Specifics の文字数上限 ----
    eBay の Item Specifics は1つの値が 65 文字まで。超えると取り込みで弾かれるので、
@@ -11493,6 +11593,9 @@ var CSV_FILTERS=[
   /* 8.79 出品済みで、出品文の発送の文がいまの判定と食い違っている行。 */
   { v:'packoff', label:'発送の文が食い違う出品',
     f:function(r){ return csvPackOff(r); } },
+  /* 8.179 MW の小さい写真を拡大して使った行。 */
+  { v:'picup',  label:'写真を拡大した行（MW の小さい写真）',
+    f:function(r){ return csvPicUp(r); } },
   { v:'ng',     label:'不備がある行だけ',
     f:function(r){ return csvIssues(r).length>0; } },
   { v:'origin', label:'原産国：既定値の行だけ',
@@ -12583,6 +12686,7 @@ $('csvList').addEventListener('click',function(e){
     return;
   }
   if(t.hasAttribute('data-catuse')){ csvCatSugUse(t.getAttribute('data-catuse')); return; }
+  if(t.hasAttribute('data-catpick')){ var cp=String(t.getAttribute('data-catpick')).split('|'); csvCatPick(cp[0],cp[1]); return; }
   if(t.hasAttribute('data-catkeep')){ csvCatSugKeep(t.getAttribute('data-catkeep')); return; }
   /* 8.79 発送の入れ物を手で切り替える。 */
   if(t.hasAttribute('data-pack')){ csvPackToggle(t.getAttribute('data-pack')); return; }
@@ -17371,7 +17475,30 @@ function mwCsvWhenHtml(c){
    こうすると英題生成・Item Specifics・原産国・書き出し（File Exchange）は
    **今までの流れがそのまま使える**（式も画面も増やさない）。 */
 /* 機種から eBay カテゴリを決める。ゲームは 139973、ホビーは 261055。 */
+/* 8.179 MW の種類ごとの既定カテゴリ（⚙ mwCatRules：「機種|言葉|カテゴリ番号」を1行ずつ）。 */
+function mwCatRules(){
+  var el=$('mwCatRules'); if(!el)return [];
+  return String(el.value||'').split(/\r?\n/).map(function(ln){
+    var a=ln.split('|');
+    if(a.length<3)return null;
+    var k=String(a[0]||'').trim().toLowerCase(), w=String(a[1]||'').trim(), c=String(a[2]||'').replace(/\D/g,'');
+    return (w&&c)?{ kishu:k, word:w, cat:c }:null;
+  }).filter(Boolean);
+}
+function mwCatRuleOf(kishu,name){
+  var k=String(kishu||'').trim().toLowerCase(), nm=String(name||'').toLowerCase(), hit=null;
+  mwCatRules().forEach(function(x){
+    if(hit)return;
+    if(x.kishu&&x.kishu!==k)return;
+    if(nm.indexOf(x.word.toLowerCase())<0)return;
+    if(ebCatOf(x.cat))hit=x;
+  });
+  return hit;
+}
 function mwCatOf(r){
+  /* 8.179 種類ごとの既定カテゴリ（⚙に登録した行があるときだけ・空なら今までどおり）。 */
+  var ru=mwCatRuleOf((r||{}).kishu,(r||{}).mw_name||(r||{}).name);
+  if(ru)return ru.cat;
   /* 8.75 機種ごとに決まっているカテゴリ（プラモデル → 262324）。
      ⚙に登録してあるときだけ使う（登録が無いと列を作れないため）。 */
   var c=MW_KISHU_CAT[String((r||{}).kishu||'').trim().toLowerCase()];
@@ -17435,6 +17562,8 @@ function mwListRow(r,pics,n){
     /* 無在庫は一点物にしない（MW に在庫がある限り補充する）。 */
     oneOff:false, oneOffSet:true,
     pics:pics||[],
+    /* 8.179 拡大した写真を使った行（「拡大」の印・絞り込み）。 */
+    picUp:(pics||[]).some(function(p){ return !!(p&&p.up); }),
     amzLow:'', amzLowAt:'', itemId:'', uploadErr:'',
     sold:mkOk?rec.mktLow
       :((r.mkt_low!=null&&+r.mkt_n>0)?(Math.round(+r.mkt_low*100)/100):''),
@@ -17584,7 +17713,7 @@ function mwPushRun(one){
         ((d&&d.rows)||[]).forEach(function(g){
           if(!Number(g.ok))return;
           if(!String(g.url||'').trim())return;
-          pics.push({ url:g.url, w:+g.w||0, h:+g.h||0, key:'' });
+          pics.push({ url:g.url, w:+g.w||0, h:+g.h||0, key:'', up:Number(g.up)?1:0, upFrom:+g.up_from||0 });
         });
         out.push({ r:r, pics:pics });
         step();
@@ -27280,6 +27409,32 @@ function mwMarkCode(){
    画面は今までの口（pj-img の POST /upload）で R2 に控え、公開URLを控え直す。
    会員サイト（JAN検索）には行かない。MW の画像だけを使う。 */
 var MW_IMG_MAX=12, MW_IMG_MIN=500;
+/* 8.179 小さい写真を長辺 to（1000px）に拡大する。劣化を抑えるため、1回に2倍までの段に分けて
+   高品質の補間（imageSmoothingQuality:'high'）で広げ、JPEG 0.92 で書き出す。返り {blob,w,h}。 */
+var MW_IMG_UP_TO=1000;
+function picUpBlob(blob,to){
+  to=to||MW_IMG_UP_TO;
+  return createImageBitmap(blob,{imageOrientation:'from-image'}).then(function(bm){
+    var w=bm.width, h=bm.height, long=Math.max(w,h);
+    if(!(long>0))throw new Error('大きさが読めませんでした');
+    var k=to/long, tw=Math.round(w*k), th=Math.round(h*k);
+    var src=bm, cw=w, ch=h, cv=null;
+    while(cw<tw||ch<th){
+      var nw=Math.min(tw,cw*2), nh=Math.min(th,ch*2);
+      cv=document.createElement('canvas'); cv.width=nw; cv.height=nh;
+      var g=cv.getContext('2d');
+      g.imageSmoothingEnabled=true; g.imageSmoothingQuality='high';
+      g.fillStyle='#fff'; g.fillRect(0,0,nw,nh);
+      g.drawImage(src,0,0,nw,nh);
+      src=cv; cw=nw; ch=nh;
+    }
+    if(bm.close)try{ bm.close(); }catch(e){}
+    if(!cv)return { blob:blob, w:w, h:h };
+    return new Promise(function(res,rej){
+      cv.toBlob(function(b){ b?res({ blob:b, w:tw, h:th }):rej(new Error('拡大できませんでした')); },'image/jpeg',0.92);
+    });
+  });
+}
 function mwImgIn(jan){ return $('mwImgIn_'+jan); }
 function mwImgOut(jan){ return $('mwImgOut_'+jan); }
 function mwImgIds(jan){
@@ -27301,7 +27456,7 @@ function mwImgSizeHtml(rows){
         +'<td style="text-align:right"'+(bad?' style="color:var(--bad)"':'')+'>'
         +(x.long?(x.long+'px'):'—')+'</td>'
         +'<td'+(bad?' style="color:var(--bad)"':'')+'>'
-        +(x.ok?'使えます':('<b>使えません</b>　'+esc(x.err||'')))
+        +(x.ok?(x.up?('<b style="color:#6b4fa0">拡大して使います</b>（長辺 '+(+x.long||0)+'px → '+MW_IMG_UP_TO+'px）'):'使えます'):('<b>使えません</b>　'+esc(x.err||'')))
         /* 8.78 正方形にした画像は、元の大きさと一緒に出す。 */
         +(x.sq?('　<b>'+esc(picSqText({ sq:true, w:x.sq.w, h:x.sq.h, side:x.sq.side }))
                 +'</b>'):'')
@@ -27390,12 +27545,21 @@ function mwImgTake(jan,ids,out){
           for(var i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);
           /* 8.78 横長（横÷縦が 1.2 超）の画像は、上下に白を足して正方形に
              してから上げる。縦長・正方形はそのまま。結果は表に出す。 */
-          return picSqBlob(new Blob([a],{type:x.ct||'image/jpeg'}))
+          var b0=new Blob([a],{type:x.ct||'image/jpeg'});
+          /* 8.179 小さい写真（pj-sync が up を付けた行）は、先に長辺 1000px に拡大する。 */
+          var upP=x.up?picUpBlob(b0,MW_IMG_UP_TO):Promise.resolve({ blob:b0, w:+x.w||0, h:+x.h||0 });
+          var dim={ w:0, h:0 };
+          return upP.then(function(u){
+              dim.w=u.w; dim.h=u.h;
+              if(x.up)x.upTo={ w:u.w, h:u.h };
+              return picSqBlob(u.blob);
+            })
             .then(function(q){
               x.sq=q.sq?{ w:q.w, h:q.h, side:q.side }:null;
+              if(q.sq){ dim.w=q.side; dim.h=q.side; }
               return csvPicUpload(q.blob);
             })
-            .then(function(d){ if(d&&d.url)saved.push({ pos:x.pos, url:d.url }); });
+            .then(function(d){ if(d&&d.url)saved.push(x.up?{ pos:x.pos, url:d.url, up:1, w:dim.w, h:dim.h }:{ pos:x.pos, url:d.url }); });
         });
       },Promise.resolve()).then(function(){
         var ng0=!(+d.good>0);                 // 8.90 写真なし（7日間は後ろ）
@@ -35994,7 +36158,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v430';   // sw.js の const V と必ず同じ値にする
+var APP_V='v431';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

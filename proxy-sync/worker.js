@@ -6176,6 +6176,9 @@ const MW_OVER = 1.15;                  // 推奨売値が最安値のこの倍�
 /* ---- MW の商品画像（6.1 の①・7.63）---- */
 const MW_IMG_MAX = 12;                 // 1商品に貼れる枚数（1枚目がメイン）
 const MW_IMG_MIN_LONG = 500;           // eBay が要る長辺。これ未満は使えない
+/* 8.179 ⚙「MWの小さい写真を拡大して使う」（mwPicUpOn・既定 切）が入のとき、長辺がこれ以上なら拡大して使う。 */
+const MW_IMG_UP_MIN = 300;
+const MW_IMG_UP_TO = 1000;             // 画面が拡大する長辺
 const MW_IMG_BYTES = 5 * 1024 * 1024;  // pj-img の1枚の上限と同じ
 const MW_IMG_HOST = "https://matchingworld.asia";
 /* MW の商品IDから画像URLを作る（仕様6.1）。
@@ -18895,6 +18898,25 @@ async function ebayCatFind(env, q) {
   res.q = s0;
   return Object.assign(await saveRun(env, run), res);
 }
+/* 8.179 Actions から英語の言葉を渡して、カテゴリ候補の上位3件を控える（読むだけ・出品はしない）。
+   d1-diag.mjs --cat-find が sync_state の cat.find.kick に「言葉|言葉|…」を置き、15分ごとの回が1回だけ拾う。
+   結果（言葉・番号・名前・道筋）を cat.find.last に控える。商品名・卸値は扱わない。 */
+const CAT_FIND_KICK = "cat.find.kick", CAT_FIND_LAST = "cat.find.last", CAT_FIND_MAX = 8;
+async function jobCatFindKick(env) {
+  let k = "";
+  try { k = String(await stateGet(env, CAT_FIND_KICK) || ""); } catch (e) { k = ""; }
+  if (!k) return { ok: true, skip: "no_kick" };
+  try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(CAT_FIND_KICK).run(); } catch (e) {}
+  const qs = k.split("|").map((x) => x.trim()).filter(Boolean).slice(0, CAT_FIND_MAX);
+  const out = { at: nowIso(), rows: [] };
+  for (const q of qs) {
+    const r = await ebayCatFind(env, q);
+    out.rows.push({ q: q.slice(0, 120), ok: !!r.ok, err: r.ok ? "" : String(r.detail || r.error || "").slice(0, 120),
+      cands: (r.rows || []).slice(0, 3).map((x) => ({ code: x.code, name: String(x.name || "").slice(0, 80), path: String(x.path || "").slice(0, 200) })) });
+  }
+  try { await stateSet(env, CAT_FIND_LAST, JSON.stringify(out)).run(); } catch (e) {}
+  return out;
+}
 /* カテゴリ番号 → Item specifics（必須とそれ以外）。 */
 async function ebayCatAspects(env, code) {
   const res = { ok: false, need: [], opt: [], all: [] };
@@ -26334,9 +26356,9 @@ function toB64(buf) {
     bin += String.fromCharCode.apply(null, b.subarray(i, i + 8192));
   return btoa(bin);
 }
-async function mwImgOne(env, run, jan, pos, text, want) {
+async function mwImgOne(env, run, jan, pos, text, want, upOn) {
   const r = { jan: jan, pos: pos, mw_id: "", src: "", w: 0, h: 0, long: 0,
-              bytes: 0, ct: "", ok: false, err: "" };
+              bytes: 0, ct: "", ok: false, err: "", up: 0 };
   const id = mwImgId(text);
   if (!id) { r.err = "商品IDか画像URLの形ではありません"; return r; }
   r.mw_id = String(id);
@@ -26365,7 +26387,14 @@ async function mwImgOne(env, run, jan, pos, text, want) {
   r.long = Math.max(r.w, r.h);
   if (!r.long) { r.err = "画像の大きさが読めませんでした"; return r; }
   if (r.long < MW_IMG_MIN_LONG) {
-    r.err = "長辺 " + r.long + "px（" + MW_IMG_MIN_LONG + "px未満なので使えません）";
+    /* 8.179 ⚙が入なら、長辺 300px 以上の写真は画面で長辺 1000px に拡大して使う（「拡大」の印）。
+       300px 未満は今までどおり外す。⚙が切なら今までどおり。 */
+    if (upOn && r.long >= MW_IMG_UP_MIN) {
+      r.ok = true; r.up = 1;
+      if (want) r.b64 = toB64(buf);
+      return r;
+    }
+    r.err = "長辺 " + r.long + "px（" + (upOn ? (MW_IMG_UP_MIN + "px未満なので拡大もしません") : (MW_IMG_MIN_LONG + "px未満なので使えません")) + "）";
     return r;
   }
   r.ok = true;
@@ -26379,8 +26408,8 @@ async function mwImgOne(env, run, jan, pos, text, want) {
      → 画面が pj-img に上げ終わった公開URLを控える（二度は取りに行かない） */
 async function mwImgRun(env, body) {
   const run = newRun("mw-img");
-  const res = { ok: false, jan: "", n: 0, good: 0, bad: 0, rows: [],
-                min_long: MW_IMG_MIN_LONG, max: MW_IMG_MAX };
+  const res = { ok: false, jan: "", n: 0, good: 0, bad: 0, rows: [], up_n: 0,
+                min_long: MW_IMG_MIN_LONG, max: MW_IMG_MAX, up_min: MW_IMG_UP_MIN, up_to: MW_IMG_UP_TO };
   try {
     const o = body || {};
     const jan = String(o.jan || "").replace(/\D/g, "");
@@ -26392,14 +26421,25 @@ async function mwImgRun(env, body) {
     /* 上げ終わった公開URLを控える（取りに行かない）。 */
     if (Array.isArray(o.saved)) {
       const stmts = [];
+      const upCol = await colOk(env, "mw_img", "up_from");
       for (const x of o.saved.slice(0, MW_IMG_MAX)) {
         const pos = Math.max(0, Math.min(MW_IMG_MAX - 1, mwNum(x && x.pos)));
         const u = String((x && x.url) || "").trim().slice(0, 300);
         if (!/^https:\/\/[A-Za-z0-9.-]+\/i\/\d{8}\/[0-9a-f-]{36}\.(jpg|png|webp)$/.test(u))
           continue;
-        stmts.push(env.DB.prepare(
-          `UPDATE mw_img SET url=?3, at=?4 WHERE jan=?1 AND pos=?2`)
-          .bind(jan, pos, u, nowIso()));
+        /* 8.179 拡大して上げた写真は、上げた大きさ（長辺 1000px）と元の長辺を控え、「拡大」の印を付ける。 */
+        const uw = Math.round(mwNum(x && x.w)), uh = Math.round(mwNum(x && x.h));
+        if (upCol && x && x.up && Math.max(uw, uh) >= MW_IMG_MIN_LONG && Math.max(uw, uh) <= 4000) {
+          stmts.push(env.DB.prepare(
+            `UPDATE mw_img SET url=?3, at=?4, up=1, up_from=COALESCE(up_from, long_px), w=?5, h=?6, long_px=?7
+              WHERE jan=?1 AND pos=?2 AND ok=1`)
+            .bind(jan, pos, u, nowIso(), uw, uh, Math.max(uw, uh)));
+          res.up_n++;
+        } else {
+          stmts.push(env.DB.prepare(
+            `UPDATE mw_img SET url=?3, at=?4 WHERE jan=?1 AND pos=?2`)
+            .bind(jan, pos, u, nowIso()));
+        }
         res.n++;
       }
       await runBatch(env, run, stmts);
@@ -26416,9 +26456,14 @@ async function mwImgRun(env, body) {
     }
     const probe = !!o.probe;
     const stmts = [];
+    /* 8.179 ⚙「MWの小さい写真を拡大して使う」（表に印の列があるときだけ）。 */
+    const upColOk = await colOk(env, "mw_img", "up_from");
+    let upOn = false;
+    try { upOn = !!((await settingsGet(env)).settings || {}).mwPicUpOn && upColOk; } catch (e) { upOn = false; }
+    res.up_on = upOn;
     for (let i = 0; i < ids.length; i++) {
       if (i) await sleep(150);                 // MW に続けて当てない
-      const r = await mwImgOne(env, run, jan, i, ids[i], !probe);
+      const r = await mwImgOne(env, run, jan, i, ids[i], !probe, upOn);
       if (r.ok) res.good++; else res.bad++;
       res.rows.push(r);
       stmts.push(env.DB.prepare(
@@ -26431,6 +26476,8 @@ async function mwImgRun(env, body) {
            err=excluded.err, at=excluded.at`)
         .bind(jan, i, r.mw_id, r.src, r.w, r.h, r.long, r.bytes, r.ct,
               r.ok ? 1 : 0, r.err || "", nowIso()));
+      /* 8.179 取り直した写真は「拡大」の印を消す（上げ終わった控えで付け直す）。 */
+      if (!probe && upColOk) stmts.push(env.DB.prepare(`UPDATE mw_img SET up=0, up_from=NULL WHERE jan=?1 AND pos=?2`).bind(jan, i));
     }
     await runBatch(env, run, stmts);
     res.n = res.rows.length;
@@ -26439,6 +26486,7 @@ async function mwImgRun(env, body) {
        取れたら記録を消す。 */
     if (!probe) {
       try {
+        res.up_n = res.rows.filter((x) => x.up).length;
         if (res.good > 0) await mwPicNgDel(env, jan);
         else {
           const longs = res.rows.map((x) => Number(x.long) || 0).filter((x) => x > 0);
@@ -26597,8 +26645,10 @@ async function mwImgDel(env, body) {
 async function mwImgGet(env, url) {
   const jan = String(url.searchParams.get("jan") || "").replace(/\D/g, "");
   if (jan.length !== 13) return { ok: false, error: "bad_jan", rows: [] };
+  /* 8.179 拡大の印（列があるときだけ）。 */
+  const upSel = (await colOk(env, "mw_img", "up_from")) ? ", up, up_from" : ", 0 AS up, NULL AS up_from";
   const q = await env.DB.prepare(
-    `SELECT jan,pos,mw_id,src,url,w,h,long_px,bytes,ct,ok,err,at
+    `SELECT jan,pos,mw_id,src,url,w,h,long_px,bytes,ct,ok,err,at${upSel}
        FROM mw_img WHERE jan=?1 ORDER BY pos ASC`).bind(jan).all();
   return { ok: true, jan: jan, rows: (q && q.results) || [],
            min_long: MW_IMG_MIN_LONG, max: MW_IMG_MAX };
@@ -28053,6 +28103,8 @@ const SCHEMA_FIX = [
   /* 8.174 スマホからの直接出品の下書きと記録。 */
   ["direct_list", "migrate-0088-direct-list.sql"],
   ["mw_manual", "migrate-0089-mw-manual.sql"],
+  /* 8.179 MW の写真を拡大して使った印。 */
+  ["up_from", "migrate-0090-mw-img-up.sql"],
   /* 8.168 販売数の上限を手で直した印。 */
   ["qty_hand", "migrate-0087-sub-qty-hand.sql"],
   ["sub_post", "migrate-0053-sub-post.sql"],
@@ -29512,6 +29564,8 @@ export default {
         try { await jobItemLookKick(env); } catch (e) { /* 止めない */ }
         /* 8.176 手動追加の MW の品（⚙ mwManualOn・停止・在庫CSV に出てきたか）を MW の表に当てる。 */
         try { await mwManualSync(env, null); } catch (e) { /* 止めない */ }
+        /* 8.179 Actions の「カテゴリ候補を調べる」の印があれば（読むだけ）。 */
+        try { await jobCatFindKick(env); } catch (e) { /* 止めない */ }
         /* 8.176 Actions の「手動追加」の印があれば（判定を見るより先に足す）。 */
         try { await jobMwManualKick(env); } catch (e) { /* 止めない */ }
         /* 8.175 Actions の「JAN の配信の判定を見る」の印があれば（無ければ何もしない・読むだけ）。 */
@@ -29662,7 +29716,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,
