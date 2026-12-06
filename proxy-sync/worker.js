@@ -18319,6 +18319,8 @@ async function memSettings(env) {
        リンクの期限は ⚙ memLinkDays（既定7日）。 */
     linkOn: !!st.memLinkOn,
     linkDays: num(st.memLinkDays, MEM_LINK_DAYS, 1, 60),
+    /* 8.171 もう会員の人が「有料プランに申し込む」を押したときに出す、プランの変更・解約の案内（空なら既定の文）。 */
+    manageNote: String(st.memManageNote == null ? "" : st.memManageNote).trim().slice(0, 600),
   };
 }
 /* そのプランで付けるロール（積み上げ）。⚙に入っていないものは入れない。 */
@@ -19336,8 +19338,9 @@ function monCodeLine(row, cfg, now) {
   if (isFinite(to) && t > to) return "半額のコードの期限（" + dcT(to, "f") + "）は過ぎました。";
   return "ライトプランを半額で始められるコード：`" + code + "`\n"
     + "（最初の1か月が半額・" + (isFinite(to) ? (dcT(to, "f") + " まで・") : "") + "1回だけ）"
-    /* 8.166 その人だけの申し込みリンクを出すとき（cfg.link）は、文の最後にそのリンクを出す（ここには出さない）。 */
-    + (((cfg || {}).url && !(cfg || {}).link) ? ("\nお申し込みはこちら：" + cfg.url) : "");
+    /* 8.171 申し込みのボタンを出すとき（cfg.link）は、ライトのボタンでコードが自動で入る（入らなかったときのためにコードも見せる）。 */
+    + ((cfg || {}).link ? ("\n下の「" + MEM_BTN_LIGHT_HALF + "」のボタンから申し込むと、このコードが自動で入ります（入っていないときは、お会計でこのコードを入れてください）。")
+      : ((cfg || {}).url ? ("\nお申し込みはこちら：" + cfg.url) : ""));
 }
 function monTextStart(row, cfg, now) {
   const end = Date.parse(String((row || {}).end_at || ""));
@@ -19359,7 +19362,10 @@ function monTextRoleStart(row, cfg, now) {
   return "Omakase Search のモニターを始めました。" + dcT(end, "f") + "（" + dcT(end, "R") + "）まで、全部の商品を見られます。\n"
     + (link ? ("全部の商品はこちらのチャンネルです：\n" + link + "\n") : "")
     + "購入には有料プランの会員になる必要があります（モニターのあいだは買えません）。\n"
-    + (c.url ? ("お申し込みはこちら：\n" + c.url + "\n") : "")
+    /* 8.171 申し込みのボタンが入のときは、#はじめに のボタンへ案内する（素の URL は出さない＝つながらない申し込みを減らす）。 */
+    + ((c.linkOn && c.url)
+      ? ("お申し込みは、" + (String(c.ch || "") ? ("<#" + c.ch + "> ") : "#はじめに ") + "の「有料プランに申し込む」ボタンからどうぞ。\n")
+      : (c.url ? ("お申し込みはこちら：\n" + c.url + "\n") : ""))
     + "終わる前日に、有料プランを半額で始められるコードを DM でお送りします。";
 }
 /* 8.133（段B・カジの依頼）終わる前日の知らせに、有料プランの案内と、その人だけの半額コードを入れる。 */
@@ -19453,16 +19459,81 @@ async function memLinkCfg(env, cfg, dc, src) {
     if (mr && MEM_PAID.indexOf(String(mr.plan || "")) >= 0 && memActive(mr, c, Date.now())) return c;
     const l = await memLinkFor(env, c, dc, src, Date.now());
     if (!l) return c;
-    return Object.assign({}, c, { link: { url: memLinkUrl(c.url, l.token), exp: l.exp } });
+    return Object.assign({}, c, { link: { url: memLinkUrl(c.url, l.token), exp: l.exp, token: l.token } });
   } catch (e) { return c; }
 }
-/* 会員に出す文（その人だけの申し込みリンク）。URL は行の最後に置く（後ろに字を続けない・8.126）。 */
+/* ===== 8.171（カジの依頼）有料プランの申し込みを、Discord のボタンから済ませる =====
+   8.166 の「その人だけの申し込みリンク」を、**プランごとのボタン**にした。
+     ・#はじめに のボタン「有料プランに申し込む」→ 押した本人だけに見える返事に、ライト／スタンダード／プレミアムのボタン（リンクのボタン）
+     ・ボタンのリンク＝申し込みページ ＋ そのプランの種類（?variant=・⚙ memVar◯）＋ その人だけの合言葉（?pj=）
+     ・モニターの半額コードが使える人（コードがあって・まだ使っていなくて・期限の内）は、ライトのボタンを
+       Shopify の「割引つきリンク」（/discount/<コード>?redirect=<申し込みページ>）にする＝コードが自動で入る
+       （Shopify の説明：割引リンクのコードは、次のお会計に自動で入る。定期購入の商品で入るかは説明に無いので、テスト購入で確かめる。
+         入らなかったときのために、コードは今までどおり文にも出す）
+     ・「モニターの状態を見る」の返事・始めたときの返事・終わる前日と終了の DM にも同じボタンを付ける
+     ・もう会員の人には、いまのプランと期限、変更・解約の案内を出す（ボタンは出さない）
+   合言葉は 8.166 のまま（ML-…・乱数・1回使い切り・期限つき・D1 で Discord の番号と引き合わせる）。
+   URL には Discord の番号を載せない。合言葉は pj が作った値と合うものだけ通すので、書き換えた値は通らない。
+   月額の金額は pj に持たせない（ボタンと文に金額は出さない・リンク先のページで見てもらう）。 */
+const MEM_BTN_LIGHT_HALF = "ライト（最初の1か月 半額）";
+const MEM_BTN_HINT = "下のボタンから";
+/* 申し込みページの URL に、種類（variant）と合言葉を足す。 */
+function memPlanUrl(base, tok, variantId) {
+  const b = String(base || "");
+  if (!b || !MEM_LINK_RE.test(String(tok || ""))) return "";
+  const v = String(variantId || "").replace(/\D/g, "");
+  /* 申し込みページの URL にもう variant が付いていたら外す（選んだプランの種類を優先する）。 */
+  const clean = b.replace(/([?&])variant=\d*&?/g, "$1").replace(/[?&]$/, "");
+  return clean + (clean.indexOf("?") >= 0 ? "&" : "?") + (v ? ("variant=" + v + "&") : "") + "pj=" + tok;
+}
+/* Shopify の割引つきリンク（同じ店の中のページにだけ飛ばす）。作れなければ ''。 */
+function memDiscUrl(planUrl, code) {
+  const m = /^(https:\/\/[A-Za-z0-9.-]+)(\/[^\s]*)?$/.exec(String(planUrl || ""));
+  const c = String(code || "").trim();
+  if (!m || !/^[A-Z0-9-]{4,40}$/.test(c)) return "";
+  return m[1] + "/discount/" + encodeURIComponent(c) + "?redirect=" + encodeURIComponent(m[2] || "/");
+}
+/* モニターの半額コードがいま使えるか（コードがある・使っていない・期限の内）。 */
+function monCodeLive(row, now) {
+  const r = row || {}, t = Number(now || Date.now());
+  if (!String(r.code || "") || String(r.used_order || "")) return false;
+  const to = Date.parse(String(r.code_to || ""));
+  return !(isFinite(to) && t > to);
+}
+/* 申し込みのボタン（リンクのボタン・1段）。出せないときは []。row … モニターの行（無ければ null）。 */
+function memLinkBtns(cfg, row, now) {
+  const c = cfg || {}, l = c.link;
+  if (!l || !String(l.token || "")) return [];
+  /* 半額が効くのは、コードがあって・まだ使っていなくて・期限の内の人だけ（お一人1回）。 */
+  const half = monCodeLive(row, now);
+  const btns = [];
+  for (const k of MEM_PAID) {
+    let url = memPlanUrl(c.url, l.token, (c.vars || {})[k]);
+    let label = MEM_PLAN_JA[k];
+    if (k === "light" && half) {
+      const du = memDiscUrl(url, String(row.code));
+      if (du && du.length <= 512) { url = du; label = MEM_BTN_LIGHT_HALF; }
+    }
+    if (url && url.length <= 512) btns.push({ type: 2, style: 5, label: label, url: url });
+  }
+  return btns.length ? [{ type: 1, components: btns }] : [];
+}
+/* 会員に出す文（申し込みのボタンの説明）。 */
 function memLinkLine(link) {
   const l = link || {};
   if (!String(l.url || "")) return "";
-  return "有料プランのお申し込みは、あなた専用のリンクからどうぞ（" + dcT(l.exp, "f") + " まで・1回だけ使えます）。\n"
-    + "このリンクから申し込むと、お支払いのあと、会員のチャンネルが自動で開きます。ほかの人には渡さないでください。\n"
-    + l.url;
+  return "有料プランのお申し込みは、" + MEM_BTN_HINT + "どうぞ（" + dcT(l.exp, "f") + " まで・1回だけ使えます）。\n"
+    + "プランを選ぶと、あなた専用の申し込みページが開きます。お支払いが済むと、会員のチャンネルが自動で開きます。\n"
+    + "ボタンのリンクは、ほかの人に渡さないでください。";
+}
+/* その人に出すボタン（文に「下のボタンから」が入っているときだけ付ける）。 */
+async function memBtnsFor(env, cfg0, dc, text, src) {
+  try {
+    if (String(text || "").indexOf(MEM_BTN_HINT) < 0) return [];
+    const cfg = await memLinkCfg(env, cfg0 || await monSettings(env), dc, src || "mon");
+    const row = (await monOk(env)) ? await monRow(env, dc) : null;
+    return memLinkBtns(cfg, row, Date.now());
+  } catch (e) { return []; }
 }
 /* モニターの文の後ろに足す分（もう入会した人には出さない）。 */
 function memLinkTail(row, cfg) {
@@ -19471,25 +19542,36 @@ function memLinkTail(row, cfg) {
   return "\n" + memLinkLine(l);
 }
 const MEM_PLAN_JA = { light: "ライト", standard: "スタンダード", premium: "プレミアム" };
-/* ボタン「会員の手続き」の返事（モニターを経ない人も同じ）。 */
-async function memJoinText(env, it) {
+/* もう会員の人に出す、プランの変更・解約の案内（⚙ memManageNote・空なら既定の文）。 */
+const MEM_MANAGE_DEF = "プランの変更・解約をご希望のときは、運営までご連絡ください。";
+function memMemberText(mr, cfg) {
+  const to = Date.parse(String((mr || {}).paid_to || ""));
+  return "**会員の手続きは済んでいます**\n"
+    + "いまのプラン：" + (MEM_PLAN_JA[String((mr || {}).plan || "")] || "") + "プラン\n"
+    + (isFinite(to) ? ("お支払い済みの期限：" + dcT(to, "D") + "（毎月のお支払いで1か月ずつ延びます）\n") : "")
+    + (String((cfg || {}).manageNote || "") || MEM_MANAGE_DEF);
+}
+/* ボタン「有料プランに申し込む」の返事（モニターを経ない人も同じ）。{ text, comps }。 */
+async function memJoinReply(env, it) {
   const cfg0 = await monSettings(env);
-  if (!cfg0.linkOn || !cfg0.url || !(await memLinkOk(env))) return "いまは会員の手続きを受け付けていません。";
+  if (!cfg0.linkOn || !cfg0.url || !(await memLinkOk(env))) return { text: "いまは有料プランのお申し込みを受け付けていません。", comps: [] };
   const m = (it || {}).member || {}, u = m.user || (it || {}).user || {};
   const dc = String(u.id || "").replace(/\D/g, "");
   if (!dc || String((it || {}).guild_id || "") !== cfg0.guild)
-    return "このボタンは Omakase Search のサーバーの中で押してください。";
+    return { text: "このボタンは Omakase Search のサーバーの中で押してください。", comps: [] };
   const mr = await memRowByDc(env, dc);
   if (mr && MEM_PAID.indexOf(String(mr.plan || "")) >= 0 && memActive(mr, cfg0, Date.now()))
-    return "会員の手続きは済んでいます（" + (MEM_PLAN_JA[String(mr.plan)] || "") + "プラン）。";
+    return { text: memMemberText(mr, cfg0), comps: [] };
   const cfg = await memLinkCfg(env, cfg0, dc, "join");
-  if (!cfg.link) return "いまは会員の手続きを受け付けられません。少ししてからもう一度押してください。";
   const row = (await monOk(env)) ? await monRow(env, dc) : null;
-  const code = (row && String(row.code || "") && !String(row.used_order || "")) ? (monCodeLine(row, cfg, Date.now()) + "\n") : "";
-  return "**有料プランのお申し込み**\n"
-    + "ライト・スタンダード・プレミアムから選べます。プランの内容と料金は、リンク先のページでご確認ください。\n"
-    + code + memLinkLine(cfg.link);
+  const comps = memLinkBtns(cfg, row, Date.now());
+  if (!cfg.link || !comps.length) return { text: "いまは有料プランのお申し込みを受け付けられません。少ししてからもう一度押してください。", comps: [] };
+  const code = monCodeLive(row, Date.now()) ? (monCodeLine(row, cfg, Date.now()) + "\n") : "";
+  return { text: "**有料プランのお申し込み**\n"
+    + "ライト・スタンダード・プレミアムから選べます。プランの内容と料金は、開いたページでご確認ください。\n"
+    + code + memLinkLine(cfg.link), comps: comps };
 }
+async function memJoinText(env, it) { return (await memJoinReply(env, it)).text; }
 /* 注文に付いてきた合言葉（カートの attributes・商品の行の properties のどちらか）。無ければ ''。 */
 function memLinkOfOrder(order) {
   const o = order || {};
@@ -19628,11 +19710,13 @@ async function monCodeMake(env, run, cfg, row) {
   return out;
 }
 /* ---- DM ---- */
-async function monDm(env, run, dc, text) {
+async function monDm(env, run, dc, text, comps) {
   const c = await dcApi(env, run, "POST", "/users/@me/channels", { recipient_id: String(dc) });
   if (!c.ok || !c.data || !c.data.id) return { ok: false, code: c.code || 0, status: c.status || 0 };
-  const m = await dcApi(env, run, "POST", "/channels/" + String(c.data.id) + "/messages",
-    { content: String(text || "").slice(0, 1900), allowed_mentions: { parse: [] } });
+  const body = { content: String(text || "").slice(0, 1900), allowed_mentions: { parse: [] } };
+  /* 8.171 申し込みのボタン（リンクのボタン）。 */
+  if (Array.isArray(comps) && comps.length) body.components = comps;
+  const m = await dcApi(env, run, "POST", "/channels/" + String(c.data.id) + "/messages", body);
   return { ok: !!m.ok, code: m.code || 0, status: m.status || 0 };
 }
 /* ---- 押したとき：モニターを始める ---- */
@@ -19697,14 +19781,15 @@ async function monStart(env, it) {
 }
 /* 先に返した「受け付けました」を、結果の文に書き換える（押した本人だけに見える）。
    返事が Discord に届く前に書き換えに行くと 404 になるので、少し待ってやり直す。 */
-async function dcReplyEdit(env, it, text) {
+async function dcReplyEdit(env, it, text, comps) {
   const app = String((it || {}).application_id || "").replace(/\D/g, "");
   const tok = String((it || {}).token || "");
   if (!app || !/^[A-Za-z0-9_.\-]+$/.test(tok)) return false;
   const run = newRun("dc-reply");
   for (let i = 0; i < 4; i++) {
-    const r = await dcApi(env, run, "PATCH", "/webhooks/" + app + "/" + tok + "/messages/@original",
-      { content: String(text || "").slice(0, 1900), allowed_mentions: { parse: [] } });
+    const body = { content: String(text || "").slice(0, 1900), allowed_mentions: { parse: [] } };
+    if (Array.isArray(comps) && comps.length) body.components = comps;
+    const r = await dcApi(env, run, "PATCH", "/webhooks/" + app + "/" + tok + "/messages/@original", body);
     if (r.ok) return true;
     if (Number(r.status) !== 404) break;
     await sleep(600);
@@ -19721,11 +19806,16 @@ async function dcHook(env, request, ctx) {
   try { it = JSON.parse(raw); } catch (e) { it = null; }
   if (!it) return { status: 400, body: { error: "bad_body" } };
   if (Number(it.type) === 1) return { status: 200, body: { type: 1 } };      // 疎通の確認（PING）
-  const say = (t) => ({ status: 200, body: { type: 4,
-    data: { content: urlGap(String(t || "")).slice(0, 1900), flags: 64, allowed_mentions: { parse: [] } } } });
+  /* 8.171 comps … 申し込みのボタン（あれば付ける）。 */
+  const say = (t, comps) => ({ status: 200, body: { type: 4,
+    data: Object.assign({ content: urlGap(String(t || "")).slice(0, 1900), flags: 64, allowed_mentions: { parse: [] } },
+      (Array.isArray(comps) && comps.length) ? { components: comps } : {}) } });
+  const dcOf = () => String((((it.member || {}).user || {}).id) || ((it.user || {}).id) || "").replace(/\D/g, "");
+  /* 結果の文に書き換えるとき、文が「下のボタンから」と言っていれば、その人のボタンを付ける。 */
+  const editWith = async (t) => dcReplyEdit(env, it, t, await memBtnsFor(env, null, dcOf(), t, "mon"));
   /* 8.150 合言葉の窓（モーダル）を送り返された。 */
   if (Number(it.type) === 5 && String((it.data || {}).custom_id || "") === MON_PASS_MODAL) {
-    const work = monPassStart(env, it).then((t) => dcReplyEdit(env, it, t)).catch(() => false);
+    const work = monPassStart(env, it).then((t) => editWith(t)).catch(() => false);
     if (ctx && ctx.waitUntil) ctx.waitUntil(work);
     return { status: 200, body: { type: 5, data: { flags: 64 } }, work: work };
   }
@@ -19745,17 +19835,20 @@ async function dcHook(env, request, ctx) {
       const dc = String((((it.member || {}).user || {}).id) || ((it.user || {}).id) || "").replace(/\D/g, "");
       /* 8.166 その人だけの申し込みリンクを添える（⚙ memLinkOn）。 */
       const cfg = await memLinkCfg(env, cfg0, dc, "mon");
-      return say(monTextState(dc ? await monRow(env, dc) : null, cfg, Date.now()));
+      const mrow = dc ? await monRow(env, dc) : null;
+      const txt = monTextState(mrow, cfg, Date.now());
+      /* 8.171 同じ申し込みのボタンを付ける（文が「下のボタンから」と言っているときだけ）。 */
+      return say(txt, txt.indexOf(MEM_BTN_HINT) >= 0 ? memLinkBtns(cfg, mrow, Date.now()) : []);
     } catch (e) { return say("いまは確かめられません。少ししてからもう一度押してください。"); }
   }
-  /* 8.166 会員の手続き（その人だけの申し込みリンクを出す）。 */
+  /* 8.166・8.171 有料プランに申し込む（プランごとのボタンを出す）。 */
   if (id === MEM_BTN_JOIN) {
-    try { return say(await memJoinText(env, it)); }
+    try { const jr = await memJoinReply(env, it); return say(jr.text, jr.comps); }
     catch (e) { return say("いまは受け付けられません。少ししてからもう一度押してください。"); }
   }
   if (id === MON_BTN_START) {
     /* ロールとコードの作業は3秒を超えることがあるので、先に「考え中」を返して、あとで書き換える。 */
-    const work = monStart(env, it).then((t) => dcReplyEdit(env, it, t)).catch(() => false);
+    const work = monStart(env, it).then((t) => editWith(t)).catch(() => false);
     if (ctx && ctx.waitUntil) ctx.waitUntil(work);
     return { status: 200, body: { type: 5, data: { flags: 64 } }, work: work };
   }
@@ -19784,7 +19877,9 @@ async function monEndOne(env, run, cfg, row, now) {
   const iso = new Date(t).toISOString();
   let dmOk = (r.dm_ok === undefined) ? null : r.dm_ok, noteAt = null;
   if (!used) {
-    const d = await monDm(env, run, dc, monTextEnd(Object.assign({}, r, { ended_at: iso }), await memLinkCfg(env, cfg, dc, "mon"), t));
+    const cfgE = await memLinkCfg(env, cfg, dc, "mon");
+    const etxt = monTextEnd(Object.assign({}, r, { ended_at: iso }), cfgE, t);
+    const d = await monDm(env, run, dc, etxt, etxt.indexOf(MEM_BTN_HINT) >= 0 ? memLinkBtns(cfgE, r, t) : []);
     out.dm = d.ok; dmOk = d.ok ? 1 : 0; noteAt = iso;
   }
   await env.DB.prepare(
@@ -19833,8 +19928,9 @@ async function jobMonTick(env, opt) {
         if (c.ok) { res.code++; cur = await monRow(env, row.dc); }
       }
       if (cfg.warnH > 0 && !used && !String(cur.warn_at || "") && end - now <= cfg.warnH * 3600000) {
-        const wtxt = monTextWarn(cur, await memLinkCfg(env, cfg, cur.dc, "mon"), now);
-        const d = await monDm(env, run, cur.dc, wtxt);
+        const cfgW = await memLinkCfg(env, cfg, cur.dc, "mon");
+        const wtxt = monTextWarn(cur, cfgW, now);
+        const d = await monDm(env, run, cur.dc, wtxt, wtxt.indexOf(MEM_BTN_HINT) >= 0 ? memLinkBtns(cfgW, cur, now) : []);
         await env.DB.prepare(`UPDATE mon SET warn_at=?, dm_ok=?, at=? WHERE dc=?`)
           .bind(nowIso(), d.ok ? 1 : 0, nowIso(), String(cur.dc)).run();
         res.warn++;
@@ -19842,7 +19938,9 @@ async function jobMonTick(env, opt) {
         if (!d.ok)
           await notify(env, run, "⚠ モニターの前日の知らせを DM で送れませんでした（Discord " + monLast4(cur.dc)
             + "・" + (Number(d.code) === DC_NO_DM ? "DM を受け取らない設定" : ("Discord " + (d.status || 0) + (d.code ? ("/" + d.code) : "")))
-            + "）\n手で送るときの文：\n" + wtxt, { ops: true });
+            + "）\n手で送るときの文：\n" + wtxt
+            /* 8.171 手で送る文にはボタンが付かない。 */
+            + (wtxt.indexOf(MEM_BTN_HINT) >= 0 ? "\n（手で送る文にはボタンが付きません。「#はじめに の『有料プランに申し込む』を押してください」と添えてください）" : ""), { ops: true });
       }
     }
     res.ok = true;
@@ -20101,7 +20199,7 @@ function monMsgBody(cfg) {
       + "・お一人1回だけです\n"
       + "・モニターの方は、ライトプランの最初の1か月を半額で始められます\n"
       + "・残りの時間と半額のコードは「モニターの状態を見る」でいつでも確かめられます"
-      + ((cfg.linkOn && cfg.url) ? "\n・有料プランのお申し込みは「会員の手続き（有料プラン）」から（あなた専用の申し込みリンクが出ます）" : ""),
+      + ((cfg.linkOn && cfg.url) ? "\n・有料プランのお申し込みは「有料プランに申し込む」から（プランを選ぶと、あなた専用の申し込みページが開きます。お支払いが済むと、会員のチャンネルが自動で開きます）" : ""),
     allowed_mentions: { parse: [] },
     components: [{ type: 1, components: monMsgBtns(cfg) }] };
 }
@@ -20115,7 +20213,7 @@ function monMsgBtns(cfg) {
   if (!c.passOn || c.want) out.push({ type: 2, style: c.passOn ? 2 : 3, label: "モニターを始める", custom_id: MON_BTN_START });
   out.push({ type: 2, style: 2, label: "モニターの状態を見る", custom_id: MON_BTN_STATE });
   /* 8.166 会員の手続き（その人だけの申し込みリンク・⚙ memLinkOn が入で、申し込みページの URL があるとき）。 */
-  if (c.linkOn && c.url) out.push({ type: 2, style: 1, label: "会員の手続き（有料プラン）", custom_id: MEM_BTN_JOIN });
+  if (c.linkOn && c.url) out.push({ type: 2, style: 1, label: "有料プランに申し込む", custom_id: MEM_BTN_JOIN });
   return out;
 }
 async function monPost(env) {
@@ -20380,7 +20478,7 @@ const SUB_FREE_KEY = "sub.free", SUB_FREE_LAST = "sub.free.last", SUB_FREE_HIST_
 const SUB_FREE_NOTE = "**今日の商品**（無料でご覧いただける{n}点・{date}）\n"
   + "会員用の商品の一部を、毎朝入れ替えてお見せしています。\n"
   + "・**全部の商品を見るには**：運営に DM で「モニター希望」とお送りください（3日間・お一人1回）\n"
-  + "・**購入するには**：有料プランの会員になってください{url}";
+  + "・**購入するには**：有料プランの会員になってください{join}";
 async function subFreeCfg(env) {
   let st = {};
   try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
@@ -20390,7 +20488,9 @@ async function subFreeCfg(env) {
   const base = cfg.autoOn ? (sc.every === "week" ? sc.hour : ((sc.hours || [])[0] !== undefined ? sc.hours[0] : cfg.hour)) : cfg.hour;
   return { st: st, cfg: cfg, on: !!st.subFreeOn, ch: String(st.subFreeCh == null ? "" : st.subFreeCh).replace(/\D/g, ""),
            opt: SUBFREE.optOf(st), base: base, at: SUBFREE.atMin(base, 30),
-           url: monUrlOf(st.monBtnUrl), note: String(st.subFreeNote == null ? "" : st.subFreeNote).trim().slice(0, 1500) };
+           url: monUrlOf(st.monBtnUrl), note: String(st.subFreeNote == null ? "" : st.subFreeNote).trim().slice(0, 1500),
+           /* 8.171 申し込みのボタンがあるチャンネル（⚙ memLinkOn が入・申し込みページの URL とボタンのチャンネルがあるとき）。 */
+           join: (st.memLinkOn && monUrlOf(st.monBtnUrl)) ? String(st.monBtnCh == null ? "" : st.monBtnCh).replace(/\D/g, "") : "" };
 }
 async function subFreeState(env) {
   let o = null;
@@ -20437,7 +20537,11 @@ async function subFreePlan(env, fc, day) {
 function subFreeHead(fc, n, day) {
   const d = String(day || "").slice(5).replace("-", "/").replace(/^0/, "").replace("/0", "/");
   const t = (fc.note || SUB_FREE_NOTE);
+  /* 8.171（カジの依頼）申し込みは #はじめに のボタンへ案内する（{join}）。⚙ memLinkOn が入で、ボタンのチャンネルがあるとき。
+     それ以外は今までどおり申し込みページの URL（{url} と同じ）。案内の文を⚙で書き換えているときも {join} を使える。 */
+  const join = fc.join ? ("（<#" + fc.join + "> の「有料プランに申し込む」ボタンから）") : (fc.url ? ("\n" + fc.url) : "");
   return t.replace(/\{n\}/g, String(n)).replace(/\{date\}/g, d)
+    .replace(/\{join\}/g, join)
     .replace(/\{url\}/g, fc.url ? ("\n" + fc.url) : "").slice(0, 1800);
 }
 /* 無料の人に見せるカードの作り方（毎日の回と 8.162 の書き換えで同じにする）。 */
@@ -28773,14 +28877,14 @@ export const __test = { jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubN
   holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats, dutyFeeOf, itemLook, jobItemLookKick, ebayGetOne,
   shipPolSet, jobShipPolicyKick, shipPolBody,
   /* 8.132 無料の人に見せる商品（10点）。 */
-  subFreeCfg, subFreePlan, jobSubFree, jobSubFreeTick, subFreePeek, SUB_FREE_NOTE,
+  subFreeCfg, subFreePlan, jobSubFree, jobSubFreeTick, subFreePeek, SUB_FREE_NOTE, subFreeHead,
   /* 8.133 モニターをロールで始める。 */
   jobMonRoleWatch, dcBotId, dcIdOfMs, MON_PLAN_LINE,
   /* 8.125 モニターをボタンで始める。 */
   monSettings, monOffWhy, monUrlOf, dcSigOk, dcBornMs, dcHook, monStart, monTextStart, monTextRoleStart, monTextWarn, monTextEnd,
   monTextState, monCodeLine, monCodeNew, monDiscInput, monCodeMake, monEndOne, jobMonTick, monCodeUsed,
   monList, monPost, monRetry, monEndNow, monMsgBody, MON_BTN_START, MON_BTN_STATE,
-  MEM_BTN_JOIN, MEM_LINK_RE, memLinkNew, memLinkUrl, memLinkFor, memLinkCfg, memLinkLine, memJoinText, memLinkOfOrder, memLinkUsed,
+  MEM_BTN_JOIN, MEM_BTN_LIGHT_HALF, MEM_BTN_HINT, memPlanUrl, memDiscUrl, memLinkBtns, memJoinReply, memMemberText, monCodeLive, MEM_MANAGE_DEF, MEM_LINK_RE, memLinkNew, memLinkUrl, memLinkFor, memLinkCfg, memLinkLine, memJoinText, memLinkOfOrder, memLinkUsed,
   /* 8.120 */
   subBuyHook, subBuyCancel, subBuyRefund, subWeekOf, subWeekAll, subBuyPlan,
   /* 8.118 */

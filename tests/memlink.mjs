@@ -70,7 +70,7 @@ globalThis.fetch=async(u,i)=>{
       if(/^8/.test(x[1])){                       // DM の口
         const who=Object.keys(dmFail).filter((k)=>('8'+k.slice(-6))===x[1])[0];
         if(who&&dmFail[who])return J({ code:50007 },403);
-        dmSent.push({ ch:x[1], content:b.content, am:b.allowed_mentions });
+        dmSent.push({ ch:x[1], content:b.content, am:b.allowed_mentions, comps:b.components||[] });
         return J({ id:'m'+dmSent.length });
       }
       if(x[1]==='404')return J({ code:10003 },404);
@@ -113,7 +113,9 @@ const press=async(env,dc,btn,opt)=>{
     env,{ waitUntil:(p)=>waits.push(p) }));
   await Promise.all(waits);
   const ed=edits.filter((e)=>e.tok===it.token).slice(-1)[0];
-  return { status:r.status, body:r.body, text:ed?ed.body.content:String(((r.body||{}).data||{}).content||''), edit:ed||null, it };
+  return { status:r.status, body:r.body, text:ed?ed.body.content:String(((r.body||{}).data||{}).content||''), edit:ed||null, it,
+    /* 8.171 申し込みのボタン（リンクのボタン）。 */
+    comps:(ed?ed.body.components:((r.body||{}).data||{}).components)||[] };
 };
 const row=async(env,dc)=>await env.DB.prepare(`SELECT * FROM mon WHERE dc=?`).bind(dc).first();
 const api=async(env,path,body)=>(await asJson(await worker.fetch(body?post(path,body):get(path),env,{}))).body;
@@ -132,8 +134,12 @@ const order=(id,cust,code,variant)=>({ id:id, created_at:new Date().toISOString(
   discount_codes:code?[{ code:code, amount:'990.00', type:'percentage' }]:[],
   line_items:[{ variant_id:Number(variant||111), price:'1980.00', quantity:1, selling_plan_allocation:{ selling_plan:{ id:5 } } }] });
 
-const LINK_RE=/https:\/\/example\.com\/pages\/omakase-search\?pj=(ML-[A-Z2-9]{4}(?:-[A-Z2-9]{4}){3})/;
-const tokOf=(t)=>((LINK_RE.exec(String(t||''))||[])[1]||'');
+/* 8.171 合言葉は、返事や DM に付けた申し込みのボタン（リンクのボタン）の URL に入っている。 */
+const btnsOf=(x)=>(((x||{}).comps)||[]).flatMap((r)=>(r.components||[]));
+const urlsOf=(x)=>btnsOf(x).map((b)=>String(b.url||''));
+const dec=(t)=>{ try{ return decodeURIComponent(String(t||'')); }catch(e){ return String(t||''); } };
+const tokOf=(x)=>{ const t=(typeof x==='string')?x:(urlsOf(x).join(' ')+' '+String((x||{}).text||(x||{}).content||''));
+  return ((/pj=(ML-[A-Z2-9]{4}(?:-[A-Z2-9]{4}){3})/.exec(dec(t))||[])[1]||''); };
 const orderL=(id,cust,o)=>{ const x=order(id,cust,(o||{}).code||'',(o||{}).variant);
   if((o||{}).attr)x.note_attributes=[{ name:'pj_link', value:o.attr }];
   if((o||{}).prop)x.line_items[0].properties=[{ name:'_pj_link', value:o.prop }];
@@ -163,15 +169,21 @@ let envL, MON, TOK;
   envL=await mkEnv({ memLinkOn:true }); reset(); dmFail={};
   MON=idOf(30,62);
   const st=await press(envL,MON);
-  ok(tokOf(st.text)!=='','★★始めたときの返事にも、その人だけの申し込みリンク');
+  ok(tokOf(st)!=='','★★始めたときの返事にも、その人だけの申し込みリンク');
   const s=await press(envL,MON,'pj_mon_state');
   console.log(s.text.split('\n').map((l)=>'   '+l.replace(/ML-[A-Z2-9-]+/,'ML-…')).join('\n'));
-  TOK=tokOf(s.text);
-  ok(TOK!==''&&/あなた専用のリンク/.test(s.text)&&/1回だけ使えます/.test(s.text)&&/<t:\d+:f> まで/.test(s.text),'★★★「モニターの状態を見る」の返事に、その人だけの申し込みリンク（期限・1回だけ）');
-  ok(/ライトプランを半額で始められるコード：`MON-/.test(s.text)&&(s.text.match(/https:\/\//g)||[]).length===1&&/pj=ML-[A-Z2-9-]+$/.test(s.text),'★★★半額のコードは今までどおり出す・URL は1つだけで文の最後（後ろに字を続けない）');
+  TOK=tokOf(s);
+  ok(TOK!==''&&/下のボタンから/.test(s.text)&&/あなた専用の申し込みページ/.test(s.text)&&/1回だけ使えます/.test(s.text)&&/<t:\d+:f> まで/.test(s.text),'★★★「モニターの状態を見る」の返事に、その人だけの申し込みのボタン（期限・1回だけ）');
+  ok(/ライトプランを半額で始められるコード：`MON-/.test(s.text)&&!/https:\/\//.test(s.text)&&!/ML-/.test(s.text),'★★★半額のコードは今までどおり文に出す・文には URL も合言葉も出さない（ボタンの中だけ）');
+  console.log('   ボタン '+JSON.stringify(btnsOf(s).map((b)=>b.label+' → '+String(b.url).replace(/ML-[A-Z2-9-]+/,'ML-…').replace(/MON-[A-Z2-9-]+/,'MON-…'))));
+  const mrow=await row(envL,MON), bs=btnsOf(s);
+  ok(bs.length===3&&bs.every((b)=>b.type===2&&b.style===5&&!b.custom_id)&&bs.map((b)=>b.label).join()==='ライト（最初の1か月 半額）,スタンダード,プレミアム','★★★8.171 プランごとのリンクのボタン（ライト・スタンダード・プレミアム）。モニターの人のライトは「最初の1か月 半額」');
+  ok(bs[1].url===URL0+'?variant=222&pj='+TOK&&bs[2].url===URL0+'?variant=333&pj='+TOK,'★★★8.171 ボタンのリンクは 申し込みページ＋そのプランの種類（variant）＋合言葉');
+  ok(bs[0].url==='https://example.com/discount/'+mrow.code+'?redirect='+encodeURIComponent('/pages/omakase-search?variant=111&pj='+TOK),'★★★8.171 モニターの人のライトは、半額コードが自動で入る割引つきリンク（同じ店の申し込みページに戻る）');
+  ok(!urlsOf(s).some((u)=>u.indexOf(MON)>=0)&&bs.every((b)=>String(b.url).length<=512&&!/¥|円/.test(b.label)),'★★★8.171 URL に Discord の番号を載せない・ボタンに金額を書かない');
   ok(Number(((s.body||{}).data||{}).flags)===64,'★押した本人だけに見える');
   const s2=await press(envL,MON,'pj_mon_state');
-  ok(tokOf(s2.text)===TOK&&tokOf(st.text)===TOK,'★★もう一度押しても同じ合言葉（期限が1日より多く残っているあいだ）');
+  ok(tokOf(s2)===TOK&&tokOf(st)===TOK,'★★もう一度押しても同じ合言葉（期限が1日より多く残っているあいだ）');
   const lr=await linkOf(envL,TOK);
   const days=(Date.parse(lr.exp_at)-Date.parse(lr.made_at))/86400000;
   ok(lr.dc===MON&&Math.round(days)===7&&!lr.used_at&&Object.keys(lr).join()==='token,dc,src,made_at,exp_at,used_at,used_order,used_cust','★★★控えるのは合言葉・Discord の番号・時刻・使った注文と会員番号だけ（期限 7日）');
@@ -179,12 +191,16 @@ let envL, MON, TOK;
   const NEW=idOf(30,63);
   const j=await press(envL,NEW,'pj_mem_join');
   console.log(j.text.split('\n').map((l)=>'   '+l.replace(/ML-[A-Z2-9-]+/,'ML-…')).join('\n'));
-  ok(tokOf(j.text)!==''&&tokOf(j.text)!==TOK&&/有料プランのお申し込み/.test(j.text)&&/ライト・スタンダード・プレミアムから選べます/.test(j.text)&&!/¥|円/.test(j.text),'★★★「会員の手続き」：モニターを経ない人にも、その人だけのリンク（料金は書かない）');
-  ok((await linkOf(envL,tokOf(j.text))).src==='join'&&!(await row(envL,NEW)),'★★モニターは始まらない（リンクを出すだけ）');
+  ok(tokOf(j)!==''&&tokOf(j)!==TOK&&/有料プランのお申し込み/.test(j.text)&&/ライト・スタンダード・プレミアムから選べます/.test(j.text)&&!/¥|円/.test(j.text),'★★★「会員の手続き」：モニターを経ない人にも、その人だけのリンク（料金は書かない）');
+  ok((await linkOf(envL,tokOf(j))).src==='join'&&!(await row(envL,NEW)),'★★モニターは始まらない（リンクを出すだけ）');
   const jm=await press(envL,MON,'pj_mem_join');
-  ok(tokOf(jm.text)===TOK&&/MON-/.test(jm.text),'★モニター中の人が押したら、同じ合言葉と半額のコード');
+  ok(tokOf(jm)===TOK&&/MON-/.test(jm.text),'★モニター中の人が押したら、同じ合言葉と半額のコード');
   const body=W.monMsgBody(await W.monSettings(envL));
-  ok(JSON.stringify(body.components).includes('pj_mem_join')&&/会員の手続き（有料プラン）/.test(body.content)&&body.components[0].components.length<=5,'★★#はじめに のボタンの文に「会員の手続き（有料プラン）」が出る');
+  ok(JSON.stringify(body.components).includes('pj_mem_join')&&/「有料プランに申し込む」から/.test(body.content)&&body.components[0].components.length<=5
+     &&body.components[0].components.some((b)=>b.label==='有料プランに申し込む'&&b.custom_id==='pj_mem_join'),'★★★#はじめに に「有料プランに申し込む」ボタンと案内の1行が出る');
+  ok(btnsOf(j).map((b)=>b.label).join()==='ライト,スタンダード,プレミアム'&&btnsOf(j)[0].url===URL0+'?variant=111&pj='+tokOf(j)&&!/MON-|discount/.test(j.text+urlsOf(j).join()),'★★★8.171 モニターをしていない人のライトは、ふつうのリンク（半額は効かない）');
+  ok(btnsOf(jm)[0].label==='ライト（最初の1か月 半額）'&&/\/discount\/MON-/.test(btnsOf(jm)[0].url)&&/自動で入ります/.test(jm.text),'★★8.171 モニター中の人が「有料プランに申し込む」を押しても、同じ半額のボタン');
+  ok(btnsOf(st).length===3&&/下のボタンから/.test(st.text),'★★8.171 始めたときの返事にも同じボタン');
   const out=await press(envL,NEW,'pj_mem_join',{ guild:'12345' });
   ok(/サーバーの中で押してください/.test(out.text),'★ほかのサーバーからは受け付けない');
   ok(!/pj=/.test(W.memLinkUrl('',TOK))&&W.memLinkUrl('https://a.example/p?country=JP',TOK)==='https://a.example/p?country=JP&pj='+TOK,'★★URL に ? があれば & でつなぐ（?country=JP の後ろ）');
@@ -210,22 +226,24 @@ console.log('=== ③ 注文が来たら自動でつなぐ（スタンダード�
   ok(h.link&&h.link.same&&h2.link&&h2.link.same&&told.length===0,'★★★同じ注文の2通目・同じ会員の次の支払いは、何もしない（知らせも出さない）');
   /* プレミアム：商品の行の properties（「今すぐ購入」の道）。モニターを経ない人。 */
   const NEW=idOf(30,64);
-  const t2=tokOf((await press(envL,NEW,'pj_mem_join')).text);
+  const t2=tokOf(await press(envL,NEW,'pj_mem_join'));
   reset();
   h=await hook(envL,orderL(92010,'7200000002',{ variant:333, prop:t2 }));
   m=await memOf(envL,'7200000002');
   ok(h.link.linked&&m.dc===NEW&&m.plan==='premium'&&roles[NEW].has(ROLE.premium)&&/／プレミアム/.test(told[0]),'★★★プレミアム・モニターを経ない人も同じ（商品の行の properties でも読む）');
   const again=await press(envL,NEW,'pj_mem_join');
-  ok(/会員の手続きは済んでいます（プレミアムプラン）/.test(again.text)&&tokOf(again.text)==='','★★もう会員の人には、リンクを出さない');
+  console.log(again.text.split('\n').map((l)=>'   '+l).join('\n'));
+  ok(/会員の手続きは済んでいます/.test(again.text)&&/いまのプラン：プレミアムプラン/.test(again.text)&&/お支払い済みの期限：<t:\d+:D>/.test(again.text)&&/プランの変更・解約/.test(again.text)
+     &&tokOf(again)===''&&!btnsOf(again).length,'★★★8.171 もう会員の人には、いまのプランと期限、変更・解約の案内（ボタンは出さない）');
   const st=await press(envL,NEW,'pj_mon_state');
-  ok(tokOf(st.text)==='','★もう会員の人の「モニターの状態を見る」にもリンクは出さない');
+  ok(tokOf(st)==='','★もう会員の人の「モニターの状態を見る」にもリンクは出さない');
 }
 
 console.log('=== ④ つなげなかった注文は運営に知らせる ===');
 {
   const env=await mkEnv({ memLinkOn:true }); reset();
   const P=idOf(30,71), Q=idOf(30,72);
-  const tp=tokOf((await press(env,P,'pj_mem_join')).text);
+  const tp=tokOf(await press(env,P,'pj_mem_join'));
   /* 合言葉が無い（はじめての注文）。 */
   reset();
   let h=await hook(env,orderL(93001,'7300000001',{ variant:222 }));
@@ -245,10 +263,10 @@ console.log('=== ④ つなげなかった注文は運営に知らせる ===');
   reset();
   h=await hook(env,orderL(93020,'7300000004',{ variant:333, attr:tp }));
   ok(!h.link.linked&&/期限が切れています/.test(told[0])&&!(await memOf(env,'7300000004')).dc&&!(await linkOf(env,tp)).used_at,'★★★期限切れの合言葉：つながない・知らせる（使ったことにしない）');
-  const tp2=tokOf((await press(env,P,'pj_mem_join')).text);
+  const tp2=tokOf(await press(env,P,'pj_mem_join'));
   ok(tp2!==''&&tp2!==tp,'★★期限が切れたあとに押すと、新しい合言葉');
   /* 別の人がもう使った。 */
-  const tq=tokOf((await press(env,Q,'pj_mem_join')).text);
+  const tq=tokOf(await press(env,Q,'pj_mem_join'));
   await hook(env,orderL(93030,'7300000005',{ variant:111, attr:tq }));
   reset();
   h=await hook(env,orderL(93031,'7300000006',{ variant:111, attr:tq }));
@@ -271,7 +289,7 @@ console.log('=== ⑤ 半額コード（MON-…）の注文は今までどおり 
   const M=idOf(30,81);
   await press(env,M);
   const m=await row(env,M);
-  const tk=tokOf((await press(env,M,'pj_mon_state')).text);
+  const tk=tokOf(await press(env,M,'pj_mon_state'));
   /* コードだけ（リンクを使わなかった）。 */
   reset();
   let h=await hook(env,orderL(94001,'7400000001',{ code:m.code }));
@@ -280,7 +298,7 @@ console.log('=== ⑤ 半額コード（MON-…）の注文は今までどおり 
   const M2=idOf(30,82);
   await press(env,M2);
   const m2=await row(env,M2);
-  const tk2=tokOf((await press(env,M2,'pj_mon_state')).text);
+  const tk2=tokOf(await press(env,M2,'pj_mon_state'));
   reset();
   h=await hook(env,orderL(94010,'7400000002',{ code:m2.code, attr:tk2 }));
   ok(h.mon.linked&&h.link.linked&&told.length===1&&/🎉 モニターから入会/.test(told[0])&&(await linkOf(env,tk2)).used_order==='94010','★★★コードと合言葉の両方：つなぎは1つ・知らせは1回（合言葉は使い切りにする）');
@@ -296,12 +314,12 @@ console.log('=== ⑥ モニターの DM にもリンク ===');
   reset();
   await W.jobMonTick(env,{});
   const w=dmSent.filter((x)=>/終わります/.test(x.content))[0];
-  ok(w&&tokOf(w.content)!==''&&/pj=ML-[A-Z2-9-]+$/.test(w.content),'★★★終わる前の DM に、その人だけの申し込みリンク（URL は文の最後）');
+  ok(w&&tokOf(w)!==''&&btnsOf(w).length===3&&/下のボタンから/.test(w.content)&&!/https:\/\//.test(w.content)&&/\/discount\/MON-/.test(btnsOf(w)[0].url),'★★★終わる前の DM に、その人だけの申し込みのボタン（ライトは半額が自動）');
   await env.DB.prepare(`UPDATE mon SET end_at=? WHERE dc=?`).bind(new Date(Date.now()-60000).toISOString(),M).run();
   reset();
   await W.jobMonTick(env,{});
   const e=dmSent.filter((x)=>/終わりました/.test(x.content))[0];
-  ok(e&&tokOf(e.content)===tokOf(w.content),'★★終わったときの DM にも同じリンク');
+  ok(e&&tokOf(e)===tokOf(w)&&btnsOf(e).length===3,'★★終わったときの DM にも同じボタン');
 }
 
 console.log('=== ⑦ テーマの部品・マイグレーション・⚙ ===');
@@ -319,5 +337,77 @@ console.log('=== ⑦ テーマの部品・マイグレーション・⚙ ===');
   ok(/id="memLinkOn">/.test(html)&&/id="memLinkDays"/.test(html)&&/'memLinkOn',/.test(html)&&(html.match(/'monPassDays','memLinkDays',/g)||[]).length===2,'★★⚙（既定 切・期限の日数・pj-sync に渡す一覧）');
   const cfg=await W.monSettings(await mkEnv({ memLinkOn:true, memLinkDays:'3' }));
   ok(cfg.linkOn===true&&cfg.linkDays===3&&(await W.monSettings(await mkEnv({}))).linkOn===false,'★⚙の読み方（既定 切・7日）');
+}
+console.log('=== ⑧ 8.171 細かいところ（半額はモニターの人だけ・期限・会員の案内・無料10点の見出し）===');
+{
+  const env=await mkEnv({ memLinkOn:true }); reset(); dmFail={};
+  /* URL の作り方。 */
+  const T0='ML-AAAA-BBBB-CCCC-DDDD';
+  ok(W.memPlanUrl('https://a.example/products/x?country=JP',T0,'111')==='https://a.example/products/x?country=JP&variant=111&pj='+T0,'★★★申し込みページの URL に ? があれば & でつなぐ（?country=JP の後ろに variant と pj）');
+  ok(W.memPlanUrl('https://a.example/products/x?variant=999&country=JP',T0,'222')==='https://a.example/products/x?country=JP&variant=222&pj='+T0,'★★⚙の URL に variant が付いていても、選んだプランの種類を優先する');
+  ok(W.memPlanUrl('https://a.example/products/x',T0,'')==='https://a.example/products/x?pj='+T0&&W.memPlanUrl('https://a.example/p','ML-bad','111')==='','★種類の番号が⚙に無ければ variant は付けない・合言葉の形でなければ作らない');
+  ok(W.memDiscUrl('https://a.example/products/x?variant=111&pj='+T0,'MON-ABCD-EFGH')==='https://a.example/discount/MON-ABCD-EFGH?redirect='+encodeURIComponent('/products/x?variant=111&pj='+T0),'★★★割引つきリンクは 同じ店の /discount/<コード>?redirect=<申し込みページ>');
+  ok(W.memDiscUrl('https://a.example/p','bad code')===''&&W.memDiscUrl('javascript:alert(1)','MON-ABCD-EFGH')==='','★★コードや URL の形が違えば作らない');
+  ok(decodeURIComponent(W.memDiscUrl('https://a.example/p?pj='+T0,'MON-ABCD-EFGH').split('redirect=')[1]).indexOf('//')<0,'★★飛び先は同じ店の中のパスだけ（よその店に飛ばさない）');
+
+  /* 半額コードの期限が過ぎた人：ライトもふつうのリンクに戻る。 */
+  const M=idOf(30,101);
+  await press(env,M);
+  let s1=await press(env,M,'pj_mon_state');
+  ok(btnsOf(s1)[0].label==='ライト（最初の1か月 半額）','（期限の内は半額のボタン）');
+  await env.DB.prepare(`UPDATE mon SET code_to=? WHERE dc=?`).bind(new Date(Date.now()-3600000).toISOString(),M).run();
+  s1=await press(env,M,'pj_mon_state');
+  ok(btnsOf(s1).map((b)=>b.label).join()==='ライト,スタンダード,プレミアム'&&!/discount/.test(urlsOf(s1).join())&&/期限（<t:\d+:f>）は過ぎました/.test(s1.text),'★★★半額コードの期限が過ぎたら、ライトもふつうのリンク（半額は効かない・コードの期限は今までどおり）');
+  const j1=await press(env,M,'pj_mem_join');
+  ok(!/MON-/.test(j1.text)&&btnsOf(j1)[0].label==='ライト','★★「有料プランに申し込む」でも同じ（期限切れのコードは出さない）');
+  /* コードを使った人（入会した人）には、もう半額のボタンは出ない。 */
+  const M2=idOf(30,102);
+  await press(env,M2);
+  const m2=await row(env,M2);
+  await hook(env,orderL(95001,'7500000001',{ code:m2.code }));
+  const s2=await press(env,M2,'pj_mon_state');
+  ok(!btnsOf(s2).length&&/使用済み/.test(s2.text),'★★★半額はお一人1回（使ったあとは、ボタンもコードも出さない）');
+  const j2=await press(env,M2,'pj_mem_join');
+  console.log(j2.text.split('\n').map((l)=>'   '+l).join('\n'));
+  ok(/会員の手続きは済んでいます/.test(j2.text)&&/いまのプラン：ライトプラン/.test(j2.text)&&/毎月のお支払いで1か月ずつ延びます/.test(j2.text)&&/運営までご連絡ください/.test(j2.text)&&!btnsOf(j2).length,'★★★もう会員の人：いまのプラン・期限・変更と解約の案内（既定の文）');
+  /* ⚙の案内文。 */
+  await setCfg(env,{ memLinkOn:true, memManageNote:'プランの変更・解約は、アカウントのページから行えます。' });
+  const j3=await press(env,M2,'pj_mem_join');
+  ok(/アカウントのページから行えます。$/.test(j3.text)&&!/運営までご連絡/.test(j3.text),'★★変更・解約の案内は⚙で書き換えられる');
+  /* 期限と猶予を過ぎた元会員は、また申し込める。 */
+  await env.DB.prepare(`UPDATE mem SET paid_to=? WHERE cust='7500000001'`).bind(new Date(Date.now()-40*86400000).toISOString()).run();
+  const j4=await press(env,M2,'pj_mem_join');
+  ok(btnsOf(j4).length===3&&btnsOf(j4)[0].label==='ライト','★★期限が切れた元会員は、また申し込める（半額はもう効かない）');
+  /* 種類の番号が⚙に無いプラン：variant なしのリンク（ページで選ぶ）。 */
+  const env2=await mkEnv({ memLinkOn:true, memVarPremium:'' }); reset();
+  const N=idOf(30,103);
+  const j5=await press(env2,N,'pj_mem_join');
+  ok(btnsOf(j5).length===3&&btnsOf(j5)[2].url===URL0+'?pj='+tokOf(j5),'★種類の番号が⚙に無いプランは、variant なしのリンク');
+  /* ロールで始めたときの DM：素の URL でなく、#はじめに のボタンへ案内する。 */
+  const cfg=await W.monSettings(env);
+  const rt=W.monTextRoleStart({ end_at:new Date(Date.now()+3600000).toISOString() },cfg,Date.now());
+  ok(/<#555> の「有料プランに申し込む」ボタンから/.test(rt)&&!/example\.com/.test(rt),'★★ロールで始めたときの DM は、#はじめに のボタンへ案内する（つながらない申し込みを減らす）');
+  const rt0=W.monTextRoleStart({ end_at:new Date(Date.now()+3600000).toISOString() },await W.monSettings(await mkEnv({})),Date.now());
+  ok(/お申し込みはこちら：\nhttps:\/\/example\.com\/pages\/omakase-search/.test(rt0),'★⚙が切なら今までどおり');
+  /* 無料の10点の見出し。 */
+  const fcOn=await W.subFreeCfg(env), fcOff=await W.subFreeCfg(await mkEnv({}));
+  const hOn=W.subFreeHead(fcOn,10,'2026-12-06'), hOff=W.subFreeHead(fcOff,10,'2026-12-06');
+  console.log(hOn.split('\n').map((l)=>'   '+l).join('\n'));
+  ok(/有料プランの会員になってください（<#555> の「有料プランに申し込む」ボタンから）$/.test(hOn)&&!/example\.com/.test(hOn),'★★★無料の10点の見出し：申し込みは #はじめに のボタンへ案内する（申し込みページの URL は出さない）');
+  ok(/有料プランの会員になってください\nhttps:\/\/example\.com\/pages\/omakase-search$/.test(hOff),'★★⚙が切なら今までどおり（申し込みページの URL）');
+  ok(/<#555>/.test(W.subFreeHead(Object.assign({},fcOn,{ note:'自分の文 {n}点 {join}' }),3,'2026-12-06'))&&/\nhttps:\/\/example/.test(W.subFreeHead(Object.assign({},fcOn,{ note:'自分の文 {url}' }),3,'2026-12-06')),'★⚙で書いた案内の文でも {join} を使える（{url} は今までどおり）');
+  /* 前日の知らせを DM で送れなかったとき：運営に出す文に「ボタンは付かない」と添える。 */
+  const D=idOf(30,104);
+  const envW=await mkEnv({ memLinkOn:true, monBtnWarnH:'12' }); reset();
+  await press(envW,D);
+  await envW.DB.prepare(`UPDATE mon SET end_at=? WHERE dc=?`).bind(new Date(Date.now()+3600000).toISOString(),D).run();
+  dmFail[D]=1; reset();
+  await W.jobMonTick(envW,{});
+  ok(told.some((t)=>/手で送るときの文/.test(t)&&/手で送る文にはボタンが付きません/.test(t)&&!/ML-/.test(t)),'★★DM を送れなかったとき：運営に出す文に「ボタンは付きません・#はじめに を案内」と添える（合言葉は出さない）');
+  dmFail={};
+  /* ⚙の欄。 */
+  const html=fs.readFileSync(ROOT+'/index.html','utf8');
+  ok(/id="memManageNote"/.test(html)&&/'memManageNote'/.test(html),'★★⚙に「変更・解約の案内」の欄（pj-sync に渡す一覧に入っている）');
+  ok(W.MEM_MANAGE_DEF==='プランの変更・解約をご希望のときは、運営までご連絡ください。','★既定の案内の文');
 }
 await T.done();
