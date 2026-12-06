@@ -74,8 +74,11 @@ console.log('   GetMyeBaySelling   : '+guard('GetMyeBaySelling',false));
 ok(guard('ReviseFixedPriceItem',false)==='blocked_by_readonly_guard',
    '★write を付けない呼び出しは書き込めない');
 ok(guard('ReviseFixedPriceItem',true)==='ok','★自動値下げの呼び出しだけ通る');
-ok(guard('AddFixedPriceItem',true)==='blocked_by_readonly_guard',
-   '★ほかの書き込みAPIは通らない（出品も削除もできない）');
+/* 8.174 から AddFixedPriceItem（と Verify）は「スマホで出品」のために write のときだけ通る（tests/direct.mjs）。
+   出品を終わらせる・ほかの形の出品は今も通らない。 */
+ok(guard('EndFixedPriceItem',true)==='blocked_by_readonly_guard'&&guard('EndItem',true)==='blocked_by_readonly_guard'
+   &&guard('AddItem',true)==='blocked_by_readonly_guard',
+   '★ほかの書き込みAPIは通らない（削除もできない・出品は 8.174 の固定価格の口だけ）');
 ok(guard('GetMyeBaySelling',false)==='ok','読み取りは今までどおり通る');
 
 console.log('\n=== 設定の読み方 ===');

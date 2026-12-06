@@ -126,6 +126,6 @@ console.log('=== ⑥ ⚙ ===');
 {
   const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
   ok(/id="subCardBold">/.test(html)&&/id="subCardRateHi"/.test(html)&&/id="subCardSampleBtn"/.test(html),'★★⚙の入切（既定 切）・境目・見本のボタン');
-  ok((html.match(/'subCardRateHi',/g)||[]).length===2&&/'subCardBold'\]/.test(html),'★★pj-sync に渡す一覧に入っている');
+  ok((html.match(/'subCardRateHi',/g)||[]).length===2&&/'subCardBold'[,\]]/.test(html),'★★pj-sync に渡す一覧に入っている');
 }
 await T.done();
