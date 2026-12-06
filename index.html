@@ -4605,7 +4605,17 @@ function advAdopt(d){
   return true;
 }
 function advPush(){
-  if(!syncUrl()||!syncApiKey()||!advAt)return;
+  /* 8.177 iPhone の Safari では、画面を行き来するとキーの欄が空に戻ることがある。v427 までは
+     ここで**黙って送らずに終わり**、⚙は画面だけ入・pj-sync は切のままになっていた。
+     保存済みのキーを入れ直してから見る。それでも空なら、送れなかったと出す。 */
+  try{ csvSecretFill(); }catch(e){}
+  if(!advAt)return;
+  if(!syncUrl()||!syncApiKey()){
+    advNote('⚠ pj-sync の URL かキーが空なので、⚙を pj-sync に送れませんでした（この端末だけに保存しました）。'
+      +'⚙の「pj-sync のキー」を入れ直してください。',1);
+    try{ dpSrvShow((dpSrv&&dpSrv.v!==undefined)?{ ebayDirectOn:dpSrv.v }:{},dpSrv?dpSrv.at:''); }catch(e){}
+    return;
+  }
   /* 作業者用のキーでは設定を送れない（Worker が 403）。送らずに端末だけに保存する。
      価格・ランキングの上限・自動の取り直し・種類の表も送らない（7.109）。 */
   if(isStaff()){ advNote('この端末だけに保存しました（作業者用のキーです）'); return; }
@@ -4652,6 +4662,11 @@ function advPushDiff(){
         advNote('⚠ pj-sync に入っていない項目があります：'+miss.join('・')
           +'（この端末だけに保存しました。もう一度欄を変えるか、通信を確かめてください）',1);
         return;
+      }
+      if(advLocalErr){
+        advNote('pj-sync には保存しました。⚠ この端末には保存できませんでした（'+advLocalErr
+          +'）。開き直すと⚙が前の値に見えることがあります（pj-sync の値に合わせ直します）。',1);
+        advLocalErr=''; return;
       }
       advNote('pj-sync にも保存しました（変えた '+df.n
         +'項目だけ送りました。ほかの項目はそのままです）');
@@ -9137,11 +9152,15 @@ function csvSaveCfg(){
    できたら pj-sync にも送る（少し待ってから・advPushLater）。 */
 function cfgSaveNote(){
   if(csvSaveCfg()){ advTouch(); return true; }
+  /* 8.177 端末に保存できなくても、pj-sync には送る（v427 までは送らずに終わっていた）。 */
+  advLocalErr=csvCfgErr||'原因不明';
+  advTouch();
   advNote('⚠ この端末に保存できませんでした（'+csvCfgErr
-    +'）。Safari の保存の空きが足りないときは、'
+    +'）。pj-sync には送ります。Safari の保存の空きが足りないときは、'
     +'出品リストの古い行やゴミ箱を減らすと入ります。',1);
   return false;
 }
+var advLocalErr='';
 CSV_CFG_IDS.forEach(function(id){ $(id).addEventListener('input',function(e){
   /* キーの欄を空にできるのは、その欄を触っている本人だけ。
      画面に戻った直後にブラウザが空にしたときは消さない。 */
@@ -35799,7 +35818,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v428';   // sw.js の const V と必ず同じ値にする
+var APP_V='v429';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

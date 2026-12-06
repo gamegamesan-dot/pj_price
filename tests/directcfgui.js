@@ -109,6 +109,29 @@ console.log('=== ④b pj-sync の値を読めていないときは、user で送
   ok(t.post&&t.post.user===false,'★★pj-sync の値を読めていない差分（全部の項目になる）は user:false（時刻で比べる今までの決まり）');
 }
 
+console.log('=== ④c iPhone でキーの欄が空に戻っていても、保存済みのキーで送る・保存できなくても送る ===');
+{
+  await p.evaluate(()=>{ window.__fail=false; window.__posts=[]; delete window.__srv.settings.ebayDirectOn;
+    csvSecret.syncKey='k'; $('syncKey').value=''; advSentMark(Object.assign({},window.__srv.settings));
+    $('ebayDirectOn').checked=false; advSent.ebayDirectOn=false;
+    $('ebayDirectOn').checked=true; $('ebayDirectOn').dispatchEvent(new Event('change')); });
+  await p.waitForTimeout(1500);
+  let t=await p.evaluate(()=>({ n:window.__posts.length, post:window.__posts[0], srv:window.__srv.settings.ebayDirectOn, key:$('syncKey').value }));
+  ok(t.n===1&&t.post.settings.ebayDirectOn===true&&t.srv===true&&t.key==='k','★★★キーの欄が空に戻っていても、保存済みのキーを入れ直して送る（黙って終わらない）');
+  await p.evaluate(()=>{ window.__posts=[]; csvSecret.syncKey=''; $('syncKey').value=''; $('csvTitleKey').value='';
+    $('ebayDirectOn').checked=false; $('ebayDirectOn').dispatchEvent(new Event('change')); });
+  await p.waitForTimeout(1500);
+  t=await p.evaluate(()=>({ n:window.__posts.length, adv:$('advSyncNote').textContent }));
+  ok(t.n===0&&/キーが空なので、⚙を pj-sync に送れませんでした/.test(t.adv),'★★キーがどこにも無ければ、送れなかったと赤で出す');
+  await p.evaluate(()=>{ csvSecret.syncKey='k'; $('syncKey').value='k'; window.__posts=[];
+    delete window.__srv.settings.ebayDirectOn; advSent.ebayDirectOn=false;
+    window.__realSave=csvSaveCfg; csvSaveCfg=function(){ csvCfgErr='QuotaExceededError'; return false; };
+    $('ebayDirectOn').checked=true; $('ebayDirectOn').dispatchEvent(new Event('change')); });
+  await p.waitForTimeout(1500);
+  t=await p.evaluate(()=>{ csvSaveCfg=window.__realSave; return { n:window.__posts.length, adv:$('advSyncNote').textContent, srv:window.__srv.settings.ebayDirectOn }; });
+  ok(t.n===1&&t.srv===true&&/pj-sync には保存しました/.test(t.adv)&&/この端末には保存できませんでした/.test(t.adv),'★★端末に保存できなくても pj-sync には送る（両方の結果を出す）');
+}
+
 console.log('=== ⑤ 送った値が pj-sync に入らなかったら赤で出す ===');
 {
   await p.evaluate(()=>{ window.__fail=true; $('ebayDirectOn').checked=false; $('ebayDirectOn').dispatchEvent(new Event('change')); });
