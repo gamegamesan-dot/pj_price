@@ -1232,7 +1232,7 @@ body.staff #syncOnHandFix{display:none !important}
            ・毎回は使わないものは「そのほかの操作」に畳む（端末に覚える）
            ・1点ものの登録は別のまとまりにして、既定で畳む -->
       <!-- 8.176 在庫CSVに出てこない MW の品を手で足す（管理者だけ）。⚙「手動追加の商品を配信候補に含める」が入のときだけ候補に入る。 -->
-      <details class="exp cfgprice" id="mwManBox" data-exp="mwManual" data-toc="手動追加（MW）" style="margin-top:10px">
+      <details class="exp grp cfgprice" id="mwManBox" data-exp="mwManual" data-toc="手動追加（MW）" style="margin-top:10px">
         <summary>在庫CSVに無い MW の品を手で足す<span class="note2" id="mwManCount" style="margin-left:6px"></span></summary>
         <div class="note2" style="margin-top:4px">MW のサイトにはあるのに在庫CSVに出てこない品を、JAN と卸値で足します。足すと ASIN を引き直し、⚙「<b>手動追加の商品を配信候補に含める</b>」が入のときだけ、ふだんの配信の判定に入ります。在庫CSVに同じ JAN が出てきたら CSV を優先し、手動の行は無効になります。最低購入数はカードに「最低購入数」と出すだけで、判定には使いません。メモは運営だけに見えます。</div>
         <div class="row"><label for="mwManJan">JAN</label><input type="text" id="mwManJan" inputmode="numeric" autocomplete="off" placeholder="13桁（8桁も可）" style="flex:1"></div>
