@@ -369,11 +369,11 @@ console.log('=== ⑧ 8.171 細かいところ（半額はモニターの人だ�
   ok(!btnsOf(s2).length&&/使用済み/.test(s2.text),'★★★半額はお一人1回（使ったあとは、ボタンもコードも出さない）');
   const j2=await press(env,M2,'pj_mem_join');
   console.log(j2.text.split('\n').map((l)=>'   '+l).join('\n'));
-  ok(/会員の手続きは済んでいます/.test(j2.text)&&/いまのプラン：ライトプラン/.test(j2.text)&&/毎月のお支払いで1か月ずつ延びます/.test(j2.text)&&/運営までご連絡ください/.test(j2.text)&&!btnsOf(j2).length,'★★★もう会員の人：いまのプラン・期限・変更と解約の案内（既定の文）');
+  ok(/会員の手続きは済んでいます/.test(j2.text)&&/いまのプラン：ライトプラン/.test(j2.text)&&/毎月のお支払いで1か月ずつ延びます/.test(j2.text)&&/#お問い合わせ の「Create ticket」からご連絡ください。$/.test(j2.text)&&!btnsOf(j2).length,'★★★もう会員の人：いまのプラン・期限・変更と解約の案内（既定の文）');
   /* ⚙の案内文。 */
   await setCfg(env,{ memLinkOn:true, memManageNote:'プランの変更・解約は、アカウントのページから行えます。' });
   const j3=await press(env,M2,'pj_mem_join');
-  ok(/アカウントのページから行えます。$/.test(j3.text)&&!/運営までご連絡/.test(j3.text),'★★変更・解約の案内は⚙で書き換えられる');
+  ok(/アカウントのページから行えます。$/.test(j3.text)&&!/Create ticket/.test(j3.text),'★★変更・解約の案内は⚙で書き換えられる');
   /* 期限と猶予を過ぎた元会員は、また申し込める。 */
   await env.DB.prepare(`UPDATE mem SET paid_to=? WHERE cust='7500000001'`).bind(new Date(Date.now()-40*86400000).toISOString()).run();
   const j4=await press(env,M2,'pj_mem_join');
@@ -408,6 +408,6 @@ console.log('=== ⑧ 8.171 細かいところ（半額はモニターの人だ�
   /* ⚙の欄。 */
   const html=fs.readFileSync(ROOT+'/index.html','utf8');
   ok(/id="memManageNote"/.test(html)&&/'memManageNote'/.test(html),'★★⚙に「変更・解約の案内」の欄（pj-sync に渡す一覧に入っている）');
-  ok(W.MEM_MANAGE_DEF==='プランの変更・解約をご希望のときは、運営までご連絡ください。','★既定の案内の文');
+  ok(W.MEM_MANAGE_DEF==='プランの変更・解約は、#お問い合わせ の「Create ticket」からご連絡ください。','★既定の案内の文');
 }
 await T.done();

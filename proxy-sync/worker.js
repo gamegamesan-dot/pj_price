@@ -19543,7 +19543,7 @@ function memLinkTail(row, cfg) {
 }
 const MEM_PLAN_JA = { light: "ライト", standard: "スタンダード", premium: "プレミアム" };
 /* もう会員の人に出す、プランの変更・解約の案内（⚙ memManageNote・空なら既定の文）。 */
-const MEM_MANAGE_DEF = "プランの変更・解約をご希望のときは、運営までご連絡ください。";
+const MEM_MANAGE_DEF = "プランの変更・解約は、#お問い合わせ の「Create ticket」からご連絡ください。";
 function memMemberText(mr, cfg) {
   const to = Date.parse(String((mr || {}).paid_to || ""));
   return "**会員の手続きは済んでいます**\n"
