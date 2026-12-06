@@ -20191,10 +20191,12 @@ async function monList(env) {
   return res;
 }
 /* ボタンのメッセージを出す（2回目からは同じメッセージを書き換える。消さない）。 */
+const MON_PASS_HOW = "X（@omakase_bottsun）の DM か、Discord の「お問い合わせ」のチケットでお申し込みください。";
 function monMsgBody(cfg) {
   return { content: "**モニター（" + cfg.hours + "時間・無料）**\n"
       + (cfg.passOn
-        ? ("X の DM でお送りした合言葉を「合言葉でモニターを始める」に入れると、" + cfg.hours + "時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\n")
+        /* 8.172（カジの依頼）申し込みの入口を先に書く（X の DM か、Discord の「お問い合わせ」のチケット）。 */
+        ? (MON_PASS_HOW + "お送りした合言葉を「合言葉でモニターを始める」に入れると、" + cfg.hours + "時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\n")
         : ("ボタンを押すと、" + cfg.hours + "時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\n"))
       + "・お一人1回だけです\n"
       + "・モニターの方は、ライトプランの最初の1か月を半額で始められます\n"
@@ -20216,7 +20218,8 @@ function monMsgBtns(cfg) {
   if (c.linkOn && c.url) out.push({ type: 2, style: 1, label: "有料プランに申し込む", custom_id: MEM_BTN_JOIN });
   return out;
 }
-async function monPost(env) {
+/* opt.editOnly（8.172）… いま出ているメッセージを書き換えるだけ（控えが無い・書き換えられないときは、新しく出さない）。 */
+async function monPost(env, opt) {
   const res = { ok: false };
   const cfg = await monSettings(env);
   if (!cfg.ch) { res.error = "no_channel"; res.detail = "⚙に「ボタンを出すチャンネルID」を入れてください"; return res; }
@@ -20227,6 +20230,14 @@ async function monPost(env) {
   if (String(ms.ch || "") === cfg.ch && String(ms.id || "")) {
     r = await dcApi(env, run, "PATCH", "/channels/" + cfg.ch + "/messages/" + String(ms.id), body);
     edited = !!r.ok;
+  }
+  if ((opt || {}).editOnly && !edited) {
+    res.error = r ? "edit_failed" : "no_message";
+    res.detail = r ? ("いまのメッセージを書き換えられませんでした（Discord が " + (Number(r.status) || 0)
+        + (Number(r.code) ? ("/" + Number(r.code)) : "") + " を返しました）。新しくは出していません")
+      : "書き換えるメッセージの控えがありません（新しくは出していません）";
+    await saveRun(env, run);
+    return res;
   }
   if (!r || !r.ok) r = await dcApi(env, run, "POST", "/channels/" + cfg.ch + "/messages", body);
   if (!r.ok || !r.data || !r.data.id) {
@@ -20244,6 +20255,32 @@ async function monPost(env) {
   res.ok = true; res.edited = edited; res.ch = cfg.ch;
   res.why = monOffWhy(cfg, env);          // いまは受け付けない理由（あれば画面に出す）
   return res;
+}
+/* ===== 8.172（カジの依頼）Actions の「ボタンのメッセージを書き換える」の印 =====
+   文を直したあと、⚙のボタンを押さなくても、いま出ているメッセージを今の文に書き換える（PATCH・通知は鳴らない・ボタンはそのまま）。
+   **書き換えだけ**（控えが無い・書き換えられないときは、新しく出さない）。印（sync_state 'mon.post.kick'）は始める前に消す。
+   結果は 'mon.post.last' に控える（時刻・できたか・理由・文の長さとボタンの数だけ）。 */
+const MON_POST_KICK = "mon.post.kick", MON_POST_LAST = "mon.post.last";
+async function jobMonPostKick(env) {
+  let k = "";
+  try { k = String(await stateGet(env, MON_POST_KICK) || ""); } catch (e) { k = ""; }
+  if (!k) return { ok: true, skip: "no_kick" };
+  try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(MON_POST_KICK).run(); } catch (e) {}
+  let r = null;
+  try { r = await monPost(env, { editOnly: true }); }
+  catch (e) { r = { ok: false, error: "exception", detail: String((e && e.message) || e).slice(0, 160) }; }
+  let len = 0, btns = 0, pass = false;
+  try {
+    const b = monMsgBody(await monSettings(env));
+    len = String(b.content || "").length;
+    btns = (((b.components || [])[0] || {}).components || []).length;
+    pass = String(b.content || "").indexOf(MON_PASS_HOW) >= 0;
+  } catch (e) { /* 数えられなくても止めない */ }
+  const out = { at: nowIso(), kick: k.slice(0, 30), ok: !!r.ok, edited: !!r.edited,
+                error: String(r.error || ""), detail: String(r.detail || "").slice(0, 160),
+                len: len, btns: btns, pass_how: pass };
+  try { await stateSet(env, MON_POST_LAST, JSON.stringify(out)).run(); } catch (e) {}
+  return out;
 }
 /* ===== 8.150（カジの依頼）X の DM で申し込んだ人だけを、合言葉でモニターにする（案B）=====
    ・pj の画面で「DM用の合言葉を作る」→ 1回だけ・期限つき（既定7日）の合言葉を作る（表 mon_pass にはハッシュと下4桁だけ）
@@ -28664,6 +28701,8 @@ export default {
         try { await jobShopDiscountKick(env); } catch (e) { /* 止めない */ }
         /* 8.132 無料のチャンネルの10点（毎朝の配信の30分前に入れ替える・⚙が切なら何もしない）。 */
         try { await jobSubFreeTick(env); } catch (e) { /* 止めない */ }
+        /* 8.172 Actions の「ボタンのメッセージを書き換える」の印があれば（無ければ何もしない）。 */
+        try { await jobMonPostKick(env); } catch (e) { /* 止めない */ }
         /* 8.170 Actions の「無料の10点をいますぐ入れ替える」の印があれば（無ければ何もしない）。 */
         try { await jobSubFreeKick(env); } catch (e) { /* 止めない */ }
         /* 8.131 Actions の「配送ポリシーを書き換える」の印があれば（無ければ何もしない）。 */
@@ -28816,7 +28855,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

@@ -263,6 +263,32 @@ export function subFreeLookText(set, rows, runs, nowIso) {
     + " エラー " + (Number(r.errors) || 0) + " " + clean(String(r.note || ""), 80));
   return out;
 }
+/* 8.172 #はじめに のボタンのメッセージを、いまの文に書き換える印（pj-sync の15分ごとの回が拾う・書き換えだけ）。 */
+export const Q_MON_POST = "SELECT k, v FROM sync_state WHERE k IN ('mon.post.kick','mon.post.last','mon.msg')";
+export function monPostKickSql(at) {
+  const q = (x) => "'" + String(x).replace(/'/g, "''") + "'";
+  return "INSERT INTO sync_state (k,v,updated_at) VALUES ('mon.post.kick'," + q(at) + ","
+    + q(at) + ") ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
+}
+export function monPostText(rows) {
+  const by = {};
+  for (const r of (rows || [])) by[String(r.k)] = r;
+  const out = [];
+  let ms = null, last = null;
+  try { ms = JSON.parse(String((by["mon.msg"] || {}).v || "null")); } catch (e) { ms = null; }
+  try { last = JSON.parse(String((by["mon.post.last"] || {}).v || "null")); } catch (e) { last = null; }
+  out.push(ms && String(ms.id || "")
+    ? ("ボタンのメッセージの控え：あり（チャンネル …" + clean(String(ms.ch || "").slice(-4), 4) + "・最後に出した／書き換えた " + clean(String(ms.at || ""), 20) + "）")
+    : "ボタンのメッセージの控え：ありません");
+  if (by["mon.post.kick"]) out.push("書き換える印：残っています（まだ拾われていません）" + clean(String(by["mon.post.kick"].v || ""), 30));
+  if (!last) out.push("最後の書き換え（Actions から）：記録がありません");
+  else out.push("最後の書き換え（Actions から）：" + clean(String(last.at || ""), 20) + "・" + (last.ok ? "できた" : "できなかった")
+    + (last.edited ? "・いまのメッセージを書き換えた（新しく出していない）" : "")
+    + "・文の長さ " + (Number(last.len) || 0) + "字・ボタン " + (Number(last.btns) || 0) + "個"
+    + "・申し込みの入口の文：" + (last.pass_how ? "入っている" : "入っていない")
+    + (last.error ? ("・理由：" + clean(String(last.detail || last.error), 160)) : ""));
+  return out;
+}
 export const Q_SUB_KICK =
   "SELECT k, v, updated_at FROM sync_state WHERE k IN ('sub.kick','sub.kick.last')";
 /* Amazon の値段で、カートが新品の最安値より大きく下のまま残っている行の数（直したら 0）。 */
@@ -1294,6 +1320,22 @@ function main() {
     console.log("\n=== モニター（ボタンで始める）の数（状態ごと）===");
     if (!w.ok) console.log("読めませんでした（表がまだ無いかもしれません）：" + clean(w.err, 200));
     else for (const line of monCountText(w.rows)) console.log(line);
+  }
+  if (args.includes("--mon-count")) {
+    const mp = q(Q_MON_POST);
+    console.log("\n=== 8.172 #はじめに のボタンのメッセージ（書き換えの記録）===");
+    if (!mp.ok) console.log("読めませんでした：" + clean(mp.err, 200));
+    else for (const line of monPostText(mp.rows)) console.log(line);
+  }
+  if (args.includes("--mon-post-kick")) {
+    const now = new Date().toISOString();
+    const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+      local ? "--local" : "--remote", "--command", monPostKickSql(now)],
+      { encoding: "utf8", windowsHide: true });
+    console.log(r.status === 0
+      ? ("ボタンのメッセージを書き換える印を置きました（" + now + "）。pj-sync の15分ごとの回が拾います。")
+      : ("印を置けませんでした（終了コード " + r.status + "）"));
+    if (r.status !== 0) process.exit(1);
   }
   if (args.includes("--sub-week")) {
     const w = q(Q_SUB_WEEK);

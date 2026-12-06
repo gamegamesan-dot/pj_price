@@ -229,6 +229,9 @@ console.log('=== Liquid に同じ決まりが入っているか ===');
   ok(/このプランではご覧いただけません/.test(page),
      '★★★案内のページに「このプランではご覧いただけません」がある');
   ok(/why=plan/.test(page),'★★?why=plan で文を切り替える');
+  /* 8.172（カジの依頼）モニターの申し込みの入口。 */
+  ok(/X（@omakase_bottsun）の DM か、Discord の「お問い合わせ」からお申し込みください。/.test(page)&&!/Discord で運営に DM でお問い合わせください/.test(page),
+     '★★8.172 モニターの説明：X の DM か Discord の「お問い合わせ」から');
 }
 
 

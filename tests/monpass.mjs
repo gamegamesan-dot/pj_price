@@ -252,4 +252,60 @@ console.log('=== ⑤ ボタンのメッセージ ===');
   const r2=await press(env,idOf(30,19),'pj_mon_start');
   ok(/受け付けていません/.test(r2.text)&&!roles[idOf(30,19)],'★★★普通の招待リンクで入っただけの人は始められない（合言葉が要る）');
 }
+
+console.log('=== ⑥ 8.172 申し込みの入口の文・投稿済みのメッセージを書き換えるだけ ===');
+{
+  const cfgP=await W.monSettings(env);
+  const b=W.monMsgBody(cfgP);
+  console.log(String(b.content).split('\n').map((l)=>'   '+l).join('\n'));
+  ok(new RegExp('^\\*\\*モニター（'+cfgP.hours+'時間・無料）\\*\\*\\nX（@omakase_bottsun）の DM か、Discord の「お問い合わせ」のチケットでお申し込みください。お送りした合言葉を「合言葉でモニターを始める」に入れると、'+cfgP.hours+'時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\\n').test(b.content),
+     '★★★合言葉が入のときの文：申し込みの入口（X の DM か「お問い合わせ」のチケット）を先に書く（後ろは今のまま）');
+  ok(!/X の DM でお送りした合言葉/.test(b.content)&&/・お一人1回だけです/.test(b.content)&&/・残りの時間と半額のコードは「モニターの状態を見る」でいつでも確かめられます/.test(b.content),'★★ほかの行は変えない');
+  const b0=W.monMsgBody(Object.assign({},cfgP,{ passOn:false }));
+  ok(/^\*\*モニター（\d+時間・無料）\*\*\nボタンを押すと、/.test(b0.content)&&!/omakase_bottsun/.test(b0.content),'★★合言葉が切のときの文は今のまま');
+  ok(JSON.stringify(b.components)===JSON.stringify([{ type:1, components:W.monMsgBtns(cfgP) }]),'★★★ボタンは変えない');
+  /* Actions の印：いまのメッセージを書き換えるだけ。 */
+  const ms0=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='mon.msg'`).first()).v);
+  reset();
+  let k=await W.jobMonPostKick(env);
+  ok(k.skip==='no_kick'&&!posts.length,'★印が無ければ何もしない');
+  await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('mon.post.kick','2026-12-06T00:00:00Z','x')`).run();
+  reset();
+  k=await W.jobMonPostKick(env);
+  console.log('   '+JSON.stringify(k)+' '+JSON.stringify(posts.map((x)=>(x.patch?'PATCH ':'POST ')+x.ch+'/'+(x.id||''))));
+  ok(k.ok&&k.edited&&posts.length===1&&posts[0].patch===true&&posts[0].id===String(ms0.id)&&posts[0].ch===String(ms0.ch),'★★★投稿済みのメッセージを書き換える（PATCH 1回・新しく出さない＝通知は鳴らない）');
+  ok(/omakase_bottsun/.test(posts[0].body.content)&&posts[0].body.components[0].components.length===b.components[0].components.length&&k.pass_how===true&&k.btns===b.components[0].components.length,'★★★書き換えた文に申し込みの入口が入り、ボタンはそのまま');
+  ok(!(await env.DB.prepare(`SELECT v FROM sync_state WHERE k='mon.post.kick'`).first()),'★★印は消す（同じ回を繰り返さない）');
+  const last=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='mon.post.last'`).first()).v);
+  ok(last.ok===true&&last.edited===true&&!/omakase|合言葉/.test(JSON.stringify(last)),'★★結果の控えは できたか・長さ・ボタンの数だけ（文は控えない）');
+  /* 書き換えられないとき（メッセージが消えていた）：新しくは出さない。 */
+  const f0=globalThis.fetch;
+  globalThis.fetch=async(u,i)=>{ if(/\/channels\/\d+\/messages\/\d+$/.test(String(u))&&String((i||{}).method)==='PATCH')return J({ code:10008 },404); return f0(u,i); };
+  await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('mon.post.kick','x','x')`).run();
+  reset();
+  k=await W.jobMonPostKick(env);
+  globalThis.fetch=f0;
+  ok(!k.ok&&k.error==='edit_failed'&&/新しくは出していません/.test(k.detail)&&!posts.some((x)=>!x.patch),'★★★書き換えられないときは、新しく投稿しない（理由を控える）');
+  /* 控えが無いとき。 */
+  const envN=await mkEnv();
+  await envN.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('mon.post.kick','x','x')`).run();
+  reset();
+  k=await W.jobMonPostKick(envN);
+  ok(!k.ok&&k.error==='no_message'&&!posts.length,'★★控えが無いときも、新しく投稿しない');
+  /* ⚙のボタン（POST /mon/post）は今までどおり（控えがあれば書き換え・無ければ出す）。 */
+  reset();
+  const rp=await api(envN,'/mon/post',{});
+  ok(rp.ok&&posts.length===1&&!posts[0].patch,'★⚙の「ボタンのメッセージを出す」は今までどおり');
+  /* 診断と Actions。 */
+  const D=await import('../proxy-sync/d1-diag.mjs');
+  const t=D.monPostText([{ k:'mon.msg', v:JSON.stringify({ ch:'1234567890', id:'99', at:'2026-12-06T00:00:00Z' }) },{ k:'mon.post.last', v:JSON.stringify(last) }]).join('\n');
+  console.log(t.split('\n').map((x)=>'   '+x).join('\n'));
+  ok(/控え：あり（チャンネル …7890/.test(t)&&/できた・いまのメッセージを書き換えた（新しく出していない）/.test(t)&&/申し込みの入口の文：入っている/.test(t)&&!/1234567890/.test(t),'★★診断：書き換えの結果（チャンネルは下4桁）');
+  ok(/'mon\.post\.kick'/.test(D.monPostKickSql('x')),'★印の SQL');
+  const fs2=await import('node:fs');
+  const wf=fs2.readFileSync(new URL('../.github/workflows/deploy-pj-sync.yml',import.meta.url),'utf8');
+  ok(/mon_post_now:/.test(wf)&&/if: inputs\.mon_post_now && !inputs\.dry_run/.test(wf)&&/d1-diag\.mjs --mon-post-kick/.test(wf),'★★Actions から印を置ける（dry_run のときは置かない）');
+  const w=fs2.readFileSync(new URL('../proxy-sync/worker.js',import.meta.url),'utf8');
+  ok(/try \{ await jobMonPostKick\(env\); \}/.test(w),'★15分ごとの回が印を拾う');
+}
 await T.done();
