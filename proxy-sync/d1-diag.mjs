@@ -972,6 +972,59 @@ export function shipPolText(v) {
       + " | " + clean(x.why, 260));
   return out;
 }
+/* 8.175 JAN を1つ渡すと、配信の判定の結果を全部出す。pj-sync の15分ごとの回が sub.why.kick を拾い、
+   自動配信と同じ計算で判定して sub.why.last に控える（次にこの口を流すと出る）。
+   ログに出すのは JAN の下4桁・判定の記号と理由・数字だけ（商品名・卸値・仕入れの原価・備考の中身は出さない）。 */
+export function janWhyOf(v) {
+  const d = String(v || "").replace(/\D/g, "");
+  return /^(\d{8}|\d{13})$/.test(d) ? d : "";
+}
+export function janWhyKickSql(jan, now) {
+  const t = String(now).replace(/[^0-9TZ:.\-]/g, "");
+  return "INSERT INTO sync_state (k,v,updated_at) VALUES ('sub.why.kick','" + janWhyOf(jan) + "','" + t + "') "
+    + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
+}
+export const Q_SUB_WHY = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('sub.why.kick','sub.why.last')";
+const GATE_JA = { no_stock: "MW で在庫切れ", mis: "商品違いの疑い", no_px: "相場が取れていない", loss: "利益がマイナス",
+  low: "目標利益の下限を下回る", name: "商品名が崩れている", poster: "ポスター", ng_kind: "出さない種類",
+  no_dim: "採寸がない", no_pic: "写真がない", shop: "Shopify に商品を作れなかった" };
+export function subWhyText(v) {
+  let o = {};
+  try { o = JSON.parse(String(v || "{}")) || {}; } catch (e) { return ["（読めませんでした）"]; }
+  const yn = (b) => (b ? "はい" : "いいえ");
+  const yen = (n) => (n === null || n === undefined) ? "—" : ("¥" + Number(n).toLocaleString("en-US"));
+  const out = ["見た時刻 " + clean(o.at, 30) + "　JAN …" + clean(o.jan4, 4) + (o.error ? ("　エラー " + clean(o.error, 160)) : "")];
+  if (!o.ok) return out;
+  out.push("① 候補の条件（Amazon 刈取の条件・mwWhere）：MW の行 " + (o.mw ? "あり" : "なし")
+    + (o.mw ? ("・MW の在庫 " + (Number(o.stock) || 0) + "・出荷日数 " + (o.ship_days === null || o.ship_days === undefined ? "—" : o.ship_days)) : ""));
+  out.push("   " + ((o.cand_fail || []).length ? ("外れた条件：" + o.cand_fail.map((x) => clean(x, 80)).join("／")) : "外れた条件：なし"));
+  out.push("   自動配信の候補（" + (Number(o.cand_n) || 0) + "件）に" + (o.cand ? "入っている" : "**入っていない**"));
+  if (!o.cand) return out;
+  const g = o.gate || [];
+  out.push("② 配信前のチェック（shared/subauto.js の gate）：" + (g.length
+    ? (g.map((c) => clean(c, 12) + "＝" + (GATE_JA[c] || "?")).join("・") + "（" + clean(o.gate_ja, 160) + "）")
+    : "当たらない（通る）"));
+  out.push("③ 振り分けの決まり（shared/subplan.js の whyNot）：" + (o.why_not ? clean(o.why_not, 120) : "当たらない（通る）"));
+  const x = o.v || {};
+  out.push("④ 値：amz（Amazon 本体あり）" + yn(x.amz) + "・buy_qty " + (Number(x.buy_qty) || 0)
+    + "・ship_sure " + yn(x.ship_sure) + "（送り方 " + (clean(x.ship, 40) || "—") + (x.ship_guess ? "・目安" : "") + (x.ship_big ? "・BOX大型の目安" : "")
+    + (x.ship_short ? ("・会員便の送料不足 " + clean(x.ship_short, 40)) : "") + "）");
+  out.push("   fit（会員向き）" + yn(x.fit) + "・gross（粗利の目安）" + yen(x.gross) + "・net（手残り）" + yen(x.net)
+    + (x.net_unknown ? "（出せない）" : "") + "・手残りの下限 " + yen(x.net_min)
+    + "・率 " + (x.rate === null || x.rate === undefined ? "—" : (x.rate + "%")));
+  out.push("   price（会員価格）" + yen(x.price) + "・Amazon の販売価格 " + yen(x.amz_price) + "・手数料 " + yen(x.fee_total)
+    + "・出せる数 " + (Number(x.qty) || 0) + "・売れる速さ " + (Number(x.speed) || 0));
+  out.push("   商品違いの疑い " + yn(x.mis) + "・出さない種類 " + (clean(x.ng_kind, 30) || "—") + "・名前 " + (clean(x.name_bad, 10) || "ok")
+    + "・写真 " + (Number(x.pics_ok) || 0) + "枚・出品の制限 " + (clean(x.rst, 12) || "—") + "・ゲーム " + yn(x.is_game)
+    + "・配信中の印（on_sale）" + yn(x.on));
+  const op = o.opt || {};
+  out.push("⑤ ⚙：Amazon 本体ありを外す " + yn(op.noAmz) + "・仕入れる印の品を外す " + yn(op.skipBuy)
+    + "・送料不足を外す " + yn(op.shipShortOff) + "・写真が無い品を止める " + yn(op.needPic) + "・手残りで見る " + yn(op.netOn));
+  out.push("⑥ プランごと（向き／カード）：" + ((o.plans || []).length ? (o.plans.map((p) => clean(p.name || p.key, 30)
+    + "（" + (p.fits ? "向き" : "向きでない") + "／" + ({ live: "出ている", off: "受付終了", row: "控えだけ" }[p.posted] || "出ていない") + "）").join("・"))
+    : "（入のプランがありません）"));
+  return out;
+}
 export const Q_ITEM_LOOK = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('item.look.kick','item.look.last')";
 const ACT_JA = { "": "何もしない", zero: "数量0", up: "値上げ", relist: "数量1に戻す", restock: "売値を直して数量1に戻す",
                  hold: "手で直した出品なので触らない" };
@@ -1120,6 +1173,34 @@ function main() {
           local ? "--local" : "--remote", "--command", itemLookKickSql(ids, new Date().toISOString())],
           { encoding: "utf8", windowsHide: true });
         console.log(r.status === 0 ? "\n出品の様子を見る印を置きました。pj-sync の15分ごとの回が拾います（次に item_check を流すと出ます）。"
+          : ("\n印を置けませんでした（終了コード " + r.status + "）"));
+      }
+    }
+  }
+  if (args.includes("--jan-why")) {
+    const jan = janWhyOf(process.env.JAN_WHY || at("--jan-why"));
+    console.log("\n=== 8.175 JAN の配信の判定（全件・プラン別とも）===");
+    if (!jan) console.log("JAN（8桁か13桁）がありません");
+    else {
+      const l = q(Q_SUB_WHY);
+      if (!l.ok) console.log("読めませんでした：" + clean(l.err, 200));
+      else {
+        const wait = (l.rows || []).filter((r) => r.k === "sub.why.kick")[0];
+        const last = (l.rows || []).filter((r) => r.k === "sub.why.last")[0];
+        if (wait) console.log("（前に頼んだぶんを、まだ見ていません：" + clean(wait.updated_at, 30) + "）");
+        if (!last) console.log("（まだ見ていません）");
+        else {
+          let j4 = "";
+          try { j4 = String((JSON.parse(String(last.v || "{}")) || {}).jan4 || ""); } catch (e) { j4 = ""; }
+          if (j4 && j4 !== jan.slice(-4)) console.log("（前の回は別の JAN …" + clean(j4, 4) + " の結果です）");
+          for (const line of subWhyText(last.v)) console.log(line);
+        }
+      }
+      if (process.env.JAN_KICK !== "false") {
+        const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+          local ? "--local" : "--remote", "--command", janWhyKickSql(jan, new Date().toISOString())],
+          { encoding: "utf8", windowsHide: true });
+        console.log(r.status === 0 ? ("\nJAN …" + jan.slice(-4) + " の判定を頼む印を置きました。pj-sync の15分ごとの回が拾います（次に同じ JAN で流すと出ます）。")
           : ("\n印を置けませんでした（終了コード " + r.status + "）"));
       }
     }

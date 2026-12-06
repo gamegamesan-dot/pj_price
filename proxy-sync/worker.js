@@ -16310,6 +16310,101 @@ function subAutoRow(r, cfg, ctx) {
   }
   return x;
 }
+/* 自動配信の1行ぶんの計算に使う⚙（jobSubAuto と 8.175 の診断 subWhyOf の1か所）。 */
+function subAutoCtx(st, cfg, day) {
+  return {
+    px: SUBPX.optOf(st), day: day, pick: cfg.pick,
+    netOn: st.subNetOn === undefined ? true : !!st.subNetOn,
+    cutNet: Math.round(subNumDef(st.subCutNet, SUBAUTO.CUT_NET_DEF)),
+    rateOn: !!st.subCutRateOn,
+    cutRate: Math.round(subNumDef(st.subCutRate, SUBAUTO.CUT_RATE_DEF)),
+    sale: mwSaleWords(st), needPic: cfg.autoPic,
+  };
+}
+/* ===== 8.175（カジの依頼）JAN を1つ渡すと、配信の判定の結果を全部出す（診断・読むだけ）=====
+   d1-diag.mjs --jan-why <JAN> が sync_state の sub.why.kick に JAN を置くと、15分ごとの回が1回だけ拾って、
+   **自動配信と同じ計算**（subAutoCands の候補の条件 → subAutoRow → SUBAUTO.gate → SUBPLAN.whyNot → プランごとの fits）で判定し、
+   sub.why.last に控える（次の診断で読む）。配信・⚙・Shopify・Discord は触らない（D1 の控え1行だけ）。
+   控えに**商品名・卸値・仕入れの原価・備考の中身は入れない**（公開の Actions のログに出るため）。JAN は下4桁。 */
+const SUB_WHY_KICK = "sub.why.kick", SUB_WHY_LAST = "sub.why.last";
+function subWhyNum(v) { return (v === null || v === undefined || !isFinite(Number(v))) ? null : Math.round(Number(v)); }
+async function subWhyOf(env, jan) {
+  const out = { at: nowIso(), jan4: String(jan).slice(-4), ok: false };
+  let st = {};
+  try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+  const cfg = await subSettings(env);
+  /* ① 候補の条件（mwWhere・Amazon 刈取の条件）。どれで外れたか。 */
+  const q0 = mwWhere(amzPickOpt(st));
+  const s0 = await env.DB.prepare(
+    `SELECT gone_at, pick, kishu, cond, ship_days, stock, note FROM mw_stock WHERE jan = ?1`).bind(jan).first();
+  const a0 = await env.DB.prepare(`SELECT asin FROM mw_amz WHERE jan = ?1`).bind(jan).first();
+  out.mw = !!s0;
+  out.cand_fail = [];
+  if (s0) {
+    if (s0.gone_at) out.cand_fail.push("MW で取り扱い終了（gone_at）");
+    if (Number(s0.pick) !== 1) out.cand_fail.push("仕入れ候補の印（pick）が付いていない");
+    if (q0.kishu.length && q0.kishu.indexOf(String(s0.kishu || "")) < 0) out.cand_fail.push("⚙の機種の絞り込みに入っていない");
+    if (q0.newOnly && String(s0.cond || "") !== "新品") out.cand_fail.push("新品ではない");
+    if ((s0.ship_days === null || s0.ship_days === undefined ? 99 : Number(s0.ship_days)) > q0.shipMax)
+      out.cand_fail.push("MW の出荷日数が⚙の上限（" + q0.shipMax + "日）を超える");
+    if (!((Number(s0.stock) || 0) >= q0.stockMin)) out.cand_fail.push("MW の在庫が⚙の下限（" + q0.stockMin + "点）より少ない");
+    if (!q0.noteAll && q0.ngWords.some((g) => String(s0.note || "").indexOf(g) >= 0)) out.cand_fail.push("備考に注意する言葉がある（⚙）");
+    out.stock = Number(s0.stock) || 0;
+    out.ship_days = subWhyNum(s0.ship_days);
+  }
+  if (!a0 || !String(a0.asin || "")) out.cand_fail.push("Amazon の ASIN が引けていない（mw_amz）");
+  /* ② 自動配信と同じ候補の行 → 1行ぶんの計算。 */
+  const raw = await subAutoCands(env, cfg, st);
+  const r = raw.filter((x) => String(x.jan) === String(jan))[0] || null;
+  out.cand = !!r;
+  out.cand_n = raw.length;
+  if (r) {
+    const x = subAutoRow(r, cfg, subAutoCtx(st, cfg, subJst().day));
+    out.gate = x.why.slice();
+    out.gate_ja = SUBAUTO.whyText(x.why, x);
+    const wn = SUBPLAN.whyNot(x, cfg.pick);
+    out.why_not = wn || (!(Number(x.qty) > 0) ? "出せる数がありません" : "");
+    out.v = {
+      amz: !!Number(x.amz), buy_qty: Number(x.buy_qty) || 0, ship_sure: !!x.ship_sure, ship: String(x.ship || ""),
+      ship_guess: !!x.ship_guess, ship_big: !!x.ship_big, ship_short: String(x.ship_short || ""),
+      fit: !!x.fit, gross: subWhyNum(x.gross), net: subWhyNum(x.net), net_min: subWhyNum(x.net_min),
+      net_unknown: !!x.net_unknown, rate: (x.rate === null || x.rate === undefined) ? null : Math.round(Number(x.rate) * 10) / 10,
+      price: subWhyNum(x.price), amz_price: subWhyNum(r.amz_price), fee_total: subWhyNum(x.fee_total),
+      qty: Number(x.qty) || 0, stock: Number(x.stock) || 0, mis: !!x.mis, ng_kind: String(x.ng_kind || ""),
+      name_bad: SUBAUTO.nameBad(x.name) || "", pics_ok: Number(x.pics_ok) || 0, rst: String(x.rst || ""),
+      on: !!x.on, is_game: !!x.is_game, speed: Math.round((Number(x.speed) || 0) * 100) / 100,
+    };
+    out.opt = { noAmz: !!(cfg.pick || {}).noAmz, skipBuy: !!(cfg.pick || {}).skipBuy,
+                shipShortOff: !!(cfg.pick || {}).shipShortOff, needPic: !!cfg.autoPic,
+                netOn: st.subNetOn === undefined ? true : !!st.subNetOn };
+    /* ③ プランごと（全件・ジャンル・プラン別）：そのプラン向きか・もう出ているか。 */
+    out.plans = [];
+    for (const p of cfg.active || []) {
+      const sent = (await subPosts(env, p.ch)) || {};
+      const sp = sent[String(jan)] || null;
+      out.plans.push({ key: String(p.key || ""), name: String(p.name || ""),
+        fits: !!SUBPLAN.fits(p, x, !!x.is_game),
+        posted: sp ? (String(sp.off_at || "") ? "off" : (String(sp.msg_id || "") ? "live" : "row")) : "" });
+    }
+  }
+  out.ok = true;
+  return out;
+}
+async function jobSubWhyKick(env) {
+  let k = "";
+  try { k = String(await stateGet(env, SUB_WHY_KICK) || ""); } catch (e) { k = ""; }
+  if (!k) return { ok: true, skip: "no_kick" };
+  try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(SUB_WHY_KICK).run(); } catch (e) {}
+  const jan = k.replace(/\D/g, "");
+  let out;
+  if (!/^(\d{8}|\d{13})$/.test(jan)) out = { at: nowIso(), ok: false, error: "bad_jan" };
+  else {
+    try { out = await subWhyOf(env, jan); }
+    catch (e) { out = { at: nowIso(), jan4: jan.slice(-4), ok: false, error: String((e && e.message) || e).slice(0, 200) }; }
+  }
+  try { await stateSet(env, SUB_WHY_LAST, JSON.stringify(out)).run(); } catch (e) {}
+  return out;
+}
 /* 8.156 BOX・大型の目安で引く送料（円）。80サイズの実額（⚙）と会員便の1点ぶんの大きい方
    （取り違えで赤字にしないため）。どちらも分からなければ 0（＝通さない）。 */
 function subBigShipYen(sh, cfg) {
@@ -16457,14 +16552,7 @@ async function jobSubAuto(env, opt) {
     res.shop.cols = shopCols;
 
     /* ---- ①② 候補とチェック ---- */
-    const ctx = {
-      px: SUBPX.optOf(st), day: day, pick: cfg.pick,
-      netOn: st.subNetOn === undefined ? true : !!st.subNetOn,
-      cutNet: Math.round(subNumDef(st.subCutNet, SUBAUTO.CUT_NET_DEF)),
-      rateOn: !!st.subCutRateOn,
-      cutRate: Math.round(subNumDef(st.subCutRate, SUBAUTO.CUT_RATE_DEF)),
-      sale: mwSaleWords(st), needPic: cfg.autoPic,
-    };
+    const ctx = subAutoCtx(st, cfg, day);
     const raw = await subAutoCands(env, cfg, st);
     const rows = raw.map((r) => subAutoRow(r, cfg, ctx));
     res.cand_n = rows.length;
@@ -29117,6 +29205,8 @@ export default {
         try { await jobShipPolicyKick(env); } catch (e) { /* 止めない */ }
         /* 8.130 Actions の「出品の様子を見る」の印があれば（無ければ何もしない）。 */
         try { await jobItemLookKick(env); } catch (e) { /* 止めない */ }
+        /* 8.175 Actions の「JAN の配信の判定を見る」の印があれば（無ければ何もしない・読むだけ）。 */
+        try { await jobSubWhyKick(env); } catch (e) { /* 止めない */ }
         /* 8.133 カジが付けたモニターのロールを見つけて始める（⚙が切なら何もしない）。見回りより先に。 */
         try { await jobMonRoleWatch(env, {}); } catch (e) { /* 止めない */ }
         /* 8.125 モニターの見回り（終わる人のロールを外す・知らせ）。対象がいなければ何もしない。 */
@@ -29263,7 +29353,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,
