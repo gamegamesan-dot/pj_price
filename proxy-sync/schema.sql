@@ -1462,7 +1462,16 @@ CREATE TABLE IF NOT EXISTS direct_list (
   made_at     TEXT NOT NULL,
   verified_at TEXT,
   added_at    TEXT,
-  at          TEXT NOT NULL
+  at          TEXT NOT NULL,
+  -- 8.181 オークション（migrate-0091）。今ある行は fixed（固定価格）。
+  auc_fmt     TEXT NOT NULL DEFAULT 'fixed', -- fixed / auction
+  auc_days    INTEGER,                   -- 期間（3・5・7・10日）
+  auc_bin     REAL,                      -- 即決価格（USD・付けないときは NULL）
+  auc_end     TEXT,                      -- 終わる日時（UTC）
+  auc_result  TEXT,                      -- sold（落札）/ unsold（終了・未落札）
+  auc_bids    INTEGER,
+  auc_final   REAL,                      -- 落札額（USD）
+  auc_checked TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_direct_list_sku ON direct_list(sku);
 CREATE INDEX IF NOT EXISTS idx_direct_list_item ON direct_list(item_id);

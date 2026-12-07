@@ -90,7 +90,8 @@ ok(guard('AddFixedPriceItem',true)==='ok','AddFixedPriceItem は write:true で�
 ok(guard('AddFixedPriceItem',false)==='blocked','★write を付けない AddFixedPriceItem は通らない');
 ok(guard('VerifyAddFixedPriceItem',false)==='blocked','write を付けない Verify も通らない');
 ok(guard('EndFixedPriceItem',true)==='blocked','★出品を終わらせる呼び出しは増やしていない（EndFixedPriceItem は通らない）');
-ok(guard('AddItem',true)==='blocked','AddItem（固定価格以外）も通らない');
+/* 8.181 オークション（AddItem）は write:true のときだけ通るようにした（tests/auction.mjs）。それ以外の書き込みは増やしていない。 */
+ok(guard('AddItem',false)==='blocked'&&guard('RelistItem',true)==='blocked'&&guard('EndItem',true)==='blocked','write を付けない AddItem・再出品（RelistItem）・終わらせる（EndItem）は通らない');
 ok(guard('UploadSiteHostedPictures',true)==='blocked','廃止された UploadSiteHostedPictures は通らない（写真は Media API）');
 
 console.log('=== SKU（D-…）===');

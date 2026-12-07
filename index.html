@@ -6307,6 +6307,8 @@ function switchTab(t){
   if(t==='B')buildListing();
   if(t==='C'){ buildShopee(); fetchSpFx(); }
   if(t==='D')csvRender();
+  /* 8.181 スマホで出品したオークションの結果（落札／終了・未落札）を取る（5分に1回まで・対象が無ければ何もしない）。 */
+  if(t==='D')try{ dpAucSync(false); }catch(e){}
   if(t==='E')syncRender();
   /* 仕入れタブ（6.116／6.150）。一覧を描き直し、取り込みの古さも見に行く。 */
   if(bu){
@@ -10483,6 +10485,79 @@ function dpMakeGo(){
     finish('<span style="color:var(--bad)">⚠ 英題を作れませんでした（'+esc(e.message)+'）。英題を手で入れてください。</span>');
   });
 }
+/* ---- 8.181（カジの依頼）オークション形式 ----
+   「出品形式」で 固定価格（今まで）／オークション を選ぶ。オークションは
+   ・開始価格：初期値は最低売値（赤字にならない額）。手で直せる
+   ・即決価格（Buy It Now）：任意。初期値は売値。開始価格の30%増し以上でないと eBay が受け付けないので、画面で止める（空なら付けない）
+   ・期間：3・5・7・10日（初期値 7日）・数量は1・ベストオファーと最低売値の自動拒否は使わない（欄を隠す）・最低落札価格は付けない */
+var DP_AUC_DAYS=[3,5,7,10];
+function dpBinMin(start){ return Math.ceil(Math.round((+start||0)*1.3*10000)/100)/100; }
+/* 固定価格の売値と最低売値（オークションの初期値の元）。 */
+function dpBase(r,o){
+  o=o||csvRowFor(r);
+  var price=(+r.dpPrice>0)?(+r.dpPrice):(+o['*StartPrice']||0);
+  var fl=(+r.dpFloor>0)?(+r.dpFloor):(+r.floor||0);
+  return { price:Math.round(price*100)/100, fl:Math.round(fl*100)/100 };
+}
+function dpAucOf(r,b){
+  b=b||dpBase(r);
+  var start=(+r.dpAucStart>0)?Math.round(+r.dpAucStart*100)/100:b.fl;
+  var bin=(r.dpBin===0)?0:((+r.dpBin>0)?Math.round(+r.dpBin*100)/100:b.price);
+  var days=DP_AUC_DAYS.indexOf(+r.dpDays)>=0?(+r.dpDays):7;
+  var min=dpBinMin(start);
+  return { start:start, bin:bin, days:days, min:min, binOk:!(bin>0)||bin>=min, startOk:start>0 };
+}
+/* オークションで止める理由（画面で知らせて「確認」を出さない）。 */
+function dpAucIssues(r){
+  if(r.dpFmt!=='auction')return [];
+  var A=dpAucOf(r), out=[];
+  if(!A.startOk)out.push('開始価格を入れてください');
+  if(!A.binOk)out.push('即決価格は開始価格の30%増し（$'+A.min.toFixed(2)+'）以上にしてください（eBay の決まり）。即決価格を付けないときは空にしてください');
+  return out;
+}
+/* 日本時間の「12/14（月）13:20」。 */
+function dpJstEnd(iso){
+  var d=jstDate(iso); if(!d)return '';
+  return (d.getUTCMonth()+1)+'/'+d.getUTCDate()+'（'+'日月火水木金土'.charAt(d.getUTCDay())+'）'+jstP(d.getUTCHours())+':'+jstP(d.getUTCMinutes());
+}
+/* 出品リストの行のオークションの様子：live／ended／sold／unsold（固定価格・未出品は ''）。 */
+function dpAucStateOf(r){
+  if(!r||r.dpFmt!=='auction'||!String(r.itemId||'').trim())return '';
+  if(r.aucResult==='sold'||r.aucState==='sold')return 'sold';
+  if(r.aucResult==='unsold'||r.aucState==='unsold')return 'unsold';
+  var end=Date.parse(String(r.aucEnd||''));
+  return (isFinite(end)&&end<=Date.now())?'ended':'live';
+}
+function dpAucBadgeText(r){
+  var st=dpAucStateOf(r);
+  if(st==='sold')return 'オークション・落札'+((+r.aucFinal>0)?(' $'+(+r.aucFinal).toFixed(2)):'');
+  if(st==='unsold')return 'オークション・終了・未落札';
+  if(st==='ended')return 'オークション・終了（結果を確かめ中）';
+  if(st==='live')return 'オークション（終わる '+(dpJstEnd(r.aucEnd)||'—')+'）';
+  return '';
+}
+/* pj-sync から結果を取る（GET /direct/auc）。5分に1回まで（force で今すぐ）。 */
+var dpAucAt=0;
+function dpAucSync(force){
+  if(!dpOn()||!syncUrl()||!syncApiKey())return Promise.resolve(0);
+  var want=csvList.filter(function(r){ var st=dpAucStateOf(r); return st==='live'||st==='ended'; });
+  if(!want.length)return Promise.resolve(0);
+  if(!force&&Date.now()-dpAucAt<5*60000)return Promise.resolve(0);
+  dpAucAt=Date.now();
+  return dpGet('/direct/auc').then(function(d){
+    if(!d||!d.ok||!Array.isArray(d.rows))return 0;
+    var by={}, n=0;
+    d.rows.forEach(function(x){ by[String(x.item_id||'')]=x; });
+    csvList.forEach(function(r){
+      var x=by[String(r.itemId||'')]; if(!x||r.dpFmt!=='auction')return;
+      r.aucEnd=String(x.end_at||r.aucEnd||''); r.aucResult=String(x.result||''); r.aucState=String(x.auc_state||'');
+      r.aucBids=(x.bids===null||x.bids===undefined)?null:+x.bids; r.aucFinal=(x.final===null||x.final===undefined)?null:+x.final;
+      n++;
+    });
+    if(n){ csvSaveList(); try{ csvRender(); }catch(e){} }
+    return n;
+  })['catch'](function(){ return 0; });
+}
 /* 入力が変わったら、確かめた結果は使えない（もう一度「確認」）。 */
 function dpChanged(){
   if(dp.draft||dp.ver){ dp.draft=null; dp.ver=null; $('dpConfirm').innerHTML=''; }
@@ -10493,6 +10568,16 @@ function dpCols(r){
   delete o.PicURL;
   var ov=r.dpSpec||{};
   Object.keys(ov).forEach(function(k){ if(/^\*?C:/.test(k)&&o[k]!==undefined)o[k]=csvSpecFit(String(ov[k]||'')); });
+  /* 8.181 オークション：*Format=Auction・*Duration=日数・*StartPrice=開始価格・BuyItNowPrice=即決価格・数量1。
+     ベストオファーと自動拒否額は使わない（送らない）。最低落札価格は付けない。配送ポリシー・Item specifics は固定価格と同じ。 */
+  if(r.dpFmt==='auction'){
+    var A=dpAucOf(r,dpBase(r,o));
+    o['*Format']='Auction'; o['*Duration']=String(A.days);
+    o['*StartPrice']=A.start.toFixed(2); o['BuyItNowPrice']=A.bin>0?A.bin.toFixed(2):'';
+    o['BestOfferEnabled']=''; o['MinimumBestOfferPrice']=''; o['BestOfferAutoAcceptPrice']='';
+    o['*Quantity']='1';
+    return o;
+  }
   var price=(+r.dpPrice>0)?(+r.dpPrice):(+o['*StartPrice']||0);
   o['*StartPrice']=price.toFixed(2);
   var fl=(+r.dpFloor>0)?(+r.dpFloor):(+r.floor||0);
@@ -10512,9 +10597,27 @@ function dpEditRender(){
   var h='<div class="note2" style="margin-top:6px">SKU <b>'+esc(String(r.sku||''))+'</b></div>';
   h+='<div class="rowv"><label for="dpTitle">英題（<span id="dpTitleN">'+String(r.titleEn||'').length+'</span>/80）</label>'
     +'<input type="text" id="dpTitle" maxlength="80" value="'+esc(String(r.titleEn||''))+'"'+dis+'></div>';
-  h+='<div class="row"><label for="dpPrice">売値</label><input type="number" id="dpPrice" inputmode="decimal" step="0.01" min="0" value="'+price.toFixed(2)+'"'+dis+'><span class="unit">$</span></div>';
-  h+='<div class="row"><label for="dpFloor">最低売値（オファーの自動拒否）</label><input type="number" id="dpFloor" inputmode="decimal" step="0.01" min="0" value="'+(+fl).toFixed(2)+'"'+dis+'><span class="unit">$</span></div>';
-  h+='<div class="note2" style="margin-top:0">推奨売値 $'+(+r.price||0).toFixed(2)+'・送料の重さ '+(+r.weight||0)+'g・仕入れ値 ¥'+(+r.cost||0).toLocaleString()+'</div>';
+  /* 8.181 出品形式（売値の上）。 */
+  var auc=(r.dpFmt==='auction');
+  h+='<div class="row"><label for="dpFmt">出品形式</label><select id="dpFmt"'+dis+'>'
+    +'<option value="fixed"'+(auc?'':' selected')+'>固定価格</option>'
+    +'<option value="auction"'+(auc?' selected':'')+'>オークション</option></select></div>';
+  if(!auc){
+    h+='<div class="row"><label for="dpPrice">売値</label><input type="number" id="dpPrice" inputmode="decimal" step="0.01" min="0" value="'+price.toFixed(2)+'"'+dis+'><span class="unit">$</span></div>';
+    h+='<div class="row"><label for="dpFloor">最低売値（オファーの自動拒否）</label><input type="number" id="dpFloor" inputmode="decimal" step="0.01" min="0" value="'+(+fl).toFixed(2)+'"'+dis+'><span class="unit">$</span></div>';
+    h+='<div class="note2" style="margin-top:0">推奨売値 $'+(+r.price||0).toFixed(2)+'・送料の重さ '+(+r.weight||0)+'g・仕入れ値 ¥'+(+r.cost||0).toLocaleString()+'</div>';
+  }else{
+    var B=dpBase(r), A=dpAucOf(r,B);
+    h+='<div class="row"><label for="dpAucStart">開始価格</label><input type="number" id="dpAucStart" inputmode="decimal" step="0.01" min="0" value="'+A.start.toFixed(2)+'"'+dis+'><span class="unit">$</span></div>';
+    h+='<div class="row"><label for="dpBin">即決価格（Buy It Now・任意）</label><input type="number" id="dpBin" inputmode="decimal" step="0.01" min="0" placeholder="なし" value="'+(A.bin>0?A.bin.toFixed(2):'')+'"'+dis+'><span class="unit">$</span></div>';
+    h+='<div class="note2" style="margin-top:0">即決価格は開始価格の30%増し（<b>$'+A.min.toFixed(2)+'</b>）以上（eBay の決まり）。空にすると付けません。</div>';
+    h+='<div class="row"><label for="dpDays">期間</label><select id="dpDays"'+dis+'>'
+      +DP_AUC_DAYS.map(function(n){ return '<option value="'+n+'"'+(n===A.days?' selected':'')+'>'+n+'日</option>'; }).join('')+'</select></div>';
+    h+='<div class="note2" style="margin-top:0">数量は <b>1</b>（オークションは1点だけ出品します'+((+r.qty>1)?('・入力の数量 '+(+r.qty)+' → 1'):'')+'）。'
+      +'ベストオファーと最低売値の自動拒否は使いません。最低落札価格（リザーブ）は付けません。<br>'
+      +'最低売値（赤字にならない額）$'+B.fl.toFixed(2)+'・売値 $'+B.price.toFixed(2)+'・推奨売値 $'+(+r.price||0).toFixed(2)
+      +'・送料の重さ '+(+r.weight||0)+'g・仕入れ値 ¥'+(+r.cost||0).toLocaleString()+'</div>';
+  }
   if(r.cat!=='139973')
     h+='<div class="rowv"><label for="dpOrigin">原産国</label><input type="text" id="dpOrigin" value="'+esc(String((r.specs||{}).origin||''))+'"'+dis+'></div>';
   h+='<div class="row"><label for="dpShip">送り方（配送ポリシー）</label><select id="dpShip"'+dis+'>'
@@ -10531,11 +10634,14 @@ function dpEditRender(){
     h+='</details>';
   }
   var iss=csvIssues(r).filter(function(x){ return x!=='Amazon優先'; });
+  if(!done)iss=iss.concat(dpAucIssues(r));       // 8.181 オークションの開始価格・即決価格
   var dup=done?null:csvDupListing(r), jl=done?null:csvJanLive(r);
   if(dup)iss.push('同じ商品・同じ状態の出品が eBay にあります（ItemID '+dup.itemId+'・数量 '+dup.qty+'）。新しく出さずに数量を増やしてください');
   else if(jl)iss.push('同じ JAN・同じ状態の行に ItemID があります（'+jl.itemId+'）');
   if(iss.length)h+='<div class="warn" style="margin-top:6px">⚠ '+iss.map(esc).join('<br>⚠ ')+'</div>';
-  if(done)h+='<div class="note2" style="margin-top:6px">この品は出品しました（ItemID <b>'+esc(done)+'</b>）。値段や数量の直しは、これまでどおり出品リスト・販売連携から行えます。</div>';
+  if(done&&auc)h+='<div class="note2" style="margin-top:6px">この品はオークションで出品しました（ItemID <b>'+esc(done)+'</b>・'+esc(dpAucBadgeText(r))+'）。'
+    +'終わったら出品リストに「落札」か「終了・未落札」と出ます（再出品は手で）。</div>';
+  else if(done)h+='<div class="note2" style="margin-top:6px">この品は出品しました（ItemID <b>'+esc(done)+'</b>）。値段や数量の直しは、これまでどおり出品リスト・販売連携から行えます。</div>';
   el.innerHTML=h;
   $('dpVerify').style.display=(done||iss.length)?'none':'';
   if(done)return;
@@ -10548,8 +10654,16 @@ function dpEditRender(){
     dpChanged(); csvSaveList();
   });
   $('dpTitle').addEventListener('change',function(){ try{ r.descHtml=csvDescFor(r); }catch(e){} csvSaveList(); dpEditRender(); });
-  $('dpPrice').addEventListener('change',function(){ r.dpPrice=Math.max(0,+this.value||0); dpChanged(); csvSaveList(); dpEditRender(); });
-  $('dpFloor').addEventListener('change',function(){ r.dpFloor=Math.max(0,+this.value||0); dpChanged(); csvSaveList(); dpEditRender(); });
+  $('dpFmt').addEventListener('change',function(){ r.dpFmt=(this.value==='auction')?'auction':'fixed'; dpChanged(); csvSaveList(); dpEditRender(); });
+  if($('dpPrice'))$('dpPrice').addEventListener('change',function(){ r.dpPrice=Math.max(0,+this.value||0); dpChanged(); csvSaveList(); dpEditRender(); });
+  if($('dpFloor'))$('dpFloor').addEventListener('change',function(){ r.dpFloor=Math.max(0,+this.value||0); dpChanged(); csvSaveList(); dpEditRender(); });
+  if($('dpAucStart'))$('dpAucStart').addEventListener('change',function(){ r.dpAucStart=Math.max(0,Math.round((+this.value||0)*100)/100); dpChanged(); csvSaveList(); dpEditRender(); });
+  if($('dpBin'))$('dpBin').addEventListener('change',function(){
+    var v=String(this.value||'').trim();
+    r.dpBin=(v===''||!(+v>0))?0:Math.round(+v*100)/100;      // 空＝付けない
+    dpChanged(); csvSaveList(); dpEditRender();
+  });
+  if($('dpDays'))$('dpDays').addEventListener('change',function(){ r.dpDays=+this.value||7; dpChanged(); csvSaveList(); dpEditRender(); });
   if($('dpOrigin'))$('dpOrigin').addEventListener('change',function(){
     var sp=r.specs=r.specs||{}; sp.origin=String(this.value||'').trim(); sp.originManual=true;
     try{ r.descHtml=csvDescFor(r); }catch(e){}
@@ -10569,9 +10683,11 @@ function dpVerifyGo(){
   var r=dpRow(); if(!r)return;
   var out=$('dpConfirm');
   if(!dp.pics.length){ out.innerHTML='<div class="warn">⚠ 写真を1枚以上入れてください。</div>'; return; }
+  var ai=dpAucIssues(r);
+  if(ai.length){ out.innerHTML='<div class="warn">⚠ '+ai.map(esc).join('<br>⚠ ')+'</div>'; return; }
   r.pics=dp.pics.map(function(p){ return { url:p.url, key:p.key||'', w:+p.w||0, h:+p.h||0 }; });
   var body={ sku:r.sku, jan:r.jan, asin:r.asin||'', cond:(r.condId===1000?'new':'used'),
-    qty:r.qty, cost_yen:r.cost, bought_on:r.boughtOn||jstToday(), weight_g:r.weight||0,
+    qty:(r.dpFmt==='auction')?1:r.qty, cost_yen:r.cost, bought_on:r.boughtOn||jstToday(), weight_g:r.weight||0,
     title_ja:r.titleJa||'', cols:dpCols(r), pics:r.pics.map(function(p){ return p.url; }) };
   dp.busy=true; $('dpVerify').disabled=true;
   out.innerHTML='<div class="note2">写真を eBay に預けて、出品できるか確かめています（まだ出品はしません）…</div>';
@@ -10609,8 +10725,7 @@ function dpConfirmRender(){
       +(i===0?';outline:2px solid var(--good)':'')+'">'; }).join('')+'</div>'
     +'<div>日本語名：'+esc(String(r.titleJa||''))+'</div>'
     +'<div>英語タイトル：<b>'+esc(String(o['*Title']||''))+'</b></div>'
-    +'<div>売値 <b>$'+(+o['*StartPrice']).toFixed(2)+'</b>'
-    +(o.MinimumBestOfferPrice?('・最低売値 $'+esc(o.MinimumBestOfferPrice)):'')+'・数量 '+esc(String(o['*Quantity']))+'</div>'
+    +dpConfirmPrice(o,v)
     +'<div>送り方 '+esc(String(o.ShippingProfileName||''))+'・カテゴリ '+esc(csvCatName(String(o['*Category'])))
     +'・状態 '+esc(CSV_COND_NAME[+o['*ConditionID']]||String(o['*ConditionID']))+'</div>'
     +'<div>手数料の見込み（出品手数料）$'+(+v.fee_total||0).toFixed(2)+(fees?('（'+fees+'）'):'')
@@ -10621,7 +10736,20 @@ function dpConfirmRender(){
   out.innerHTML=h;
   $('dpAddBtn').onclick=dpAddGo;
 }
-/* 「出品する」：AddFixedPriceItem。押せるのは確かめが通った下書きだけ。 */
+/* 8.181 確認の画面の値段の行。オークションは 形式・開始価格・即決価格・期間・数量・終わる日時（日本時間）。 */
+function dpConfirmPrice(o,v){
+  if(String(o['*Format'])==='Auction'){
+    var days=+o['*Duration']||7, bin=+o.BuyItNowPrice||0;
+    var end=(v&&v.end_est)||new Date(Date.now()+days*86400000).toISOString();
+    return '<div>形式 <b>オークション</b>・期間 <b>'+days+'日</b>・数量 1</div>'
+      +'<div>開始価格 <b>$'+(+o['*StartPrice']).toFixed(2)+'</b>・即決価格 '+(bin>0?('<b>$'+bin.toFixed(2)+'</b>'):'<b>なし</b>')+'</div>'
+      +'<div>終わる日時（日本時間）<b>'+esc(dpJstEnd(end))+'</b> ごろ'
+      +'<span class="note2" style="display:block;margin:0">いま「出品する」を押した場合（出品した時刻から'+days+'日）。ベストオファー・最低落札価格はありません。</span></div>';
+  }
+  return '<div>形式 固定価格・売値 <b>$'+(+o['*StartPrice']).toFixed(2)+'</b>'
+    +(o.MinimumBestOfferPrice?('・最低売値 $'+esc(o.MinimumBestOfferPrice)):'')+'・数量 '+esc(String(o['*Quantity']))+'</div>';
+}
+/* 「出品する」：AddFixedPriceItem（オークションは AddItem）。押せるのは確かめが通った下書きだけ。 */
 function dpAddGo(){
   var btn=$('dpAddBtn');
   if(dp.busy||!dp.draft)return;
@@ -10631,14 +10759,21 @@ function dpAddGo(){
     dp.busy=false;
     var res=$('dpResult');
     if(a&&a.ok&&a.item_id){
-      if(r){ r.itemId=String(a.item_id); r.uploadErr=''; r.listedAt=new Date().toISOString(); csvSaveList(); }
+      if(r){ r.itemId=String(a.item_id); r.uploadErr=''; r.listedAt=new Date().toISOString();
+        /* 8.181 オークション：終わる日時と様子を行に控える（出品リストの印）。 */
+        if(a.fmt==='auction'){ r.dpFmt='auction'; r.aucEnd=String(a.end_at||''); r.aucState=String(a.auc_state||'live'); r.aucResult=''; }
+        csvSaveList(); }
       dp.draft=null; dp.ver=null; $('dpConfirm').innerHTML='';
+      var aucDone=(a.fmt==='auction');
       res.innerHTML='<div style="border:2px solid var(--good);border-radius:6px;padding:8px;margin-top:8px">'
         +'✓ 出品しました'+(a.same?'（前に押したときに出品できていました）':'')
         +'<br>ItemID <b class="num">'+esc(String(a.item_id))+'</b>'
         +'<br><a href="'+esc(String(a.url||('https://www.ebay.com/itm/'+a.item_id)))+'" target="_blank" rel="noopener">eBay で見る</a>'
         +(a.warnings&&a.warnings.length?dpErrList(a.warnings,true):'')
-        +'<div class="note2">仕入れ値・仕入日・JAN・数量は pj に残しました。行は出品リストに残るので、値段や数量の直しはこれまでどおりできます。</div></div>';
+        +(aucDone?('<br>オークション・終わる日時（日本時間）<b>'+esc(dpJstEnd(a.end_at)||'—')+'</b>'
+          +'<div class="note2">仕入れ値・仕入日・JAN は pj に残しました。オークションは自動値下げ・売値の自動反映の対象外です。'
+          +'終わったら出品リストに「落札」か「終了・未落札」と出ます（再出品は手で）。</div></div>')
+          :'<div class="note2">仕入れ値・仕入日・JAN・数量は pj に残しました。行は出品リストに残るので、値段や数量の直しはこれまでどおりできます。</div></div>');
       dpEditRender();
       try{ csvRender(); }catch(e){}
       return;
@@ -11336,6 +11471,9 @@ function csvBadgeHtml(r){
   if(r.rows>1)badge+=b(r.rows+'行をまとめ','var(--mute)');
   /* 8.179 MW の小さい写真を拡大して使った行。 */
   if(csvPicUp(r))badge+=b('拡大','#6b4fa0');
+  /* 8.181 スマホで出品したオークション（終わる日時・落札・終了・未落札）。 */
+  var aSt=dpAucStateOf(r);
+  if(aSt)badge+=b(dpAucBadgeText(r),aSt==='sold'?'var(--good)':(aSt==='unsold'?'var(--bad)':(aSt==='ended'?'#8a6d00':'#2f6fb0')));
   return badge;
 }
 function csvPicUp(r){
@@ -11765,6 +11903,11 @@ var CSV_FILTERS=[
   /* 8.179 MW の小さい写真を拡大して使った行。 */
   { v:'picup',  label:'写真を拡大した行（MW の小さい写真）',
     f:function(r){ return csvPicUp(r); } },
+  /* 8.181 スマホで出品したオークション。 */
+  { v:'auction', label:'オークションの出品（スマホで出品）',
+    f:function(r){ return !!dpAucStateOf(r); } },
+  { v:'aucunsold', label:'オークション：終了・未落札（再出品は手で）',
+    f:function(r){ return dpAucStateOf(r)==='unsold'; } },
   { v:'ng',     label:'不備がある行だけ',
     f:function(r){ return csvIssues(r).length>0; } },
   { v:'origin', label:'原産国：既定値の行だけ',
@@ -36329,7 +36472,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v432';   // sw.js の const V と必ず同じ値にする
+var APP_V='v433';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
