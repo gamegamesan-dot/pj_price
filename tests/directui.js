@@ -89,8 +89,8 @@ console.log('=== ② JAN ===');
   ok(/読めませんでした/.test(bad.note)&&bad.n===0,'チェックデジットが合わない JAN では引かない（撮り直すか手で入れる案内）');
   await p.evaluate(()=>{ $('dpJan').value='4902370550467'; dpLookGo(); });
   await p.waitForTimeout(150);
-  const g=await p.evaluate(()=>({ big:$('dpJanBig').textContent, name:$('dpName').value, gram:$('dpGram').value, look:$('dpLook').textContent, n:window.__look.length }));
-  ok(g.big==='4 902370 550467','読んだ JAN を大きく出す');
+  const g=await p.evaluate(()=>({ big:!!$('dpJanBig'), jan:$('dpJan').value, name:$('dpName').value, gram:$('dpGram').value, look:$('dpLook').textContent, n:window.__look.length }));
+  ok(!g.big&&g.jan===''&&/JAN 4902370550467　ASIN B0DIRECT01/.test(g.look),'JAN は大きく出さず、引けたら入力欄を空にして ASIN の左に出す（8.189）');
   ok(g.n===1&&g.name==='テストのゲーム Switch'&&g.gram==='150','JAN → ASIN・商品名・重さ（空の欄だけ埋める）');
   ok(/B0DIRECT01/.test(g.look)&&/新品 ¥5,480/.test(g.look)&&/中古 ¥3,980/.test(g.look),'Amazon の最安値（新品／中古）を出す');
 }

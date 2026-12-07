@@ -485,10 +485,11 @@ body.staff #syncOnHandFix{display:none !important}
       <!-- 8.177 pj-sync 側の⚙の値（画面の⚙と食い違っていないか）。 -->
       <div class="note2" id="dpSrvNote" style="margin-top:2px"></div>
       <div class="cfgsub">① JAN</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <button class="btn primary" id="dpJanCam" style="flex:1 1 140px;padding:11px 4px">📷 バーコードを撮る</button>
-        <input type="text" id="dpJan" inputmode="numeric" autocomplete="off" placeholder="JAN を手で入れる" style="flex:1 1 140px;min-width:0">
-        <button class="btn" id="dpJanGo" style="flex:0 0 auto">引く</button>
+      <!-- 8.189 1行に［📷 JANを撮る］［JANを手で入れる］［🔍］。🔍 の読み上げ名は「引く」。 -->
+      <div id="dpJanRow" style="display:flex;gap:6px;flex-wrap:nowrap;align-items:stretch">
+        <button class="btn primary" id="dpJanCam" style="flex:0 0 auto;padding:11px 10px;white-space:nowrap">📷 JANを撮る</button>
+        <input type="text" id="dpJan" inputmode="numeric" autocomplete="off" placeholder="JANを手で入れる" style="flex:1 1 auto;min-width:0;width:0">
+        <button class="btn" id="dpJanGo" aria-label="引く" title="引く" style="flex:0 0 auto;min-width:48px;padding:9px 10px;font-size:18px;line-height:1">🔍</button>
       </div>
       <input type="file" id="dpJanFile" accept="image/*" capture="environment" style="display:none">
       <!-- 8.178 カメラを向けるだけで読む（映像はこの端末の中だけで読む・外へは送らない）。 -->
@@ -503,8 +504,7 @@ body.staff #syncOnHandFix{display:none !important}
         </div>
         <div class="note2" id="dpCamNote" style="margin-top:4px">バーコードを緑の枠に入れてください。</div>
       </div>
-      <div id="dpJanBig" class="num" style="font-size:26px;letter-spacing:2px;margin:6px 0 2px;word-break:break-all"></div>
-      <div class="note2" id="dpJanNote" style="margin-top:0"></div>
+      <div class="note2" id="dpJanNote" style="margin-top:4px"></div>
       <div class="note2" id="dpLook" style="margin-top:2px"></div>
       <div class="rowv"><label for="dpName">商品名（日本語）</label><input type="text" id="dpName" placeholder="見つからないときは手で入れる"></div>
       <!-- 8.180 eBay 用の英語タイトル（引けたら自動で作る・手で直せる）。 -->
@@ -10164,7 +10164,7 @@ function dpSave(){
   try{ lsSet(DP_KEY,JSON.stringify({ jan:dp.jan, look:dp.look, rowId:dp.rowId, pics:dp.pics,
     name:$('dpName').value, cost:$('dpCost').value, cond:$('dpCond').value, qty:$('dpQty').value,
     cat:$('dpCat').value, gram:$('dpGram').value, date:$('dpDate').value,
-    ten:$('dpTen').value, title:dp.title||null, lookedJan:dp.lookedJan||'',
+    ten:$('dpTen').value, title:dp.title||null, lookedJan:dp.lookedJan||'', janIn:$('dpJan').value,
     catNote:dp.catNote||null, catManualJan:dp.catManualJan||'' })); }catch(e){}
 }
 function dpLoad(){
@@ -10172,7 +10172,9 @@ function dpLoad(){
   if(!o||typeof o!=='object')return;
   dp.jan=String(o.jan||''); dp.look=o.look||null; dp.rowId=String(o.rowId||'');
   dp.pics=Array.isArray(o.pics)?o.pics.filter(function(p){ return p&&p.url; }).slice(0,DP_PICS_MAX):[];
-  $('dpJan').value=dp.jan; $('dpName').value=String(o.name||'');
+  /* 8.189 入力欄は、手で入れて引く前・引けなかったときだけ JAN が残る（読み取り・引けたあとは空）。 */
+  $('dpJan').value=(typeof o.janIn==='string')?o.janIn:((dp.look&&dp.look.found)?'':dp.jan);
+  $('dpName').value=String(o.name||'');
   $('dpCost').value=String(o.cost||''); if(o.cond)$('dpCond').value=String(o.cond);
   $('dpQty').value=String(o.qty||'1'); $('dpGram').value=String(o.gram||'');
   $('dpDate').value=String(o.date||'');
@@ -10195,7 +10197,7 @@ function dpShow(){
     /* 8.180 前の版で作った行は、行の英題を上の欄に写す。 */
     try{ var r0=dpRow(); if(!$('dpTen').value&&r0&&r0.titleEn){ $('dpTen').value=r0.titleEn; dpTenShow(); } }catch(e){} }
   if(!$('dpDate').value)$('dpDate').value=jstToday();
-  dpJanShow(); dpLookShow(); dpCatNoteShow(); dpPicRender(); dpEditRender();
+  dpLookShow(); dpCatNoteShow(); dpPicRender(); dpEditRender();
 }
 /* カテゴリの選択肢（出品リストの行と同じもの）。 */
 function dpCatOpts(keep){
@@ -10292,9 +10294,6 @@ function dpEan8Ok(code){
   return ((10-(sum%10))%10)===(+d.charAt(7));
 }
 function dpJanOk(code){ var d=String(code||''); return findEanOk(d)||dpEan8Ok(d); }
-function dpJanShow(){
-  $('dpJanBig').textContent=dp.jan?dp.jan.replace(/^(\d)(\d{6})(\d{6})$/,'$1 $2 $3'):'';
-}
 function dpJanNote(t,bad){ var el=$('dpJanNote'); el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
 /* 写真からバーコードを読む。BarcodeDetector（Android の Chrome など）→ 無ければ zxing。 */
 function dpJanFromFile(file){
@@ -10324,7 +10323,8 @@ function dpJanFromFile(file){
   }
   return viaZx();
 }
-function dpJanSet(code){
+/* 8.189 scan=true（カメラ・写真で読み取った）なら入力欄には入れない（空のまま）。手で入れた JAN は引けるまで欄に残す。 */
+function dpJanSet(code,scan){
   var d=String(code||'').replace(/\D/g,'');
   if(!dpJanOk(d)){
     dpJanNote('⚠ JAN（13桁か8桁）として読めませんでした'+(d?('（'+esc(d)+'）'):'')
@@ -10334,8 +10334,8 @@ function dpJanSet(code){
   /* 8.180 新しい JAN は、前の品の入力（商品名・英語タイトル・仕入れ値・写真・状態・数量・重さ）を初期値に戻す。
      前の品の行は出品リストに残す（この欄とのつながりだけ外す）。 */
   if(d!==dp.jan){ dp.look=null; dp.draft=null; dp.ver=null; if(dp.jan)dpClearItem(); }
-  dp.jan=d; $('dpJan').value=d;
-  dpJanShow(); dpSave();
+  dp.jan=d; $('dpJan').value=scan?'':d;
+  dpLookShow(); dpSave();
   return true;
 }
 function dpClearItem(){
@@ -10422,7 +10422,7 @@ var dpTitleBusy=false;
 function dpTitleGo(auto){
   if(dpTitleBusy)return Promise.resolve();
   var name=String($('dpName').value||'').trim();
-  if(!dpJanOk(dp.jan)){ if(!auto)$('dpTenSrc').textContent='先に JAN を入れて「引く」を押してください。'; return Promise.resolve(); }
+  if(!dpJanOk(dp.jan)){ if(!auto)$('dpTenSrc').textContent='先に JAN を入れて 🔍（引く）を押してください。'; return Promise.resolve(); }
   if(!name){ if(!auto)$('dpTenSrc').textContent='先に商品名（日本語）を入れてください。'; return Promise.resolve(); }
   if(!String($('csvTitleApi').value||'').trim()){ $('dpTenSrc').textContent='⚠ ⚙の「英語タイトル生成のURL」が空です。英語タイトルを手で入れてください。'; return Promise.resolve(); }
   var t=dpTmpRow(), jan=dp.jan;
@@ -10450,14 +10450,21 @@ function dpTitleGo(auto){
 }
 function dpLookShow(){
   var el=$('dpLook'), L=dp.look;
-  if(!L){ el.innerHTML=''; return; }
+  /* 8.189 JAN は大きく出さず、ASIN の左（引けなかったときは「見つかりませんでした」の下）に同じ大きさで出す。 */
+  var janT=dp.jan?('JAN '+esc(dp.jan)):'';
+  if(!L){
+    /* 読み取ったが、まだ引けていない（通信の失敗など）：入力欄が空なら、ここに JAN を出す（2か所に出さない）。 */
+    var inD=String(($('dpJan')||{}).value||'').replace(/\D/g,'');
+    el.innerHTML=(janT&&inD!==dp.jan)?janT:''; return;
+  }
   if(!L.found){
     el.innerHTML='<span style="color:var(--bad)">Amazon のカタログで見つかりませんでした</span>'
-      +(L.why?('（'+esc(L.why)+'）'):'')+'。商品名を手で入れてください。';
+      +(L.why?('（'+esc(L.why)+'）'):'')+'。商品名を手で入れてください。'
+      +(janT?('<br>'+janT):'');
     return;
   }
   function yen(x){ return (x&&+x.low>0)?('¥'+Math.round(+x.low).toLocaleString()):'—'; }
-  el.innerHTML='<b>'+esc(String(L.name||''))+'</b><br>ASIN '+esc(String(L.asin||''))
+  el.innerHTML='<b>'+esc(String(L.name||''))+'</b><br>'+(janT?(janT+'　'):'')+'ASIN '+esc(String(L.asin||''))
     +'　重さ '+(+L.gram>0?(Math.round(+L.gram)+'g'):'—')
     +'<br>Amazon の最安値：新品 '+yen((L.low||{}).new)+'／中古 '+yen((L.low||{}).used);
 }
@@ -10489,7 +10496,7 @@ function dpSrvShow(st,at){
   var scr=!!($('ebayDirectOn')&&$('ebayDirectOn').checked);
   if((v===true)===scr){ el.innerHTML='pj-sync の設定：<b>'+dpSrvText(v)+'</b>（画面の⚙と同じ）'; el.style.color=''; return; }
   el.innerHTML='⚠ pj-sync の設定：<b>'+dpSrvText(v)+'</b>（画面の⚙は'+(scr?'入':'切')+'）'
-    +(at?('・pj-sync の保存 '+esc(jstText(at))):'')+'。「引く」を押すと送り直します。';
+    +(at?('・pj-sync の保存 '+esc(jstText(at))):'')+'。🔍（引く）を押すと送り直します。';
   el.style.color='var(--bad)';
 }
 function dpSrvCheck(){
@@ -10511,9 +10518,12 @@ function dpSrvFix(){
       return !!(d&&d.ok===true&&d.settings&&d.settings.ebayDirectOn===true);
     })['catch'](function(){ return false; });
 }
-function dpLookGo(){
-  var d=String($('dpJan').value||'').replace(/\D/g,'');
-  if(!dpJanSet(d))return;
+/* 8.189 code（読み取った JAN）を渡したときは入力欄を使わない。🔍・Enter・13桁そろったときは入力欄から（空ならいまの JAN を引き直す）。 */
+function dpLookGo(code){
+  var scan=(typeof code==='string');
+  var d=String(scan?code:($('dpJan').value||'')).replace(/\D/g,'');
+  if(!scan&&!d&&dp.jan)d=dp.jan;
+  if(!dpJanSet(d,scan||!String($('dpJan').value||'').trim()))return;
   if(!syncUrl()||!syncApiKey()){ dpJanNote('⚙の pj-sync の URL とキーを入れてください。',1); return; }
   dpJanNote('Amazon のカタログを引いています…');
   var scrOn=!!($('ebayDirectOn')&&$('ebayDirectOn').checked);
@@ -10550,6 +10560,8 @@ function dpLookGo(){
       if(!String($('dpName').value||'').trim()||dp.lookedJan!==d)$('dpName').value=String(L.name||'');
       if((!String($('dpGram').value||'').trim()||dp.lookedJan!==d)&&+L.gram>0)$('dpGram').value=String(Math.round(+L.gram));
       dpJanNote('見つかりました。仕入れ値と写真を入れてください。');
+      /* 8.189 引けたら入力欄を空に戻す（JAN は ASIN の左に出す）。引いているあいだに別の JAN を打ち始めていたら消さない。 */
+      if(String($('dpJan').value||'').replace(/\D/g,'')===d)$('dpJan').value='';
       dpCatAuto(L,d);                             // 8.187 カテゴリの初期値（Amazon の分類から）
     }else dpJanNote('Amazon で見つかりませんでした。<b>商品名（日本語）を手で入れて「英語タイトルを作る」</b>を押してください。',1);
     dp.lookedJan=d;
@@ -10727,7 +10739,7 @@ function dpBuildRow(){
   var code=$('dpCond').value||'N';
   var cat=String($('dpCat').value||'');
   var gram=Math.max(0,Math.floor(+$('dpGram').value||0));
-  if(!dpJanOk(jan))return 'JAN を読み取るか、手で入れて「引く」を押してください';
+  if(!dpJanOk(jan))return 'JAN を読み取るか、手で入れて 🔍（引く）を押してください';
   if(!name)return '商品名を入れてください';
   if(!(cost>0))return '仕入れ値（税込）を入れてください';
   if(!(qty>=1&&qty<=99))return '数量は1〜99にしてください';
@@ -11294,10 +11306,10 @@ function dpReset(){
   ['dpJan','dpName','dpCost','dpGram','dpTen'].forEach(function(id){ $(id).value=''; });
   $('dpQty').value='1'; $('dpCond').value='N'; $('dpDate').value=jstToday();
   ['dpConfirm','dpResult','dpMakeNote','dpPicNote','dpLook'].forEach(function(id){ $(id).innerHTML=''; });
-  dpJanNote(''); dpJanShow(); dpTenShow(); dpPicRender(); dpEditRender(); dpSave();
+  dpJanNote(''); dpTenShow(); dpPicRender(); dpEditRender(); dpSave();
 }
 /* ===== 8.178（カジの依頼）カメラを向けるだけで JAN を読む =====
-   「📷 バーコードを撮る」→ 画面の中に背面カメラの映像と読み取り枠 → 映ったら自動で読む。
+   「📷 JANを撮る」（8.189 までは「📷 バーコードを撮る」）→ 画面の中に背面カメラの映像と読み取り枠 → 映ったら自動で読む。
    ・読み取り：BarcodeDetector（EAN-13／EAN-8／UPC-A に対応している端末）→ 無ければ @zxing/browser（版を固定・findZxLoad）。
      どちらもこの端末の中で読む（映像を外へ送らない）
    ・同じ値を2回続けて読めたら確定。チェックデジットが合わない値は捨てる。UPC-A（12桁）は先頭に0を付けて EAN-13 に
@@ -11351,7 +11363,7 @@ function dpCamDone(j){
   try{ if(navigator.vibrate)navigator.vibrate(80); }catch(e){}
   dpCamBeep();
   dpCamStop();
-  if(dpJanSet(j)){ dpJanNote('読み取りました。'); dpLookGo(); }
+  if(dpJanSet(j,true)){ dpJanNote('読み取りました。'); dpLookGo(j); }
 }
 function dpCamHit(raw){
   if(!dpCam.on)return;
@@ -11369,7 +11381,7 @@ function dpCamDenied(m){
     +'Android：アドレスバーの鍵のマーク →「権限」→「カメラ」を許可。';
   dpCamStop();
   dpJanNote('⚠ カメラを使えませんでした'+(m?('（'+esc(m)+'）'):'')+'。<br>'+how
-    +'<br>そのあいだは <b>JAN を手で入れて「引く」</b>を押してください。',1);
+    +'<br>そのあいだは <b>JAN を手で入れて 🔍（引く）</b>を押してください。',1);
   try{ $('dpJan').focus(); }catch(e){}
 }
 function dpCamStart(){
@@ -11449,7 +11461,7 @@ function dpCamLoop(v){
   return useZx();
 }
 $('dpJanCam').onclick=function(){ dpCamStart(); return false; };
-$('dpCamClose').onclick=function(){ dpCamStop(); dpJanNote('カメラを閉じました。JAN を手で入れて「引く」でも探せます。'); try{ $('dpJan').focus(); }catch(e){} return false; };
+$('dpCamClose').onclick=function(){ dpCamStop(); dpJanNote('カメラを閉じました。JAN を手で入れて 🔍（引く）でも探せます。'); try{ $('dpJan').focus(); }catch(e){} return false; };
 $('dpTorch').onclick=function(){
   if(!dpCam.track)return false;
   dpCam.torch=!dpCam.torch;
@@ -11466,12 +11478,12 @@ $('dpJanFile').addEventListener('change',function(){
   if(!f)return;
   dpJanNote('バーコードを読んでいます…');
   dpJanFromFile(f).then(function(code){
-    if(dpJanSet(code)){ dpJanNote('読み取りました。'); dpLookGo(); }
+    if(dpJanSet(code,true)){ dpJanNote('読み取りました。'); dpLookGo(String(code||'').replace(/\D/g,'')); }
   })['catch'](function(){
     dpJanNote('⚠ バーコードを読めませんでした。バーコードを大きく、まっすぐ撮り直すか、手で入れてください。',1);
   });
 });
-$('dpJanGo').onclick=dpLookGo;
+$('dpJanGo').onclick=function(){ dpLookGo(); return false; };
 /* 8.180 JAN が13桁そろったら（チェックデジットが合えば）「引く」を押さなくても引く。 */
 $('dpJan').addEventListener('input',function(){
   var d=String(this.value||'').replace(/\D/g,'');
@@ -38203,7 +38215,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v440';   // sw.js の const V と必ず同じ値にする
+var APP_V='v441';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

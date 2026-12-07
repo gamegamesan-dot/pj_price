@@ -1,6 +1,6 @@
 /* 画面：スマホで出品の JAN を、カメラを向けるだけで読む（8.178）
 
-   ・「📷 バーコードを撮る」→ 画面の中に背面カメラの映像と読み取り枠
+   ・「📷 JANを撮る」（8.189 までは「📷 バーコードを撮る」）→ 画面の中に背面カメラの映像と読み取り枠
    ・BarcodeDetector（EAN-13／EAN-8／UPC-A に対応）→ 無ければ @zxing/browser（この端末の中で読む）
    ・同じ値を2回続けて読めたら確定・チェックデジットが合わない値は捨てる・UPC-A は EAN-13 に
    ・確定したら振動・短い音 → カメラを止める → JAN 欄に入れて「引く」
@@ -70,7 +70,7 @@ console.log('=== ① 読み取りの決まり ===');
   ok(t.junk==='','数字でないものは捨てる');
 }
 
-console.log('=== ② 「📷 バーコードを撮る」→ 画面の中にカメラ・同じ値を2回で確定 → 知らせて止めて「引く」===');
+console.log('=== ② 「📷 JANを撮る」→ 画面の中にカメラ・同じ値を2回で確定 → 知らせて止めて「引く」===');
 {
   await p.evaluate(()=>{ window.__net=[]; window.__seq=['4589889290919','4589889290918','4902370550467','4589889290918','4589889290918']; $('dpJanCam').click(); });
   await p.waitForTimeout(80);
@@ -78,11 +78,12 @@ console.log('=== ② 「📷 バーコードを撮る」→ 画面の中にカ�
   ok(mid.box===''&&mid.frame&&mid.pl,'★画面の中に映像と読み取り枠を出す（iPhone 用に playsinline）');
   ok(mid.gum&&mid.gum.video.facingMode.ideal==='environment'&&mid.gum.audio===false,'背面カメラ・音は取らない');
   await p.waitForTimeout(600);
-  const t=await p.evaluate(()=>({ jan:$('dpJan').value, look:window.__look.slice(), stops:window.__stops, box:$('dpCamBox').style.display,
+  const t=await p.evaluate(()=>({ jan:$('dpJan').value, dj:dp.jan, lk:$('dpLook').textContent, look:window.__look.slice(), stops:window.__stops, box:$('dpCamBox').style.display,
     src:$('dpVideo').srcObject, vib:window.__vib.slice(), beep:window.__beep, fmt:window.__fmt, on:dpCam.on, name:$('dpName').value }));
   console.log('   '+JSON.stringify({ jan:t.jan, look:t.look, stops:t.stops, vib:t.vib, beep:t.beep }));
   ok(t.fmt.join()==='ean_13,ean_8,upc_a','BarcodeDetector は EAN-13・EAN-8・UPC-A');
-  ok(t.jan==='4589889290918'&&t.look.length===1&&t.look[0]==='4589889290918','★★★同じ値を2回続けて読めたら確定し、JAN 欄に入れて「引く」（誤読・別の値1回では決めない）');
+  ok(t.dj==='4589889290918'&&t.look.length===1&&t.look[0]==='4589889290918','★★★同じ値を2回続けて読めたら確定して引く（誤読・別の値1回では決めない）');
+  ok(t.jan===''&&/JAN 4589889290918/.test(t.lk),'★★読み取った JAN は入力欄に入れず（空のまま）、引けた欄に出す（8.189）');
   ok(t.vib[0]===80&&t.beep===1,'★振動（対応端末だけ）と短い音で知らせる');
   ok(t.stops>=1&&t.box==='none'&&t.src===null&&!t.on,'★★★読んだらカメラを止めて閉じる');
   ok(t.name==='カメラで読んだ品','そのまま引けて、商品名が入る');
@@ -140,7 +141,7 @@ console.log('=== ④ 許可が無いとき ===');
   await p.evaluate(()=>{ window.__gumErr=null; window.__look=[]; $('dpJan').value='4589889290918'; dpLookGo(); });
   await p.waitForTimeout(200);
   const m=await p.evaluate(()=>window.__look.slice());
-  ok(m.length===1&&m[0]==='4589889290918','★手入力＋「引く」は今までどおり');
+  ok(m.length===1&&m[0]==='4589889290918','★手入力＋🔍（引く）は今までどおり');
 }
 
 console.log('=== ⑤ BarcodeDetector が無い端末（iPhone）は @zxing/browser で映像から読む ===');
