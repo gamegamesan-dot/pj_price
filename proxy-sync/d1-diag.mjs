@@ -1098,6 +1098,55 @@ export function catFindKickSql(v, now) {
   return qs.length ? ("INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','" + qs.join("|").replace(/'/g, "''") + "','" + t + "') "
     + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at") : "";
 }
+/* ===== 8.194（カジの報告）英題の言語・相場の未調査（読むだけ）=====
+   英題の言語の判定は画面（index.html の csvLangOf）と同じ言葉の表。ログは件数と JAN の下4桁・ItemID だけ（商品名は出さない）。 */
+export const LANG_EN = /英語版|英語パッケージ|アジア版|北米版|ＵＳ版|US版|English\s*(?:ver|version|edition|版)|\bEnglish\b|\bAsia(?:n)?\s*(?:ver|version|edition)/i;
+export const LANG_FOREIGN = /中国語版|中文版|繁体字|簡体字|韓国版|韓国語版|海外版|輸入版|欧州版|EU版|\bimport\b/i;
+export function langOf(name, note, jan) {
+  const t = String(name || "") + " " + String(note || "");
+  if (LANG_EN.test(t)) return "en";
+  if (LANG_FOREIGN.test(t)) return "foreign";
+  const j = String(jan || "").replace(/\D/g, "");
+  if (j.length === 13 && !/^(45|49)/.test(j)) return "foreign";
+  return "";
+}
+export const Q_LANG = "SELECT i.ebay_sku AS sku, i.ebay_item_id AS item, i.title AS title, COALESCE(i.ebay_qty,0) AS qty,"
+  + " (SELECT s.name FROM mw_stock s WHERE s.jan = substr(i.ebay_sku,3,13) ORDER BY s.pick DESC, s.gone_at IS NULL DESC LIMIT 1) AS name,"
+  + " (SELECT s.note FROM mw_stock s WHERE s.jan = substr(i.ebay_sku,3,13) ORDER BY s.pick DESC, s.gone_at IS NULL DESC LIMIT 1) AS note"
+  + " FROM items i WHERE i.ebay_sku LIKE 'W-%' AND COALESCE(i.ebay_item_id,'')<>''";
+export function langSummary(rows) {
+  const o = { n: 0, en: 0, foreign: 0, bad: [], badLive: 0, badJanOnly: 0 };
+  for (const r of rows || []) {
+    o.n++;
+    const jan = String(r.sku || "").slice(2, 15);
+    const lg = langOf(r.name, r.note, jan);
+    if (!lg) continue;
+    o[lg]++;
+    if (/\bJapanese Ver\./.test(String(r.title || ""))) {
+      const janOnly = !langOf(r.name, r.note, "");
+      o.bad.push({ jan4: jan.slice(-4), item: String(r.item || ""), lg, qty: Number(r.qty) || 0, janOnly });
+      if (Number(r.qty) > 0) o.badLive++;
+      if (janOnly) o.badJanOnly++;
+    }
+  }
+  return o;
+}
+export function langText(o) {
+  const out = ["W- の出品 " + o.n + "件のうち、日本版でないと判定した品 " + (o.en + o.foreign) + "件（英語版・アジア版 " + o.en + "・ほかの海外の版 " + o.foreign + "）",
+    "うち eBay の英題が「Japanese Ver.」のまま（Revise が要る）：" + o.bad.length + "件（数量1以上 " + o.badLive + "・JAN だけで日本版でないと判定 " + o.badJanOnly + "）"];
+  for (const b of o.bad.slice(0, 60)) out.push("  JAN …" + clean(b.jan4, 4) + "　ItemID " + clean(b.item, 14) + "　" + (b.lg === "en" ? "英語版" : "海外の版") + (b.janOnly ? "（JAN から）" : "") + "　数量 " + b.qty);
+  return out;
+}
+/* 相場の未調査が減らない件：候補（代表・生きている・新品）の相場の控えの状態と、最近の相場調べの回。 */
+export const Q_MKT = {
+  state: "SELECT CASE WHEN m.jan IS NULL THEN 'never' WHEN COALESCE(m.err,'')<>'' THEN 'err' WHEN m.checked_at < ?1 THEN 'stale' ELSE 'fresh' END AS k,"
+    + " CASE WHEN (SELECT COUNT(*) FROM mw_img g WHERE g.jan = s.jan AND g.ok = 1) > 0 THEN 1 ELSE 0 END AS pics, COUNT(*) AS n"
+    + " FROM mw_stock s LEFT JOIN mw_market m ON m.jan = s.jan WHERE s.gone_at IS NULL AND s.pick = 1 AND s.cond = '新品' GROUP BY k, pics",
+  errs: "SELECT m.err AS err, COUNT(*) AS n FROM mw_stock s JOIN mw_market m ON m.jan = s.jan WHERE s.gone_at IS NULL AND s.pick = 1 AND COALESCE(m.err,'')<>'' GROUP BY m.err ORDER BY n DESC LIMIT 10",
+  runs: "SELECT at, asked, done, hit, none, failed, left_n, note FROM mw_mkt_runs ORDER BY rowid DESC LIMIT 10",
+  dup: "SELECT COUNT(*) AS n FROM (SELECT jan FROM mw_stock WHERE gone_at IS NULL AND pick = 1 GROUP BY jan HAVING COUNT(*) > 1)",
+};
+
 export const Q_CAT_FIND = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('cat.find.kick','cat.find.last')";
 export function catFindText(v) {
   let o = {};
@@ -1304,6 +1353,32 @@ async function main() {
         : ("印を置けませんでした（終了コード " + r.status + "）"));
       if (r.status !== 0) process.exit(1);
     }
+  }
+  if (args.includes("--game-lang")) {
+    console.log("\n=== 8.194 英題の言語（英語版なのに Japanese Ver. など・読むだけ・eBay は変えない）===");
+    const r = runJson(how, db, local, Q_LANG);
+    if (!r.ok) console.log("読めませんでした：" + clean(r.err, 200));
+    else for (const line of langText(langSummary(r.rows))) console.log(line);
+  }
+  if (args.includes("--mw-mkt")) {
+    console.log("\n=== 8.194 MW 候補の相場の控え（未調査が減らない件・読むだけ）===");
+    const old = new Date(Date.now() - 7 * 86400000).toISOString();
+    const st = runJson(how, db, local, Q_MKT.state.replace("?1", "'" + old + "'"));
+    if (!st.ok) console.log("読めませんでした：" + clean(st.err, 200));
+    else {
+      const c = {}; for (const x of st.rows || []) c[x.k + (x.pics ? "+写真" : "")] = Number(x.n) || 0;
+      console.log("代表の行（生きている・新品・条件の絞り込み前）：一度も調べていない " + ((c.never || 0) + (c["never+写真"] || 0))
+        + "（うち写真あり " + (c["never+写真"] || 0) + "）／7日より古い " + ((c.stale || 0) + (c["stale+写真"] || 0))
+        + "（うち写真あり " + (c["stale+写真"] || 0) + "）／調べられなかった " + ((c.err || 0) + (c["err+写真"] || 0))
+        + "／新しい " + ((c.fresh || 0) + (c["fresh+写真"] || 0)));
+    }
+    const er = runJson(how, db, local, Q_MKT.errs);
+    if (er.ok) for (const x of er.rows || []) console.log("  調べられなかった理由 " + clean(x.err, 40) + "：" + x.n + "件");
+    const dp = runJson(how, db, local, Q_MKT.dup);
+    if (dp.ok) console.log("代表が2行ある JAN：" + (((dp.rows || [])[0] || {}).n || 0) + "件");
+    const rn = runJson(how, db, local, Q_MKT.runs);
+    if (rn.ok) for (const x of rn.rows || []) console.log("  " + clean(x.at, 19) + " 頼んだ " + x.asked + "・調べた " + x.done + "・相場あり " + x.hit
+      + "・なし " + x.none + "・失敗 " + x.failed + "・残り " + x.left_n + "　" + clean(x.note, 60));
   }
   if (args.includes("--mw-zero")) {
     console.log("\n=== 8.192 MW 無在庫（W-）の数量0の出品（読むだけ・eBay は変えない）===");

@@ -26936,18 +26936,35 @@ async function mwMarketRun(env, body) {
           AND (m.checked_at IS NULL
                OR (COALESCE(m.err,'')='' AND m.checked_at < ?${q.bind.length + 1})
                OR (COALESCE(m.err,'')<>'' AND m.checked_at < ?${q.bind.length + 2}))
-        ORDER BY pics_ok > 0 DESC, COALESCE(m.checked_at,'') ASC, s.jan ASC`)
+        ORDER BY (m.checked_at IS NULL) DESC, pics_ok > 0 DESC, COALESCE(m.checked_at,'') ASC, s.jan ASC`)
       .bind(...q.bind, okOld, errOld).all();
-    const all = (pick && pick.results) || [];
+    /* 8.194（カジの報告）未調査（相場の控えが無い）74件が、2回押しても減らなかった。
+       ・前は「写真がある行」を先にしていたので、写真があって7日より古い行（取り直し）が
+         1回の件数（120件）より多いと、**一度も調べていない行に毎回届かなかった**
+         → 一度も調べていない行をいちばん先に（その中で写真がある行を先に）
+       ・同じ JAN が2行（代表が2つ）あっても1回だけ調べる
+       ・1件でエラー（例外）が出ても止めず、その行を err（理由つき）にして次へ。
+         書き込みは20件ごと（途中で止まっても、調べた分は残る。前は最後に1回だけ書いていた） */
+    const all = [], seenJan = new Set();
+    for (const x of (pick && pick.results) || []) {
+      if (seenJan.has(x.jan)) continue;
+      seenJan.add(x.jan); all.push(x);
+    }
     res.asked = all.length;
+    res.never = all.filter((x) => !x.checked_at).length;
     const t0 = Date.now();
-    const stmts = [];
+    let stmts = [];
+    const flush = async () => { const s0 = stmts; stmts = []; if (s0.length) await runBatch(env, run, s0); };
     for (const row of all) {
       if (res.done >= limit) { res.stopped = "limit"; break; }
       if (Date.now() - t0 > MW_MKT_DEADLINE_MS) { res.stopped = "time"; break; }
       if (res.done) await sleep(MW_MKT_GAP_MS);
-      const g = await mwMktOne(env, run, row.jan);
+      let g;
+      try { g = await mwMktOne(env, run, row.jan); }
+      catch (e) { g = { ok: false, err: "exception: " + String((e && e.message) || e).slice(0, 80) }; }
       res.done++; res.calls++;
+      if (!row.checked_at) res.never_done = (res.never_done || 0) + 1;
+      if (stmts.length >= 20) await flush();
       const at = nowIso();
       if (!g.ok) {
         res.failed++;
@@ -26974,15 +26991,17 @@ async function mwMarketRun(env, body) {
         .bind(row.jan, g.n, g.n_new, g.low, g.low_item, g.low_ship, g.low_any,
               g.cur, g.title, g.item_id, g.item_url, g.no_ship, at));
     }
-    await runBatch(env, run, stmts);
+    await flush();
     res.left = Math.max(0, res.asked - res.done);
+    res.never_left = Math.max(0, res.never - (res.never_done || 0));
     await env.DB.prepare(
       `INSERT INTO mw_mkt_runs (at,asked,done,hit,none,failed,left_n,note,created_at)
        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?1)`)
       .bind(nowIso(), res.asked, res.done, res.hit, res.none, res.failed, res.left,
             ("止まった理由 " + (res.stopped || "すべて")).slice(0, 300)).run();
     run.notes.push("MW相場：調べた " + res.done + "件／相場あり " + res.hit
-      + "／相場なし " + res.none + "／失敗 " + res.failed + "／残り " + res.left);
+      + "／相場なし " + res.none + "／失敗 " + res.failed + "／残り " + res.left
+      + "（一度も調べていない 残り " + res.never_left + "）");
     res.ok = true;
   } catch (e) {
     run.errors++; run.notes.push("mw-market: " + String((e && e.message) || e));

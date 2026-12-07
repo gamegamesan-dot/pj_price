@@ -1058,6 +1058,8 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" id="csvBaseLowNote" style="margin-top:0"></div>
 
       <div class="note2" id="csvExportNote"></div>
+      <!-- 8.194 英題の言語（英語版なのに Japanese Ver. など）の直しと、出品済みで Revise が要る行。 -->
+      <div class="note2" id="csvLangNote" style="display:none"></div>
       <!-- 8.93 同じ JAN・同じ区分で eBay に2つ以上出ている行（重複出品の恐れ）。 -->
       <div id="csvJanDup"></div>
       <!-- 8.191 API で出品済みの品と同じ商品で、まだ出品していない行（作りかけ）。 -->
@@ -6783,7 +6785,30 @@ function titleWithJp(body,dropped){
      ＝80字を超えるときは **Japanese Ver. を Japan Import より先に削る**（カジの指示・入るときは両方）
    ・New は新品（opt.isNew）のときだけ、入るときだけ一番後ろに
    ・宣伝の言葉・記号の飾り・全部大文字は shared/titlefit.js の tidy で直す */
-var GAME_JP_VER='Japanese Ver.';
+var GAME_JP_VER='Japanese Ver.', GAME_EN_VER='English Ver.';
+/* ===== 8.194（カジの報告）英題の言語 =====
+   MW の商品名に「英語版」とある MLB The Show 25（PS5）の英題が「Japanese Ver.」になった。
+   商品名（日本語）・MW の備考・JAN から、日本版かどうかを決める（推測で日本版以外にしない）：
+     'en'      … 英語版／アジア版／English／北米版／US版 などの言葉がある → English Ver.
+     'foreign' … 中国語版・韓国版・海外版・輸入版の言葉がある、または JAN が日本（45・49）でない → 版の言葉を付けない
+     ''        … どれも無い（今までどおり Japanese Ver.）
+   Item specifics の Region Code は '' のときだけ NTSC-J (Japan)。日本版でない行は空にする（地域を推測で入れない）。 */
+var GAME_LANG_EN=/英語版|英語パッケージ|アジア版|北米版|ＵＳ版|US版|English\s*(?:ver|version|edition|版)|\bEnglish\b|\bAsia(?:n)?\s*(?:ver|version|edition)/i;
+var GAME_LANG_FOREIGN=/中国語版|中文版|繁体字|簡体字|韓国版|韓国語版|海外版|輸入版|欧州版|EU版|\bimport\b/i;
+function csvMwNoteOf(r){
+  if(String((r||{}).mwNote||''))return String(r.mwNote);
+  try{ var j=String((r||{}).jan||''); if(j&&typeof mwRows!=='undefined'&&mwRows)for(var i=0;i<mwRows.length;i++)if(String(mwRows[i].jan)===j)return String(mwRows[i].note||''); }catch(e){}
+  return '';
+}
+function csvLangOf(r){
+  r=r||{};
+  var txt=[r.titleJa,r.mwName,csvMwNoteOf(r)].map(function(x){ return String(x||''); }).join(' ');
+  if(GAME_LANG_EN.test(txt))return 'en';
+  if(GAME_LANG_FOREIGN.test(txt))return 'foreign';
+  var j=String(r.jan||'').replace(/\D/g,'');
+  if(j.length===13&&!/^(45|49)/.test(j))return 'foreign';
+  return '';
+}
 function gameTitleFrom(used, platform, name, cartOnly, opt){
   opt=opt||{};
   var TF=PJ_TITLEFIT;
@@ -6806,7 +6831,13 @@ function gameTitleFrom(used, platform, name, cartOnly, opt){
   }
   var out=titleWithJp(body,dropped);
   /* 8.108 Japanese Ver.：入るときだけ（産地の語は落とさない） */
-  if(opt.jpVer!==false&&!/\b(ver\.?|version|edition|japan(ese)?)\b/i.test(short)){
+  /* 8.194 日本版でない（英語版・アジア版など）ときは English Ver.／どの言葉の版か分からない海外の版は付けない。 */
+  if(opt.lang==='en'&&!/\b(ver\.?|version|edition|english)\b/i.test(short)){
+    ver=GAME_EN_VER;
+    var e2=join(short), e1=titleJpTail(body), et=e2+' '+e1.tail;
+    if(e1.tail&&et.length<=TITLE_MAX)out={ text:et, dropped:out.dropped };
+    else ver='';
+  }else if(!opt.lang&&opt.jpVer!==false&&!/\b(ver\.?|version|edition|japan(ese)?)\b/i.test(short)){
     ver=GAME_JP_VER;
     /* titleJpTail は Japanese を見ると Import だけにするので、ここでは本体の産地の語
        （Japan Import／Japan）をそのまま後ろに付け直す */
@@ -10428,7 +10459,7 @@ function dpTitleFinal(t){
       var ed=dpEditionOf(t.titleJa);
       if(ed&&!/\b(edition|limited|standard|regular|deluxe|collector'?s|premium)\b/i.test(nm))nm=nm+' '+ed;
       var p=csvPlatOf(t);
-      txt=gameTitleFrom(used,p?p.title:'',nm,false,{ isNew:false }).text;
+      txt=gameTitleFrom(used,p?p.title:'',nm,false,{ isNew:false, lang:csvLangOf(t) }).text;
     }else txt=t.titleEn;
   }else{
     txt=String(t.titleEn||'').trim()?figTitleFrom(used,csvFigParts(t),false,{ isNew:false }).text:'';
@@ -14957,7 +14988,40 @@ $('csvSteps').addEventListener('click',function(e){
   el.scrollIntoView({block:'center'});
   if(el.tagName==='BUTTON')el.focus({preventScroll:true});
 });
+/* 8.194 前に作った英題の言語を直す（ゲームの行）。
+   ・まだ出品していない行：「Japanese Ver.」→ 英語版なら「English Ver.」・ほかの海外の版なら外す（英題のほかの部分は変えない）
+   ・出品済みの行（ItemID あり）：eBay の英題は変えない（数えて知らせる＝Revise が要る）
+   返り：{ en, foreign, fixed, listed:[行] }（出品リストのゲームの行で、日本版でないと判定した行の数） */
+function csvLangFixAll(){
+  var o={ en:0, foreign:0, fixed:0, listed:[] };
+  csvList.forEach(function(r){
+    if(String(r.cat||'')!=='139973')return;
+    var lg=csvLangOf(r); if(!lg)return;
+    o[lg]++;
+    var t=String(r.titleEn||'');
+    if(!/\bJapanese Ver\./.test(t))return;
+    if(String(r.itemId||'').trim()){ o.listed.push(r); return; }
+    r.titleEn=(lg==='en')?t.replace(/\bJapanese Ver\./,GAME_EN_VER):t.replace(/\s*\bJapanese Ver\./,'').replace(/\s{2,}/g,' ').trim();
+    o.fixed++;
+  });
+  csvLangFixedN+=o.fixed;              // 開いているあいだに直した行の合計（描き直しで消えないように）
+  csvLangLast=o;
+  if(o.fixed)csvSaveList();
+  return o;
+}
+var csvLangLast=null, csvLangFixedN=0;
+function csvLangNoteRender(){
+  var el=$('csvLangNote'); if(!el)return;
+  var o=csvLangLast;
+  if(!o||(!csvLangFixedN&&!o.listed.length)){ el.style.display='none'; el.innerHTML=''; return; }
+  el.style.display='';
+  el.innerHTML='英題の言語（8.194）：日本版でないゲームの行 '+(o.en+o.foreign)+'件（英語版・アジア版 '+o.en+'・ほかの海外の版 '+o.foreign+'）'
+    +(csvLangFixedN?('<br>まだ出品していない '+csvLangFixedN+'行の「Japanese Ver.」を直しました。'):'')
+    +(o.listed.length?('<br><b style="color:var(--bad)">出品済みで eBay の英題が「Japanese Ver.」のまま '+o.listed.length+'行</b>（eBay の英題と Region Code は変えていません。Revise が要ります）：'
+      +o.listed.slice(0,10).map(function(r){ return esc(String(r.itemId)); }).join('・')+(o.listed.length>10?' …':'')):'');
+}
 function csvRender(){
+  try{ csvLangFixAll(); csvLangNoteRender(); }catch(e){}   // 8.194 英題の言語
   syncMemoClear();   // 販売連携側の引き当て・計算の控えを捨てる（値下げの件数で使う）
   csvTrashRender();  // ゴミ箱の件数は一覧と一緒に出し直す
   csvPicFindDayInit();
@@ -16796,7 +16860,7 @@ function csvRowFor(r,raw){
     o['*C:Platform']=sp.platform||'';
     o['C:Publisher']=sp.publisher||'';
     o['C:Genre']=sp.genre||'';
-    o['C:Region Code']='NTSC-J (Japan)';
+    o['C:Region Code']=csvLangOf(r)?'':'NTSC-J (Japan)';   // 8.194 日本版でない行を NTSC-J にしない
     o['C:Release Year']=sp.year||'';
     /* 8.193 JAN から取れたとき（か手で入れたとき）だけ足す（空の列は今までどおり出さない）。 */
     if(String(sp.gSubGenre||'').trim())o['C:Sub-Genre']=sp.gSubGenre;
@@ -20239,6 +20303,8 @@ function mwListRow(r,pics,n){
     mwShipDays:+r.ship_days||0, mwShipText:String(r.ship_text||''),
     /* 6.193：海外向け Shopify のタグ（機種）に使う。 */
     mwKishu:String(r.kishu||''),
+    /* 8.194 MW の備考（英語版・アジア版などの版の言葉を見る。会員には出さない）。 */
+    mwNote:String(r.note||'').slice(0,200),
     mwStock:+r.stock||0, mwWholesale:+r.wholesale||0,
     gross:0, rank:+r.rank||0, fba:false, zeroAct:'hold',
     preBuy:false, costTemp:false, baseYen:0,
@@ -29773,15 +29839,32 @@ function mwMktRun(){
       note.innerHTML='調べた <b>'+(d.done||0)+'件</b>'
         +'（相場あり '+(d.hit||0)+'／相場なし '+(d.none||0)
         +'／失敗 '+(d.failed||0)+'）　eBay の呼び出し <b>'+(d.calls||0)+'回</b>'
-        +(d.left?('<br>まだ <b>'+d.left+'件</b>残っています（'
+        +(d.left?('<br>まだ <b>'+d.left+'件</b>残っています'
+          +((d.never_left!=null)?('（うち一度も調べていない '+d.never_left+'件）'):'')+'（'
           +(d.stopped==='time'?'時間の上限で止まりました':
             d.stopped==='ebay'?'eBay が混んでいるので止めました。少し待ってください':
             '1回の件数の上限')+'）。もう一度押すと続きを調べます。'):
           '<br>調べ終わりました。');
-      mwListRun();
+      var all=!d.left;
+      return Promise.resolve(mwListRun()).then(function(){ if(all)mwMktLeftMark(); });
     })
     ['catch'](function(e){ note.textContent='⚠ 調べられませんでした：'+e.message; })
     .then(function(){ btn.disabled=false; });
+}
+/* 8.194 pj-sync が「残り0件（調べ終わった）」と返したのに、まだ相場の控えが無い行は、
+   pj-sync の調べる対象に入っていない行。未調査のまま残さず、理由をつけて err にする（一覧を読み直すまで）。 */
+function mwMktLeftMark(){
+  var n=0;
+  (mwRows||[]).forEach(function(r){
+    if(r.mkt_at||r.mkt_err)return;
+    var j=String(r.jan||'').replace(/\D/g,'');
+    r.mkt_err=(j.length!==13)?'bad_gtin'
+      :'pj-sync の調べる対象に入っていません（候補の条件と合わない・MW の代表の行でない など）';
+    n++;
+  });
+  if(n){ try{ mwListRender(); }catch(e){}
+    $('csvMwMktNote').innerHTML+='<br>⚠ 調べても相場の控えが無い '+n+'件は「調べられませんでした」に理由を出しました。'; }
+  return n;
 }
 /* ---- 相場と推奨売値の見比べ（4章の6）----
    優先1：相場あり・推奨売値が最安値の115%以内 → 出品候補
@@ -29817,8 +29900,26 @@ function mwSell(r,rec){
    **どちらも「買い手が払う総額」にそろえてから比べる。**
    eBay の最安値は 本体＋送料 の総額。こちらの推奨売値は商品代なので、
    請求送料（rec.ship）を足した rec.total を使う。 */
+/* 8.194 相場を調べられなかった理由（pj-sync の err の印 → 日本語）。 */
+function mwMktErrJa(e){
+  var t=String(e||'');
+  if(!t)return '';
+  if(t==='bad_gtin')return 'JAN が13桁ではないので eBay を検索できません';
+  if(/^token_/.test(t))return 'eBay の認証が取れませんでした（'+t.replace('token_','HTTP ')+'）';
+  var m=/^browse_(\d+)/.exec(t);
+  if(m)return 'eBay の検索が HTTP '+m[1]+' を返しました'+((m[1]==='429')?'（混んでいる・少し待って押し直す）':'');
+  if(/^exception/.test(t))return '途中で失敗しました（'+t.replace(/^exception:\s*/,'').slice(0,40)+'）';
+  return t.slice(0,60);
+}
+/* 理由ごとの件数（例：JAN が13桁ではない 3件・eBay の検索が HTTP 429 2件）。 */
+function mwMktErrSum(list){
+  var c={}, order=[];
+  (list||[]).forEach(function(o){ var t=mwMktErrJa((o.r||o).mkt_err); if(!(t in c)){ c[t]=0; order.push(t); } c[t]++; });
+  return order.map(function(t){ return esc(t)+' <b>'+c[t]+'件</b>'; }).join('<br>');
+}
 function mwMktJudge(r,rec){
-  if(!r.mkt_at)return { k:'none', label:'未調査', pri:4 };
+  /* 8.194 一度も調べていなくても、調べられない理由が分かっている行は err（画面で付けた印・mkt_err）。 */
+  if(!r.mkt_at)return r.mkt_err?{ k:'err', label:'調べられませんでした', pri:4 }:{ k:'none', label:'未調査', pri:4 };
   var n=+r.mkt_n||0;
   if(r.mkt_err)return { k:'err', label:'調べられませんでした', pri:4 };
   if(!n)return { k:'nomkt', label:'相場なし（eBayに出品なし）', pri:2 };
@@ -29847,8 +29948,8 @@ function mwMktHtml(r,rec){
     return '<div class="note2" style="margin:2px 0 0;opacity:.7">相場 未調査'
       +'（「eBayの相場を調べる」を押してください）</div>';
   if(j.k==='err')
-    return '<div class="note2" style="margin:2px 0 0;color:var(--bad)">相場 '
-      +esc(String(r.mkt_err).slice(0,40))+'</div>';
+    return '<div class="note2" style="margin:2px 0 0;color:var(--bad)">相場 調べられませんでした：'
+      +esc(mwMktErrJa(r.mkt_err))+'</div>';
   if(j.k==='nomkt')
     return '<div class="note2" style="margin:2px 0 0">eBay に即決の出品が'
       +'<b>ありません</b>（'+esc(jstShort(r.mkt_at))+' 調べ）</div>';
@@ -29932,7 +30033,7 @@ function mwListRun(){
     /* 続きが読めなかったときは、読めたところまでを出す（全部を捨てない）。 */
     return one(rows.length).then(next,function(e){ partErr=e.message; return null; });
   };
-  one(0)
+  return one(0)
     .then(function(d){ first=d; return next(d); })
     .then(function(){
       if(my!==mwListSeq)return;
@@ -30856,7 +30957,7 @@ function mwListRender(){
      ①〜④のどの区分にあっても見つかるように、**分ける前に**絞る。 */
   var hit=mwRows.filter(findMatchMw);
   findNoteRender('mwl',hit.length,mwRows.length);
-  var g={ ok:[], mktok:[], nomkt:[], high:[], none:[], picng:[] }, ng=[], mis=[];
+  var g={ ok:[], mktok:[], nomkt:[], high:[], none:[], err:[], picng:[] }, ng=[], mis=[];
   hit.forEach(function(r){
     /* 8.101 商品違いの疑いは出品候補に入れない（下に分けて見比べられるようにする）。 */
     if(mwMisBad(r)){ mis.push(r); return; }
@@ -30869,6 +30970,8 @@ function mwListRender(){
     else if(o.j.k==='mktok')g.mktok.push(o);     // 8.96 相場に合わせれば出せる
     else if(o.j.k==='nomkt')g.nomkt.push(o);
     else if(o.j.k==='high')g.high.push(o);
+    /* 8.194 調べられなかった行（err）は「未調査」に数えない（前は未調査に入れていたので、押しても減らなかった）。 */
+    else if(o.j.k==='err')g.err.push(o);
     else g.none.push(o);
   });
   /* 出品候補は「相場に対して安い順」＝写真を貼る作業の順番（仕様4章の6）。
@@ -30876,7 +30979,7 @@ function mwListRender(){
   g.ok.sort(function(a,b){ return (a.j.pct||999)-(b.j.pct||999); });
   /* 8.96 相場に合わせれば出せる行は、相場で出したときの利益が大きい順。 */
   g.mktok.sort(function(a,b){ return (+b.j.profitAtMkt||0)-(+a.j.profitAtMkt||0); });
-  [g.nomkt,g.high,g.none,ng,g.picng].forEach(function(l){
+  [g.nomkt,g.high,g.none,g.err,ng,g.picng].forEach(function(l){
     l.sort(function(a,b){ return ((a.rec&&a.rec.price)||0)-((b.rec&&b.rec.price)||0); }); });
   var line=function(o){
     var r=o.r, rec=o.rec, jan=String(r.jan||'');
@@ -30975,6 +31078,7 @@ function mwListRender(){
     +'出品候補 <b>'+g.ok.length+'件</b>／相場に合わせれば出せる <b>'+g.mktok.length+'件</b>'
     +'／相場なし <b>'+g.nomkt.length+'件</b>／後回し <b>'+g.high.length+'件</b>'
     +(g.none.length?('／未調査 '+g.none.length+'件'):'')
+    +(g.err.length?('／<span style="color:var(--bad)">調べられなかった '+g.err.length+'件</span>'):'')
     +(g.picng.length?('／写真なし '+g.picng.length+'件'):'')
     +(mis.length?('／<b style="color:var(--bad)">商品違いの疑い '+mis.length+'件</b>'):'')+'</div>'
     /* 8.90 写真が使えなかった JAN の一覧と件数。 */
@@ -31028,6 +31132,12 @@ function mwListRender(){
       +'<summary class="note2" style="margin:0;cursor:pointer">'
       +'④ 相場 未調査 '+g.none.length+'件</summary>'
       +listMoreHtml('mwnone',g.none.map(line),'',10)+'</details>'):'')
+    /* 8.194 調べられなかった行（理由は各行の「相場 調べられませんでした：…」）。24時間たつと次の調査でやり直す。 */
+    +(g.err.length?('<details data-box="1" id="mwErrBox" style="margin-top:10px">'
+      +'<summary class="note2" style="margin:0;cursor:pointer;color:var(--bad)">'
+      +'相場を調べられなかった '+g.err.length+'件（理由つき・24時間たつと次の調査でやり直します）</summary>'
+      +'<div class="note2" style="margin:4px 0">'+mwMktErrSum(g.err)+'</div>'
+      +listMoreHtml('mwerr',g.err.map(line),'',10)+'</details>'):'')
     +(ng.length?('<details data-box="1" style="margin-top:10px">'
       +'<summary class="note2" style="margin:0;cursor:pointer">'
       +'卸値が読めず値段を出せない行 '+ng.length+'件</summary>'
@@ -31341,7 +31451,7 @@ function csvApplyName(r,name){
                           csvTitleOpt(r)).text;
 }
 /* 8.108 英題の作り方の追加の指定。New は**新品（condId 1000）のときだけ**。 */
-function csvTitleOpt(r){ return { isNew:(r||{}).condId===1000 }; }
+function csvTitleOpt(r){ return { isNew:(r||{}).condId===1000, lang:csvLangOf(r) }; }   // 8.194 英題の言語
 // 行が持つ5項目を図の並びで取り出す
 function csvFigParts(r){
   var sp=r.specs||{}, o={};
@@ -38863,7 +38973,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v445';   // sw.js の const V と必ず同じ値にする
+var APP_V='v446';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

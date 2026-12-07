@@ -406,7 +406,7 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           # 8.157 基準の時刻（形が違えば使わない・d1-diag の sinceOk で確かめる）。
           AUTO_SINCE: ${{ inputs.auto_since }}
-        run: node d1-diag.mjs --mw-csv --mw-match --title-len --mem-tags --sub-count --sub-week --discount-test --cfg-keys --mon-count --ship-short --genre-count --auto-why
+        run: node d1-diag.mjs --mw-csv --mw-match --title-len --mem-tags --sub-count --sub-week --discount-test --cfg-keys --mon-count --ship-short --genre-count --auto-why --game-lang --mw-mkt
 
       - name: MW 無在庫（W-）の数量0の出品を区分する（読むだけ）
         if: inputs.mw_zero_diag
