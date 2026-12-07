@@ -177,6 +177,8 @@ console.log('=== ⑧ 値のそろえ方・読むだけの見張り ===');
   const v=W.gspecVote([{ Genre:'A' },{ Genre:'B' },{ Genre:'B' },{}]);
   ok(v.Genre==='B','多い方');
   ok(W.gspecVote([{ Genre:'A' },{ Genre:'B' }]).Genre==='A','同じ数なら先の出品');
+  ok(W.gspecVote([{ Publisher:'square Enix' },{ Publisher:'Square Enix' },{ Publisher:'Capcom' }]).Publisher==='Square Enix','★8.194 書き方が割れたら大文字で始まる語が多いほう（本番で square Enix を選んでいた）');
+  ok(W.gspecVote([{ Publisher:'SQUARE ENIX' },{ Publisher:'Square Enix' },{ Publisher:'Square Enix' }]).Publisher==='Square Enix','書き方はいちばん多いもの');
   let thrown='';
   try{ W.assertReadOnly('https://api.ebay.com/buy/browse/v1/item/v1%7C123%7C0','GET',{},false); }catch(e){ thrown=e.message; }
   ok(!thrown,'getItem（GET）は通る');

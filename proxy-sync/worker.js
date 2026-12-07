@@ -766,12 +766,19 @@ function gspecVote(list) {
     (list || []).forEach((o, i) => {
       const v = o && o[k]; if (!v) return;
       const key = String(v).toLowerCase();
-      const c = cnt.get(key) || { v, n: 0, i };
-      c.n++; cnt.set(key, c);
+      const c = cnt.get(key) || { v, n: 0, i, forms: new Map() };
+      c.n++; c.forms.set(v, (c.forms.get(v) || 0) + 1); cnt.set(key, c);
     });
     let best = null;
     for (const c of cnt.values()) if (!best || c.n > best.n || (c.n === best.n && c.i < best.i)) best = c;
-    if (best) out[k] = best.v;
+    /* 8.194 書き方（大文字小文字）は、いちばん多いもの・同じ数なら大文字で始まる語が多いもの
+       （本番で「square Enix」を選んでいた）。 */
+    if (best) {
+      const caps = (x) => (String(x).match(/\b[A-Z]/g) || []).length;
+      let bv = best.v, bn = -1;
+      for (const [f, n] of best.forms) if (n > bn || (n === bn && caps(f) > caps(bv))) { bv = f; bn = n; }
+      out[k] = bv;
+    }
   }
   return out;
 }
