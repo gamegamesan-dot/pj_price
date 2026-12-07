@@ -11600,3 +11600,27 @@ pj-sync・D1・配信の中身・会員の見え方は変えない（画面だ�
 | `tests/dpbgui.js` | 48 | ⚙の既定 切・切なら今までどおり／「写真を撮る」・capture／画面の中のカメラで続けて撮る・タブを変えたら止める／正方形 1600px・背景は白・商品は真ん中・周りの小物を外す／加工前と加工後・選ぶ・時間／明るさと白の補正だけ（モデルを使わない）／崩れていそう・失敗したら元の写真／2回目は端末の控えから／選んだ写真と元の写真を上げる・行の picsOrig・消すと元の写真も消す／外の API に送らない（作り物の ORT とモデルで動かす） |
 
 デプロイ：画面は v434（GitHub Pages）。pj-sync・D1 は変えない。
+
+## 8.183 スマホで出品：Item specifics の Platform は Amazon の機種から（v435・カジの報告）
+
+起きたこと：英題を手で「PS5 …」と入れたあと「PS3 …」に直し、「英題・出品文・値段を作る」を押し直したが、Item specifics の Platform が「Sony PlayStation 5」のまま残り、「英題と Platform が食い違う」の警告で出品できなかった（商品は Amazon 上 PS3：B00BHAF688）。Platform は行の specs に一度入ると、英題を直しても「作る」を押し直しても作り直していなかった（出品リストの「specs を英題に合わせる」で英題の機種が入ると、そのまま残る）。
+
+### 直したこと
+
+1. **Platform は英題からではなく Amazon の商品情報（機種）から入れる**
+   - pj-sync の `GET /direct/look` が、見つかった ASIN を searchCatalogItems（ASIN・`attributes,summaries`・読むだけ・1回）でもう一度引き、**属性（platform・hardware_platform・video_game_platform・compatible_devices）→ ブラウズ分類 → 商品名**の順に、文字のまま `plat_texts` で返す（pj-title の spPlatformKey と同じ順）。引けなくても商品名だけは返す
+   - 画面（`dpAmzPlat`）が機種の表（PLATFORMS）に当てる。「PlayStation 3」「PlayStation®4」「プレイステーション・ヴィータ」のような書き方も読む（`dpPlatNorm`）。機種の無い品（フィギュアなど）は何もしない
+   - Item specifics の Platform の横に「Amazon の商品情報から／Amazon の分類から／Amazon の商品名から／手で選んだ値」と出す
+2. **英題を直したとき（上の英語タイトルの欄・下の英題の欄）・「作る」を押し直したときは Item specifics を作り直す**（`dpSpecRebuild`）：Platform は Amazon の機種、Game Name は英題から（英題が変わったときだけ）。**手で直した項目は残す**（Item specifics の欄で直した値・下のボタンで選んだ値）
+3. **食い違うときは、今の警告に加えて「Platform を ○○ に直す」ボタン**
+   - Platform が Amazon の機種と違う →「**Platform を Sony PlayStation 3 に直す（Amazon の機種）**」（手で選んだ値・Item specifics の欄で直した Platform を外す）
+   - 英題の機種が Platform と違い、Amazon とも違う →「**Platform を ○○ に直す（英題に合わせる）**」（手で選んだ値として控える）と、「英題の機種（…）が Amazon の機種（…）と違います。英題が正しいか確かめてください」
+   - Item specifics の欄で手で直した Platform が英題と違うときも「英題と Platform が食い違う」で止める（今までは行の specs だけを見ていて拾えなかった）
+4. **「最低売値」の「$」が下の行に落ちていた**（ラベルが長く、入力欄と「$」の合計が iPhone の幅を超えていた）→ 入力欄と「$」をひとまとまりにし（`dpUsdRow`）、ラベルの「（オファーの自動拒否）」は2行目に小さく。売値・オークションの開始価格・即決価格も同じ
+
+| 試験 | 件数 | 見ること |
+| --- | --- | --- |
+| `tests/dpplat.mjs` | 6 | /direct/look が Amazon の属性・ブラウズ分類・商品名の機種の手がかりを返す・ASIN で1回だけ読む・引けなくても商品名は返す |
+| `tests/dpplatui.js` | 26 | Amazon の機種を読む・**B00BHAF688 で英題を PS5 にしても Platform は PS3・英題を PS5 → PS3 に直したら Platform も PS3**・「作る」の押し直しで作り直す・手で直した項目は残す・「Platform を ○○ に直す」（Amazon の機種／英題に合わせる）・幅 375px でも「$」は入力欄の横・出品はしない |
+
+デプロイ：画面は v435、pj-sync は要る（/direct/look）、D1 は要らない。

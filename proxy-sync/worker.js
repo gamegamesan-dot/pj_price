@@ -15689,6 +15689,31 @@ function directOffRes(cfg) {
 }
 /* JAN（8桁か13桁）。 */
 function directJanOk(v) { return /^(\d{8}|\d{13})$/.test(String(v || "")); }
+/* 8.183（カジの報告）Amazon の商品情報から機種の手がかりを集める（読むだけ・searchCatalogItems を ASIN で1回）。
+   pj-title の spPlatformKey と同じ順（属性 → ブラウズ分類 → 商品名）で文字のまま返し、機種の表（PLATFORMS）は画面の1か所で当てる。
+   返り：[{ src:'attr'|'browse'|'name', text }]（取れなければ空） */
+const DIRECT_PLAT_ATTRS = ["platform", "hardware_platform", "video_game_platform", "compatible_devices"];
+async function directPlatTexts(env, run, asin, name) {
+  const out = [];
+  try {
+    const q = new URLSearchParams({ identifiers: asin, identifiersType: "ASIN", marketplaceIds: MP_FE,
+      includedData: "attributes,summaries" });
+    const r = await spCall(env, run, "/catalog/2022-04-01/items?" + q.toString(), { label: "searchCatalogItems" });
+    const it = (r.ok && r.data && (r.data.items || [])[0]) || null;
+    if (it) {
+      const at = it.attributes || {};
+      for (const k of DIRECT_PLAT_ATTRS)
+        for (const x of (at[k] || [])) if (x && typeof x.value === "string" && x.value.trim())
+          out.push({ src: "attr", key: k, text: String(x.value).slice(0, 80) });
+      for (const sm of (it.summaries || [])) {
+        if (sm.browseClassification && sm.browseClassification.displayName)
+          out.push({ src: "browse", text: String(sm.browseClassification.displayName).slice(0, 80) });
+      }
+    }
+  } catch (e) { run.notes.push("機種の手がかり：" + String((e && e.message) || e).slice(0, 80)); }
+  if (name) out.push({ src: "name", text: String(name).slice(0, 300) });
+  return out.slice(0, 12);
+}
 /* GET /direct/look?jan=… */
 async function directLook(env, url) {
   const res = { ok: false, jan: "", found: false };
@@ -15708,6 +15733,8 @@ async function directLook(env, url) {
       res.gram = Number(g.gram) || 0; res.gram_src = String(g.gram_src || "");
       res.long_cm = Number(g.long_cm) || 0; res.wid_cm = Number(g.wid_cm) || 0; res.hei_cm = Number(g.hei_cm) || 0;
       res.rank = Number(g.rank) || 0; res.rank_cat = String(g.rank_cat || "");
+      /* 8.183 機種の手がかり（Item specifics の Platform は英題ではなくこちらから入れる）。 */
+      res.plat_texts = await directPlatTexts(env, run, g.asin, res.name);
       try {
         const low = await amazonLowest(env, run, lowestReqs([{ asin: g.asin, cond: "new" }, { asin: g.asin, cond: "used" }]));
         const pick = (k) => { const v = low[g.asin + "|" + k]; return v ? { low: Number(v.low) || 0, n: Number(v.lowN) || 0 } : null; };
@@ -29912,7 +29939,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

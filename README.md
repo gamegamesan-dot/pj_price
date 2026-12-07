@@ -407,6 +407,8 @@ node tests/tools/record-baseline.js     # tests/pricing-baseline.json を作り�
 | `auction.mjs` | Worker：**スマホで出品のオークション形式**（8.181）。Trading の VerifyAddItem／AddItem（write のときだけ）・開始価格・即決価格（開始価格の30%増し以上）・期間 3／5／7／10日・数量1・ベストオファー／リザーブなし・migrate-0091・items に入れない（自動の値段の処理の対象外）・落札を注文として拾う・終わった結果（落札／終了・未落札）・GET /direct/auc・再出品しない。**eBay には本当に出品しない**（作り物） |
 | `auctionui.js` | 画面：**スマホで出品のオークション形式**（8.181）。「売値」の上の出品形式・開始価格（初期値＝最低売値）・即決価格（初期値＝売値・30%に合わないと「確認」を出さない）・期間・数量1・売値／最低売値の欄を隠す・確認の画面（形式・開始価格・即決価格・期間・終わる日時〔日本時間〕）・出品リストの「オークション」「落札」「終了・未落札」の印と絞り込み・出品はしない |
 | `dpbgui.js` | 画面：**スマホで出品の写真の背景を白に**（8.182）。⚙ dpBgWhiteOn の既定 切・切なら今までどおり・画面の中のカメラで続けて撮る・端末の中で切り抜き（U²-Netp・Apache 2.0／onnxruntime-web 1.20.1・MIT。試験は作り物）・白い正方形 1600px・周りの小物を外す・加工前と加工後を並べて選ぶ・明るさと白の補正だけ・崩れていそうなら元の写真を勧める・モデルは初回だけ取って端末に控える・元の写真も pj-img に残す |
+| `dpplat.mjs` | Worker：**スマホで出品の Amazon の機種の手がかり**（8.183）。/direct/look が属性（platform など）→ ブラウズ分類 → 商品名を plat_texts で返す・ASIN で1回だけ読む・引けなくても商品名は返す |
+| `dpplatui.js` | 画面：**スマホで出品の Platform は Amazon の機種から**（8.183）。英題を PS5 → PS3 に直したら Platform も PS3（B00BHAF688）・作るの押し直しで Item specifics を作り直す・手で直した項目は残す・「Platform を ○○ に直す」ボタン・最低売値の「$」は入力欄の横 |
 | `mwpicup.mjs` | Worker：**MW の小さい写真の拡大・カテゴリ候補**（8.179）。⚙ mwPicUpOn が切なら今までどおり・入で長辺 300〜499px は拡大して使う／300px 未満は外す・拡大の控え（migrate-0090）・Actions の cat_find（上位3件・読むだけ） |
 | `mwpicupui.js` | 画面：**MW の小さい写真の拡大・カテゴリ候補の上位3件**（8.179）。長辺 1000px に段に分けて高品質に拡大・「拡大」の印と絞り込み・候補の上位3件（自動では使わない）・登録してこれにする・MW の種類ごとの既定カテゴリ（⚙ mwCatRules・空なら今までどおり） |
 | `janwhy.mjs` | Worker＋診断：**JAN を1つ渡すと配信の判定を全部出す**（8.175・読むだけ）。Actions の jan_why → 印 → 15分ごとの回が1回だけ拾う／候補の条件のどれで外れたか・gate（subauto.js）・whyNot（subplan.js）・値（amz・buy_qty・ship_sure・fit・gross・net・price）・プランごと／商品名・JAN の全体・卸値をログに出さない |

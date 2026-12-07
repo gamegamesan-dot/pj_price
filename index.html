@@ -10420,6 +10420,72 @@ function dpAmzYen(code){
   var L=dp.look||{}, x=(L.low||{})[code==='N'?'new':'used'];
   return (x&&+x.low>0)?Math.round(+x.low):0;
 }
+/* ===== 8.183（カジの報告）Item specifics の Platform は英題ではなく Amazon の商品情報（機種）から =====
+   英題を手で「PS5 …」→「PS3 …」に直して「作る」を押し直しても、Platform が「Sony PlayStation 5」のまま残り、
+   「英題と Platform が食い違う」で出品できなかった（B00BHAF688 は Amazon 上 PS3）。
+   ・Platform は Amazon の機種（/direct/look の plat_texts：属性 → ブラウズ分類 → 商品名）から入れる
+   ・英題を直したとき・「作る」を押し直したときは Item specifics を作り直す（Platform・Game Name）。
+     手で直した項目（Item specifics の欄で直した値・「Platform を ○○ に直す」で選んだ値）は残す
+   ・食い違うときは「Platform を ○○ に直す」ボタン（Amazon の機種／英題の機種） */
+function dpPlatNorm(t){
+  return String(t||'').replace(/[_®™]/g,' ')
+    .replace(/play\s*station\s*vita/ig,'PS Vita').replace(/play\s*station\s*([1-5])/ig,'PS$1')
+    .replace(/プレイステーション\s*ヴィータ|プレイステーション\s*vita/ig,'PS Vita')
+    .replace(/プレイステーション\s*([1-5１-５])/g,function(m,d){ return 'PS'+String('１２３４５'.indexOf(d)>=0?'１２３４５'.indexOf(d)+1:d); })
+    .replace(/\s+/g,' ');
+}
+function dpPlatOfText(t){
+  var n=dpPlatNorm(t);
+  var sp=csvPlatformFrom(n);
+  if(!sp){ var h=csvPlatInEn(n); if(h&&h.plat)sp=h.plat.spec; }
+  return sp||'';
+}
+/* Amazon の機種。返り：{ spec, src（attr／browse／name）, text } か null */
+function dpAmzPlat(L){
+  L=L||{};
+  if(!L.found)return null;
+  var list=(Array.isArray(L.plat_texts)?L.plat_texts:[]).slice();
+  if(!list.some(function(x){ return x&&x.src==='name'; })&&L.name)list.push({ src:'name', text:L.name });
+  for(var i=0;i<list.length;i++){
+    var x=list[i]; if(!x||!x.text)continue;
+    var sp=dpPlatOfText(x.text);
+    if(sp)return { spec:sp, src:x.src||'', text:String(x.text) };
+  }
+  return null;
+}
+/* 送る Item specifics の Platform の列（C:Platform／C:Compatible Platform）。 */
+function dpPlatCol(o){
+  return Object.keys(o||{}).filter(function(k){ return /^\*?C:(Compatible )?Platform$/.test(k); })[0]||'';
+}
+/* Item specifics を作り直す（Platform は Amazon の機種・Game Name は英題から）。手で直した値は残す。
+   titleChanged … 英題が変わった（Game Name も英題から作り直す） */
+function dpSpecRebuild(r,titleChanged){
+  if(!r)return;
+  var sp=r.specs=r.specs||{}, game=(String(r.cat||'')==='139973');
+  var ap=dpAmzPlat(dp.look), pick=String(r.platManual||'');
+  var want=pick||(ap?ap.spec:'');
+  if(!want&&game&&!String(sp.platform||'').trim()){ var h=csvPlatInEn(r.titleEn); if(h&&h.plat)want=h.plat.spec; }
+  if(want){
+    if(game)sp.platform=want;
+    if(sp.aspects)['Platform','Compatible Platform'].forEach(function(k){ if(sp.aspects[k]!==undefined)sp.aspects[k]=want; });
+  }
+  r.platSrc=pick?'manual':(ap?('amazon_'+ap.src):'');
+  if(game&&titleChanged&&String(r.titleEn||'').trim()){
+    var nm=csvGameNameFromEn(r);
+    if(nm)sp.gameName=nm;
+  }
+}
+/* 「Platform を ○○ に直す」。amazon … Amazon の機種に戻す（手で選んだ値を消す） */
+function dpPlatSet(spec,amazon){
+  var r=dpRow(); if(!r||String(r.itemId||'').trim())return;
+  r.platManual=amazon?'':String(spec||'');
+  /* Item specifics の欄で手で直した Platform も、この選び方に合わせて外す。 */
+  if(r.dpSpec)Object.keys(r.dpSpec).forEach(function(k){ if(/^\*?C:(Compatible )?Platform$/.test(k))delete r.dpSpec[k]; });
+  dpSpecRebuild(r,false);
+  try{ r.descHtml=csvDescFor(r); }catch(e){}
+  csvRecalc(r); csvSaveList(); dpChanged(); dpEditRender();
+  try{ csvRender(); }catch(e){}
+}
 /* 入力から行を作る（まだ出品していない行は作り直す）。返り：行か、理由の文字。 */
 function dpBuildRow(){
   var jan=dp.jan, L=dp.look||{};
@@ -10470,6 +10536,8 @@ function dpBuildRow(){
   if(reTitle&&!base.titleManual){ base.titleEn=''; base.descHtml=''; base.titleStatus=''; }
   /* 8.180 上の「英語タイトル」の欄を使う（引いたときに作った題名・手で直した題名）。英題の API の結果（機種・名前）も行に移す。 */
   var ten=dpTitleClean($('dpTen').value);
+  /* 8.183 英題が変わったか（変わったら Game Name も英題から作り直す）。 */
+  var titleChanged=r?(String(r.titleEn||'')!==ten):!!(dp.title&&dp.title.manual);
   if(ten){
     if(!r&&dp.title&&dp.title.specs&&dp.title.jan===jan){
       var ts=dp.title.specs;
@@ -10478,6 +10546,8 @@ function dpBuildRow(){
     if(base.titleEn!==ten){ base.titleEn=ten; base.descHtml=''; }
     base.titleManual=true;
   }else{ base.titleManual=false; base.titleEn=''; base.descHtml=''; }   // 欄を空にした＝作り直す
+  /* 8.183 Item specifics を作り直す（Platform は Amazon の機種から・手で直した値は残す）。 */
+  dpSpecRebuild(base,titleChanged&&!!ten);
   base.wManual=false; base.weight=csvWeightFor(base);
   csvRecalc(base);
   if(!r){ csvList.push(base); dp.rowId=base.id; }
@@ -10637,13 +10707,13 @@ function dpEditRender(){
     +'<option value="fixed"'+(auc?'':' selected')+'>固定価格</option>'
     +'<option value="auction"'+(auc?' selected':'')+'>オークション</option></select></div>';
   if(!auc){
-    h+='<div class="row"><label for="dpPrice">売値</label><input type="number" id="dpPrice" inputmode="decimal" step="0.01" min="0" value="'+price.toFixed(2)+'"'+dis+'><span class="unit">$</span></div>';
-    h+='<div class="row"><label for="dpFloor">最低売値（オファーの自動拒否）</label><input type="number" id="dpFloor" inputmode="decimal" step="0.01" min="0" value="'+(+fl).toFixed(2)+'"'+dis+'><span class="unit">$</span></div>';
+    h+=dpUsdRow('dpPrice','売値',price.toFixed(2),dis,'');
+    h+=dpUsdRow('dpFloor','最低売値<span style="display:block;font-size:11px;color:var(--mute)">（オファーの自動拒否）</span>',(+fl).toFixed(2),dis,'');
     h+='<div class="note2" style="margin-top:0">推奨売値 $'+(+r.price||0).toFixed(2)+'・送料の重さ '+(+r.weight||0)+'g・仕入れ値 ¥'+(+r.cost||0).toLocaleString()+'</div>';
   }else{
     var B=dpBase(r), A=dpAucOf(r,B);
-    h+='<div class="row"><label for="dpAucStart">開始価格</label><input type="number" id="dpAucStart" inputmode="decimal" step="0.01" min="0" value="'+A.start.toFixed(2)+'"'+dis+'><span class="unit">$</span></div>';
-    h+='<div class="row"><label for="dpBin">即決価格（Buy It Now・任意）</label><input type="number" id="dpBin" inputmode="decimal" step="0.01" min="0" placeholder="なし" value="'+(A.bin>0?A.bin.toFixed(2):'')+'"'+dis+'><span class="unit">$</span></div>';
+    h+=dpUsdRow('dpAucStart','開始価格',A.start.toFixed(2),dis,'');
+    h+=dpUsdRow('dpBin','即決価格<span style="display:block;font-size:11px;color:var(--mute)">（Buy It Now・任意）</span>',A.bin>0?A.bin.toFixed(2):'',dis,'なし');
     h+='<div class="note2" style="margin-top:0">即決価格は開始価格の30%増し（<b>$'+A.min.toFixed(2)+'</b>）以上（eBay の決まり）。空にすると付けません。</div>';
     h+='<div class="row"><label for="dpDays">期間</label><select id="dpDays"'+dis+'>'
       +DP_AUC_DAYS.map(function(n){ return '<option value="'+n+'"'+(n===A.days?' selected':'')+'>'+n+'日</option>'; }).join('')+'</select></div>';
@@ -10662,17 +10732,31 @@ function dpEditRender(){
     h+='<details class="exp" style="margin-top:6px"><summary>Item specifics（'+keys.length+'項目）</summary>';
     keys.forEach(function(k,i){
       var need=k.charAt(0)==='*', nm=k.replace(/^\*?C:/,'');
-      h+='<div class="rowv"><label for="dpSp'+i+'">'+esc(nm)+(need?' <b style="color:var(--bad)">必須</b>':'')+'</label>'
+      var pnote=(/^(Compatible )?Platform$/.test(nm)&&r.platSrc)?(' <span class="note2" style="margin:0;font-size:11px">（'+({ amazon_attr:'Amazon の商品情報から', amazon_browse:'Amazon の分類から', amazon_name:'Amazon の商品名から', manual:'手で選んだ値' }[r.platSrc]||'')+'）</span>'):'';
+      h+='<div class="rowv"><label for="dpSp'+i+'">'+esc(nm)+(need?' <b style="color:var(--bad)">必須</b>':'')+pnote+'</label>'
         +'<input type="text" id="dpSp'+i+'" data-dpspec="'+esc(k)+'" maxlength="65" value="'+esc(String(o[k]||''))+'"'+dis+'></div>';
     });
     h+='</details>';
   }
   var iss=csvIssues(r).filter(function(x){ return x!=='Amazon優先'; });
   if(!done)iss=iss.concat(dpAucIssues(r));       // 8.181 オークションの開始価格・即決価格
+  /* 8.183 Platform と Amazon の機種・英題の機種。食い違えば「Platform を ○○ に直す」。 */
+  var platBtns='';
+  if(!done&&String(r.cat||'')==='139973'){
+    var pc=dpPlatCol(o), cur=pc?String(o[pc]||'').trim():'', ap=dpAmzPlat(dp.look), th=csvPlatInEn(r.titleEn), tp=th&&th.plat?th.plat.spec:'';
+    if(ap&&cur!==ap.spec)
+      platBtns+='<button class="btn" data-dpplat="'+esc(ap.spec)+'" data-dpplatamz="1" style="width:100%;margin-top:4px;padding:8px 4px;background:#8a4f00;color:#fff;border-color:#8a4f00">Platform を '+esc(ap.spec)+' に直す（Amazon の機種）</button>';
+    if(tp&&tp!==cur&&!(ap&&tp===ap.spec))
+      platBtns+='<button class="btn" data-dpplat="'+esc(tp)+'" style="width:100%;margin-top:4px;padding:8px 4px">Platform を '+esc(tp)+' に直す（英題に合わせる）</button>';
+    if(ap&&tp&&tp!==ap.spec)iss.push('英題の機種（'+tp+'）が Amazon の機種（'+ap.spec+'）と違います。英題が正しいか確かめてください');
+    /* Item specifics の欄で手で直した Platform が英題と違うとき（行の specs だけを見る今の確かめでは拾えない）。 */
+    if(tp&&cur&&tp!==cur&&!csvPlatOff(r))iss.push('英題と Platform が食い違う（英題：'+tp+'／Platform：'+cur+'）');
+  }
   var dup=done?null:csvDupListing(r), jl=done?null:csvJanLive(r);
   if(dup)iss.push('同じ商品・同じ状態の出品が eBay にあります（ItemID '+dup.itemId+'・数量 '+dup.qty+'）。新しく出さずに数量を増やしてください');
   else if(jl)iss.push('同じ JAN・同じ状態の行に ItemID があります（'+jl.itemId+'）');
-  if(iss.length)h+='<div class="warn" style="margin-top:6px">⚠ '+iss.map(esc).join('<br>⚠ ')+'</div>';
+  if(iss.length)h+='<div class="warn" style="margin-top:6px">⚠ '+iss.map(esc).join('<br>⚠ ')+platBtns+'</div>';
+  else if(platBtns)h+='<div style="margin-top:6px">'+platBtns+'</div>';
   if(done&&auc)h+='<div class="note2" style="margin-top:6px">この品はオークションで出品しました（ItemID <b>'+esc(done)+'</b>・'+esc(dpAucBadgeText(r))+'）。'
     +'終わったら出品リストに「落札」か「終了・未落札」と出ます（再出品は手で）。</div>';
   else if(done)h+='<div class="note2" style="margin-top:6px">この品は出品しました（ItemID <b>'+esc(done)+'</b>）。値段や数量の直しは、これまでどおり出品リスト・販売連携から行えます。</div>';
@@ -10687,7 +10771,12 @@ function dpEditRender(){
     dpTenShow(); dpSave();
     dpChanged(); csvSaveList();
   });
-  $('dpTitle').addEventListener('change',function(){ try{ r.descHtml=csvDescFor(r); }catch(e){} csvSaveList(); dpEditRender(); });
+  $('dpTitle').addEventListener('change',function(){
+    dpSpecRebuild(r,true);                  // 8.183 英題を直したら Item specifics も作り直す（手で直した値は残す）
+    try{ r.descHtml=csvDescFor(r); }catch(e){} csvSaveList(); dpEditRender(); });
+  [].slice.call(el.querySelectorAll('[data-dpplat]')).forEach(function(b){
+    b.onclick=function(){ dpPlatSet(this.getAttribute('data-dpplat'),this.getAttribute('data-dpplatamz')==='1'); return false; };
+  });
   $('dpFmt').addEventListener('change',function(){ r.dpFmt=(this.value==='auction')?'auction':'fixed'; dpChanged(); csvSaveList(); dpEditRender(); });
   if($('dpPrice'))$('dpPrice').addEventListener('change',function(){ r.dpPrice=Math.max(0,+this.value||0); dpChanged(); csvSaveList(); dpEditRender(); });
   if($('dpFloor'))$('dpFloor').addEventListener('change',function(){ r.dpFloor=Math.max(0,+this.value||0); dpChanged(); csvSaveList(); dpEditRender(); });
@@ -10769,6 +10858,13 @@ function dpConfirmRender(){
     +'<div class="note2">確かめてから6時間のうちに押してください。二度押しても二重には出品しません。</div></div>';
   out.innerHTML=h;
   $('dpAddBtn').onclick=dpAddGo;
+}
+/* 8.183 ドルの入力欄の行。入力欄と「$」をひとまとまりにして、狭い画面でも「$」だけが下の行に落ちないようにする。 */
+function dpUsdRow(id,label,val,dis,ph){
+  return '<div class="row"><label for="'+id+'">'+label+'</label>'
+    +'<span style="display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;margin-left:auto;white-space:nowrap">'
+    +'<input type="number" id="'+id+'" inputmode="decimal" step="0.01" min="0"'+(ph?(' placeholder="'+esc(ph)+'"'):'')+' value="'+esc(String(val))+'"'+dis+'>'
+    +'<span class="unit">$</span></span></div>';
 }
 /* 8.181 確認の画面の値段の行。オークションは 形式・開始価格・即決価格・期間・数量・終わる日時（日本時間）。 */
 function dpConfirmPrice(o,v){
@@ -11023,7 +11119,9 @@ $('dpTen').addEventListener('change',function(){
   var v=dpTitleClean(this.value); this.value=v;
   if(dp.title)dp.title.manual=true; else dp.title={ text:v, srcText:'手で入力', status:'', manual:true, specs:null, jan:dp.jan };
   var r=dpRow();
-  if(r&&!String(r.itemId||'').trim()){ r.titleEn=v; r.titleManual=true; try{ r.descHtml=csvDescFor(r); }catch(e){} csvSaveList(); dpChanged(); dpEditRender(); }
+  if(r&&!String(r.itemId||'').trim()){ var ch=(String(r.titleEn||'')!==v); r.titleEn=v; r.titleManual=true;
+    dpSpecRebuild(r,ch);                    // 8.183 英題を直したら Item specifics も作り直す
+    try{ r.descHtml=csvDescFor(r); }catch(e){} csvSaveList(); dpChanged(); dpEditRender(); }
   dpTenShow(); dpSave();
 });
 $('dpJan').addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); dpLookGo(); } });
@@ -36997,7 +37095,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v434';   // sw.js の const V と必ず同じ値にする
+var APP_V='v435';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
