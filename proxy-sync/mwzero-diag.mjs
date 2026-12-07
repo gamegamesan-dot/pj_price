@@ -56,7 +56,8 @@ export function zeroOne(W, S, st, d) {
   const nowMs = d.now || Date.now();
   const out = { jan: d.jan, cls: "unknown", sub: "", why: "", since: "", by: "", guess: false,
     amz_age_h: null, src_now: "", act24: "", actLast: "", why24: "", whyLast: "", price: num(r.ebay_price),
-    floor24: 0, floorLast: 0, cap: 0 };
+    floor24: 0, floorLast: 0, cap: 0, floorMW: 0, targetMW: 0, actMW1: "", floorA: 0, actA1: "",
+    amz_at: String((d.amz && d.amz.amz_at) || ""), mk_at: String((d.mk && d.mk.checked_at) || "") };
   /* ① MW で品切れ。 */
   const mw = d.mw;
   if (!mw) { out.cls = "gone"; out.why = "MW の CSV に無い（仕入れ候補の行が無い）"; }
@@ -71,6 +72,14 @@ export function zeroOne(W, S, st, d) {
     if (d.amz && num(d.amz.amz_low) > 0 && d.amz.amz_at)
       pL = W.mwDropPlan(S, r, mw, d.mk, OVER, Object.assign({}, d.amz, { amz_at: new Date(nowMs).toISOString() }), st);
     out.actLast = pL.act || ""; out.whyLast = pL.why || ""; out.floorLast = num(pL.pf);
+    /* 出品中（数量1）だったとして、MW だけの仕入れ値（Amazon の値段が古いとき）と、Amazon の値段（新しいとき）で何をするか。 */
+    const r1 = Object.assign({}, d.r, { ebay_qty: 1 });
+    const pM1 = W.mwDropPlan(S, r1, mw, d.mk, OVER, null, st);
+    out.actMW1 = pM1.act || ""; out.floorMW = num(pM1.pf); out.targetMW = num(pM1.pr);
+    if (d.amz && num(d.amz.amz_low) > 0 && d.amz.amz_at) {
+      const pA1 = W.mwDropPlan(S, r1, mw, d.mk, OVER, Object.assign({}, d.amz, { amz_at: new Date(nowMs).toISOString() }), st);
+      out.actA1 = pA1.act || ""; out.floorA = num(pA1.pf);
+    }
     const okBack = (a) => a === "relist" || a === "restock";
     if (d.held) { out.cls = "unknown"; out.why = "手で直した出品（自動で触らない・auto_hold）"; }
     else if (okBack(out.act24)) { out.cls = "back"; out.sub = "daily"; out.why = "日次待ち（毎時は確認だけ）：" + out.why24; }
@@ -100,10 +109,21 @@ export function zeroOne(W, S, st, d) {
 export function zeroAll(W, S, st, rows, maps, nowMs) {
   const list = [];
   let live = 0;
+  let risk = 0;
   for (const r of rows) {
     const jan = W.mwJanOfSku(r.ebay_sku);
     if (!jan) continue;
-    if (num(r.ebay_qty) > 0) { live++; continue; }
+    if (num(r.ebay_qty) > 0) {
+      live++;
+      /* 出品中の品：MW だけの仕入れ値（＝Amazon の値段が古いとき）なら数量0、Amazon の値段なら何もしない品（揺れる候補）。 */
+      const mw = maps.mw[jan], az = maps.amz[jan];
+      if (mw && !mw.gone_at && num(mw.stock) > 0 && az && num(az.amz_low) > 0 && az.amz_at && !maps.held[String(r.ebay_item_id)]) {
+        const pM = W.mwDropPlan(S, r, mw, maps.mk[jan] || null, OVER, null, st);
+        const pA = W.mwDropPlan(S, r, mw, maps.mk[jan] || null, OVER, Object.assign({}, az, { amz_at: new Date(nowMs).toISOString() }), st);
+        if (pM.act === "zero" && pA.act !== "zero") risk++;
+      }
+      continue;
+    }
     list.push(zeroOne(W, S, st, { jan, r, mw: maps.mw[jan] || null, mk: maps.mk[jan] || null, amz: maps.amz[jan] || null,
       ord: maps.ord["W-" + jan] || null, mv: maps.mv[jan] || null, log: maps.log[jan] || null,
       held: !!maps.held[String(r.ebay_item_id)], now: nowMs, title: r.title }));
@@ -111,7 +131,8 @@ export function zeroAll(W, S, st, rows, maps, nowMs) {
     list[list.length - 1].item_id = String(r.ebay_item_id || "");
   }
   const by = (c) => list.filter((x) => x.cls === c);
-  const sum = { all: rows.length, live, zero: list.length,
+  const sum = { all: rows.length, live, zero: list.length, risk,
+    stale_loss0: list.filter((x) => x.actMW1 === "zero" && x.floorA > 0 && x.actA1 !== "zero").length,
     gone: by("gone").length, loss: by("loss").length, back: by("back").length, unknown: by("unknown").length,
     back_stale: list.filter((x) => x.cls === "back" && x.sub === "stale").length,
     back_daily: list.filter((x) => x.cls === "back" && x.sub === "daily").length,
@@ -140,6 +161,8 @@ export function zeroLogLines(res, focus) {
   out.push("0にした処理（分かるものだけ）：記録あり " + s.by_log + "／売れた（推定）" + s.by_sold + "／MW の欠品（推定）" + s.by_gone + "／記録なし " + s.by_none);
   out.push("数量0のまま14日以上 " + s.old14 + "件（いつからか分からない " + s.since_unknown + "件）");
   out.push("数量0の出品の Amazon の値段の古さ：24時間以内 " + s.age.fresh + "／24〜48時間 " + s.age.d2 + "／48時間超 " + s.age.old + "／無し " + s.age.none);
+  out.push("Amazon の値段が古いと赤字に見える品（出品中なら MW だけの基準で数量0・Amazon の基準なら何もしない）：数量0の品のうち " + (s.stale_loss0 || 0)
+    + "件／いま出品中の品のうち " + (s.risk || 0) + "件（日次が Amazon の値段の取り直し前に当たると数量0になる候補）");
   for (const c of ["gone", "loss", "back", "unknown"]) {
     const g = res.list.filter((x) => x.cls === c);
     if (!g.length) continue;
@@ -151,12 +174,17 @@ export function zeroLogLines(res, focus) {
     const x = res.list.filter((y) => y.jan === j)[0];
     if (!x) { out.push("JAN " + jan4(j) + "：数量0の W- の出品にありません（いまは数量1以上か、出品が無い）"); continue; }
     const rel = (a, b) => (a > 0 && b > 0) ? ((a >= b ? "+" : "") + Math.round((a / b - 1) * 100) + "%") : "?";
+    const jst = (v) => { const t = ms(v); return t ? new Date(t + 9 * 3600000).toISOString().slice(5, 16).replace("T", " ") : "?"; };
+    const actJa = (a) => ({ zero: "数量0", up: "値上げ", relist: "数量1に戻す", restock: "売値を直して戻す" }[a] || "何もしない");
     out.push("JAN " + jan4(j) + "：" + ZERO_CLASS[x.cls] + (x.sub ? ("（" + x.sub + "）") : "")
-      + "／いまの基準 " + (x.src_now || "?") + "・Amazon の古さ " + (x.amz_age_h === null ? "?" : (x.amz_age_h + "時間"))
-      + "／24時間の決まり：" + (x.act24 || "何もしない") + "・最後の Amazon の値段：" + (x.actLast || "何もしない")
-      + "／売値は MW 基準の下限より " + rel(x.price, x.floor24) + "・最後の Amazon 基準の下限より " + rel(x.price, x.floorLast)
-      + "・相場の上限より " + rel(x.price, x.cap)
-      + "／0になった：" + (x.since ? (String(x.since).slice(0, 16) + (x.guess ? "（推定）" : "")) : "不明") + " " + x.by);
+      + "／いまの基準 " + (x.src_now || "?") + "・Amazon の値段を取った時刻 " + jst(x.amz_at) + "（" + (x.amz_age_h === null ? "?" : (x.amz_age_h + "時間前")) + "）"
+      + "・相場を取った時刻 " + jst(x.mk_at));
+    out.push("  出品中だったとして：MW だけの基準（Amazon の値段が古いとき）→ " + actJa(x.actMW1) + "（売値は下限より " + rel(x.price, x.floorMW)
+      + "・目標の売値は相場の上限より " + rel(x.targetMW, x.cap) + "）／Amazon の基準（新しいとき）→ " + actJa(x.actA1)
+      + "（売値は下限より " + rel(x.price, x.floorA) + "）");
+    out.push("  いま数量0として：24時間の決まり → " + actJa(x.act24) + "・最後の Amazon の値段 → " + actJa(x.actLast)
+      + "／売値は相場の上限より " + rel(x.price, x.cap)
+      + "／0になった：" + (x.since ? (jst(x.since) + (x.guess ? "（推定）" : "")) : "不明") + " " + x.by);
   }
   return out;
 }
@@ -166,7 +194,8 @@ export function zeroDiscordMsgs(res, maxLen) {
   const lim = maxLen || 1850;
   const s = res.sum;
   const blocks = [];
-  blocks.push(["🔎 **MW 無在庫（W-）の数量0の出品の診断（読むだけ・eBay は変えていません）**",
+  blocks.push(["🔎 **MW 無在庫（W-）の数量0の出品の診断（読むだけ・eBay は変えていません）**"
+    + "（前の一覧の「下限 MW基準」は、いまの決まりの下限でした。この一覧の下限が正しい分け方です）",
     "W- の出品 " + s.all + "件（数量1以上 " + s.live + "・数量0 " + s.zero + "）",
     "MW で品切れ " + s.gone + "／本当に赤字 " + s.loss + "／いまは戻してよい " + s.back + "（判定の揺れ " + s.back_stale + "・日次待ち " + s.back_daily + "）／理由が分からない " + s.unknown,
     "数量0のまま14日以上 " + s.old14 + "件（いつからか分からない " + s.since_unknown + "件）"]);
@@ -178,7 +207,8 @@ export function zeroDiscordMsgs(res, maxLen) {
     for (const x of g)
       b.push("・" + x.jan + " " + String(x.title || "").slice(0, 32) + "｜" + (x.since ? (String(x.since).slice(0, 16).replace("T", " ") + (x.guess ? "（推定）" : "")) : "いつからか不明")
         + "｜" + x.by.replace(/（.*$/, "") + "｜" + x.why.slice(0, 90)
-        + ((c === "back" || c === "loss") ? ("｜売値 " + usd(x.price) + "・下限 MW基準 " + usd(x.floor24) + "／Amazon最後 " + usd(x.floorLast) + "・上限 " + usd(x.cap)) : ""));
+        + ((c === "back" || c === "loss") ? ("｜売値 " + usd(x.price) + "・下限 MWだけ " + usd(x.floorMW) + "／Amazon " + usd(x.floorA)
+          + "・MWだけの目標 " + usd(x.targetMW) + "・上限 " + usd(x.cap)) : ""));
     blocks.push(b);
   }
   const old = res.list.filter((x) => x.days !== null && x.days >= 14).sort((a, b) => b.days - a.days);

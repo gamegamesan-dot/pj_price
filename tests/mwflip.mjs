@@ -176,21 +176,24 @@ console.log('=== ⑦ 診断（d1-diag --mw-zero）の区分（読むだけ）===
 {
   const nowMs=Date.now();
   const mk=(jan,q,extra)=>Object.assign({ asin:'B0'+jan.slice(-8), cond:'new', title:'商品 '+jan.slice(-4), ebay_item_id:'9'+jan.slice(-6), ebay_sku:'W-'+jan, ebay_qty:q, ebay_price:NOW, weight_g:150 },extra||{});
-  const rows=[mk('4900000000017',0), mk('4900000000024',0), mk('4900000000031',0), mk('4900000000048',0), mk('4900000000055',1), mk('4900000000062',0)];
+  const rows=[mk('4900000000017',0), mk('4900000000024',0), mk('4900000000031',0), mk('4900000000048',0), mk('4900000000055',1), mk('4900000000062',0), mk('4900000000079',1)];
   const q={
     mw:[{ jan:'4900000000017', sha:'M1', wholesale:9000, stock:0, gone_at:'2026-11-01T00:00:00Z', pick:1 },
         { jan:'4900000000024', sha:'M1', wholesale:9000, stock:2, gone_at:null, pick:1 },
         { jan:'4900000000031', sha:'M1', wholesale:9000, stock:2, gone_at:null, pick:1 },
         { jan:'4900000000048', sha:'M1', wholesale:9000, stock:2, gone_at:null, pick:1 },
-        { jan:'4900000000062', sha:'M1', wholesale:0, stock:2, gone_at:null, pick:1 }],
-    market:[{ jan:'4900000000024', low:LOW, low_any:LOW }, { jan:'4900000000031', low:LOW, low_any:LOW }, { jan:'4900000000048', low:LOW/3, low_any:LOW/3 }],
-    amz:[{ jan:'4900000000024', amz_low:4000, amz_at:hAgo(26) }, { jan:'4900000000031', amz_low:4000, amz_at:hAgo(2) }, { jan:'4900000000048', amz_low:4000, amz_at:hAgo(2) }],
+        { jan:'4900000000062', sha:'M1', wholesale:0, stock:2, gone_at:null, pick:1 },
+        { jan:'4900000000079', sha:'M1', wholesale:9000, stock:2, gone_at:null, pick:1 }],
+    market:[{ jan:'4900000000024', low:LOW, low_any:LOW }, { jan:'4900000000031', low:LOW, low_any:LOW }, { jan:'4900000000048', low:LOW/3, low_any:LOW/3 }, { jan:'4900000000079', low:LOW, low_any:LOW }],
+    amz:[{ jan:'4900000000024', amz_low:4000, amz_at:hAgo(26) }, { jan:'4900000000031', amz_low:4000, amz_at:hAgo(2) }, { jan:'4900000000048', amz_low:4000, amz_at:hAgo(2) }, { jan:'4900000000079', amz_low:4000, amz_at:hAgo(2) }],
     orders:[{ sku:'W-4900000000031', last_at:hAgo(24*20), n:1 }],
     moves:[{ jan:'4900000000017', kind:'gone', at:'2026-11-01T00:00:00Z' }], log:[] };
   const res=zeroAll(W,S,{},rows,mapsOf(q,[]),nowMs);
   const c=(j)=>res.list.filter((x)=>x.jan===j)[0];
   console.log('   '+JSON.stringify(res.sum));
-  ok(res.sum.zero===5&&res.sum.live===1,'数量0の出品だけを見る');
+  ok(res.sum.zero===5&&res.sum.live===2,'数量0の出品だけを区分する');
+  ok(c('4900000000024').actMW1==='zero'&&c('4900000000024').actA1===''&&res.sum.stale_loss0>=1,'★★★MW だけの基準なら数量0・Amazon の基準なら何もしない（揺れの正体）を品ごとに出す');
+  ok(res.sum.risk===1,'★★いま出品中で、Amazon の値段が古くなると数量0になる候補を数える');
   ok(c('4900000000017').cls==='gone'&&/取り扱い終了/.test(c('4900000000017').why)&&/MW で欠品/.test(c('4900000000017').by),'★★MW で本当に品切れ（日時は欠品の記録から・推定）');
   ok(c('4900000000024').cls==='back'&&c('4900000000024').sub==='stale','★★★いまは戻してよい：判定の揺れ（Amazon の値段が古いだけ）');
   ok(c('4900000000031').cls==='back'&&c('4900000000031').sub==='daily'&&/売れた/.test(c('4900000000031').by)&&c('4900000000031').days>=19,'★★いまは戻してよい：日次待ち（売れて0・20日前）');
@@ -199,6 +202,7 @@ console.log('=== ⑦ 診断（d1-diag --mw-zero）の区分（読むだけ）===
   ok(res.sum.old14>=2,'14日以上の件数');
   const lines=zeroLogLines(res,['4900000000024']).join('\n');
   ok(!/4900000000024/.test(lines)&&/…0024/.test(lines)&&!/¥|\$\d/.test(lines)&&!/商品 /.test(lines),'★★★公開のログは JAN の下4桁だけ（JAN 全部・金額・商品名は出さない）');
+  ok(/MW だけの基準（Amazon の値段が古いとき）→ 数量0/.test(lines)&&/Amazon の基準（新しいとき）→ 何もしない/.test(lines),'★★報告の JAN は「MW だけ」と「Amazon」の両方の判定を出す（割合だけ）');
   const msgs=zeroDiscordMsgs(res);
   ok(msgs.length>=1&&msgs.every((m)=>m.length<=1900)&&msgs.join('\n').indexOf('4900000000024')>=0&&/判定の揺れ/.test(msgs.join('\n')),'★★社内用の Discord には JAN を全部（2000字を超えないように分ける）');
 }
