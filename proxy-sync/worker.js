@@ -3238,6 +3238,8 @@ async function jobHourly(env) {
   try {
     const a = await syncInventoryDiff(env, run);
     const b = await syncEbayActive(env, run);
+    /* 8.191 API で出品した品の写真は eBay 保管済み（切り替え待ちにしない）。 */
+    try { await directEpsMark(env, run); } catch (e) { run.notes.push("direct-eps: " + String((e && e.message) || e)); }
     const keys = a.concat(b);
     const items = await itemsByKeys(env, keys);
     await runBatch(env, run, stateEvents(env, items, await pbSettings(env)));
@@ -16057,6 +16059,67 @@ async function directVerify(env, body) {
   return Object.assign(await saveRun(env, run), res);
 }
 /* 出品できたら、仕入れの記録と価格の元データに残す。 */
+/* 8.191 下書きの eBay（EPS）の写真の枚数（i.ebayimg.com の URL だけ数える）。 */
+function directEpsOf(row) {
+  let a = [];
+  try { a = JSON.parse(String((row || {}).eps_json || "[]")); } catch (e) { a = []; }
+  return (Array.isArray(a) ? a : []).map((u) => String(u || "")).filter((u) => /^https:\/\/i\.ebayimg\.com\//.test(u)).slice(0, DIRECT_PICS_MAX);
+}
+function directEpsN(row) { return directEpsOf(row).length; }
+/* 8.191（カジの報告）API で出品した品に「写真を eBay 保管に切り替えた」印が無く、販売連携・出品CSVタブで
+   「写真の切り替え待ち」が消えなかった（結果ファイルが無いので切り替えの流れに乗らない）。
+   出品済みの下書き（固定価格）の ItemID の items に印を立てる（前に出した品の分も・何度呼んでも同じ）。読むのは D1 だけ。 */
+async function directEpsMark(env, run) {
+  if (!(await directOk(env)) || !(await colOk(env, "items", "pics_eps"))) return 0;
+  /* 見るのは最近14日に出した固定価格の品だけ（それより前の品は、この見回りで印が付いている）。
+     items は主キー（asin・cond）で引く（ebay_item_id には索引が無いので JOIN しない）。 */
+  const auc = (await colOk(env, "direct_list", "auc_fmt")) ? " AND COALESCE(auc_fmt,'fixed')<>'auction'" : "";
+  const since = new Date(Date.now() - 14 * 86400000).toISOString();
+  const q = await env.DB.prepare(
+    `SELECT sku, item_id, eps_json, added_at FROM direct_list
+      WHERE state='added' AND COALESCE(item_id,'')<>'' AND added_at >= ?1${auc} ORDER BY added_at DESC LIMIT 300`).bind(since).all();
+  const cand = [];
+  for (const d of (q && q.results) || []) {
+    const lab = parseLabel(String(d.sku || ""));
+    const n = directEpsN(d);
+    if (lab.ok && n > 0) cand.push({ asin: lab.asin, cond: lab.cond, id: String(d.item_id), n, at: String(d.added_at || "") });
+  }
+  if (!cand.length) return 0;
+  const need = [];
+  const step = d1Step(3);
+  for (let i = 0; i < cand.length; i += step) {
+    const part = cand.slice(i, i + step);
+    const bind = [];
+    part.forEach((c) => bind.push(c.asin, c.cond, c.id));
+    const got = await env.DB.prepare(
+      `SELECT asin, cond, ebay_item_id FROM items WHERE COALESCE(pics_eps,0)=0 AND (${part.map(() => "(asin=? AND cond=? AND ebay_item_id=?)").join(" OR ")})`)
+      .bind(...bind).all();
+    const hit = {};
+    for (const x of (got && got.results) || []) hit[x.asin + "|" + x.cond + "|" + x.ebay_item_id] = 1;
+    part.forEach((c) => { if (hit[c.asin + "|" + c.cond + "|" + c.id]) need.push(c); });
+  }
+  if (!need.length) return 0;
+  await runBatch(env, run, need.map((c) => env.DB.prepare(
+    `UPDATE items SET pics_eps=1, pics_eps_at=COALESCE(pics_eps_at, ?4), pics_n=COALESCE(pics_n, ?5)
+      WHERE asin=?1 AND cond=?2 AND ebay_item_id=?3 AND COALESCE(pics_eps,0)=0`).bind(c.asin, c.cond, c.id, c.at || nowIso(), c.n)));
+  if (run && run.notes) run.notes.push("スマホで出品の写真：eBay 保管の印 " + need.length + "件");
+  return need.length;
+}
+/* 8.191 GET /direct/listed … スマホで出品（API）で出品した品の一覧（SKU・ItemID・eBay の写真の URL・出品した時刻・形式）。
+   画面が出品リストの行に Item ID と写真（eBay 保管済み）を入れるのに使う。読むだけ（D1）・管理者だけ。 */
+async function directListed(env, url) {
+  const cfg = await directCfg(env);
+  if (!cfg.on) return directOffRes(cfg);
+  if (!(await directOk(env))) return { ok: true, rows: [], no_table: true };
+  const aucCol = await colOk(env, "direct_list", "auc_fmt");
+  const lim = Math.max(1, Math.min(500, Number((url && url.searchParams.get("limit")) || 300) || 300));
+  const q = await env.DB.prepare(
+    `SELECT * FROM direct_list WHERE state='added' AND COALESCE(item_id,'')<>'' ORDER BY added_at DESC LIMIT ?1`).bind(lim).all();
+  return { ok: true, at: nowIso(), rows: ((q && q.results) || []).map((r) => ({
+    sku: String(r.sku || ""), item_id: String(r.item_id || ""), url: "https://www.ebay.com/itm/" + String(r.item_id || ""),
+    eps: directEpsOf(r), added_at: String(r.added_at || ""), fmt: aucCol ? String(r.auc_fmt || "fixed") : "fixed",
+    price: Number(r.price) || 0 })) };
+}
 async function directRecord(env, run, row, itemId) {
   const r = row || {};
   const lab = parseLabel(String(r.sku || ""));
@@ -16077,13 +16140,18 @@ async function directRecord(env, run, row, itemId) {
             Number(r.cost_yen) || null, String(r.title_ja || r.title || ""), now, String(r.jan || "") || null),
   ].concat(auc ? [] : [
     itemSeed(env, lab.asin, lab.cond, "ebay", String(r.title || "")),
-    /* 価格の元データ（推奨売値・最低売値の元）と出品の控え。手元から発送する（on_hand）。 */
+    /* 価格の元データ（推奨売値・最低売値の元）と出品の控え。手元から発送する（on_hand）。
+       8.191 写真は出品の前に eBay（EPS）へ上げてある（下書きの eps_json の URL で出品した）ので、
+       「写真を eBay 保管に切り替えた」印（pics_eps・枚数）もここで立てる（切り替え待ちにしない・切り替え直さない）。 */
     env.DB.prepare(
       `UPDATE items SET ebay_item_id=?3, ebay_sku=?4, ebay_qty=?5, ebay_price=?6, ebay_currency='USD',
-         cost_yen=?7, weight_g=COALESCE(?8, weight_g), on_hand=1, updated_at=?9
+         cost_yen=?7, weight_g=COALESCE(?8, weight_g), on_hand=1, updated_at=?9,
+         pics_eps=CASE WHEN ?10>0 THEN 1 ELSE pics_eps END,
+         pics_eps_at=CASE WHEN ?10>0 THEN ?9 ELSE pics_eps_at END,
+         pics_n=CASE WHEN ?10>0 THEN ?10 ELSE pics_n END
        WHERE asin=?1 AND cond=?2`)
       .bind(lab.asin, lab.cond, String(itemId), String(r.sku), Number(r.qty) || 1, Number(r.price) || null,
-            Number(r.cost_yen) || null, Number(r.weight_g) || null, now),
+            Number(r.cost_yen) || null, Number(r.weight_g) || null, now, directEpsN(r)),
   ]));
 }
 /* POST /direct/add { draft } */
@@ -29365,6 +29433,9 @@ export default {
       /* 8.181 スマホで出品したオークションの一覧（終わる日時・落札／未落札）。 */
       if (request.method === "GET" && url.pathname === "/direct/auc")
         return json(await directAucList(env), 200, origin);
+      /* 8.191 API で出品した品の一覧（ItemID・eBay の写真の URL）。 */
+      if (request.method === "GET" && url.pathname === "/direct/listed")
+        return json(await directListed(env, url), 200, origin);
       /* 8.186 写真の背景加工を Photoroom で（キーは pj-sync の秘密の値）。 */
       if (request.method === "POST" && url.pathname === "/direct/photo/cutout")
         return await directPhotoCutout(env, request, origin);
@@ -30058,7 +30129,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

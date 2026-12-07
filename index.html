@@ -584,6 +584,8 @@ body.staff #syncOnHandFix{display:none !important}
       <div id="dpQOff"></div>
       <div class="cfgsub" id="dpDoneTitle" style="display:none">出品済み（スマホで出品）</div>
       <div id="dpDone"></div>
+      <!-- 8.191 API で出品済みの品と同じ商品で、まだ出品していない行（作りかけ）。 -->
+      <div id="dpApiTwin"></div>
     </div>
   </section>
   </div>
@@ -1055,6 +1057,8 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" id="csvExportNote"></div>
       <!-- 8.93 同じ JAN・同じ区分で eBay に2つ以上出ている行（重複出品の恐れ）。 -->
       <div id="csvJanDup"></div>
+      <!-- 8.191 API で出品済みの品と同じ商品で、まだ出品していない行（作りかけ）。 -->
+      <div id="csvApiTwin"></div>
       <!-- 書き出したあと、カテゴリごとに1つずつ保存し直せるボタン（iPhone向けの保険） -->
       <div id="csvExportFiles" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"></div>
       <input type="file" id="csvPicFile" accept="image/*" multiple style="display:none">
@@ -9873,6 +9877,12 @@ $('csvExportNote').addEventListener('click',function(e){
     $('csvExportNote').innerHTML+='<br>その行が見つかりませんでした'
       +'（絞り込みを「すべての行を表示」にしてください）。';
 });
+/* 8.191 畳んだ API 出品済みの行を見る・作りかけの行の知らせのボタン。 */
+$('csvList').addEventListener('click',function(e){
+  var t=e.target; if(!t||!t.getAttribute||!t.getAttribute('data-apishow'))return;
+  e.preventDefault(); $('csvFilter').value='apidone'; csvPage=1; csvRender();
+});
+$('csvApiTwin').addEventListener('click',csvApiTwinAct);
 /* 6.150：MW の候補一覧は**仕入れタブ**、出品リストは**出品CSVタブ**に
    分かれたので、行き来のボタンはタブも切り替える。 */
 $('csvMwToList').onclick=function(){
@@ -10206,6 +10216,7 @@ function dpShow(){
     try{ var r0=dpRow(); if(!$('dpTen').value&&r0&&r0.titleEn){ $('dpTen').value=r0.titleEn; dpTenShow(); } }catch(e){} }
   if(!$('dpDate').value)$('dpDate').value=jstToday();
   dpLookShow(); dpCatNoteShow(); dpPicRender(); dpEditRender();
+  try{ csvApiSync(false); }catch(e){}            // 8.191 API で出品した行の ItemID・写真（10分に1回まで）
 }
 /* カテゴリの選択肢（出品リストの行と同じもの）。 */
 function dpCatOpts(keep){
@@ -11200,6 +11211,9 @@ function dpVerifyBody(r){
 /* 出品できたときに行へ控える（ItemID・出品した時刻・オークションの終わる日時）。 */
 function dpAddApply(r,a){
   r.itemId=String(a.item_id); r.uploadErr=''; r.listedAt=new Date().toISOString();
+  /* 8.191 写真は出品の前に eBay（EPS）に上げた URL で出している：行に控えて「切り替え待ち」にしない。 */
+  try{ csvApiPicsSet(r,a.eps,r.listedAt); }catch(e){}
+  if(+a.price>0)r.listedUsd=Math.round(+a.price*100)/100;     // 8.191 出品したときの売値（$）
   r.dpQueued=false; r.dpDraft=''; r.dpBatchErr=''; r.dpOffAt='';
   /* 8.181 オークション：終わる日時と様子を行に控える（出品リストの印）。 */
   if(a.fmt==='auction'){ r.dpFmt='auction'; r.aucEnd=String(a.end_at||''); r.aucState=String(a.auc_state||'live'); r.aucResult=''; }
@@ -11491,6 +11505,7 @@ function dpQueueRender(){
 /* 待ちから外した品（最近の5件）と、出品済み（最近の10件・「もっと見る」で10件ずつ）。 */
 function dpOffDoneRender(){
   var off=$('dpQOff'), done=$('dpDone'), dt=$('dpDoneTitle');
+  if($('dpApiTwin'))$('dpApiTwin').innerHTML=csvApiTwinHtml();          // 8.191 作りかけの行
   if(off){
     var ol=dpOffRows();
     off.innerHTML=ol.length?('<details class="exp" style="margin-top:8px"><summary>待ちから外した品（'+ol.length+'件）</summary>'
@@ -11805,6 +11820,7 @@ $('dpCat').addEventListener('change',function(){
 });
 $('dpMake').onclick=dpMakeGo;
 $('dpVerify').onclick=function(){ dpQueueAdd(); return false; };
+$('dpApiTwin').addEventListener('click',csvApiTwinAct);
 $('dpReset').onclick=dpReset;
 /* ===== 8.182（カジの依頼）写真をカメラで撮って、背景を白にしてから使う（⚙ dpBgWhiteOn・既定 切）=====
    ・「📸 写真を撮る」：画面の中に背面カメラの映像 →「● 撮る」で続けて何枚も撮れる（閉じるまで）。
@@ -13347,6 +13363,8 @@ function syncMoneyRefresh(r){
 function csvMoneyBar(r){
   var cost=csvCostOf(r), unk=csvCostUnknown(r);
   var price=+csvStartPrice(r)||0;
+  /* 8.191 API で出品した行は、いま eBay に出している売値（推奨売値ではなく）。 */
+  if(csvApiDone(r)&&csvApiPrice(r)>0)price=csvApiPrice(r);
   return moneyBarHtml({ key:r.id, cost:cost, costTemp:csvCostIsTemp(r), costUnknown:unk,
     costNote:(csvCostFixed(r)?'手で直した値':''),
     costEdit:r.id,                     // 枠をタップで直せる（6.56）
@@ -13402,11 +13420,140 @@ function syncMoneyBar(r){
     profit:(c.v>0)?csvProfitAt(c.v,w,price,syncFlatOf(r)):null });
 }
 /* 行のバッジ。一覧を作り直さずに1行だけ入れ替えられるよう、ここにまとめる。 */
+/* ===== 8.191（カジの報告）API で出品した行（スマホで出品）が出品CSVタブで出品前と同じ扱いのまま =====
+   Red Pyramid Thing（D-B0H68HLR6J-N-…・Item ID 168911038740）を API で出品したのに、行に「相場未確認」
+   「写真の切り替え待ち（アップロード結果を取り込むで切り替え）」が付いたままだった（API には結果ファイルが無い）。
+   ・API で出品した行（src:'direct'・D-…・ItemID あり）は「出品済み（API）」の印・Item ID と eBay へのリンクだけを出す。
+     相場未確認などの CSV 用の印・次にやること・やることの件数（①〜⑤・一覧の上の件数）からは外す
+   ・写真：出品の前に eBay（EPS）に上げた写真で出品している（/direct/verify で預けた i.ebayimg.com の URL）ので、
+     切り替え待ちにしない。その URL は行に控える（出品したとき＝/direct/add の返り・前に出した行は GET /direct/listed）
+   ・CSV の書き出し（新規出品）には絶対に入れない。まだ出品していないスマホで出品の行も入れない（アプリから API で出す・二重出品を防ぐ）
+   ・同じ ASIN（無ければ JAN）・同じ状態で、まだ出品していない行が残っていたら知らせる（作りかけの行）。消すかはカジが選ぶ
+   ・絞り込み「すべての行を表示」では畳み、「出品済み（API・スマホで出品）」で見る */
+function csvApiDone(r){ return !!(r&&r.src==='direct'&&/^D-/.test(String(r.sku||''))&&String(r.itemId||'').trim()); }
+function csvDirectWip(r){ return !!(r&&r.src==='direct'&&!String(r.itemId||'').trim()); }
+function csvEbayImg(u){ return /^https:\/\/i\.ebayimg\.com\//.test(String(u||'')); }
+/* 出品したときに行へ写真（eBay 保管）を控える。 */
+function csvApiPicsSet(r,eps,at){
+  var a=(eps||[]).map(String).filter(csvEbayImg).slice(0,24);
+  if(!r||!a.length)return false;
+  var same=(r.picsEbay||[]).join('|')===a.join('|')&&Number(r.picsEps||0)===1;
+  r.picsEbay=a; r.picsEps=1; r.picsErr=''; if(!r.picsEpsAt)r.picsEpsAt=String(at||new Date().toISOString());
+  return !same;
+}
+/* 同じ商品（ASIN、無ければ JAN）・同じ状態（新品／中古）の API 出品済みの行。 */
+function csvApiTwinOf(r){
+  if(!r||String(r.itemId||'').trim())return null;
+  var asin=String(r.asin||'').trim(), jan=String(r.jan||'').trim(), nw=(r.condId===1000), hit=null;
+  if(!asin&&!jan)return null;
+  csvList.forEach(function(a){
+    if(hit||a===r||!csvApiDone(a))return;
+    if((a.condId===1000)!==nw)return;
+    var same=asin?(String(a.asin||'')===asin):(!String(a.asin||'').trim()&&String(a.jan||'')===jan);
+    if(same&&r.apiTwinOk!==a.id)hit=a;
+  });
+  return hit;
+}
+function csvApiTwins(){
+  var out=[]; csvList.forEach(function(r){ var a=csvApiTwinOf(r); if(a)out.push({ r:r, a:a }); });
+  return out;
+}
+/* 作りかけの行の知らせ（出品CSVタブの書き出しの下と、スマホで出品の ⑤ の下）。 */
+function csvApiTwinHtml(){
+  var L=csvApiTwins(); if(!L.length)return '';
+  return '<div class="warn" data-apitwinbox="1" style="margin-top:8px"><b>⚠ API で出品済みの品と同じ商品で、まだ出品していない行があります（'+L.length+'件）</b>'
+    +'<div class="note2" style="margin:2px 0 4px">作りかけの行かもしれません。この行は CSV にも API にも出しません（二重出品を防ぐ）。消すかどうかを選んでください。</div>'
+    +L.slice(0,10).map(function(x){ var r=x.r, a=x.a;
+      return '<div style="border-top:1px solid var(--line);padding:5px 0;font-size:12.5px">'
+        +'<div style="font-weight:700;overflow-wrap:anywhere">'+esc(String(r.titleJa||r.titleEn||'(無題)'))+'</div>'
+        +'<div class="note2" style="margin:1px 0">この行 SKU <span class="num">'+esc(String(r.sku||'（なし）'))+'</span>'
+        +(r.src==='direct'?'（スマホで出品・まだ出品していない）':'')+'<br>出品済み（API）SKU <span class="num">'+esc(String(a.sku||''))+'</span>・Item ID '
+        +'<a href="'+escA(dpItemUrl(a.itemId))+'" target="_blank" rel="noopener" class="num">'+esc(String(a.itemId))+'</a></div>'
+        +'<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:3px">'
+        +'<button class="btn" data-apitwin-go="'+escA(r.id)+'" style="padding:5px 8px;font-size:12px">この行を見る</button>'
+        +'<button class="btn" data-apitwin-del="'+escA(r.id)+'" style="padding:5px 8px;font-size:12px;background:#b00020;color:#fff;border-color:#b00020">ゴミ箱へ移す（あとで戻せる）</button>'
+        +'<button class="btn" data-apitwin-ok="'+escA(r.id)+'" style="padding:5px 8px;font-size:12px">このままでよい（知らせない）</button></div></div>';
+    }).join('')+(L.length>10?('<div class="note2">…ほか'+(L.length-10)+'件</div>'):'')+'</div>';
+}
+function csvApiTwinAct(e){
+  var t=e.target; if(!t||!t.getAttribute)return;
+  var go=t.getAttribute('data-apitwin-go'), del=t.getAttribute('data-apitwin-del'), okk=t.getAttribute('data-apitwin-ok');
+  var id=go||del||okk; if(!id)return;
+  e.preventDefault();
+  var r=csvRowById(id); if(!r)return;
+  if(go){ switchTab('D'); var box=$('csvListBox'); if(box&&!box.open)box.open=true;
+    if($('csvFilter'))$('csvFilter').value='all'; csvRender(); csvJumpRow(id); return; }
+  if(del){
+    if(!confirm('「'+String(r.titleJa||r.titleEn||r.sku||'')+'」の行（SKU '+String(r.sku||'なし')+'）をゴミ箱へ移します。\nゴミ箱から戻せます。よいですか？'))return;
+    if(dp&&dp.rowId===r.id){ try{ dpReset(); }catch(e2){} }
+    csvDeleteRows([r],'API で出品済みの品と同じ作りかけの行をゴミ箱へ移しました');
+  }
+  if(okk){ var a=csvApiTwinOf(r); if(a){ r.apiTwinOk=a.id; csvSaveList(); } }
+  try{ csvRender(); }catch(e3){}
+  try{ dpQueueRender(); }catch(e4){}
+}
+/* API で出品した行の売値（$）：pj-sync の今の売値 → 出品したときの売値 → 行の売値。 */
+function csvApiPrice(r){
+  var x=null; try{ x=csvSyncItem(r); }catch(e){ x=null; }
+  if(x&&+x.ebay_price>0&&String(x.ebay_item_id||'').trim()===String(r.itemId||'').trim())return +x.ebay_price;
+  if(+r.listedUsd>0)return +r.listedUsd;
+  if(+r.dpPrice>0)return +r.dpPrice;
+  return 0;
+}
+/* API で出品した行の Item ID・リンク・写真（出品CSVタブのカード）。 */
+function csvApiHtml(r){
+  if(!csvApiDone(r))return '';
+  var id=String(r.itemId).trim(), n=(r.picsEbay||[]).length;
+  return '<div class="note2" data-apirow="'+escA(r.id)+'" style="margin-top:4px">'
+    +'Item ID <a href="'+escA(dpItemUrl(id))+'" target="_blank" rel="noopener" class="num"><b>'+esc(id)+'</b></a>（eBay の出品ページ）'
+    +(csvApiPrice(r)>0?('・売値 <b>$'+csvApiPrice(r).toFixed(2)+'</b>'):'')
+    +'<br>スマホで出品（API）で出品'+(r.listedAt?('・'+esc(jstText(r.listedAt))):'')
+    +'・写真は eBay 保管'+(n?('（'+n+'枚）'):'')+'。CSV には入れません（値段・数量の直しは販売連携タブから）。</div>';
+}
+/* GET /direct/listed：API で出品した品の ItemID・eBay の写真の URL を行に入れる（前に出した行・通信が切れた行）。
+   10分に1回まで・対象の行があるときだけ・管理者だけ。読むだけ（D1）。 */
+var csvApiSyncAt=0, csvApiSyncBusy=false;
+function csvApiSyncNeed(){
+  return csvList.some(function(r){ return r&&r.src==='direct'&&/^D-/.test(String(r.sku||''))
+    &&((String(r.itemId||'').trim()&&!(r.picsEbay||[]).length)||(!String(r.itemId||'').trim()&&(r.dpQueued||String(r.dpDraft||'').trim()))); });
+}
+function csvApiSync(force){
+  if(csvApiSyncBusy)return Promise.resolve(false);
+  try{ csvSecretFill(); }catch(e){}
+  if(isStaff()||!syncUrl()||!syncApiKey())return Promise.resolve(false);
+  if(!force&&(Date.now()-csvApiSyncAt<600000||!csvApiSyncNeed()))return Promise.resolve(false);
+  csvApiSyncBusy=true; csvApiSyncAt=Date.now();
+  return fetch(syncUrl()+'/direct/listed?limit=300',{ headers:{'X-PJ-Key':syncApiKey()} })
+    .then(function(res){ return res.json(); })
+    .then(function(d){
+      csvApiSyncBusy=false;
+      if(!d||d.ok!==true||!Array.isArray(d.rows))return false;
+      var by={}; csvList.forEach(function(r){ if(r&&r.src==='direct')by[String(r.sku||'')]=r; });
+      var ch=0;
+      d.rows.forEach(function(x){
+        var r=by[String(x.sku||'')]; if(!r)return;
+        var iid=String(x.item_id||'').replace(/[^0-9]/g,'');
+        if(!/^\d{9,15}$/.test(iid))return;
+        if(!String(r.itemId||'').trim()){
+          r.itemId=iid; r.listedAt=String(x.added_at||'')||new Date().toISOString();
+          r.dpQueued=false; r.dpDraft=''; r.dpBatchErr=''; r.uploadErr='';
+          if(x.fmt==='auction')r.dpFmt='auction';
+          ch++;
+        }
+        if(String(r.itemId).trim()===iid&&csvApiPicsSet(r,x.eps,x.added_at))ch++;
+        if(String(r.itemId).trim()===iid&&!(+r.listedUsd>0)&&+x.price>0){ r.listedUsd=Math.round(+x.price*100)/100; ch++; }
+      });
+      if(ch){ csvSaveList(); try{ csvRender(); }catch(e){} try{ dpQueueRender(); }catch(e){} }
+      return ch>0;
+    })['catch'](function(){ csvApiSyncBusy=false; return false; });
+}
 /* ---- 出品CSVタブの「写真の切り替え待ち」と「写真が抜けています」（6.79）----
    この端末の印（picsEps）を先に見る。アップロード結果を取り込んだ直後に
    切り替えるので、「状況を取り込む」を待たずに消える。 */
 function csvPicsDone(r){
   if(Number((r||{}).picsEps||0))return true;
+  /* 8.191 API で出品した行は、出品の前に eBay（EPS）へ上げた写真で出している（切り替えは要らない）。 */
+  if(csvApiDone(r))return true;
   var x=csvSyncItem(r);
   return !!(x&&Number(x.pics_eps||0));
 }
@@ -13451,6 +13598,17 @@ function csvBadgeHtml(r){
   var b=function(t,c){ return '<span style="display:inline-block;background:'+c
     +';color:#fff;border-radius:2px;padding:1px 5px;font-size:10.5px;margin:0 3px 3px 0">'
     +esc(t)+'</span>'; };
+  /* 8.191 API で出品した行：「出品済み（API）」だけ（CSV 用の印は出さない）。写真の抜け・オークションの様子は出す。 */
+  if(csvApiDone(r)){
+    badge=b('出品済み（API）','var(--good)');
+    if(csvPicsGone(r))badge+=b('写真が抜けています','var(--bad)');
+    var aSt0=dpAucStateOf(r);
+    if(aSt0)badge+=b(dpAucBadgeText(r),aSt0==='sold'?'var(--good)':(aSt0==='unsold'?'var(--bad)':(aSt0==='ended'?'#8a6d00':'#2f6fb0')));
+    return badge;
+  }
+  /* 8.191 まだ出品していないスマホで出品の行・API で出品済みの品と同じ作りかけの行。 */
+  if(csvDirectWip(r))badge+=b('スマホで出品（まだ出品していない・CSV には入れない）','#2f6fb0');
+  if(csvApiTwinOf(r))badge+=b('API で出品済みの品と同じ（作りかけ？）','var(--bad)');
   var v=csvVerdict(r), th=csvThreshold(r);
   /* 仕入れ前の候補（v==='pre'）は優先の判定を出さない（「仕入れ前の候補」だけ）。 */
   if(v==='ebay')badge+=b('eBay優先','var(--good)');
@@ -13534,6 +13692,7 @@ function csvUploadFixed(r){
 }
 function csvNotes(r){
   var a=[];
+  if(csvApiDone(r))return a;              // 8.191 API で出品した行は CSV の注意を出さない
   if(csvVerdict(r)==='none')a.push('相場未確認');
   if(csvVerdict(r)==='pre')a.push('仕入れ前の候補（相場の判定とラインは出しません）');
   if(csvUploadFixed(r))a.push('前回アップロード失敗（直したので書き出せます）：'+r.uploadErr);
@@ -13913,30 +14072,40 @@ var CSV_FILTERS=[
   /* 8.179 MW の小さい写真を拡大して使った行。 */
   { v:'picup',  label:'写真を拡大した行（MW の小さい写真）',
     f:function(r){ return csvPicUp(r); } },
+  /* 8.191 スマホで出品から API で出品した行（「すべての行を表示」では畳む）。 */
+  { v:'apidone', label:'出品済み（API・スマホで出品）',
+    f:function(r){ return csvApiDone(r); } },
   /* 8.181 スマホで出品したオークション。 */
   { v:'auction', label:'オークションの出品（スマホで出品）',
     f:function(r){ return !!dpAucStateOf(r); } },
   { v:'aucunsold', label:'オークション：終了・未落札（再出品は手で）',
     f:function(r){ return dpAucStateOf(r)==='unsold'; } },
   { v:'ng',     label:'不備がある行だけ',
-    f:function(r){ return csvIssues(r).length>0; } },
+    f:function(r){ return !csvApiDone(r)&&csvIssues(r).length>0; } },
   { v:'origin', label:'原産国：既定値の行だけ',
     /* 8.72 ジャンルの既定・メーカーの既定で入れた行もここで探せる
        （どれも「人が確かめていない値」なので、まとめて見たい）。 */
-    f:function(r){ return csvOriginIsDef(r); } },
+    f:function(r){ return !csvApiDone(r)&&csvOriginIsDef(r); } },
   { v:'review', label:'要確認（review）の行だけ',
-    f:function(r){ return r.titleStatus==='review'; } },
+    f:function(r){ return !csvApiDone(r)&&r.titleStatus==='review'; } },
   /* 中古フィギュアなのに一点物がオフの行（6.94）。書き出し・名簿送信で
      自動オンになるが、手でオフにした行はここに残るので見つけられる。 */
   { v:'figone', label:'中古フィギュアで一点物がオフ',
-    f:function(r){ return csvFigOneNeed(r); } }
+    f:function(r){ return !csvApiDone(r)&&csvFigOneNeed(r); } }
 ];
 function csvFilterBy(v){
   for(var i=0;i<CSV_FILTERS.length;i++)if(CSV_FILTERS[i].v===v)return CSV_FILTERS[i];
   return CSV_FILTERS[0];
 }
 function csvMatchFilter(r){
-  return csvFilterBy($('csvFilter')?$('csvFilter').value:'all').f(r);
+  var v=$('csvFilter')?$('csvFilter').value:'all';
+  /* 8.191 「すべての行を表示」では API で出品済みの行を畳む（作業中の行と混ぜない）。 */
+  if(v==='all'&&csvApiDone(r))return false;
+  return csvFilterBy(v).f(r);
+}
+function csvApiFolded(){
+  var v=$('csvFilter')?$('csvFilter').value:'all';
+  return v==='all'?csvList.filter(csvApiDone).length:0;
 }
 // 選択肢を件数つきで作り直す。いま選んでいる項目は保つ。
 function csvFilterOpts(){
@@ -14627,6 +14796,7 @@ var CSV_STEPS=[
     todo:function(n){ return n===0; } },
   { k:'②', t:'英題と出品文', box:'csvGenAll',
     n:function(){ return csvList.filter(function(r){
+        if(csvApiDone(r))return false;     // 8.191 API で出品した行は数えない
         return !String(r.titleEn||'').trim()||!String(r.descHtml||'').trim(); }).length; },
     s:function(n){ return n?('残り '+n+'件'):'そろいました'; },
     todo:function(n){ return n>0; } },
@@ -14634,6 +14804,7 @@ var CSV_STEPS=[
     /* 数えるのは「写真なし」「カテゴリなし」「原産国が空欄」だけ。
        原産国が既定値のままの行は数えない（6.84）。 */
     n:function(){ return csvList.filter(function(r){
+        if(csvApiDone(r))return false;     // 8.191 API で出品した行は数えない
         return !(r.pics||[]).length||csvOriginNeed(r)
             ||!String(r.cat||'').trim()
             /* 8.66 カテゴリ候補が未登録の行と、必須の項目が空の行も数える。 */
@@ -14680,8 +14851,9 @@ function csvRender(){
   csvPicFindRows();  // 付け先の行の選択肢も作り直す
   csvFilterOpts();   // 絞り込みの選択肢と件数を先に作り直す
   $('csvCount').textContent=csvList.length;
-  var noEn=0,noDesc=0,ebayN=0,amzN=0,noneN=0,used=0,forceN=0,preN=0,dropN=0;
+  var noEn=0,noDesc=0,ebayN=0,amzN=0,noneN=0,used=0,forceN=0,preN=0,dropN=0,apiN=0;
   csvList.forEach(function(r){
+    if(csvApiDone(r)){ apiN++; return; }   // 8.191 API で出品した行は数えない（別に件数だけ）
     var v=csvVerdict(r);
     if(v==='ebay')ebayN++;
     else if(v==='amazon'){ amzN++; if(r.forceEbay)forceN++; }
@@ -14696,7 +14868,8 @@ function csvRender(){
        +(forceN?('（うちeBayにも出す '+forceN+'件）'):'')
        +(dropN?('　/　無在庫（MW）'+dropN+'件（判定しません）'):'')
        +(preN?('　/　仕入れ前の候補 '+preN+'件（判定しません）'):'')
-       +'　/　英題なし '+noEn+'件　/　説明文なし '+noDesc+'件　/　中古（要撮影）'+used+'件')
+       +'　/　英題なし '+noEn+'件　/　説明文なし '+noDesc+'件　/　中古（要撮影）'+used+'件'
+       +(apiN?('　/　出品済み（API）'+apiN+'件（数えません）'):''))
     : 'せどりすとCSVを取り込むか、eBayタブの「出品文」から1件ずつ追加してください';
   /* 書き出しの見通し。実際に書き出す行だけでカテゴリを数え、除外のぶんは別に出す。
      カテゴリが2つ以上あるときは1つのZIPにまとめる（iPhoneで取りこぼさないため）。 */
@@ -14707,7 +14880,8 @@ function csvRender(){
   csvJumpIds={ bad:sp.bad.map(function(x){ return x.r.id; }),
                amz:sp.amz.map(function(x){ return x.r.id; }),
                done:sp.done.map(function(x){ return x.r.id; }),
-               live:(sp.live||[]).map(function(x){ return x.r.id; }) };
+               live:(sp.live||[]).map(function(x){ return x.r.id; }),
+               api:(sp.api||[]).map(function(x){ return x.r.id; }) };
   var jump=function(k,t,n){
     return n?('<a href="#" data-cjump="'+k+'" style="text-decoration:underline">'
       +esc(t)+' '+n+'件</a>'):'';
@@ -14721,11 +14895,14 @@ function csvRender(){
           +[jump('bad','不備',sp.bad.length),
             jump('amz','Amazon優先',sp.amz.length),
             jump('done','出品済み',sp.done.length),
-            jump('live','eBay に同じ JAN が出品中',(sp.live||[]).length)]
+            jump('live','eBay に同じ JAN が出品中',(sp.live||[]).length),
+            jump('api','スマホで出品の行（CSV に入れない）',(sp.api||[]).length)]
             .filter(Boolean).join('／')):''))
     : '';
   /* 8.93 同じ JAN・同じ区分で ItemID が2つ以上ある行の一覧。 */
   if($('csvJanDup'))$('csvJanDup').innerHTML=csvJanDupHtml();
+  if($('csvApiTwin'))$('csvApiTwin').innerHTML=csvApiTwinHtml();      // 8.191 作りかけの行
+  try{ csvApiSync(false); }catch(e){}                                   // 8.191 API で出品した行の ItemID・写真
   /* 設定（下限利益・連動率・売上比下限・税率・送料・為替・梱包）を変えたら、
      表示と書き出しの売値も追いつくように引き直す。csvRecalc は
      仕入値と重量から csvPriceFor で出すだけなので、何度呼んでも同じ結果になる。 */
@@ -14921,6 +15098,7 @@ function csvRender(){
       /* 相場で出す行の案内（6.54）。売値の出どころなので帯のすぐ下に出す。 */
       +'<div data-smode="'+r.id+'">'+csvSoldPriceHtml(r)+'</div>'
       +'<div data-badge="'+r.id+'" style="margin-top:4px">'+badge+'</div>'
+      +csvApiHtml(r)                      // 8.191 API で出品した行の Item ID とリンク
       /* 写真の切り替え待ち・写真の抜け（6.79）。「次にやること」は1行だけなので、
          押し出されて見えなくならないように手前で必ず出す。 */
       +csvPicsWaitHtml(r)
@@ -14935,8 +15113,13 @@ function csvRender(){
       +detHtml('csv',r.id,det)
       +'</div>';
   });
+  var apiFold=csvApiFolded(); hidden-=apiFold;
   if(hidden)h='<div class="note2" style="margin:0 0 6px">絞り込み中：'+shown+'件が対象（'
     +hidden+'件は非表示）</div>'+h;
+  /* 8.191 畳んだ API 出品済みの行。 */
+  if(apiFold)h='<div class="note2" id="csvApiFold" style="margin:0 0 6px;padding:5px 7px;border:1px solid var(--line);border-radius:4px">'
+    +'出品済み（API・スマホで出品）<b>'+apiFold+'件</b>は畳んでいます。'
+    +'<button class="btn" data-apishow="1" style="padding:4px 8px;font-size:12px;margin-left:4px">見る</button></div>'+h;
   $('csvList').innerHTML=h||'<div class="note2">'
     +(hidden?('絞り込みに当てはまる行がありません（'+hidden+'件は非表示）'):'リストは空です。')+'</div>';
   findOpenOne('csv');             // 1件に絞れたら開く（6.92・書いたあとに呼ぶ）
@@ -15899,6 +16082,8 @@ function csvBasisNote(r){
     +(csvCostFixed(r)?'（手で直した値）':'（せどりすとCSV）')+'</span>';
 }
 function csvNextHtml(r){
+  /* 8.191 API で出品した行：やることは無い（値段・数量の直しは販売連携タブ）。 */
+  if(csvApiDone(r))return nextLine('出品済み（API）','#1f7a4d','スマホで出品から API で出品しました。CSV には入れません');
   // ① アップロードが失敗したままの行（同じ中身では書き出しを止める）
   if(String(r.uploadErr||'').trim())
     return nextLine(csvUploadBlocked(r)?'要対応':'前回の失敗','#b00020',
@@ -16552,11 +16737,15 @@ function csvStamp(){
    ・warn … 注意はあるが、このまま書き出す行
    ・rows … 実際に書き出す行 */
 function csvExportSplit(ids){
-  var rows=[], amz=[], bad=[], done=[], warn=[], live=[];
+  var rows=[], amz=[], bad=[], done=[], warn=[], live=[], api=[];
   var only=null;
   if(ids&&ids.length){ only={}; ids.forEach(function(x){ only[x]=1; }); }
   csvList.forEach(function(r){
     if(only&&!only[r.id])return;
+    /* 8.191 スマホで出品の行は CSV に絶対に入れない（二重出品を防ぐ）。
+       API で出品済みの行は黙って外す（選んだときだけ理由を出す）。まだ出品していない行は理由を出して外す。 */
+    if(csvApiDone(r)){ if(only)api.push({r:r,why:'スマホで出品（API）で出品済み（ItemID '+r.itemId+'）'}); return; }
+    if(csvDirectWip(r)){ api.push({r:r,why:'スマホで出品の行（アプリから API で出品します。CSV には入れません）'+(csvApiTwinOf(r)?'・API で出品済みの品と同じ':'')}); return; }
     var iss=csvIssues(r);
     if(iss.length){
       var rest=iss.filter(function(x){ return x!=='Amazon優先'; });
@@ -16586,8 +16775,8 @@ function csvExportSplit(ids){
     rows.push(r);
     var nt=csvNotes(r); if(nt.length)warn.push({r:r,why:nt.join('・')});
   });
-  return { rows:rows, amz:amz, bad:bad, done:done, warn:warn, live:live,
-           skip:bad.length+amz.length+done.length+live.length };
+  return { rows:rows, amz:amz, bad:bad, done:done, warn:warn, live:live, api:api,
+           skip:bad.length+amz.length+done.length+live.length+api.length };
 }
 /* ---- 一覧で選んだ行だけ書き出す ----
    選択はカードの左上のチェック（data-cpick）。画面を開いているあいだだけ覚える。 */
@@ -18104,6 +18293,9 @@ function csvExportRun(ids){
       if((sp.live||[]).length)msg+=' eBay に同じ JAN が出品中 '+sp.live.length+'件\n'
         +list(sp.live,true)+'\n'
         +'  （同じ JAN・同じ状態の出品が eBay にあるため。重複出品で失敗します）\n';
+      if((sp.api||[]).length)msg+=' スマホで出品の行 '+sp.api.length+'件\n'
+        +list(sp.api,true)+'\n'
+        +'  （アプリから API で出品する行・出品済みの行は CSV に入れません。二重出品を防ぐため）\n';
     }
     if(sp.warn.length)
       msg+='\n【注意だけで書き出す行】'+sp.warn.length+'件\n'+list(sp.warn,true)+'\n';
@@ -33428,7 +33620,12 @@ function syncPicsNew(r){
 }
 /* まだ eBay 保管にしていない出品（6.62）。pj-img で出した出品は PictureSource=Vendor
    のままなので、切り替え済みの印（pics_eps）が無い出品中の行がそのまま候補になる。 */
-function syncPicsDone(r){ return Number((r||{}).pics_eps||0)>0; }
+function syncPicsDone(r){
+  if(Number((r||{}).pics_eps||0)>0)return true;
+  /* 8.191 スマホで出品（API・SKU が D-）の出品は、出品の前に eBay（EPS）へ上げた写真で出している。
+     切り替え待ちにしない・状況を取り込んだときに切り替え直さない（pj-sync の印が付く前でも）。 */
+  return /^D-/.test(String((r||{}).ebay_sku||''));
+}
 function syncPicsNeed(r){
   return !!String((r||{}).ebay_item_id||'').trim()
     && syncQtyOf(r)>0 && !syncPicsDone(r);
@@ -38496,7 +38693,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v442';   // sw.js の const V と必ず同じ値にする
+var APP_V='v443';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

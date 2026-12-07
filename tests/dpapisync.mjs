@@ -77,6 +77,7 @@ console.log('=== ① API で出品（名簿は送らない）→ その場で pj
   ok(i1&&i1.ebay_item_id===ID1&&i1.ebay_sku===SKU1&&i1.on_hand===1&&i1.cost_yen===2500&&i1.weight_g===420&&i1.ebay_qty===2,'★★★ASIN の品：価格の元データ（items）に ItemID・SKU・手元在庫・仕入れ値・重さ・数量');
   ok(i2&&i2.ebay_item_id===ID2&&i2.ebay_sku===SKU2&&i2.on_hand===1,'★★★JAN だけの品：見かけの ASIN（J<JAN>）で同じく控える');
   ok(s1&&s1.prefix==='direct'&&s1.active===0&&s1.cost===2500&&s1.purchased_on==='2026-12-07'&&s2&&s2.jan==='4580590204010','★★仕入れの記録（skus）：仕入れ値・仕入日・JAN（Amazon の在庫の照会には入れない）');
+  ok(i1.pics_eps===1&&i1.pics_n===2&&!!i1.pics_eps_at&&i2.pics_eps===1,'★★★8.191 写真は出品の前に eBay 保管へ上げてある：「写真を eBay 保管に切り替えた」印と枚数（切り替え待ちにしない）');
 }
 
 console.log('=== ② 在庫の見回り（POST /sync inventory）：eBay の出品一覧から数量・値段 ===');
@@ -130,6 +131,23 @@ console.log('=== ⑤ 日次（POST /sync rollcall）：「eBay に出ている�
   const notes=String(r.note||'');
   console.log('   errors='+r.errors+' '+notes.slice(0,240));
   ok(Number(n.n)===0,'★★手元在庫なので「eBay出品ありFBA在庫なし」に入らない（知らせが出ない）');
+}
+console.log('=== ⑥ 8.191 前に出した品の写真の印（毎時の見回りで埋める）・GET /direct/listed ===');
+{
+  /* 8.191 より前に出した品：items に印が無い。 */
+  await env.DB.prepare(`UPDATE items SET pics_eps=0, pics_eps_at=NULL, pics_n=NULL WHERE ebay_item_id=?1`).bind(ID1).run();
+  const r=await call('/sync',{ kind:'inventory' });
+  const i1=await env.DB.prepare(`SELECT pics_eps,pics_n,pics_eps_at FROM items WHERE ebay_item_id=?1`).bind(ID1).first();
+  console.log('   '+String(r.note||'').slice(0,200));
+  ok(i1.pics_eps===1&&i1.pics_n===2&&!!i1.pics_eps_at&&/スマホで出品の写真：eBay 保管の印 1件/.test(String(r.note||'')),'★★★前に API で出した品も、毎時の見回りで「eBay 保管」の印を立てる（切り替えはしない＝出品を編集しない）');
+  const r2=await call('/sync',{ kind:'inventory' });
+  ok(!/eBay 保管の印/.test(String(r2.note||'')),'印が付いた品は二度触らない');
+  const L=await call('/direct/listed');
+  const x=(L.rows||[]).filter((y)=>y.item_id===ID1)[0];
+  console.log('   '+JSON.stringify(x));
+  ok(L.ok&&x&&x.sku===SKU1&&x.url==='https://www.ebay.com/itm/'+ID1&&x.eps.length===2&&x.eps.every((u)=>/^https:\/\/i\.ebayimg\.com\//.test(u))&&x.fmt==='fixed','★★GET /direct/listed：SKU・ItemID・eBay の写真の URL（i.ebayimg.com）・形式');
+  const st=(await asJson(await worker.fetch(new Request('https://x/direct/listed',{ headers:{ 'X-PJ-Key':'staff-key-123' } }),env,{ waitUntil(){} }))).body;
+  ok(!st.ok||!st.rows,'作業者のキーでは見られない（管理者だけ）');
 }
 ok(addN===2&&listingsPosted===0,'（作り物の eBay・名簿は送らないまま最後まで）');
 await T.done();
