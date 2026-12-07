@@ -155,6 +155,7 @@ npx wrangler secret put DISCORD_BOT_TOKEN       # 会員向けの配信（8.11�
 npx wrangler secret put SHOPIFY_CLIENT_ID        # 会員向けの自動配信（8.80・Shopify に会員用の商品を作る）
 npx wrangler secret put SHOPIFY_CLIENT_SECRET    # 同上（SHOPIFY_WEBHOOK_SECRET と同じアプリなら省ける）
 npx wrangler secret put DISCORD_OPS_WEBHOOK_URL  # 自動配信の報告の宛先（8.80・無ければ DISCORD_WEBHOOK_URL に出す）
+npx wrangler secret put PHOTOROOM_API_KEY        # 写真の背景加工の Photoroom（8.186・無ければ端末での加工のまま。頭が sandbox_ なら試し用）
 ```
 
 #### 値を画面に出さずに登録する（PowerShell・8.80）
@@ -191,6 +192,7 @@ Actions から Worker に移す**。値はどこにも表示されない。
 > ・いま入れ直せるのは **`DISCORD_BOT_TOKEN`**・**`SHOPIFY_WEBHOOK_SECRET`**
 >   と、8.80（会員向けの自動配信）の **`SHOPIFY_CLIENT_ID`**・
 >   **`SHOPIFY_CLIENT_SECRET`**・**`DISCORD_OPS_WEBHOOK_URL`**。
+>   8.186 からは写真の背景加工の **`PHOTOROOM_API_KEY`** も入れ直せる。
 > ・Actions の記録に出るのは**名前と文字数だけ**（値は出ない）。
 > ・GitHub の Secrets が空の鍵は**飛ばす**（消したいときは
 >   Cloudflare の画面で消す）。

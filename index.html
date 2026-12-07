@@ -873,6 +873,16 @@ body.staff #syncOnHandFix{display:none !important}
         <span class="note2" style="margin:0"><span id="dpPicCount">0</span>/12枚</span>
       </div>
       <input type="file" id="dpPicFile" accept="image/*" multiple style="display:none">
+      <!-- 8.186 ⚙「背景を白にする」が入のとき、写真アプリから選んだ写真を「背景を白くする」か「加工済み（そのまま使う）」か選ぶ（選んだ全部に同じ選択）。 -->
+      <div id="dpPicAsk" style="display:none;border:1px solid var(--line);border-radius:6px;padding:8px;margin-top:6px">
+        <div id="dpPicAskTxt" style="font-size:13.5px"></div>
+        <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+          <button class="btn primary" id="dpPicAskBg" style="flex:1 1 9em;padding:10px 4px">背景を白くする</button>
+          <button class="btn" id="dpPicAskRaw" style="flex:1 1 9em;padding:10px 4px">加工済み（そのまま使う）</button>
+        </div>
+        <button class="btn" id="dpPicAskNo" style="width:100%;margin-top:6px;padding:8px 4px;font-size:13px">やめる</button>
+        <div class="note2" style="margin:4px 0 0">Photoroom アプリなどで白背景にした写真は「加工済み」を選ぶと、二重に加工せずにそのまま上げます。</div>
+      </div>
       <!-- 8.182 写真をカメラで撮って、背景を白にしてから使う（⚙ dpBgWhiteOn が入のときだけ出す・既定 切）。 -->
       <div id="dpBgArea" style="display:none">
         <button class="btn" id="dpShotBtn" style="width:100%;padding:11px 4px;margin-top:6px">📸 写真を撮る（背景を白に）</button>
@@ -895,6 +905,7 @@ body.staff #syncOnHandFix{display:none !important}
         </div>
         <div id="dpBgBox"></div>
         <div class="note2" id="dpBgNote"></div>
+        <div class="note2" id="dpPrNote"></div>
       </div>
       <div id="dpPicBox"></div>
       <div class="note2" id="dpPicNote"></div>
@@ -3216,6 +3227,11 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="chk"><input type="checkbox" id="ebayDirectOn"><label for="ebayDirectOn" style="flex:1"><b>スマホから eBay に直接出品</b>（せどりすとを通さない・既定 切）</label></div>
       <!-- 8.182 スマホで出品の写真の背景を白にする（既定 切・画面だけで動く）。 -->
       <div class="chk"><input type="checkbox" id="dpBgWhiteOn"><label for="dpBgWhiteOn" style="flex:1"><b>背景を白にする</b>（スマホで出品の写真・既定 切）</label></div>
+      <!-- 8.186 背景加工の方法（既定 端末で）と、Photoroom はメイン（1枚目）だけ（既定 切）。 -->
+      <div class="rowv"><label for="dpBgEngine">背景加工の方法</label><select id="dpBgEngine"><option value="device" selected>端末で（無料）</option><option value="photoroom">Photoroom（有料）</option></select></div>
+      <div class="chk"><input type="checkbox" id="dpBgPrMain"><label for="dpBgPrMain" style="flex:1">Photoroom はメイン（1枚目）だけ（既定 切）</label></div>
+      <div class="note2" id="dpBgEngNote" style="margin-top:0"></div>
+      <div class="note2" style="margin-top:0">「Photoroom（有料）」にすると、写真を pj-sync 経由で Photoroom の背景除去 API に送り、背景を透明にした写真を同じ白い正方形（1600px）にそろえます。<b>API キーはスマホに置かず、pj-sync の秘密の値（PHOTOROOM_API_KEY）に置きます</b>。キーが登録されていないときは「端末で」に戻します。「メイン（1枚目）だけ」を入にすると1枚目だけ Photoroom で、2枚目からは端末で加工します（切のときは全部 Photoroom）。「明るさと白の補正だけ」は Photoroom を使いません。今月使った枚数（日本時間）をここと加工の欄に出します。</div>
       <div class="note2" style="margin-top:0">入にすると「スマホで出品」に「📸 写真を撮る（背景を白に）」が出ます。撮った写真ごとに、スマホの中で背景を切り抜いて白にし（外へは送りません）、商品の周りに少し余白を残した正方形（1600px）にそろえます。加工前と加工後を並べて、1枚ずつ「加工後を使う／元の写真を使う」を選べます。元の写真も画像サーバーに残します（中古品の状態の確認用）。切のあいだは今までどおりです。</div>
       <!-- 8.179 MW の小さい写真（長辺 300〜499px）を長辺 1000px に拡大して使う（既定 切・pj-sync も読む）。 -->
       <div class="chk"><input type="checkbox" id="mwPicUpOn"><label for="mwPicUpOn" style="flex:1"><b>MWの小さい写真を拡大して使う</b>（既定 切）</label></div>
@@ -4315,6 +4331,8 @@ var ADV_AMZCALC=['mwAmzFeeGame','mwAmzFbaGame','mwAmzFeeHobby','mwAmzFbaHobby',
 var ADV_SUB=['subHour','subDomain',
              /* 8.53 モニターの件数は subMonNew の1か所（subNMonitor は廃止）。 */
              'subChMonitor','subQMonitor',
+             /* 8.186 背景加工の方法（device／photoroom・既定 device。画面だけで使う。端末どうしでそろえるために送る）。 */
+             'dpBgEngine',
              /* 8.82 プランの上限（欄の名前を変えた。読み方は SUBPLAN.limIds）。 */
              'subChLight','subLimNLight','subLimQLight',
              'subChStandard','subLimNStandard','subLimQStandard',
@@ -4466,6 +4484,8 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 'ebayDirectOn',
                 /* 8.182 スマホで出品の写真の背景を白にする（既定 切・画面だけで使う。端末どうしでそろえるために送る）。 */
                 'dpBgWhiteOn',
+                /* 8.186 Photoroom はメイン（1枚目）だけ（既定 切・画面だけで使う）。 */
+                'dpBgPrMain',
                 /* 8.176 手動追加の MW の品を配信候補に含める（既定 切・pj-sync も読む）。 */
                 'mwManualOn'];
 /* 8.179 MW の種類ごとの既定カテゴリ（端末と pj-sync に控える）。 */
@@ -10132,6 +10152,7 @@ function dpJanSet(code){
 }
 function dpClearItem(){
   try{ dpBgClear(); }catch(e){}       // 8.182 前の品の加工待ちの写真も消す
+  if($('dpPicAsk')){ $('dpPicAsk').style.display='none'; dpPicAskFiles=null; }   // 8.186 前の品で選んだ写真の「どうしますか」も閉じる
   dp.rowId=''; dp.pics=[]; dp.title=null; dp.lookedJan='';
   ['dpName','dpCost','dpGram','dpTen'].forEach(function(id){ if($(id))$(id).value=''; });
   if($('dpQty'))$('dpQty').value='1';
@@ -11135,8 +11156,26 @@ $('dpJan').addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preven
 $('dpPicBtn').onclick=function(){ $('dpPicFile').click(); };
 $('dpPicFile').addEventListener('change',function(){
   var files=Array.prototype.slice.call(this.files||[]); this.value='';
+  /* 8.186 ⚙「背景を白にする」が入なら、加工するか・加工済み（そのまま使う）かを先に聞く（選んだ全部に同じ選択）。 */
+  if(files.length&&dpBgOn()){ dpPicAsk(files); return; }
   dpPicAdd(files);
 });
+/* ===== 8.186（カジの依頼）「写真を足す」で選んだ写真を「加工済み（そのまま使う）」にもできる =====
+   Photoroom アプリで白背景にした写真を、もう一度加工しないため。複数枚まとめて選んだときは、全部に同じ選択を当てる。 */
+var dpPicAskFiles=null;
+function dpPicAsk(files){
+  dpPicAskFiles=files;
+  $('dpPicAskTxt').innerHTML='選んだ写真 <b>'+files.length+'枚</b>をどうしますか？'+(files.length>1?'（'+files.length+'枚とも同じにします）':'');
+  $('dpPicAsk').style.display='';
+}
+function dpPicAskDone(how){
+  var f=dpPicAskFiles; dpPicAskFiles=null; $('dpPicAsk').style.display='none';
+  if(!f||!f.length||how==='no')return Promise.resolve();
+  return how==='raw'?dpPicAdd(f,true):dpPicAdd(f);
+}
+$('dpPicAskBg').onclick=function(){ dpPicAskDone('bg'); };
+$('dpPicAskRaw').onclick=function(){ dpPicAskDone('raw'); };
+$('dpPicAskNo').onclick=function(){ dpPicAskDone('no'); };
 ['dpName','dpCost','dpCond','dpQty','dpCat','dpGram','dpDate'].forEach(function(id){
   $(id).addEventListener('change',function(){ dpChanged(); dpSave(); });
 });
@@ -11182,9 +11221,10 @@ function dpBgShow(){
   var a=$('dpBgArea'); if(!a)return;
   var on=dpBgOn();
   a.style.display=on?'':'none';
-  if(!on){ try{ dpShotStop(); }catch(e){} }
+  if(!on){ try{ dpShotStop(); }catch(e){} if($('dpPicAsk')){ $('dpPicAsk').style.display='none'; dpPicAskFiles=null; } }
   dpBgRender();
   if(on)dpBgRestore();                      // 8.185 前に撮って上げていない写真を戻す
+  if(on){ dpPrShow(); if(dpPrOn())dpPrCheck(); }   // 8.186 Photoroom のキーの有無と今月の枚数
 }
 function dpBgNote(t,bad){ var el=$('dpBgNote'); if(!el)return; el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
 function dpBgClear(){
@@ -11454,6 +11494,141 @@ function dpBgHull(m){
   var top=cl.slice(0,6).reduce(function(x,y){ return x+y; },0);
   return { pts:h, ratio:area?ha/area:9, corner:top/(2*Math.PI) };
 }
+/* ---- 8.186（カジの報告）縁に残る背景の毛羽（カーペット）を消す ----
+   ①写真の範囲の「背景らしさ」を作る：確かな背景（モデルの濃さ 0.05 未満の所）から、背景の色（平均・ばらつき）と
+     細かい模様の強さ（明るさの3×3の平均との差を 5×5 で平均したもの）を取る
+     → ある点が「背景らしい」＝色が背景に近く、模様の強さが背景と同じくらい（背景がなめらかなときは色だけで見る）
+   ②箱もの：外側の四角を、まっすぐな辺の多角形にまとめ（角だけを残す）、辺ごとに内側へ 1px ずつずらして、
+     辺の上の点の「背景らしい」割合が 3割を切った所に辺を合わせる（毛羽の内側＝ケースの縁）。
+     ずらすのは商品の大きさの 4% まで（中に入りすぎない）。すぐ外側の背景と色が違う所（ケースの背など）は背景と見ない。
+     最後に 1px 内側に寄せて、なめらかな線で切り抜く
+   ③切り抜き：縁の帯（形の外から 4px まで）の「背景らしい」点を消してから、3×3 でなめらかにする */
+function dpBgFeat(d,W,H){
+  var n=W*H, L=new Float32Array(n), i, x, y;
+  for(i=0;i<n;i++){ var o=i*4; L[i]=0.299*d[o]+0.587*d[o+1]+0.114*d[o+2]; }
+  /* 合計の表（積分画像）で、3×3 の平均と 5×5 の平均を速く取る。 */
+  var integ=function(A){ var S=new Float64Array((W+1)*(H+1));
+    for(y=0;y<H;y++){ var row=0; for(x=0;x<W;x++){ row+=A[y*W+x]; S[(y+1)*(W+1)+x+1]=S[y*(W+1)+x+1]+row; } } return S; };
+  var box=function(S,x,y,r){ var x0=Math.max(0,x-r), y0=Math.max(0,y-r), x1=Math.min(W,x+r+1), y1=Math.min(H,y+r+1);
+    return (S[y1*(W+1)+x1]-S[y0*(W+1)+x1]-S[y1*(W+1)+x0]+S[y0*(W+1)+x0])/((x1-x0)*(y1-y0)); };
+  var SL=integ(L), D=new Float32Array(n);
+  for(y=0;y<H;y++)for(x=0;x<W;x++){ i=y*W+x; D[i]=Math.abs(L[i]-box(SL,x,y,1)); }
+  var SD=integ(D), T=new Float32Array(n);
+  for(y=0;y<H;y++)for(x=0;x<W;x++)T[y*W+x]=box(SD,x,y,2);
+  return { T:T };
+}
+/* 背景の手本（色の平均・ばらつき・模様の強さ）。isBg(x,y) が真の所から間引いて取る。 */
+function dpBgBgModel(d,F,W,H,isBg){
+  var step=Math.max(1,Math.round(Math.sqrt(W*H/6000))), c=[0,0,0], c2=[0,0,0], t=0, k=0, x, y;
+  for(y=0;y<H;y+=step)for(x=0;x<W;x+=step){
+    if(!isBg(x,y))continue;
+    var i=y*W+x, o=i*4;
+    for(var j=0;j<3;j++){ c[j]+=d[o+j]; c2[j]+=d[o+j]*d[o+j]; }
+    t+=F.T[i]; k++;
+  }
+  if(k<50)return null;
+  var mu=c.map(function(v){ return v/k; }), sd=c2.map(function(v,j){ return Math.sqrt(Math.max(0,v/k-mu[j]*mu[j])); });
+  return { mu:mu, sd:sd, t:t/k, n:k };
+}
+function dpBgIsBgPix(d,F,i,M){
+  var o=i*4, z=0;
+  for(var j=0;j<3;j++){ var dd=d[o+j]-M.mu[j]; z+=dd*dd/(M.sd[j]*M.sd[j]+36); }
+  z=Math.sqrt(z/3);
+  if(M.t<3)return z<1.6;                       // なめらかな背景（白い机など）は色だけ
+  return z<2.2&&F.T[i]>M.t*0.45;
+}
+/* 多角形を、まっすぐな辺にまとめる（ダグラス・ポイカー・閉じた形）。 */
+function dpBgSimplify(pts,eps){
+  if(pts.length<=4)return pts.slice();
+  var far=0, fi=0;
+  for(var i=1;i<pts.length;i++){ var dx=pts[i].x-pts[0].x, dy=pts[i].y-pts[0].y, dd=dx*dx+dy*dy; if(dd>far){ far=dd; fi=i; } }
+  var dp=function(a){
+    if(a.length<3)return a;
+    var A=a[0], B=a[a.length-1], mx=0, mi=0, L=Math.hypot(B.x-A.x,B.y-A.y)||1;
+    for(var k=1;k<a.length-1;k++){ var e=Math.abs((B.x-A.x)*(A.y-a[k].y)-(A.x-a[k].x)*(B.y-A.y))/L; if(e>mx){ mx=e; mi=k; } }
+    if(mx<=eps)return [A,B];
+    var l=dp(a.slice(0,mi+1)), r=dp(a.slice(mi));
+    return l.slice(0,-1).concat(r);
+  };
+  var p1=dp(pts.slice(0,fi+1)), p2=dp(pts.slice(fi).concat([pts[0]]));
+  return p1.slice(0,-1).concat(p2.slice(0,-1));
+}
+/* 箱ものの辺を、毛羽の内側（ケースの縁）に合わせる。poly は写真の範囲の座標（時計回りか反時計回り）。
+   「背景らしい」の判定は2つ：
+   ・写真全体の背景の手本に近く（dpBgIsBgPix）、しかも その辺のすぐ外側（3〜8px 外）の色から離れていない
+   ・または、外側がなめらか（色のばらつきが小さい）で、すぐ外側の色にとても近い
+   → ケースの背（明るい灰色）のように、全体の手本には近くても すぐ外側の背景とは色が違う所は削らない */
+function dpBgSnap(poly,d,F,M,W,H){
+  var N=poly.length; if(N<3||!M)return { poly:poly, moved:[] };
+  var cx=0, cy=0; poly.forEach(function(p){ cx+=p.x; cy+=p.y; }); cx/=N; cy/=N;
+  var per=0, i; for(i=0;i<N;i++){ var a=poly[i], b=poly[(i+1)%N]; per+=Math.hypot(b.x-a.x,b.y-a.y); }
+  var xs=poly.map(function(p){ return p.x; }), ys=poly.map(function(p){ return p.y; });
+  var size=Math.max(Math.max.apply(null,xs)-Math.min.apply(null,xs),Math.max.apply(null,ys)-Math.min.apply(null,ys));
+  var Tmax=Math.max(3,Math.round(size*0.04));
+  var box3=function(X,Y){ var c=[0,0,0], k=0; for(var dy=-1;dy<=1;dy++)for(var dx=-1;dx<=1;dx++){ var x=X+dx, y=Y+dy; if(x<0||y<0||x>=W||y>=H)continue; var o=(y*W+x)*4; c[0]+=d[o]; c[1]+=d[o+1]; c[2]+=d[o+2]; k++; } return k?c.map(function(v){ return v/k; }):null; };
+  var lines=[], moved=[];
+  for(i=0;i<N;i++){
+    var A=poly[i], B=poly[(i+1)%N], ex=B.x-A.x, ey=B.y-A.y, el=Math.hypot(ex,ey)||1;
+    var nx=ey/el, ny=-ex/el, mx=(A.x+B.x)/2, my=(A.y+B.y)/2;
+    if((mx-cx)*nx+(my-cy)*ny<0){ nx=-nx; ny=-ny; }       // 外向き
+    var t=0;
+    if(el>=per*0.08){
+      var ss=[]; for(var s=0.08;s<=0.92;s+=Math.max(0.004,2/el))ss.push(s);
+      /* 辺のすぐ外側（3〜8px）の色と、そのばらつき。 */
+      var refs=ss.map(function(s){ var c=[0,0,0], all=[]; for(var u=3;u<=8;u++){ var q=box3(Math.round(A.x+ex*s+nx*u),Math.round(A.y+ey*s+ny*u)); if(q){ all.push(q); c[0]+=q[0]; c[1]+=q[1]; c[2]+=q[2]; } }
+        if(!all.length)return null; var r=c.map(function(v){ return v/all.length; }), sd=0;
+        all.forEach(function(q){ sd+=Math.hypot(q[0]-r[0],q[1]-r[1],q[2]-r[2]); }); sd/=all.length;
+        return { c:r, far:Math.max(30,4*sd), near:sd<8?Math.max(14,2.5*sd):0 }; });
+      var fr=function(tt){ var bg=0, all=0;
+        ss.forEach(function(s,j){ var X=Math.round(A.x+ex*s+nx*tt), Y=Math.round(A.y+ey*s+ny*tt), R=refs[j];
+          if(!R||X<0||Y<0||X>=W||Y>=H)return;
+          all++; var q=box3(X,Y), dd=Math.hypot(q[0]-R.c[0],q[1]-R.c[1],q[2]-R.c[2]);
+          if(dd<R.near||(dd<R.far&&dpBgIsBgPix(d,F,Y*W+X,M)))bg++; });
+        return all?bg/all:0; };
+      if(fr(0)>=0.3){
+        for(var tt=-1;tt>=-Tmax;tt--){ if(fr(tt)<0.3&&fr(tt-1)<0.3){ t=tt; break; } }
+      }
+    }
+    lines.push({ ax:A.x+nx*t, ay:A.y+ny*t, ex:ex, ey:ey, nx:nx, ny:ny, t:t, el:el });
+    moved.push(t);
+  }
+  /* 短い辺（角の丸み）は、となりの辺と同じだけ内側へ。 */
+  for(i=0;i<N;i++)if(lines[i].el<per*0.08){ var tp=lines[(i-1+N)%N].t, tn=lines[(i+1)%N].t, t2=Math.min(tp,tn);
+    lines[i].ax+=lines[i].nx*t2; lines[i].ay+=lines[i].ny*t2; lines[i].t=t2; moved[i]=t2; }
+  /* 1px 内側に寄せる（縁に背景が混ざらないように）。 */
+  lines.forEach(function(l){ l.ax-=l.nx; l.ay-=l.ny; });
+  var out=[];
+  for(i=0;i<N;i++){
+    var l1=lines[(i-1+N)%N], l2=lines[i], P=poly[i];
+    var den=l1.ex*l2.ey-l1.ey*l2.ex, q=null;
+    if(Math.abs(den)>1e-6){ var u=((l2.ax-l1.ax)*l2.ey-(l2.ay-l1.ay)*l2.ex)/den; q={ x:l1.ax+l1.ex*u, y:l1.ay+l1.ey*u }; }
+    /* となりの辺がほぼ平行で交点が遠くへ飛ぶときは、元の角を内側へずらすだけにする（角のとげを出さない）。 */
+    var lim=Math.max(-l1.t,-l2.t)+4;
+    if(!q||Math.hypot(q.x-P.x,q.y-P.y)>lim*2){ var tx=(l1.nx*(l1.t-1)+l2.nx*(l2.t-1))/2, ty=(l1.ny*(l1.t-1)+l2.ny*(l2.t-1))/2; q={ x:P.x+tx, y:P.y+ty }; }
+    out.push(q);
+  }
+  return { poly:out, moved:moved };
+}
+/* 切り抜き：縁の帯の「背景らしい」点を消して、なめらかにする。a は透明度（0〜255・W×H）。 */
+function dpBgFringe(a,d,F,M,W,H){
+  if(!M)return 0;
+  var n=W*H, i, x, y, R=4, zero=new Uint8Array(n), near=new Uint8Array(n), tmp=new Uint8Array(n), cut=0;
+  for(i=0;i<n;i++)zero[i]=a[i]<8?1:0;
+  /* 背景から R px 以内（横・縦の2回に分けて広げる）。 */
+  for(y=0;y<H;y++){ var last=-1e9; for(x=0;x<W;x++){ if(zero[y*W+x])last=x; tmp[y*W+x]=(x-last<=R)?1:0; }
+    last=1e9; for(x=W-1;x>=0;x--){ if(zero[y*W+x])last=x; if(last-x<=R)tmp[y*W+x]=1; } }
+  for(x=0;x<W;x++){ var lt=-1e9; for(y=0;y<H;y++){ if(tmp[y*W+x])lt=y; near[y*W+x]=(y-lt<=R)?1:0; }
+    lt=1e9; for(y=H-1;y>=0;y--){ if(tmp[y*W+x])lt=y; if(lt-y<=R)near[y*W+x]=1; } }
+  for(i=0;i<n;i++){ if(a[i]>=8&&near[i]&&dpBgIsBgPix(d,F,i,M)){ a[i]=0; cut++; } }
+  /* 3×3 でなめらかに。 */
+  var b=new Uint8ClampedArray(a);
+  for(y=1;y<H-1;y++)for(x=1;x<W-1;x++){ i=y*W+x;
+    if(!near[i])continue;
+    var s=0; for(var dy=-1;dy<=1;dy++)for(var dx=-1;dx<=1;dx++)s+=a[i+dy*W+dx];
+    b[i]=Math.round(s/9); }
+  for(i=0;i<n;i++)if(near[i])a[i]=b[i];
+  return cut;
+}
 /* 濃さ（320×320・範囲 rc）→ 白の正方形（余白つき）。hull を渡すと、その多角形で切り抜く（箱もの）。
    返り：{ cv（1600×1600）, map（元の写真の座標 → 仕上がりの座標）} か null */
 function dpBgCompose(cv,m,rc,hull){
@@ -11461,10 +11636,18 @@ function dpBgCompose(cv,m,rc,hull){
   rc=rc||{ x:0, y:0, w:W, h:H };
   var RW=Math.max(1,Math.round(rc.w)), RH=Math.max(1,Math.round(rc.h)), sx=RW/S, sy=RH/S;
   var big=dpCv(RW,RH), bg=big.getContext('2d');
+  /* 8.186 写真の範囲の色と模様の強さ（背景の毛羽を見分ける）。 */
+  var crop=dpCv(RW,RH), cg=crop.getContext('2d');
+  cg.drawImage(cv,rc.x,rc.y,rc.w,rc.h,0,0,RW,RH);
+  var cd=cg.getImageData(0,0,RW,RH).data, F=dpBgFeat(cd,RW,RH);
+  var M=dpBgBgModel(cd,F,RW,RH,function(x,y){ var gx=Math.min(S-1,Math.floor(x/sx)), gy=Math.min(S-1,Math.floor(y/sy)); return m[gy*S+gx]<0.05; });
+  var poly=null, info={ bg:!!M, moved:[], cut:0 };
   if(hull){
-    /* 箱もの：外側の四角を、なめらかな線で塗る（縁と角がまっすぐ残る）。 */
+    /* 箱もの：外側の四角を、まっすぐな辺にまとめ、辺を毛羽の内側（ケースの縁）に合わせて、なめらかな線で塗る。 */
+    poly=dpBgSimplify(hull.pts,1.2).map(function(p){ return { x:p.x*sx, y:p.y*sy }; });
+    var sn=dpBgSnap(poly,cd,F,M,RW,RH); poly=sn.poly; info.moved=sn.moved;
     bg.fillStyle='#fff'; bg.beginPath();
-    hull.pts.forEach(function(p,k){ var X=p.x*sx, Y=p.y*sy; if(k)bg.lineTo(X,Y); else bg.moveTo(X,Y); });
+    poly.forEach(function(p,k){ if(k)bg.lineTo(p.x,p.y); else bg.moveTo(p.x,p.y); });
     bg.closePath(); bg.fill();
   }else{
     /* 元の大きさに広げてから、濃さをくっきりさせる（0.35〜0.65 を 0〜1 に）。広げる前にくっきりさせると段が出るので、あとで。 */
@@ -11476,17 +11659,22 @@ function dpBgCompose(cv,m,rc,hull){
     var bd=bg.getImageData(0,0,RW,RH), ba=bd.data, LUT=new Uint8ClampedArray(256);
     for(i=0;i<256;i++)LUT[i]=Math.round(Math.max(0,Math.min(1,(i/255-0.35)/0.3))*255);
     for(i=3;i<ba.length;i+=4)ba[i]=LUT[ba[i]];
+    /* 8.186 縁の帯の「背景らしい」点（毛羽）を消して、なめらかにする。 */
+    var al=new Uint8ClampedArray(RW*RH);
+    for(i=0;i<al.length;i++)al[i]=ba[i*4+3];
+    info.cut=dpBgFringe(al,cd,F,M,RW,RH);
+    for(i=0;i<al.length;i++)ba[i*4+3]=al[i];
     bg.putImageData(bd,0,0);
   }
   /* 前景の範囲（範囲の中の座標）。 */
   var bb=dpBgBox(m,0.5);
   if(!bb)return null;
   var bx=bb.x0*sx, by=bb.y0*sy, bw=(bb.x1-bb.x0+1)*sx, bh=(bb.y1-bb.y0+1)*sy;
-  if(hull){ var hx=hull.pts.map(function(p){ return p.x*sx; }), hy=hull.pts.map(function(p){ return p.y*sy; });
-    bx=Math.min.apply(null,hx); by=Math.min.apply(null,hy); bw=Math.max.apply(null,hx)-bx; bh=Math.max.apply(null,hy)-by; }
+  if(poly){ var hx=poly.map(function(p){ return p.x; }), hy=poly.map(function(p){ return p.y; });
+    bx=Math.max(0,Math.min.apply(null,hx)); by=Math.max(0,Math.min.apply(null,hy)); bw=Math.min(RW,Math.max.apply(null,hx))-bx; bh=Math.min(RH,Math.max.apply(null,hy))-by; }
   /* 商品だけ（範囲を切り出して、形で透かす）。 */
   var fgc=dpCv(RW,RH), fgg=fgc.getContext('2d');
-  fgg.drawImage(cv,rc.x,rc.y,rc.w,rc.h,0,0,RW,RH);
+  fgg.drawImage(crop,0,0);
   fgg.globalCompositeOperation='destination-in';
   fgg.drawImage(big,0,0);
   var out=dpCv(DP_BG_SIDE,DP_BG_SIDE), og=out.getContext('2d');
@@ -11496,7 +11684,7 @@ function dpBgCompose(cv,m,rc,hull){
   var dw=bw*k, dh=bh*k, ox=(DP_BG_SIDE-dw)/2, oy=(DP_BG_SIDE-dh)/2;
   og.drawImage(fgc,bx,by,bw,bh,ox,oy,dw,dh);
   /* 縁の拡大に使う角：商品の外形のうち、左上・右下にいちばん近い点（ななめに写った箱でも商品の角になる）。 */
-  var tl=null, br=null, i2, ps=hull?hull.pts:null;
+  var tl=null, br=null, i2, ps=poly?poly.map(function(q){ return { x:q.x/sx, y:q.y/sy }; }):null;
   if(ps){ ps.forEach(function(q){ if(!tl||q.x+q.y<tl.x+tl.y)tl=q; if(!br||q.x+q.y>br.x+br.y)br=q; }); }
   else for(i2=0;i2<n;i2++){ if(m[i2]<=0.5)continue; var qx=i2%S, qy=(i2/S)|0;
     if(!tl||qx+qy<tl.x+tl.y)tl={ x:qx, y:qy }; if(!br||qx+qy>br.x+br.y)br={ x:qx+1, y:qy+1 }; }
@@ -11504,7 +11692,7 @@ function dpBgCompose(cv,m,rc,hull){
   /* 元の写真の座標 (X,Y) → 仕上がり：((X-rc.x)*RW/rc.w - bx)*k + ox */
   return { cv:out, map:{ rx:rc.x, ry:rc.y, fx:RW/rc.w, fy:RH/rc.h, bx:bx, by:by, k:k, ox:ox, oy:oy,
     box:{ x:rc.x+bx*rc.w/RW, y:rc.y+by*rc.h/RH, w:bw*rc.w/RW, h:bh*rc.h/RH },
-    tl:tl?toSrc(tl):null, br:br?toSrc(br):null } };
+    tl:tl?toSrc(tl):null, br:br?toSrc(br):null }, info:info };
 }
 /* 縁の拡大：商品の左上・右下の角を、加工前（元の写真）と加工後で同じ所を 240×240 に。 */
 function dpBgZoom(cv,out,map){
@@ -11550,6 +11738,7 @@ function dpBgCut(M,cv,mode){
       }
       var c=dpBgCompose(cv,m,r,hull);
       if(!c)throw new Error('商品を見つけられませんでした');
+      j.refine=c.info;
       return { cv:c.cv, warn:j.warn, judge:j, map:c.map };
     });
   });
@@ -11585,13 +11774,119 @@ function dpBgLight(cv){
   og.drawImage(cv,(DP_BG_SIDE-dw)/2,(DP_BG_SIDE-dh)/2,dw,dh);
   return { cv:out, gain:[gR,gG,gB], lum:lum };
 }
-/* 1枚を加工する。it.mode：cut（背景を白）／light（明るさと白の補正だけ）。 */
+/* ===== 8.186（カジの依頼）背景加工を Photoroom（有料・Remove Background API）でも =====
+   ・⚙「背景加工の方法」（dpBgEngine）：device＝端末で（無料・既定）／photoroom＝Photoroom（有料）
+   ・⚙「Photoroom はメイン（1枚目）だけ」（dpBgPrMain・既定 切＝全部の写真を Photoroom で）。入なら2枚目からは端末で
+   ・写真は pj-sync の POST /direct/photo/cutout に送る（API キーは pj-sync の秘密の値 PHOTOROOM_API_KEY。スマホには置かない）。
+     返ってきた背景が透明な PNG を、端末の加工と同じ白い正方形（1600px・余白 7%）にそろえる
+   ・キーが登録されていない（nokey）ときは⚙を「端末で」に戻し、その写真は端末で加工する
+   ・Photoroom で加工できなかったとき（残りの枚数が無い・つながらないなど）は、その写真を端末で加工して理由を出す
+   ・「明るさと白の補正だけ」は切り抜かないので Photoroom を使わない
+   ・今月使った枚数（日本時間・pj-sync が数える）を⚙と加工の欄に出す */
+var dpPr={ key:null, sandbox:false, used:0, sbx:0, month:'', busy:null, why:'' };
+function dpPrOn(){ return String(($('dpBgEngine')||{}).value||'device')==='photoroom'; }
+function dpPrMainOnly(){ return !!($('dpBgPrMain')&&$('dpBgPrMain').checked); }
+/* この写真を Photoroom で加工するか（メインだけのときは、出品の1枚目になる写真だけ）。 */
+function dpPrWant(it){
+  if(!it||it.mode==='light'||!dpPrOn()||dpPr.key===false)return false;
+  if(dpPrMainOnly())return dp.pics.length===0&&dpBg.items.indexOf(it)===0;
+  return true;
+}
+function dpPrUsedText(){
+  if(dpPr.key===null)return '';
+  if(!dpPr.key)return 'Photoroom の API キーは pj-sync に登録されていません';
+  return 'Photoroom の今月の枚数：<b>'+dpPr.used+'枚</b>'+(dpPr.month?('（'+esc(dpPr.month)+'・日本時間）'):'')
+    +(dpPr.sandbox?('・sandbox（試し用・透かし入り）'+dpPr.sbx+'枚'):'');
+}
+function dpPrShow(){
+  var el=$('dpBgEngNote');
+  if(el){
+    var t=dpPrOn()?('Photoroom で加工します'+(dpPrMainOnly()?'（メイン＝1枚目だけ。2枚目からは端末で）':'（全部の写真）')+'。'+dpPrUsedText())
+      :'端末で加工します（外へは送りません）。';
+    if(dpPr.why)t='⚠ '+esc(dpPr.why)+'。'+t;
+    el.innerHTML=t; el.style.color=dpPr.why?'var(--bad)':'';
+  }
+  var a=$('dpPrNote');
+  if(a){ a.innerHTML=dpPrOn()?('背景加工：Photoroom'+(dpPrMainOnly()?'（メインだけ）':'')+(dpPr.key?('　'+dpPrUsedText()):'')):(dpPr.why?('⚠ '+esc(dpPr.why)):'');
+    a.style.color=(!dpPrOn()&&dpPr.why)?'var(--bad)':''; }
+}
+/* ⚙を「端末で」に戻す（端末と pj-sync に保存）。 */
+function dpPrOff(why){
+  var el=$('dpBgEngine');
+  if(el&&el.value!=='device'){ el.value='device'; try{ csvSaveCfg(); }catch(e){} try{ advTouch(); }catch(e){} }
+  dpPr.why=why||''; dpPrShow();
+}
+/* キーの有無と今月の枚数を pj-sync に聞く。キーが無ければ⚙を「端末で」に戻す。 */
+function dpPrCheck(){
+  if(!dpPrOn()){ dpPrShow(); return Promise.resolve(dpPr); }
+  if(!syncUrl()||!syncApiKey()){ dpPrShow(); return Promise.resolve(dpPr); }
+  if(dpPr.busy)return dpPr.busy;
+  dpPr.busy=dpGet('/direct/photo/usage').then(function(r){
+    dpPr.busy=null;
+    if(r&&r.ok){
+      dpPr.key=!!r.key; dpPr.sandbox=!!r.sandbox; dpPr.used=+r.used||0; dpPr.sbx=+r.sbx||0; dpPr.month=String(r.month||'');
+      if(!dpPr.key&&dpPrOn())dpPrOff('Photoroom の API キーが pj-sync に登録されていないので「端末で」に戻しました');
+      else if(dpPr.key)dpPr.why='';
+    }
+    dpPrShow(); return dpPr;
+  },function(){ dpPr.busy=null; dpPrShow(); return dpPr; });
+  return dpPr.busy;
+}
+/* 背景が透明な写真（Photoroom の PNG）を、白い正方形（1600px・余白 7%）にそろえる。
+   src は送った写真（縁の拡大で、加工前と同じ所を出すため）。返り：{ cv, map } か null */
+function dpPrCompose(pc,src){
+  var W=pc.width, H=pc.height, d=pc.getContext('2d').getImageData(0,0,W,H).data;
+  var x0=W, y0=H, x1=-1, y1=-1, tl=null, br=null, ts=1e9, bs=-1, x, y;
+  for(y=0;y<H;y++)for(x=0;x<W;x++){
+    var a=d[(y*W+x)*4+3]; if(a<16)continue;
+    if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y;
+    if(a>=128){ if(x+y<ts){ ts=x+y; tl={ x:x, y:y }; } if(x+y>bs){ bs=x+y; br={ x:x+1, y:y+1 }; } }
+  }
+  if(x1<0)return null;
+  var bw=x1-x0+1, bh=y1-y0+1;
+  var out=dpCv(DP_BG_SIDE,DP_BG_SIDE), og=out.getContext('2d');
+  og.fillStyle='#FFFFFF'; og.fillRect(0,0,DP_BG_SIDE,DP_BG_SIDE);
+  og.imageSmoothingEnabled=true; og.imageSmoothingQuality='high';
+  var room=DP_BG_SIDE*(1-2*DP_BG_PAD), k=room/Math.max(bw,bh), dw=bw*k, dh=bh*k, ox=(DP_BG_SIDE-dw)/2, oy=(DP_BG_SIDE-dh)/2;
+  og.drawImage(pc,x0,y0,bw,bh,ox,oy,dw,dh);
+  var fx=W/src.width, fy=H/src.height, to=function(q){ return q?{ x:q.x/fx, y:q.y/fy }:null; };
+  return { cv:out, map:{ rx:0, ry:0, fx:fx, fy:fy, bx:x0, by:y0, k:k, ox:ox, oy:oy,
+    box:{ x:x0/fx, y:y0/fy, w:bw/fx, h:bh/fy }, tl:to(tl), br:to(br) } };
+}
+/* 1枚を Photoroom で加工する（pj-sync 経由）。返り：{ cv, map, warn, L } */
+function dpPrOne(it){
+  return dpBgLoad(it.src,DP_BG_WORK).then(function(L){
+    return dpCvBlob(L.cv,0.9).then(function(jb){
+      csvSecretFill();
+      if(!syncUrl()||!syncApiKey()){ var e0=new Error('⚙の pj-sync の URL とキーが入っていません'); e0.code='nosync'; throw e0; }
+      return fetch(syncUrl()+'/direct/photo/cutout',{ method:'POST', headers:{ 'content-type':'image/jpeg', 'X-PJ-Key':syncApiKey() }, body:jb });
+    }).then(function(res){
+      var ct=String(res.headers.get('content-type')||'');
+      if(res.ok&&/^image\//.test(ct)){
+        var n=+(res.headers.get('x-pr-used')||0), sb=res.headers.get('x-pr-sandbox')==='1';
+        dpPr.key=true; dpPr.sandbox=sb; dpPr.why='';
+        if(n){ if(sb)dpPr.sbx=n; else dpPr.used=n; }
+        return res.blob();
+      }
+      return res.text().then(function(t){
+        var b=null; try{ b=JSON.parse(t); }catch(e){}
+        var e=new Error((b&&b.detail)||('HTTP '+res.status)); e.code=(b&&b.error)||'http'; throw e;
+      });
+    }).then(function(png){ return dpBgLoad(png,DP_BG_WORK*2); })
+      .then(function(P){
+        var c=dpPrCompose(P.cv,L.cv);
+        if(!c)throw new Error('Photoroom の結果に商品が見つかりませんでした');
+        return { cv:c.cv, map:c.map, warn:[], L:L };
+      });
+  });
+}
+/* 1枚を加工する。it.mode：cut（背景を白）／box（箱もの）／light（明るさと白の補正だけ）。
+   8.186 ⚙が Photoroom なら pj-sync 経由で Photoroom に（できなければ端末で）。it.eng：pr（Photoroom）／dev（端末で） */
 function dpBgOne(it){
   var t0=Date.now();
-  it.st='run'; it.err=''; it.warn=[]; dpBgRender();
-  var go=(it.mode==='light')
-    ?dpBgLoad(it.src,DP_BG_WORK).then(function(L){ return { cv:dpBgLight(L.cv).cv, warn:[] }; })
-    :dpBgModel().then(function(M){
+  it.st='run'; it.err=''; it.warn=[]; it.eng='dev'; it.prWhy=''; dpBgRender();
+  var dev=function(){
+    return dpBgModel().then(function(M){
       var tm=Date.now();
       return dpBgLoad(it.src,DP_BG_WORK).then(function(L){
         return dpBgCut(M,L.cv,it.mode).then(function(r){
@@ -11601,14 +11896,30 @@ function dpBgOne(it){
         });
       });
     });
+  };
+  var go;
+  if(it.mode==='light')go=dpBgLoad(it.src,DP_BG_WORK).then(function(L){ return { cv:dpBgLight(L.cv).cv, warn:[] }; });
+  else if(dpPrWant(it)){
+    it.eng='pr';
+    go=dpPrOne(it).then(function(r){
+      it.judge=null; it.cutMs=Date.now()-t0;
+      return dpBgZoom(r.L.cv,r.cv,r.map).then(function(z){ dpBgZoomFree(it); it.zoom=z; return r; },function(){ return r; });
+    },function(e){
+      /* キーが無い → ⚙を「端末で」に戻す。ほかの理由 → この写真だけ端末で（理由を出す）。 */
+      it.eng='dev';
+      var why=String((e&&e.message)||e).slice(0,140);
+      if(e&&e.code==='nokey'){ dpPr.key=false; dpPrOff('Photoroom の API キーが pj-sync に登録されていないので「端末で」に戻しました'); }
+      return dev().then(function(r){ r.prWhy=why; return r; });
+    });
+  }else go=dev();
   return go.then(function(r){
     return dpCvBlob(r.cv,0.92).then(function(b){
       if(it.outURL)try{ URL.revokeObjectURL(it.outURL); }catch(e){}
-      it.out=b; it.outURL=URL.createObjectURL(b); it.st='done'; it.ms=Date.now()-t0; it.warn=r.warn||[];
+      it.out=b; it.outURL=URL.createObjectURL(b); it.st='done'; it.ms=Date.now()-t0; it.warn=r.warn||[]; it.prWhy=r.prWhy||'';
       /* 崩れていそうなら元の写真を選んでおく（加工後に切り替えられる）。 */
       it.pick=(it.warn.length&&it.mode!=='light')?'orig':'out';
       if(it.mode==='light')dpBgZoomFree(it);
-      dpBgRender();
+      dpBgRender(); dpPrShow();
     });
   })['catch'](function(e){
     it.st='fail'; it.err=String((e&&e.message)||e).slice(0,160); it.pick='orig'; it.ms=Date.now()-t0;
@@ -11628,7 +11939,8 @@ function dpBgRun(){
   dpBg.busy=true;
   /* 8.185 進み具合（「3/6枚を加工中」）。 */
   var tot=dpBg.items.length, nth=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }).length+1;
-  dpBgNote(nth+'/'+tot+'枚を加工中…'+((it.mode!=='light'&&!dpBg.loadMs)?'（切り抜きのモデルを用意しています。初回だけ約16MB を取って、この端末に控えます）':''));
+  var pr=dpPrWant(it);
+  dpBgNote(nth+'/'+tot+'枚を加工中…'+(pr?'（Photoroom）':'')+((it.mode!=='light'&&!pr&&!dpBg.loadMs)?'（切り抜きのモデルを用意しています。初回だけ約16MB を取って、この端末に控えます）':''));
   return dpBgOne(it).then(function(){ dpBg.busy=false; dpBgSaveIt(it); return dpBgRun(); },function(){ dpBg.busy=false; dpBgSaveIt(it); return dpBgRun(); });
 }
 function dpBgSay(){
@@ -11637,7 +11949,8 @@ function dpBgSay(){
   dpBgNote(done.length+'/'+dpBg.items.length+'枚を加工しました'
     +(ms.length?('（1枚あたり平均 '+(ms.reduce(function(p,q){ return p+q; },0)/ms.length/1000).toFixed(1)+'秒）'):'')
     +(dpBg.loadMs?('・モデルの用意 '+(dpBg.loadMs/1000).toFixed(1)+'秒（'+(dpBg.from==='cache'?'この端末の控えから':'初回の取得')+'）'):'')
-    +'。使う写真を選んで「選んだ写真を上げる」を押してください。');
+    +'。使う写真を選んで「選んだ写真を上げる」を押してください。'
+    +(dpBg.items.some(function(x){ return x.eng==='pr'; })&&dpPr.key?('<br>'+dpPrUsedText()):''));
 }
 /* ===== 8.185（カジの依頼）まとめて撮って、まとめて加工・まとめて上げる =====
    ・撮った写真（と加工後）は、上げ終わるまで端末に一時保存する（IndexedDB・pj:bgq:…）。途中でアプリが閉じても消えない
@@ -11648,7 +11961,7 @@ function dpBgIdbOk(){ return !!(typeof pjIdb!=='undefined'&&pjIdb); }
 function dpBgSaveIds(){ if(!dpBgIdbOk())return Promise.resolve(); return pjIdbPut(DP_BGQ+'ids',dpBg.items.map(function(x){ return x.id; })); }
 function dpBgSaveIt(it){
   if(!dpBgIdbOk()||!it||dpBg.items.indexOf(it)<0)return Promise.resolve();   // もう上げた・消した写真は書かない
-  return pjIdbPut(DP_BGQ+it.id,{ id:it.id, src:it.src, mode:it.mode, pick:it.pick, st:(it.st==='run'?'wait':it.st),
+  return pjIdbPut(DP_BGQ+it.id,{ id:it.id, src:it.src, mode:it.mode, pick:it.pick, st:(it.st==='run'?'wait':it.st), eng:it.eng||'', prWhy:it.prWhy||'',
     out:(it.st==='done'&&it.out)?it.out:null, warn:it.warn||[], err:it.err||'', ms:it.ms||0, at:Date.now() }).then(dpBgSaveIds);
 }
 function dpBgDelIt(id){
@@ -11672,7 +11985,7 @@ function dpBgRestore(){
     list.forEach(function(v){
       var it={ id:v.id, src:v.src, srcURL:URL.createObjectURL(v.src), mode:DP_BG_MODES[v.mode]?v.mode:dpBgDefMode(),
         st:(v.st==='done'&&v.out)?'done':(v.st==='fail'?'fail':'wait'), out:v.out||null, outURL:v.out?URL.createObjectURL(v.out):'',
-        ms:v.ms||0, warn:v.warn||[], err:v.err||'', pick:v.pick||'out', restored:true };
+        ms:v.ms||0, warn:v.warn||[], err:v.err||'', pick:v.pick||'out', eng:v.eng||'', prWhy:v.prWhy||'', restored:true };
       dpBg.items.push(it);
     });
     if(list.length){
@@ -11738,7 +12051,7 @@ function dpBgRender(){
   if(!dpBg.items.length||dpShot.on){ box.innerHTML=''; return; }
   var st={ wait:'待っています', run:'加工しています…', done:'', fail:'' };
   var h=dpBg.items.map(function(it,i){
-    var cap={ light:'明るさと白の補正', box:'箱もの・背景を白', cut:'背景を白' }[it.mode]||'背景を白';
+    var cap=({ light:'明るさと白の補正', box:'箱もの・背景を白', cut:'背景を白' }[it.mode]||'背景を白')+((it.st==='done'&&it.eng==='pr')?'・Photoroom':'');
     var right=it.st==='done'?('<img src="'+esc(it.outURL)+'" alt="" style="width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border:1px solid var(--line)">')
       :('<div style="width:100%;aspect-ratio:1;display:flex;align-items:center;justify-content:center;border:1px dashed var(--line);font-size:12px;text-align:center;padding:4px;box-sizing:border-box">'
         +(it.st==='fail'?('<span style="color:var(--bad)">⚠ 加工できませんでした<br>'+esc(it.err)+'<br>元の写真を使います</span>'):esc(st[it.st]||''))+'</div>');
@@ -11748,6 +12061,8 @@ function dpBgRender(){
       +'<div style="flex:1;text-align:center"><img src="'+esc(it.srcURL)+'" alt="" style="width:100%;aspect-ratio:1;object-fit:contain;background:#eee;border:1px solid var(--line)'+(pickOut?'':';outline:3px solid var(--good)')+'"><div class="note2" style="margin:2px 0">加工前（元の写真）</div></div>'
       +'<div style="flex:1;text-align:center"><div style="'+(pickOut?'outline:3px solid var(--good)':'')+'">'+right+'</div><div class="note2" style="margin:2px 0">加工後（'+cap+'）'
       +(it.st==='done'?('・'+(it.ms/1000).toFixed(1)+'秒'):'')+'</div></div></div>'
+      /* 8.186 Photoroom で加工できず、端末で加工したとき。 */
+      +(it.prWhy?('<div class="note2" style="margin-top:4px;font-size:12px;color:var(--bad)">⚠ Photoroom で加工できなかったので、端末で加工しました（'+esc(it.prWhy)+'）</div>'):'')
       +(it.warn&&it.warn.length?('<div class="warn" style="margin-top:4px;font-size:12px">⚠ 切り抜きが崩れているかもしれません：'+it.warn.map(esc).join('・')
         +'<br><b>元の写真か「明るさと白の補正だけ」をおすすめします</b>（元の写真を選んであります）</div>'):'')
       +'<div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">'
@@ -11915,6 +12230,10 @@ $('dpShotFile').addEventListener('change',function(){
   if(files.length)dpBgQueue(files);
 });
 if($('dpBgWhiteOn'))$('dpBgWhiteOn').addEventListener('change',function(){ try{ dpBgShow(); }catch(e){} });
+/* 8.186 背景加工の方法を変えたら、Photoroom のキーの有無と今月の枚数を聞き直す（キーが無ければ「端末で」に戻す）。 */
+if($('dpBgEngine'))$('dpBgEngine').addEventListener('change',function(){ dpPr.why=''; try{ dpPrShow(); if(dpPrOn())dpPrCheck(); }catch(e){} });
+if($('dpBgPrMain'))$('dpBgPrMain').addEventListener('change',function(){ try{ dpPrShow(); }catch(e){} });
+try{ dpPrShow(); }catch(e){}
 document.addEventListener('visibilitychange',function(){ if(document.hidden&&dpShot.on)dpShotStop(); });
 window.addEventListener('pagehide',function(){ if(dpShot.on)dpShotStop(); });
 try{ dpShow(); }catch(e){}
@@ -37380,7 +37699,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v437';   // sw.js の const V と必ず同じ値にする
+var APP_V='v438';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

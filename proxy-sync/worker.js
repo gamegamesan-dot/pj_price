@@ -285,6 +285,9 @@ const ALLOWED = [
   /* 預け直し（7.42）。eBay 自身が持っている写真（EPS）を元画像として
      Media API に渡すので、i.ebayimg.com も読み取りで見られるようにする。 */
   { m: "GET",  re: /^https:\/\/i\.ebayimg\.com\// },
+  /* 8.186 写真の背景加工（Photoroom の Remove Background API）。お金がかかる呼び出しなので write:true の呼び出しだけ
+     （POST /direct/photo/cutout だけが付ける）。キーは env.PHOTOROOM_API_KEY。 */
+  { m: "POST", re: /^https:\/\/sdk\.photoroom\.com\/v1\/segment$/, write: true },
   /* 為替レート（7.50）。pj_price と同じ2つの公開APIを、読み取りで見る。
      どちらも鍵が要らず、1ドル=円だけを返す。 */
   { m: "GET",  re: /^https:\/\/open\.er-api\.com\/v6\/latest\/USD$/ },
@@ -16201,6 +16204,100 @@ async function jobDirectAuc(env, opt) {
   return out;
 }
 
+/* ===== 8.186（カジの依頼）写真の背景加工を Photoroom（Remove Background API・Basic プラン）でも =====
+   画面の⚙「背景加工の方法：端末で（無料）／Photoroom（有料）」（既定 端末で）が Photoroom のときだけ、画面がここを呼ぶ。
+     POST /direct/photo/cutout … 画面が送った写真（JPEG／PNG／WEBP の本体そのまま・12MB まで）を
+                                  sdk.photoroom.com/v1/segment に送り、背景を透明にした PNG をそのまま返す。
+                                  白い正方形（1600px）への合成と、画像サーバーへの保存は画面の今の流れ（端末の加工と同じ）
+     GET  /direct/photo/usage  … キーが登録されているか（sandbox か）と、今月（日本時間）使った枚数
+   ・キーは Worker の秘密の値 PHOTOROOM_API_KEY（wrangler secret put で登録）。スマホ・画面・コード・ログには置かない
+     キーが無いときは { ok:false, error:'nokey' } を返し、画面は「端末で」に戻す
+   ・キーの頭が sandbox_ なら sandbox（試し用・透かし入り・料金はかからない）。使った枚数は本番と分けて数える
+   ・数えるのは、PNG が返ってきた回だけ（sync_state の photoroom.used.<YYYY-MM>／photoroom.sbx.<YYYY-MM>）
+   ・記録（sync_runs）に残すのは、大きさ・時間・HTTP の番号だけ（キー・写真は残さない）
+   ・スマホで出品（⚙ ebayDirectOn）の一部なので、それが切なら使わない。管理者だけ（/direct/ の決まり） */
+const PR_URL = "https://sdk.photoroom.com/v1/segment";
+const PR_MAX_BYTES = 12 * 1024 * 1024;
+const PR_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+function prMonth(iso) { return jstDate10(iso || nowIso()).slice(0, 7); }
+function prKeyInfo(env) {
+  const k = String((env && env.PHOTOROOM_API_KEY) || "").trim();
+  return { has: !!k, sandbox: /^sandbox_/.test(k) };
+}
+async function prUsage(env, month) {
+  const m = month || prMonth();
+  const n = async (k) => { try { return Number(await stateGet(env, k)) || 0; } catch (e) { return 0; } };
+  return { month: m, used: await n("photoroom.used." + m), sbx: await n("photoroom.sbx." + m) };
+}
+/* 1枚ふやす（同じ行を足し算で更新するので、続けて呼んでも数え落とさない）。 */
+async function prCount(env, sandbox) {
+  const k = (sandbox ? "photoroom.sbx." : "photoroom.used.") + prMonth();
+  await env.DB.prepare(
+    `INSERT INTO sync_state (k,v,updated_at) VALUES (?1,'1',?2)
+     ON CONFLICT(k) DO UPDATE SET v=CAST(CAST(v AS INTEGER)+1 AS TEXT), updated_at=excluded.updated_at`
+  ).bind(k, nowIso()).run();
+  return Number(await stateGet(env, k)) || 0;
+}
+/* Photoroom が返した番号を、画面に出す日本語に。 */
+function prErrJa(status) {
+  if (status === 400) return "Photoroom がこの写真を読めませんでした（形式か大きさ）";
+  if (status === 401 || status === 403) return "Photoroom の API キーが使えません（キーを登録し直してください）";
+  if (status === 402) return "Photoroom の残りの枚数（クレジット）がありません（プランを確かめてください）";
+  if (status === 429) return "Photoroom が混んでいます（少し待ってから）";
+  return "Photoroom で加工できませんでした（HTTP " + status + "）";
+}
+/* GET /direct/photo/usage */
+async function directPhotoUsage(env) {
+  const cfg = await directCfg(env);
+  if (!cfg.on) return directOffRes(cfg);
+  const ki = prKeyInfo(env), u = await prUsage(env);
+  return { ok: true, key: ki.has, sandbox: ki.sandbox, month: u.month, used: u.used, sbx: u.sbx };
+}
+/* POST /direct/photo/cutout（本体＝写真）。返り：PNG（成功）か JSON（失敗） */
+async function directPhotoCutout(env, request, origin) {
+  const cfg = await directCfg(env);
+  if (!cfg.on) return json(directOffRes(cfg), 200, origin);
+  const ki = prKeyInfo(env);
+  if (!ki.has) return json({ ok: false, error: "nokey",
+    detail: "Photoroom の API キーが pj-sync に登録されていません（端末での加工に戻します）" }, 200, origin);
+  const type = String(request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (!PR_TYPES[type]) return json({ ok: false, error: "bad_type", detail: "写真（JPEG・PNG・WEBP）を送ってください" }, 200, origin);
+  const buf = await request.arrayBuffer();
+  if (!buf.byteLength) return json({ ok: false, error: "empty", detail: "写真が空です" }, 200, origin);
+  if (buf.byteLength > PR_MAX_BYTES) return json({ ok: false, error: "too_big", detail: "写真が大きすぎます（12MB まで）" }, 200, origin);
+  const run = newRun("direct-photo");
+  const t0 = Date.now();
+  let res;
+  try {
+    const fd = new FormData();
+    fd.append("image_file", new Blob([buf], { type: type }), "photo." + PR_TYPES[type]);
+    /* お金がかかる呼び出しなので、許可表の write の行（明示したときだけ通る）にしてある。 */
+    const r = await net(run, PR_URL, { method: "POST", headers: { "x-api-key": String(env.PHOTOROOM_API_KEY).trim() },
+      body: fd, write: true });
+    const ms = Date.now() - t0;
+    const ct = String(r.headers.get("content-type") || "");
+    if (r.ok && /^image\//.test(ct)) {
+      const png = await r.arrayBuffer();
+      const n = await prCount(env, ki.sandbox);
+      run.notes.push("Photoroom 1枚" + (ki.sandbox ? "（sandbox）" : "") + "・HTTP " + r.status + "・" + ms + "ms・送った "
+        + Math.round(buf.byteLength / 1024) + "KB・受け取った " + Math.round(png.byteLength / 1024) + "KB・今月 " + n + "枚");
+      res = new Response(png, { status: 200, headers: Object.assign({ "content-type": ct.split(";")[0], "cache-control": "no-store",
+        "x-pr-used": String(n), "x-pr-sandbox": ki.sandbox ? "1" : "0", "x-pr-ms": String(ms),
+        "Access-Control-Expose-Headers": "x-pr-used, x-pr-sandbox, x-pr-ms" }, corsHeaders(origin)) });
+    } else {
+      run.errors++;
+      run.notes.push("Photoroom：HTTP " + r.status + "・" + ms + "ms");
+      res = json({ ok: false, error: "photoroom", status: r.status, detail: prErrJa(r.status) }, 200, origin);
+    }
+  } catch (e) {
+    run.errors++;
+    run.notes.push("Photoroom：" + String((e && e.message) || e).slice(0, 80));
+    res = json({ ok: false, error: "photoroom", status: 0, detail: "Photoroom につながりませんでした" }, 200, origin);
+  }
+  await saveRun(env, run);
+  return res;
+}
+
 /* ===== 8.169（カジの依頼）粗利の目安がマイナスの品の見回り =====
    毎時の回（と ⚙のボタン POST /sub/neg/run { dry }）で、**いま出ている品**に当てる。
    配信の回（自動配信の④）でも同じことをするが、配信は週1回のこともあるので、次の配信を待たずに隠す。
@@ -29251,6 +29348,11 @@ export default {
       /* 8.181 スマホで出品したオークションの一覧（終わる日時・落札／未落札）。 */
       if (request.method === "GET" && url.pathname === "/direct/auc")
         return json(await directAucList(env), 200, origin);
+      /* 8.186 写真の背景加工を Photoroom で（キーは pj-sync の秘密の値）。 */
+      if (request.method === "POST" && url.pathname === "/direct/photo/cutout")
+        return await directPhotoCutout(env, request, origin);
+      if (request.method === "GET" && url.pathname === "/direct/photo/usage")
+        return json(await directPhotoUsage(env), 200, origin);
       /* 8.169 粗利の目安がマイナスの品を、いま出ている品に当てる（dry で件数と一覧だけ）。 */
       if (request.method === "POST" && url.pathname === "/sub/neg/run") {
         const b = await request.json().catch(() => ({}));
@@ -29939,7 +30041,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

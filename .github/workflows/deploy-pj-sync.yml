@@ -269,6 +269,9 @@ jobs:
           # 8.125（段2）モニターのボタン：Discord のアプリの公開鍵（/dc/hook の署名を確かめる）。
           # 空なら飛ばす（値は出さない）。
           DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
+          # 8.186（カジの依頼）写真の背景加工の Photoroom（Remove Background API）の API キー。
+          # 空なら飛ばす（値は出さない）。頭が sandbox_ のキーは試し用（透かし入り）。
+          PHOTOROOM_API_KEY: ${{ secrets.PHOTOROOM_API_KEY }}
         run: |
           set -o pipefail
           put() {
@@ -291,6 +294,7 @@ jobs:
           put DISCORD_OPS_WEBHOOK_URL
           put DISCORD_BUY_WEBHOOK_URL
           put DISCORD_PUBLIC_KEY
+          put PHOTOROOM_API_KEY
 
       # ---- 8.103 MW の在庫CSV：いますぐ取り込む印・取り込みの記録（読むだけ）----
       - name: MW の在庫CSV をいますぐ取り込む印を置く

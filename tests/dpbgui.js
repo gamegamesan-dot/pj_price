@@ -242,7 +242,7 @@ console.log('=== ⑧ 2回目からは端末の控えから読む ===');
   await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='done'&&!dpBg.busy);
   const t=await p.evaluate(()=>({ net:window.__net.slice(), from:dpBg.from, created:window.__created, note:$('dpBgNote').textContent }));
   ok(t.net.length===0&&t.from==='cache','★★★2回目はモデルも本体も取りに行かない（端末の控えから）');
-  ok(/この端末の控えから/.test(t.note),'控えから読んだと出す');
+  ok(/この端末の控えから/.test(t.note),'控えから読んだと出す'+(/この端末の控えから/.test(t.note)?'':('（いまの文：'+t.note+'）')));
 }
 
 console.log('=== ⑨ 選んだ写真を上げる（元の写真も残す）===');
@@ -351,6 +351,10 @@ console.log('=== ⑬ 写真アプリから4枚まとめて選ぶ・途中でア�
     const fs=[]; for(let k=0;k<4;k++)fs.push(new File([await window.__photo(1600,1200)],'IMG_00'+k+'.JPG',{ type:'image/jpeg' }));
     const dt=new DataTransfer(); fs.forEach((f)=>dt.items.add(f)); $('dpPicFile').files=dt.files; $('dpPicFile').dispatchEvent(new Event('change')); });
   const multi=await p.evaluate(()=>$('dpPicFile').multiple);
+  /* 8.186 先に「背景を白くする／加工済み（そのまま使う）」を聞く（4枚とも同じ）。 */
+  const ask=await p.evaluate(()=>({ shown:$('dpPicAsk').style.display!=='none', txt:$('dpPicAskTxt').textContent, n:dpBg.items.length }));
+  ok(ask.shown&&/4枚/.test(ask.txt)&&/4枚とも同じ/.test(ask.txt)&&ask.n===0,'★8.186 選んだら先に「背景を白くする／加工済み」を聞く（まだ加工しない）');
+  await p.evaluate(()=>$('dpPicAskBg').click());
   await wait(()=>dpBg.items.length===4&&dpBg.items.every((x)=>x.st==='done')&&!dpBg.busy,20000);
   const a=await p.evaluate(()=>({ n:dpBg.items.length, cards:$('dpBgBox').querySelectorAll('[data-dpbg]').length, modes:dpBg.items.map((x)=>x.mode).join() }));
   ok(multi&&a.n===4&&a.cards===4&&a.modes==='box,box,box,box','★★★「写真を足す」で写真アプリから4枚まとめて選んでも、同じように加工して並ぶ');
