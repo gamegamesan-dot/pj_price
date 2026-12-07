@@ -878,10 +878,15 @@ body.staff #syncOnHandFix{display:none !important}
         <button class="btn" id="dpShotBtn" style="width:100%;padding:11px 4px;margin-top:6px">📸 写真を撮る（背景を白に）</button>
         <input type="file" id="dpShotFile" accept="image/*" capture="environment" style="display:none">
         <div id="dpShotBox" style="display:none;margin-top:6px;border:1px solid var(--line);border-radius:6px;padding:6px">
-          <video id="dpShotVideo" playsinline muted autoplay style="width:100%;max-height:60vh;background:#000;border-radius:4px;display:block"></video>
+          <!-- 8.184 映像は枠いっぱい（cover・縦長）。撮るのは枠に映っている範囲だけ（白い線の内側が撮れる範囲）。 -->
+          <div id="dpShotFrame" style="position:relative;width:100%;aspect-ratio:3/4;max-height:68vh;margin:0 auto;background:#000;border-radius:4px;overflow:hidden">
+            <video id="dpShotVideo" playsinline muted autoplay style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;display:block"></video>
+            <div style="position:absolute;left:6px;top:6px;right:6px;bottom:6px;border:2px solid rgba(255,255,255,.8);border-radius:3px;pointer-events:none"></div>
+            <div id="dpShotCount" style="position:absolute;right:12px;top:12px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;padding:2px 8px;border-radius:10px;pointer-events:none">0枚</div>
+          </div>
           <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
-            <button class="btn primary" id="dpShotTake" style="flex:2;padding:14px 4px;font-size:16px">● 撮る</button>
-            <button class="btn" id="dpShotClose" style="flex:1;padding:14px 4px">閉じる</button>
+            <button class="btn primary" id="dpShotTake" style="flex:3;padding:14px 4px;font-size:16px">● 撮る</button>
+            <button class="btn" id="dpShotClose" style="flex:2;padding:14px 4px;white-space:nowrap">閉じて加工</button>
           </div>
           <div class="note2" id="dpShotNote" style="margin:4px 0 0"></div>
           <button class="btn" id="dpShotNative" style="width:100%;padding:9px 4px;margin-top:4px;font-size:13px">端末のカメラで撮る（1枚ずつ・きれいに撮れる）</button>
@@ -10358,7 +10363,7 @@ function dpPicRender(){
         +(i===0?'<b style="color:var(--good)">1 メイン</b>':String(i+1))
         +(small?'<br><b style="color:var(--bad)">長辺 '+lg+'px</b>':'')
         /* 8.182 背景を白にした写真・明るさ補正の写真・元の写真へのリンク。 */
-        +(p.bg==='cut'?'<br><span style="color:#2f6fb0">背景を白</span>':(p.bg==='light'?'<br><span style="color:#2f6fb0">明るさ補正</span>':''))
+        +((p.bg==='cut'||p.bg==='box')?'<br><span style="color:#2f6fb0">背景を白'+(p.bg==='box'?'（箱）':'')+'</span>':(p.bg==='light'?'<br><span style="color:#2f6fb0">明るさ補正</span>':''))
         +((p.orig&&p.orig.url&&p.orig.url!==p.url)?(' <a href="'+esc(String(p.orig.url))+'" target="_blank" rel="noopener">元</a>'):'')+'</div>'
         +'<div style="display:flex;gap:2px;justify-content:center">'
         +'<button class="btn" '+btn+' aria-label="前へ"'+(i===0?' disabled':'')+' onclick="dpPicMove('+i+',-1);return false">←</button>'
@@ -11180,7 +11185,7 @@ function dpBgShow(){
 }
 function dpBgNote(t,bad){ var el=$('dpBgNote'); if(!el)return; el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
 function dpBgClear(){
-  dpBg.items.forEach(function(it){ try{ URL.revokeObjectURL(it.srcURL); }catch(e){} try{ if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){} });
+  dpBg.items.forEach(function(it){ try{ URL.revokeObjectURL(it.srcURL); }catch(e){} try{ if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){} dpBgZoomFree(it); });
   dpBg.items=[]; dpBgRender(); dpBgNote('');
 }
 /* ---- 端末の控え（Cache Storage）。無い端末（file:・プライベートなど）は毎回取る ---- */
@@ -11258,10 +11263,12 @@ function dpBgLoad(blob,lim){
   });
 }
 /* モデルで前景の濃さ（0〜1・320×320）を出す。rembg と同じ前処理（最大値で割る → 平均と標準偏差）。 */
-function dpBgMask(M,cv){
+function dpBgMask(M,cv,rc){
   var S=DP_BG_IN, c=dpCv(S,S), g=c.getContext('2d');
   g.imageSmoothingEnabled=true; g.imageSmoothingQuality='high';
-  g.drawImage(cv,0,0,S,S);
+  /* 8.184 rc（{x,y,w,h}）を渡すと、その範囲だけを 320×320 にして切り抜く（2回目：商品の周りを細かく）。
+     まわりに灰色の余白を足す案は、写真そのものが「目立つ物」になって崩れたのでやめた。 */
+  if(rc)g.drawImage(cv,rc.x,rc.y,rc.w,rc.h,0,0,S,S); else g.drawImage(cv,0,0,S,S);
   var d=g.getImageData(0,0,S,S).data, n=S*S, mx=1, i;
   for(i=0;i<n;i++){ var q=i*4; if(d[q]>mx)mx=d[q]; if(d[q+1]>mx)mx=d[q+1]; if(d[q+2]>mx)mx=d[q+2]; }
   var f=new Float32Array(3*n);
@@ -11326,7 +11333,7 @@ function dpBgKeep(m){
    線は試験用の写真（ゲームの箱・フィギュア・シュリンク・透明なケース）で決めた：
      glare（前景のうち、明るくて色の薄い所の割合）… 透明なケース 0.42／シュリンクの箱 0.13／ほか 0.06 以下 → 0.25
      second（2番目に大きいかたまり÷いちばん大きいかたまり）… 周りの物が一緒に残ると 0.1 前後 → 0.08 */
-function dpBgJudge(m,cv,kp){
+function dpBgJudge(m,cv,kp,rc,mode){
   var S=DP_BG_IN, n=S*S, fg=0, soft=0, bd=0, bdN=0, i, x, y;
   for(i=0;i<n;i++){ var v=m[i]; if(v>0.5)fg++; if(v>0.1&&v<0.9)soft++; }
   for(x=0;x<S;x++){ [0,S-1].forEach(function(yy){ bdN++; if(m[yy*S+x]>0.5)bd++; }); }
@@ -11343,53 +11350,205 @@ function dpBgJudge(m,cv,kp){
     if(sz>=Math.max(4,gfg*0.03))parts++;
   }
   /* 光の反射（前景の中の、明るくて色の薄い所）。透明なケース・シュリンクの映り込みで多い。 */
-  var g=dpCv(S,S).getContext('2d'); g.drawImage(cv,0,0,S,S);
+  var g=dpCv(S,S).getContext('2d');
+  if(rc)g.drawImage(cv,rc.x,rc.y,rc.w,rc.h,0,0,S,S); else g.drawImage(cv,0,0,S,S);
   var d=g.getImageData(0,0,S,S).data, hot=0;
   for(i=0;i<n;i++){ if(m[i]>0.5){ var o=i*4, mx=Math.max(d[o],d[o+1],d[o+2]), mn=Math.min(d[o],d[o+1],d[o+2]);
     if(mx>204&&(mx-mn)/mx<0.12)hot++; } }
   var second=(kp&&kp.second)||0;
   var r={ fg:fg/n, soft:fg?soft/fg:1, border:bd/bdN, glare:fg?hot/fg:0, parts:parts, second:second, warn:[], fail:'' };
+  /* 8.184 2回目（商品の周りを切り出した範囲）では、前景が大きいのも端にかかるのも当たり前なので見ない。
+     箱もの（四角に整える）は、外側の四角で埋めるので、輪郭のぼやけ・光の反射は崩れの目安にしない。 */
+  var crop=!!rc, box=(mode==='box');
   if(r.fg<0.02)r.fail='商品を見つけられませんでした';
   else{
-    if(r.fg>0.92)r.warn.push('背景と商品を見分けられませんでした');
-    if(r.soft>0.35)r.warn.push('輪郭がはっきりしません（透明なパッケージ・シュリンクなど）');
-    if(r.glare>0.25)r.warn.push('白っぽく光っている所が多い（透明なケース・シュリンク・反射など）');
-    if(r.border>0.3)r.warn.push('写真の端まで切り抜きが残っています');
+    if(!crop&&r.fg>0.92)r.warn.push('背景と商品を見分けられませんでした');
+    if(!box&&r.soft>0.35)r.warn.push('輪郭がはっきりしません（透明なパッケージ・シュリンクなど）');
+    if(!box&&r.glare>0.25)r.warn.push('白っぽく光っている所が多い（透明なケース・シュリンク・反射など）');
+    if(!crop&&r.border>0.3)r.warn.push('写真の端まで切り抜きが残っています');
     if(r.parts>=3||second>=0.08)r.warn.push('周りの物や背景の一部が一緒に残っているかもしれません');
   }
   return r;
 }
-/* 濃さ（320×320）→ 元の写真の大きさの切り抜き（白の正方形・余白つき）。 */
-function dpBgCompose(cv,m){
+/* ---- 8.184（カジの報告）縁が削れる・ギザギザになる（龍が如く3・PS3・シュリンク付き）----
+   ①1回目で商品の位置を見つけ、その周り（12% 広げた範囲）を切り出して、2回目を細かく切り抜く
+   ②切り抜いた形の小さな穴（商品の 2% まで）を埋め、縁を 1目ぶんふくらませ、いちばん大きいかたまりを残す
+   ③「箱もの（四角に整える）」：形の外側の四角（凸包）で埋める（ケースの縁・角を残す）。ゲームの初期値
+   ④縁の拡大（左上・右下の角を、加工前と加工後で並べる） */
+function dpBgBox(m,th){
+  var S=DP_BG_IN, x0=S, y0=S, x1=-1, y1=-1, x, y, t=(th==null?0.5:th);
+  for(y=0;y<S;y++)for(x=0;x<S;x++){ if(m[y*S+x]>t){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; } }
+  return x1<0?null:{ x0:x0, y0:y0, x1:x1, y1:y1 };
+}
+/* 小さな穴を埋め、縁を少しふくらませる。返り：新しい濃さ（320×320） */
+function dpBgFill(m,grow){
+  var S=DP_BG_IN, n=S*S, i, x, y, fg=0, b=new Uint8Array(n), out=new Float32Array(m);
+  for(i=0;i<n;i++)if(m[i]>0.5){ b[i]=1; fg++; }
+  /* 外から届く背景（縁から塗る）。届かない背景のうち小さいまとまりが「穴」。 */
+  var seen=new Uint8Array(n), st=[];
+  for(x=0;x<S;x++){ st.push(x); st.push((S-1)*S+x); }
+  for(y=0;y<S;y++){ st.push(y*S); st.push(y*S+S-1); }
+  while(st.length){ var j=st.pop(); if(seen[j]||b[j])continue; seen[j]=1; var jx=j%S;
+    if(jx>0)st.push(j-1); if(jx<S-1)st.push(j+1); if(j>=S)st.push(j-S); if(j<n-S)st.push(j+S); }
+  var lab=new Uint8Array(n);
+  for(i=0;i<n;i++){
+    if(b[i]||seen[i]||lab[i])continue;
+    var hole=[i], q=[i]; lab[i]=1;
+    while(q.length){ var k=q.pop(), kx=k%S;
+      if(kx>0&&!b[k-1]&&!seen[k-1]&&!lab[k-1]){ lab[k-1]=1; q.push(k-1); hole.push(k-1); }
+      if(kx<S-1&&!b[k+1]&&!seen[k+1]&&!lab[k+1]){ lab[k+1]=1; q.push(k+1); hole.push(k+1); }
+      if(k>=S&&!b[k-S]&&!seen[k-S]&&!lab[k-S]){ lab[k-S]=1; q.push(k-S); hole.push(k-S); }
+      if(k<n-S&&!b[k+S]&&!seen[k+S]&&!lab[k+S]){ lab[k+S]=1; q.push(k+S); hole.push(k+S); } }
+    if(hole.length<=Math.max(4,fg*0.02))hole.forEach(function(h){ out[h]=1; });
+  }
+  if(grow){
+    var g2=new Float32Array(out);
+    for(y=0;y<S;y++)for(x=0;x<S;x++){ var v=out[y*S+x];
+      if(v>=0.99)continue;
+      var mx=v;
+      for(var dy=-1;dy<=1;dy++)for(var dx=-1;dx<=1;dx++){ var xx=x+dx, yy=y+dy; if(xx<0||yy<0||xx>=S||yy>=S)continue; var w=out[yy*S+xx]; if(w>mx)mx=w; }
+      g2[y*S+x]=Math.max(v,mx*0.9);
+    }
+    out=g2;
+  }
+  return out;
+}
+/* 形の外側の四角（凸包）。返り：{ pts:[{x,y}]（320 の目の座標・目の外側の角）, ratio（凸包の面積÷形の面積）} */
+function dpBgHull(m){
+  var S=DP_BG_IN, pts=[], x, y, area=0;
+  for(y=0;y<S;y++){
+    var l=-1, r=-1;
+    for(x=0;x<S;x++)if(m[y*S+x]>0.5){ area++; if(l<0)l=x; r=x; }
+    if(l>=0){ pts.push({x:l,y:y}); pts.push({x:l,y:y+1}); pts.push({x:r+1,y:y}); pts.push({x:r+1,y:y+1}); }
+  }
+  if(pts.length<3)return null;
+  pts.sort(function(a,b){ return a.x-b.x||a.y-b.y; });
+  var cr=function(o,a,b){ return (a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x); };
+  var lo=[], up=[], i;
+  for(i=0;i<pts.length;i++){ while(lo.length>=2&&cr(lo[lo.length-2],lo[lo.length-1],pts[i])<=0)lo.pop(); lo.push(pts[i]); }
+  for(i=pts.length-1;i>=0;i--){ while(up.length>=2&&cr(up[up.length-2],up[up.length-1],pts[i])<=0)up.pop(); up.push(pts[i]); }
+  up.pop(); lo.pop();
+  var h=lo.concat(up), ha=0;
+  for(i=0;i<h.length;i++){ var p=h[i], q=h[(i+1)%h.length]; ha+=p.x*q.y-q.x*p.y; }
+  ha=Math.abs(ha)/2;
+  /* 箱の形か：曲がる角度を、近い頂点（周の 4% 以内）どうしまとめて「角」にし、大きい6つの角で
+     ぜんぶの曲がり（360°）の何割かを見る。箱（斜めに写った六角形まで）は ほぼ 10割、丸い物は低い。 */
+  var N=h.length, per=0, L=[];
+  for(i=0;i<N;i++){ var a2=h[i], b2=h[(i+1)%N]; var d=Math.hypot(b2.x-a2.x,b2.y-a2.y); L.push(d); per+=d; }
+  var turn=[];
+  for(i=0;i<N;i++){ var pp=h[(i-1+N)%N], cc=h[i], nn=h[(i+1)%N];
+    var a1=Math.atan2(cc.y-pp.y,cc.x-pp.x), a3=Math.atan2(nn.y-cc.y,nn.x-cc.x), t=a3-a1;
+    while(t<=-Math.PI)t+=2*Math.PI; while(t>Math.PI)t-=2*Math.PI; turn.push(Math.abs(t)); }
+  /* 角のまとまり：周の 4% までの範囲にある頂点の曲がりを1つにまとめる（丸い物は曲がりが周じゅうに散る）。
+     始まりは、いちばん大きく曲がる頂点の次から（角を2つに割らないため）。 */
+  var st0=0; for(i=1;i<N;i++)if(turn[i]>turn[st0])st0=i;
+  var cl=[], cur=0, run=0, lim=per*0.04;
+  for(var c2=1;c2<=N;c2++){ var ii=(st0+c2)%N;
+    cur+=turn[ii]; run+=L[ii];
+    if(run>lim||c2===N){ cl.push(cur); cur=0; run=0; } }
+  cl.sort(function(x,y){ return y-x; });
+  var top=cl.slice(0,6).reduce(function(x,y){ return x+y; },0);
+  return { pts:h, ratio:area?ha/area:9, corner:top/(2*Math.PI) };
+}
+/* 濃さ（320×320・範囲 rc）→ 白の正方形（余白つき）。hull を渡すと、その多角形で切り抜く（箱もの）。
+   返り：{ cv（1600×1600）, map（元の写真の座標 → 仕上がりの座標）} か null */
+function dpBgCompose(cv,m,rc,hull){
   var S=DP_BG_IN, W=cv.width, H=cv.height, n=S*S, i;
-  /* 元の大きさに広げてから、濃さをくっきりさせる（0.35〜0.65 を 0〜1 に）。広げる前にくっきりさせると段が出るので、あとで。 */
-  var mc=dpCv(S,S), mg=mc.getContext('2d'), id=mg.createImageData(S,S);
-  for(i=0;i<n;i++){ var o=i*4; id.data[o]=id.data[o+1]=id.data[o+2]=255; id.data[o+3]=Math.round(Math.max(0,Math.min(1,m[i]))*255); }
-  mg.putImageData(id,0,0);
-  var big=dpCv(W,H), bg=big.getContext('2d');
-  bg.imageSmoothingEnabled=true; bg.imageSmoothingQuality='high';
-  bg.drawImage(mc,0,0,W,H);
-  var bd=bg.getImageData(0,0,W,H), ba=bd.data, LUT=new Uint8ClampedArray(256);
-  for(i=0;i<256;i++)LUT[i]=Math.round(Math.max(0,Math.min(1,(i/255-0.35)/0.3))*255);
-  for(i=3;i<ba.length;i+=4)ba[i]=LUT[ba[i]];
-  bg.putImageData(bd,0,0);
-  /* 前景の範囲（濃さ 0.5 以上）。 */
-  var x0=S, y0=S, x1=-1, y1=-1, x, y;
-  for(y=0;y<S;y++)for(x=0;x<S;x++){ if(m[y*S+x]>0.5){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; } }
-  if(x1<0)return null;
-  var bx=x0*W/S, by=y0*H/S, bw=(x1-x0+1)*W/S, bh=(y1-y0+1)*H/S;
-  /* 商品だけ（濃さで透かす）。 */
-  var fgc=dpCv(W,H), fgg=fgc.getContext('2d');
-  fgg.drawImage(cv,0,0);
+  rc=rc||{ x:0, y:0, w:W, h:H };
+  var RW=Math.max(1,Math.round(rc.w)), RH=Math.max(1,Math.round(rc.h)), sx=RW/S, sy=RH/S;
+  var big=dpCv(RW,RH), bg=big.getContext('2d');
+  if(hull){
+    /* 箱もの：外側の四角を、なめらかな線で塗る（縁と角がまっすぐ残る）。 */
+    bg.fillStyle='#fff'; bg.beginPath();
+    hull.pts.forEach(function(p,k){ var X=p.x*sx, Y=p.y*sy; if(k)bg.lineTo(X,Y); else bg.moveTo(X,Y); });
+    bg.closePath(); bg.fill();
+  }else{
+    /* 元の大きさに広げてから、濃さをくっきりさせる（0.35〜0.65 を 0〜1 に）。広げる前にくっきりさせると段が出るので、あとで。 */
+    var mc=dpCv(S,S), mg=mc.getContext('2d'), id=mg.createImageData(S,S);
+    for(i=0;i<n;i++){ var o=i*4; id.data[o]=id.data[o+1]=id.data[o+2]=255; id.data[o+3]=Math.round(Math.max(0,Math.min(1,m[i]))*255); }
+    mg.putImageData(id,0,0);
+    bg.imageSmoothingEnabled=true; bg.imageSmoothingQuality='high';
+    bg.drawImage(mc,0,0,RW,RH);
+    var bd=bg.getImageData(0,0,RW,RH), ba=bd.data, LUT=new Uint8ClampedArray(256);
+    for(i=0;i<256;i++)LUT[i]=Math.round(Math.max(0,Math.min(1,(i/255-0.35)/0.3))*255);
+    for(i=3;i<ba.length;i+=4)ba[i]=LUT[ba[i]];
+    bg.putImageData(bd,0,0);
+  }
+  /* 前景の範囲（範囲の中の座標）。 */
+  var bb=dpBgBox(m,0.5);
+  if(!bb)return null;
+  var bx=bb.x0*sx, by=bb.y0*sy, bw=(bb.x1-bb.x0+1)*sx, bh=(bb.y1-bb.y0+1)*sy;
+  if(hull){ var hx=hull.pts.map(function(p){ return p.x*sx; }), hy=hull.pts.map(function(p){ return p.y*sy; });
+    bx=Math.min.apply(null,hx); by=Math.min.apply(null,hy); bw=Math.max.apply(null,hx)-bx; bh=Math.max.apply(null,hy)-by; }
+  /* 商品だけ（範囲を切り出して、形で透かす）。 */
+  var fgc=dpCv(RW,RH), fgg=fgc.getContext('2d');
+  fgg.drawImage(cv,rc.x,rc.y,rc.w,rc.h,0,0,RW,RH);
   fgg.globalCompositeOperation='destination-in';
   fgg.drawImage(big,0,0);
   var out=dpCv(DP_BG_SIDE,DP_BG_SIDE), og=out.getContext('2d');
   og.fillStyle='#FFFFFF'; og.fillRect(0,0,DP_BG_SIDE,DP_BG_SIDE);
   og.imageSmoothingEnabled=true; og.imageSmoothingQuality='high';
   var room=DP_BG_SIDE*(1-2*DP_BG_PAD), k=room/Math.max(bw,bh);
-  var dw=bw*k, dh=bh*k;
-  og.drawImage(fgc,bx,by,bw,bh,(DP_BG_SIDE-dw)/2,(DP_BG_SIDE-dh)/2,dw,dh);
-  return out;
+  var dw=bw*k, dh=bh*k, ox=(DP_BG_SIDE-dw)/2, oy=(DP_BG_SIDE-dh)/2;
+  og.drawImage(fgc,bx,by,bw,bh,ox,oy,dw,dh);
+  /* 縁の拡大に使う角：商品の外形のうち、左上・右下にいちばん近い点（ななめに写った箱でも商品の角になる）。 */
+  var tl=null, br=null, i2, ps=hull?hull.pts:null;
+  if(ps){ ps.forEach(function(q){ if(!tl||q.x+q.y<tl.x+tl.y)tl=q; if(!br||q.x+q.y>br.x+br.y)br=q; }); }
+  else for(i2=0;i2<n;i2++){ if(m[i2]<=0.5)continue; var qx=i2%S, qy=(i2/S)|0;
+    if(!tl||qx+qy<tl.x+tl.y)tl={ x:qx, y:qy }; if(!br||qx+qy>br.x+br.y)br={ x:qx+1, y:qy+1 }; }
+  var toSrc=function(q){ return { x:rc.x+q.x*sx*rc.w/RW, y:rc.y+q.y*sy*rc.h/RH }; };
+  /* 元の写真の座標 (X,Y) → 仕上がり：((X-rc.x)*RW/rc.w - bx)*k + ox */
+  return { cv:out, map:{ rx:rc.x, ry:rc.y, fx:RW/rc.w, fy:RH/rc.h, bx:bx, by:by, k:k, ox:ox, oy:oy,
+    box:{ x:rc.x+bx*rc.w/RW, y:rc.y+by*rc.h/RH, w:bw*rc.w/RW, h:bh*rc.h/RH },
+    tl:tl?toSrc(tl):null, br:br?toSrc(br):null } };
+}
+/* 縁の拡大：商品の左上・右下の角を、加工前（元の写真）と加工後で同じ所を 240×240 に。 */
+function dpBgZoom(cv,out,map){
+  var Z=240, b=map.box, z=Math.max(24,Math.max(b.w,b.h)*0.2);
+  var c1=map.tl||{ x:b.x, y:b.y }, c2=map.br||{ x:b.x+b.w, y:b.y+b.h };
+  var pts=[{ n:'左上の角', x:c1.x, y:c1.y },{ n:'右下の角', x:c2.x, y:c2.y }];
+  return Promise.all(pts.map(function(p){
+    var a=dpCv(Z,Z), ga=a.getContext('2d'), c=dpCv(Z,Z), gc=c.getContext('2d');
+    ga.fillStyle='#fff'; ga.fillRect(0,0,Z,Z); gc.fillStyle='#fff'; gc.fillRect(0,0,Z,Z);
+    ga.drawImage(cv,p.x-z/2,p.y-z/2,z,z,0,0,Z,Z);
+    var X=((p.x-map.rx)*map.fx-map.bx)*map.k+map.ox, Y=((p.y-map.ry)*map.fy-map.by)*map.k+map.oy, zz=z*map.fx*map.k;
+    gc.drawImage(out,X-zz/2,Y-zz/2,zz,zz,0,0,Z,Z);
+    return Promise.all([dpCvBlob(a,0.85),dpCvBlob(c,0.85)]).then(function(bl){
+      return { n:p.n, src:URL.createObjectURL(bl[0]), out:URL.createObjectURL(bl[1]) };
+    });
+  }));
+}
+/* 切り抜き（mode：cut＝背景を白／box＝箱もの）。返り：{ cv, warn, judge, map } */
+function dpBgCut(M,cv,mode){
+  var S=DP_BG_IN, W=cv.width, H=cv.height;
+  return dpBgMask(M,cv,null).then(function(m1){
+    var k1=dpBgKeep(m1), b1=dpBgBox(k1.m,0.5);
+    if(!b1)throw new Error('商品を見つけられませんでした');
+    var x0=b1.x0*W/S, y0=b1.y0*H/S, x1=(b1.x1+1)*W/S, y1=(b1.y1+1)*H/S, pw=(x1-x0)*0.12, ph=(y1-y0)*0.12;
+    var rc={ x:Math.max(0,x0-pw), y:Math.max(0,y0-ph) };
+    rc.w=Math.min(W,x1+pw)-rc.x; rc.h=Math.min(H,y1+ph)-rc.y;
+    /* 商品が写真の大部分なら2回目はしない（細かくならない）。 */
+    var two=(rc.w<W*0.85||rc.h<H*0.85);
+    return (two?dpBgMask(M,cv,rc):Promise.resolve(null)).then(function(m2){
+      var m=m2||m1, r=m2?rc:null;
+      var k=dpBgKeep(m);
+      /* 穴は埋める。ふくらませは、切り抜きでは周りの色（机など）が細い縁になって残るのでしない
+         （箱ものは外側の四角で埋めるので要らない）。 */
+      m=dpBgFill(k.m,false);
+      var j=dpBgJudge(m,cv,k,r,mode); j.drop=k.drop+k1.drop; j.two=!!m2;
+      if(j.fail)throw new Error(j.fail);
+      var hull=null;
+      if(mode==='box'){
+        hull=dpBgHull(m);
+        if(hull){ j.hull=hull.ratio; j.corner=hull.corner;
+          if(hull.ratio>1.35)j.warn.push('四角に整えると背景が入りそうです（箱ものでないときは「背景を白（切り抜き）」に）');
+          else if(hull.corner<0.75)j.warn.push('切り抜いた形が箱の形に見えません（箱の一部しか拾えていないかもしれません。商品の周りに背景が少し入るように撮り直すか、元の写真を）'); }
+      }
+      var c=dpBgCompose(cv,m,r,hull);
+      if(!c)throw new Error('商品を見つけられませんでした');
+      return { cv:c.cv, warn:j.warn, judge:j, map:c.map };
+    });
+  });
 }
 /* 明るさと白の補正だけ（切り抜きなし）。写真の縁の色を白に近づけ、白い正方形に入れる。 */
 function dpBgLight(cv){
@@ -11431,14 +11590,10 @@ function dpBgOne(it){
     :dpBgModel().then(function(M){
       var tm=Date.now();
       return dpBgLoad(it.src,DP_BG_WORK).then(function(L){
-        return dpBgMask(M,L.cv).then(function(m0){
-          var k=dpBgKeep(m0), m=k.m;
-          var j=dpBgJudge(m,L.cv,k); j.drop=k.drop;
-          if(j.fail)throw new Error(j.fail);
-          var out=dpBgCompose(L.cv,m);
-          if(!out)throw new Error('商品を見つけられませんでした');
-          it.judge=j; it.cutMs=Date.now()-tm;
-          return { cv:out, warn:j.warn };
+        return dpBgCut(M,L.cv,it.mode).then(function(r){
+          it.judge=r.judge; it.cutMs=Date.now()-tm;
+          /* 縁の拡大（加工前と加工後の同じ所）。 */
+          return dpBgZoom(L.cv,r.cv,r.map).then(function(z){ dpBgZoomFree(it); it.zoom=z; return r; },function(){ return r; });
         });
       });
     });
@@ -11447,7 +11602,8 @@ function dpBgOne(it){
       if(it.outURL)try{ URL.revokeObjectURL(it.outURL); }catch(e){}
       it.out=b; it.outURL=URL.createObjectURL(b); it.st='done'; it.ms=Date.now()-t0; it.warn=r.warn||[];
       /* 崩れていそうなら元の写真を選んでおく（加工後に切り替えられる）。 */
-      it.pick=(it.warn.length&&it.mode==='cut')?'orig':'out';
+      it.pick=(it.warn.length&&it.mode!=='light')?'orig':'out';
+      if(it.mode==='light')dpBgZoomFree(it);
       dpBgRender();
     });
   })['catch'](function(e){
@@ -11455,12 +11611,18 @@ function dpBgOne(it){
     dpBgRender();
   });
 }
+function dpBgZoomFree(it){
+  (it.zoom||[]).forEach(function(z){ try{ URL.revokeObjectURL(z.src); URL.revokeObjectURL(z.out); }catch(e){} });
+  it.zoom=null;
+}
 function dpBgRun(){
   if(dpBg.busy)return Promise.resolve();
   var it=dpBg.items.filter(function(x){ return x.st==='wait'; })[0];
+  /* 8.184 加工を始めるときは、画面のカメラを止めて撮影の枠を畳む（閉じたあとに続けて加工する）。 */
+  if(it&&dpShot.on){ dpShotStop(); return Promise.resolve(); }
   if(!it){ dpBgSay(); dpBgRender(); return Promise.resolve(); }   // 終わったら「選んだ写真を上げる」を押せるように描き直す
   dpBg.busy=true;
-  if(it.mode==='cut'&&!dpBg.loadMs)dpBgNote('切り抜きのモデルを用意しています…（初回だけ約16MB を取って、この端末に控えます）');
+  if(it.mode!=='light'&&!dpBg.loadMs)dpBgNote('切り抜きのモデルを用意しています…（初回だけ約16MB を取って、この端末に控えます）');
   return dpBgOne(it).then(function(){ dpBg.busy=false; return dpBgRun(); },function(){ dpBg.busy=false; return dpBgRun(); });
 }
 function dpBgSay(){
@@ -11471,6 +11633,9 @@ function dpBgSay(){
     +(dpBg.loadMs?('・モデルの用意 '+(dpBg.loadMs/1000).toFixed(1)+'秒（'+(dpBg.from==='cache'?'この端末の控えから':'初回の取得')+'）'):'')
     +'。使う写真を選んで「選んだ写真を上げる」を押してください。');
 }
+/* 8.184 やり方の初期値：ゲーム（139973）は「箱もの（四角に整える）」、ほかは「背景を白（切り抜き）」。 */
+function dpBgDefMode(){ return String(($('dpCat')||{}).value||'139973')==='139973'?'box':'cut'; }
+var DP_BG_MODES={ box:'箱もの（四角に整える）', cut:'背景を白（切り抜き）', light:'明るさと白の補正だけ（切り抜きなし）' };
 /* 撮った・選んだ写真を加工の欄に入れる。 */
 function dpBgQueue(files){
   var room=DP_PICS_MAX-dp.pics.length-dpBg.items.length;
@@ -11478,10 +11643,12 @@ function dpBgQueue(files){
   var list=[].slice.call(files).slice(0,room);
   list.forEach(function(f){
     dpBg.items.push({ id:'b'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), src:f, srcURL:URL.createObjectURL(f),
-      mode:'cut', st:'wait', out:null, outURL:'', ms:0, warn:[], err:'', pick:'out' });
+      mode:dpBgDefMode(), st:'wait', out:null, outURL:'', ms:0, warn:[], err:'', pick:'out' });
   });
   if(files.length>list.length)dpBgNote((files.length-list.length)+'枚は '+DP_PICS_MAX+'枚を超えるので入れていません。',1);
   dpBgRender();
+  /* 8.184 画面のカメラで撮っているあいだは加工しない（閉じたら加工する。重い処理でカメラが止まらなくなるのを防ぐ）。 */
+  if(dpShot.on){ dpBgNote(dpBg.items.length+'枚 撮りました。撮り終えたら「閉じて加工」を押してください。'); return Promise.resolve(); }
   return dpBgRun();
 }
 function dpBgRender(){
@@ -11489,7 +11656,7 @@ function dpBgRender(){
   if(!dpBg.items.length){ box.innerHTML=''; return; }
   var st={ wait:'待っています', run:'加工しています…', done:'', fail:'' };
   var h=dpBg.items.map(function(it,i){
-    var cap=it.mode==='light'?'明るさと白の補正':'背景を白';
+    var cap={ light:'明るさと白の補正', box:'箱もの・背景を白', cut:'背景を白' }[it.mode]||'背景を白';
     var right=it.st==='done'?('<img src="'+esc(it.outURL)+'" alt="" style="width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border:1px solid var(--line)">')
       :('<div style="width:100%;aspect-ratio:1;display:flex;align-items:center;justify-content:center;border:1px dashed var(--line);font-size:12px;text-align:center;padding:4px;box-sizing:border-box">'
         +(it.st==='fail'?('<span style="color:var(--bad)">⚠ 加工できませんでした<br>'+esc(it.err)+'<br>元の写真を使います</span>'):esc(st[it.st]||''))+'</div>');
@@ -11506,8 +11673,14 @@ function dpBgRender(){
       +'<button class="btn'+(pickOut?'':' primary')+'" data-dpbgpick="orig" data-i="'+i+'" style="flex:1;padding:8px 2px;font-size:13px" aria-pressed="'+(!pickOut)+'">元の写真を使う</button>'
       +'<button class="btn" data-dpbgdel="'+i+'" style="flex:0 0 auto;padding:8px 10px" aria-label="この写真を使わない">×</button></div>'
       +'<div style="display:flex;gap:6px;margin-top:4px;align-items:center"><span class="note2" style="margin:0;white-space:nowrap;flex:0 0 auto">やり方</span>'
-      +'<select data-dpbgmode="'+i+'" style="flex:1 1 auto;min-width:0;width:100%;box-sizing:border-box"'+(it.st==='run'?' disabled':'')+'><option value="cut"'+(it.mode==='cut'?' selected':'')+'>背景を白（切り抜き）</option>'
-      +'<option value="light"'+(it.mode==='light'?' selected':'')+'>明るさと白の補正だけ（切り抜きなし）</option></select></div>'
+      +'<select data-dpbgmode="'+i+'" style="flex:1 1 auto;min-width:0;width:100%;box-sizing:border-box"'+(it.st==='run'?' disabled':'')+'>'
+      +['box','cut','light'].map(function(k){ return '<option value="'+k+'"'+(it.mode===k?' selected':'')+'>'+DP_BG_MODES[k]+'</option>'; }).join('')+'</select></div>'
+      /* 8.184 縁の拡大（左上・右下の角を、加工前と加工後で）。 */
+      +((it.st==='done'&&it.zoom&&it.zoom.length)?('<details class="exp" style="margin-top:4px"><summary style="font-size:12.5px">縁を拡大して見比べる</summary>'
+        +it.zoom.map(function(z){ return '<div style="display:flex;gap:4px;margin-top:4px;align-items:center"><span class="note2" style="margin:0;flex:0 0 3.6em;font-size:11px">'+esc(z.n)+'</span>'
+          +'<img src="'+esc(z.src)+'" alt="" style="flex:1;min-width:0;width:50%;aspect-ratio:1;border:1px solid var(--line)">'
+          +'<img src="'+esc(z.out)+'" alt="" style="flex:1;min-width:0;width:50%;aspect-ratio:1;border:1px solid var(--line)"></div>'; }).join('')
+        +'<div class="note2" style="margin:2px 0 0;font-size:11px">左：加工前・右：加工後（同じ所を拡大）</div></details>'):'')
       +'</div>';
   }).join('');
   var ready=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }).length;
@@ -11522,11 +11695,11 @@ function dpBgRender(){
   [].slice.call(box.querySelectorAll('[data-dpbgdel]')).forEach(function(b){
     b.onclick=function(){ var i=+this.getAttribute('data-dpbgdel'), it=dpBg.items[i]; if(!it||it.st==='run')return false;
       try{ URL.revokeObjectURL(it.srcURL); if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){}
-      dpBg.items.splice(i,1); dpBgRender(); dpBgSay(); return false; };
+      dpBgZoomFree(it); dpBg.items.splice(i,1); dpBgRender(); dpBgSay(); return false; };
   });
   [].slice.call(box.querySelectorAll('[data-dpbgmode]')).forEach(function(sel){
     sel.onchange=function(){ var it=dpBg.items[+this.getAttribute('data-dpbgmode')]; if(!it||it.st==='run')return;
-      it.mode=(this.value==='light')?'light':'cut'; it.st='wait'; dpBgRender(); dpBgRun(); };
+      it.mode=DP_BG_MODES[this.value]?this.value:'cut'; it.st='wait'; dpBgRender(); dpBgRun(); };
   });
   if($('dpBgUp'))$('dpBgUp').onclick=function(){ dpBgUpload(); return false; };
 }
@@ -11558,7 +11731,7 @@ function dpBgUpload(){
           p.orig=orig; p.bg=useOut?it.mode:''; if(useOut)p.bgMs=it.ms;
           dp.pics.push(p); ok++;
           var i=dpBg.items.indexOf(it);
-          if(i>=0){ try{ URL.revokeObjectURL(it.srcURL); if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){} dpBg.items.splice(i,1); }
+          if(i>=0){ try{ URL.revokeObjectURL(it.srcURL); if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){} dpBgZoomFree(it); dpBg.items.splice(i,1); }
           dpPicRender();
         });
       })['catch'](function(){ ng++; });
@@ -11570,14 +11743,21 @@ function dpBgUpload(){
   });
 }
 /* ---- 撮る（画面の中のカメラ・続けて何枚も）---- */
-var dpShot={ on:false, stream:null, n:0, gone:0 };
+var dpShot={ on:false, stream:null, n:0, gone:0, all:[] };
 function dpShotNote(t,bad){ var el=$('dpShotNote'); if(!el)return; el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
+/* 8.184（カジの報告）閉じても黒い枠とカメラの緑の点が残っていた。
+   取ったストリームをぜんぶ控えておき、track をぜんぶ stop・映像を外して・枠を畳む。
+   撮りためた写真があれば、畳んで画面が描き直されてから加工を始める。 */
 function dpShotStop(){
+  var was=dpShot.on;
   if(dpShot.gone){ clearInterval(dpShot.gone); dpShot.gone=0; }
-  try{ if(dpShot.stream)dpShot.stream.getTracks().forEach(function(t){ t.stop(); }); }catch(e){}
-  var v=$('dpShotVideo'); if(v){ try{ v.pause(); }catch(e){} v.srcObject=null; }
-  dpShot.stream=null; dpShot.on=false;
+  var v=$('dpShotVideo');
+  var ss=(dpShot.all||[]).concat([dpShot.stream, v&&v.srcObject]);
+  ss.forEach(function(st){ try{ if(st&&st.getTracks)st.getTracks().forEach(function(t){ try{ t.stop(); }catch(e){} }); }catch(e){} });
+  if(v){ try{ v.pause(); }catch(e){} try{ v.srcObject=null; }catch(e){} try{ v.removeAttribute('src'); v.load(); }catch(e){} }
+  dpShot.stream=null; dpShot.all=[]; dpShot.on=false;
   if($('dpShotBox'))$('dpShotBox').style.display='none';
+  if(was&&dpBg.items.some(function(x){ return x.st==='wait'; }))setTimeout(function(){ dpBgRun(); },120);
 }
 function dpShotStart(){
   if(dpShot.on)return;
@@ -11585,15 +11765,17 @@ function dpShotStart(){
   try{ if(dpCam&&dpCam.on)dpCamStop(); }catch(e){}
   dpShot.on=true; dpShot.n=0;
   $('dpShotBox').style.display='';
+  if($('dpShotCount'))$('dpShotCount').textContent='0枚';
   dpShotNote('カメラを起動しています…（はじめてのときは、カメラの許可を聞かれます）');
   navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:{ ideal:'environment' }, width:{ ideal:3840 }, height:{ ideal:2160 } } })
     .then(function(stream){
+      dpShot.all.push(stream);
       if(!dpShot.on){ stream.getTracks().forEach(function(t){ t.stop(); }); return; }
       dpShot.stream=stream;
       var v=$('dpShotVideo');
       v.setAttribute('playsinline',''); v.muted=true; v.srcObject=stream;
       try{ var pp=v.play(); if(pp&&pp['catch'])pp['catch'](function(){}); }catch(e){}
-      dpShotNote('商品を真ん中に入れて「● 撮る」（続けて何枚も撮れます）。撮った写真は下で白くしています。');
+      dpShotNote('白い線の内側が撮れる範囲です。商品を真ん中に、<b>周りに背景が少し入るように</b>入れて「● 撮る」（続けて何枚も撮れます）。撮り終えたら「閉じて加工」で白くします。');
       setTimeout(function(){
         if(!dpShot.on)return;
         var s=Math.min(v.videoWidth||0,v.videoHeight||0);
@@ -11608,16 +11790,25 @@ function dpShotStart(){
         +'「📷 写真を足す」で撮った写真を選ぶか、iPhone は「ぁあ」→「Webサイトの設定」→「カメラ」を「許可」にしてください。',1);
     });
 }
+/* 枠に映っている範囲（object-fit:cover で見えている所）だけを撮る。返り：{ x,y,w,h }（映像の座標） */
+function dpShotView(v){
+  var vw=v.videoWidth, vh=v.videoHeight, ew=v.clientWidth||vw, eh=v.clientHeight||vh;
+  var ea=ew/eh, va=vw/vh;
+  if(va>ea){ var w=vh*ea; return { x:(vw-w)/2, y:0, w:w, h:vh }; }
+  var h=vw/ea; return { x:0, y:(vh-h)/2, w:vw, h:h };
+}
 function dpShotTake(){
   var v=$('dpShotVideo');
   if(!dpShot.on||!v||!v.videoWidth)return Promise.resolve();
-  var c=dpCv(v.videoWidth,v.videoHeight);
-  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  var r=dpShotView(v);
+  var c=dpCv(Math.round(r.w),Math.round(r.h));
+  c.getContext('2d').drawImage(v,r.x,r.y,r.w,r.h,0,0,c.width,c.height);
   try{ if(navigator.vibrate)navigator.vibrate(40); }catch(e){}
   v.style.opacity='0.4'; setTimeout(function(){ v.style.opacity=''; },120);
   return dpCvBlob(c,0.92).then(function(b){
     dpShot.n++;
-    dpShotNote('撮った '+dpShot.n+'枚（'+c.width+'×'+c.height+'）。続けて撮れます。終わったら「閉じる」。');
+    if($('dpShotCount'))$('dpShotCount').textContent=dpShot.n+'枚';
+    dpShotNote('撮った '+dpShot.n+'枚（'+c.width+'×'+c.height+'）。続けて撮れます。撮り終えたら「閉じて加工」。');
     return dpBgQueue([b]);
   });
 }
@@ -37095,7 +37286,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v435';   // sw.js の const V と必ず同じ値にする
+var APP_V='v436';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
