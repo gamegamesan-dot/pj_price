@@ -49,20 +49,14 @@ console.log('=== ② ほかの端末で変えた値（pj-sync の値）を使う
   ok(s.v==='cost'&&s.posted===0,'作業者の端末も pj-sync の値を使う（送らない）');
 }
 
-console.log('=== ③ pj-sync に値が無ければ cost を入れて送る ===');
+console.log('=== ③ pj-sync に値が無いとき（pj-sync が cost を入れて返す）===');
 {
-  await setup('admin',{ baseProfit:'1000' },'2026-12-01T00:00:00.000Z','amz');
+  /* pj-sync が cost を入れて返す（tests/startmode.mjs で確かめる）。画面は受け取った値を使い、自分からは送らない。 */
+  await setup('admin',{ baseProfit:'1000', csvStartMode:'cost' },'2026-12-01T00:00:00.000Z','amz');
   await p.evaluate(()=>advPull());
-  await p.waitForTimeout(1500);
-  const t=await p.evaluate(()=>({ v:$('csvStartMode').value, posted:window.__posted.map((x)=>x.settings), at:advAt }));
-  console.log('   '+JSON.stringify(t));
-  ok(t.v==='cost','★★pj-sync に値が無ければ、この端末も cost にする');
-  ok(t.posted.length===1&&JSON.stringify(t.posted[0])==='{"csvStartMode":"cost"}','★★★cost だけを pj-sync に送る（ほかの項目・端末の時刻は変えない）');
-  await setup('staff',{ baseProfit:'1000' },'2026-12-01T00:00:00.000Z','amz');
-  await p.evaluate(()=>advPull());
-  await p.waitForTimeout(1500);
-  const s=await p.evaluate(()=>({ posted:window.__posted.length }));
-  ok(s.posted===0,'作業者の端末からは送らない');
+  await p.waitForTimeout(500);
+  const t=await p.evaluate(()=>({ v:$('csvStartMode').value, posted:window.__posted.length }));
+  ok(t.v==='cost'&&t.posted===0,'★★pj-sync が返した cost を使う（この端末の amz で上書きしない・送らない）');
 }
 
 console.log('=== ④ 開始価格の計算 ===');

@@ -1836,6 +1836,26 @@ function settingsBlank(v) {
   if (typeof v === "string" && /^\s*\{\s*\}\s*$/.test(v)) return true;
   return false;
 }
+/* 8.196（カジの依頼）⚙「出品時の開始価格」（csvStartMode）は pj-sync の値をどの端末でも使う。
+   まだ値が無ければ仕入値基準（cost）を入れて保存してから返す（保存時刻 at は変えない＝端末の突き合わせに影響しない）。
+   設定がまだ1つも無いとき（初めての pj-sync）は何もしない。 */
+const START_MODE_DEFAULT = "cost";
+async function settingsGetFill(env) {
+  const cur = await settingsGet(env);
+  const st = cur.settings || {};
+  if (!Object.keys(st).length || (st.csvStartMode !== undefined && st.csvStartMode !== null && st.csvStartMode !== "")) return cur;
+  const next = Object.assign({}, st, { csvStartMode: START_MODE_DEFAULT });
+  try {
+    await stateSet(env, SETTINGS_KEY, JSON.stringify({ at: cur.at, settings: next })).run();
+    try {
+      await env.DB.prepare(
+        `INSERT INTO settings_log (at,role,keys_n,keys,before_json,after_json,created_at)
+         VALUES (?1,?2,1,'csvStartMode',?3,?4,?1)`)
+        .bind(nowIso(), "pj-sync", JSON.stringify({ csvStartMode: null }), JSON.stringify({ csvStartMode: START_MODE_DEFAULT })).run();
+    } catch (e) { /* 履歴が残らなくても設定は保存する */ }
+  } catch (e) { return cur; }
+  return Object.assign({}, cur, { settings: next, filled: ["csvStartMode"] });
+}
 async function settingsPut(env, body, role) {
   const at = String((body && body.at) || "");
   const st = body && body.settings;
@@ -29650,7 +29670,7 @@ export default {
         return json(await settingsUndo(env, b, role), 200, origin);
       }
       if (request.method === "GET" && url.pathname === "/settings")
-        return json(await settingsGet(env), 200, origin);
+        return json(await settingsGetFill(env), 200, origin);
       if (request.method === "POST" && url.pathname === "/settings") {
         let body; try { body = await request.json(); }
         catch (e) { return json({ ok: false, error: "bad_request" }, 400, origin); }
@@ -30544,7 +30564,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,
