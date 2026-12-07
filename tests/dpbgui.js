@@ -104,7 +104,7 @@ console.log('=== ③ 画面の中のカメラで続けて撮る ===');
   const g=await p.evaluate(()=>({ box:$('dpShotBox').style.display, c:window.__gum[0], w:$('dpShotVideo').videoWidth }));
   ok(g.box===''&&g.c.video.facingMode.ideal==='environment'&&g.c.video.width.ideal===3840&&g.c.audio===false,'★背面カメラ・できるだけ大きい解像度で起動（音は使わない）');
   await p.evaluate(async()=>{ await dpShotTake(); await dpShotTake(); });
-  await wait(()=>dpBg.items.length===2&&dpBg.items.every((x)=>x.st==='done'||x.st==='fail'));
+  await wait(()=>dpBg.items.length===2&&dpBg.items.every((x)=>x.st==='done'||x.st==='fail')&&!dpBg.busy);
   const t=await p.evaluate(()=>({ n:dpBg.items.length, on:dpShot.on, note:$('dpShotNote').textContent, st:dpBg.items.map((x)=>x.st) }));
   ok(t.n===2&&t.on&&/撮った 2枚/.test(t.note),'★★★続けて何枚も撮れる（2枚撮ってもカメラは開いたまま）');
   ok(t.st.join()==='done,done','撮った写真ごとに加工する');
@@ -118,7 +118,7 @@ console.log('=== ③ 画面の中のカメラで続けて撮る ===');
 console.log('=== ④ 背景を白に（切り抜き）・余白つきの正方形 1600px・周りの物は外す ===');
 {
   await p.evaluate(async()=>{ await dpBgQueue([await window.__photo(2000,1500)]); });
-  await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='done');
+  await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='done'&&!dpBg.busy);
   const t=await p.evaluate(async()=>{ const it=dpBg.items[0];
     const px=await window.__pix(it.out,[[0,0],[0.5,0.5],[0.02,0.98],[0.5,0.03],[0.04,0.5],[0.96,0.5]]);
     return { px, warn:it.warn, pick:it.pick, ms:it.ms, dims:window.__dims, created:window.__created, opt:window.__sessOpt,
@@ -158,9 +158,9 @@ console.log('=== ⑥ 明るさと白の補正だけ（切り抜きなし）===')
 {
   const r0=await p.evaluate(()=>window.__runs);
   await p.evaluate(async()=>{ dpBgClear(); await dpBgQueue([await window.__photo(2000,1500,{ bg:'#a8a090' })]); });
-  await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='done');
+  await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='done'&&!dpBg.busy);
   await p.selectOption('[data-dpbgmode="0"]','light');
-  await wait(()=>dpBg.items[0].mode==='light'&&dpBg.items[0].st==='done');
+  await wait(()=>dpBg.items[0].mode==='light'&&dpBg.items[0].st==='done'&&!dpBg.busy);
   const t=await p.evaluate(async()=>{ const it=dpBg.items[0]; return { runs:window.__runs, px:await window.__pix(it.out,[[0.5,0.15],[0.06,0.8],[0.5,0.5],[0.5,0.02]]), cap:$('dpBgBox').textContent }; });
   console.log('   '+JSON.stringify(t.px));
   ok(t.runs===r0+1,'★切り抜きなし（モデルは使わない）');
@@ -175,7 +175,7 @@ console.log('=== ⑦ 崩れていそうなとき・失敗したとき ===');
   await p.evaluate(async()=>{ dpBgClear();
     window.__mask=(x,y)=>(x>0.35&&x<0.65&&y>0.25&&y<0.75)?1:((x>0.2&&x<0.8&&y>0.1&&y<0.9)?0.45:0);   // 輪郭がはっきりしない（ぼやけた縁が広い）
     await dpBgQueue([await window.__photo(1600,1200)]); });
-  await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='done');
+  await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='done'&&!dpBg.busy);
   const t=await p.evaluate(()=>({ warn:dpBg.items[0].warn, pick:dpBg.items[0].pick, txt:$('dpBgBox').textContent }));
   console.log('   '+JSON.stringify(t.warn));
   ok(t.warn.some((x)=>/輪郭がはっきりしません/.test(x))&&t.pick==='orig','★★★輪郭がぼやけていたら知らせて、元の写真を選んでおく');
@@ -183,15 +183,15 @@ console.log('=== ⑦ 崩れていそうなとき・失敗したとき ===');
   await p.evaluate(async()=>{ dpBgClear();
     window.__mask=(x,y)=>((x>0.3&&x<0.6&&y>0.2&&y<0.8)||(x>0.62&&x<0.75&&y>0.3&&y<0.7))?1:0;   // 商品の横の物も一緒に残る
     await dpBgQueue([await window.__photo(1600,1200)]); });
-  await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='done');
+  await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='done'&&!dpBg.busy);
   const u=await p.evaluate(()=>({ warn:dpBg.items[0].warn, pick:dpBg.items[0].pick }));
   ok(u.warn.some((x)=>/周りの物や背景の一部が一緒に残っている/.test(x))&&u.pick==='orig','★周りの物が一緒に残っていそうなときも知らせる');
   await p.evaluate(async()=>{ dpBgClear(); window.__mask=()=>0; await dpBgQueue([await window.__photo(1600,1200)]); });
-  await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='fail');
+  await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='fail'&&!dpBg.busy);
   const f=await p.evaluate(()=>({ st:dpBg.items[0].st, err:dpBg.items[0].err, pick:dpBg.items[0].pick, txt:$('dpBgBox').textContent, dis:$('dpBgBox').querySelector('[data-dpbgpick="out"]').disabled }));
   ok(f.st==='fail'&&/商品を見つけられませんでした/.test(f.err)&&f.pick==='orig'&&/元の写真を使います/.test(f.txt)&&f.dis,'★★★切り抜きに失敗したら元の写真に戻る（加工後は選べない）');
   await p.selectOption('[data-dpbgmode="0"]','light');
-  await wait(()=>dpBg.items[0].st==='done');
+  await wait(()=>dpBg.items[0].st==='done'&&!dpBg.busy);
   ok((await p.evaluate(()=>dpBg.items[0].pick))==='out','失敗しても「明るさと白の補正だけ」に切り替えられる');
   await p.evaluate(()=>{ window.__mask=(x,y)=>((x>0.3&&x<0.7&&y>0.2&&y<0.8)||(x>0.03&&x<0.12&&y>0.82&&y<0.95))?1:0; });
 }
@@ -200,7 +200,7 @@ console.log('=== ⑧ 2回目からは端末の控えから読む ===');
 {
   await p.evaluate(()=>{ window.__net=[]; dpBg.m=null; dpBg.loadMs=0; dpBg.from=''; });   // 開き直したのと同じ
   await p.evaluate(async()=>{ dpBgClear(); await dpBgQueue([await window.__photo(1600,1200)]); });
-  await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='done');
+  await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='done'&&!dpBg.busy);
   const t=await p.evaluate(()=>({ net:window.__net.slice(), from:dpBg.from, created:window.__created, note:$('dpBgNote').textContent }));
   ok(t.net.length===0&&t.from==='cache','★★★2回目はモデルも本体も取りに行かない（端末の控えから）');
   ok(/この端末の控えから/.test(t.note),'控えから読んだと出す');
@@ -210,7 +210,7 @@ console.log('=== ⑨ 選んだ写真を上げる（元の写真も残す）===')
 {
   await p.evaluate(async()=>{ dpBgClear(); window.__up=[];
     await dpBgQueue([await window.__photo(3000,2250),await window.__photo(2000,1500)]); });
-  await wait(()=>dpBg.items.length===2&&dpBg.items.every((x)=>x.st==='done'));
+  await wait(()=>dpBg.items.length===2&&dpBg.items.every((x)=>x.st==='done')&&!dpBg.busy);
   await p.evaluate(()=>{ dpBg.items[1].pick='orig'; dpBgRender(); });
   await p.evaluate(()=>dpBgUpload());
   const t=await p.evaluate(()=>({ up:window.__up.slice(), pics:dp.pics.map((x)=>({ url:x.url.slice(-8), bg:x.bg, o:x.orig&&x.orig.url.slice(-8), ow:x.orig&&x.orig.w, w:x.w })), q:dpBg.items.length, note:$('dpBgNote').textContent, strip:$('dpPicBox').textContent }));
