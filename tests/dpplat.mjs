@@ -46,7 +46,8 @@ console.log('=== ① 機種の手がかり ===');
   ok(asinCalls.length===1&&asinCalls[0].method==='GET'&&/includedData=attributes%2Csummaries%2CproductTypes/.test(asinCalls[0].url),'★ASIN で1回だけ引く（読むだけ・attributes と summaries と productTypes）');
   /* 8.187 同じ呼び出しで Amazon の商品の分類も返す（カテゴリの初期値に使う）。 */
   ok(r.cls&&r.cls.group==='video_games_display_on_website'&&r.cls.browse==='ゲームソフト'&&r.cls.ptype==='VIDEO_GAME'&&r.cls.brand==='バンダイナムコエンターテインメント','★8.187 Amazon の商品の分類（売り場・ブラウズ分類・商品タイプ・ブランド）も返す');
-  ok(calls.every((c)=>c.method==='GET'||/o2\/token|itemOffers/.test(c.url)),'Amazon へは読むだけ');
+  /* 8.193 eBay の Item specifics を取るためのアプリのトークン（POST identity/v1/oauth2/token）も増えた（読むだけのため）。 */
+  ok(calls.every((c)=>c.method==='GET'||/o2\/token|itemOffers|identity\/v1\/oauth2\/token/.test(c.url)),'Amazon へは読むだけ（eBay もトークンのほかは GET）');
 }
 console.log('=== ② 引けないとき ===');
 {

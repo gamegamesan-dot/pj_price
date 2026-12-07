@@ -263,6 +263,9 @@ const ALLOWED = [
   { m: "GET",  re: /^https:\/\/api\.ebay\.com\/commerce\/catalog\/v1_beta\/product\// },
   // カタログのスコープが無いときの代わり。出品の検索からePIDだけを拾う。
   { m: "GET",  re: /^https:\/\/api\.ebay\.com\/buy\/browse\/v1\/item_summary\/search\?/ },
+  /* 8.193 ゲームの Item specifics（Publisher など）を、JAN で見つけた出品から拾う（getItem・読み取りだけ）。
+     出品の番号は v1|数字|数字 の形だけ通す。 */
+  { m: "GET",  re: /^https:\/\/api\.ebay\.com\/buy\/browse\/v1\/item\/v1%7C\d+%7C\d+$/ },
   // Trading API。X-EBAY-API-CALL-NAME が読み取り呼び出しのときだけ通す。
   { m: "POST", re: /^https:\/\/api\.ebay\.com\/ws\/api\.dll$/, calls: EBAY_READ_CALLS },
   /* 自動値下げ（売値とベストオファーの自動拒否額）。唯一の書き込み。
@@ -640,28 +643,40 @@ function catFromBrowse(d) {
   }
   return out;
 }
-async function ebayCatalogSearch(env, run, gtin) {
+/* 8.193 opt.gspec … ゲームの Item specifics（Publisher・Genre・Release Year など）も取る（gspecByGtin から呼ぶ）。
+   ePID が取れたら続けて GET product/{epid} を呼び、aspects から拾う。カタログが使えず Browse に切り替えたときは、
+   見つけた出品を getItem で開いて localizedAspects から拾う。結果は opt.gs（gspecNew）に入れる。 */
+async function ebayCatalogSearch(env, run, gtin, opt) {
+  const o = opt || {};
   const g = String(gtin || "").replace(/\D/g, "");
   if (g.length < 8) return { ok: false, err: "bad_gtin", list: [], from: "" };
   const a = await ebayAppToken(env, run, EBAY_CAT_SCOPE);
+  if (!a.ok && o.gs) gspecScope(o.gs, "catalog_token", a.status || 0);
   if (a.ok) {
     const q = new URLSearchParams({ gtin: g, limit: "10" });
     const r = await net(run, EBAY_API + "/commerce/catalog/v1_beta/product_summary/search?"
       + q.toString(), { headers: { authorization: "Bearer " + a.token,
         accept: "application/json", "X-EBAY-C-MARKETPLACE-ID": "EBAY_US" } });
     const t = await r.text();
+    if (o.gs) o.gs.steps.push({ step: "catalog_search", status: r.status });
     if (r.ok) {
       run.pages++;
       let d = {}; try { d = JSON.parse(t); } catch (e) { d = {}; }
-      return { ok: true, from: "catalog", list: catFromCatalog(d) };
+      const list = catFromCatalog(d);
+      if (o.gs) await gspecCatalog(env, run, a.token, list, o.gs);
+      return { ok: true, from: "catalog", list };
     }
     run.notes.push("catalog -> " + r.status);
+    if (o.gs) gspecScope(o.gs, "catalog_search", r.status);
     var catErr = { status: r.status, body: t.slice(0, 300) };
   }
   /* カタログが使えないときの代わり。ePIDだけ拾って、画像とJANは出さない。 */
   const b = await ebayAppToken(env, run, EBAY_BASE_SCOPE);
-  if (!b.ok) return { ok: false, err: "token", list: [], from: "",
-                      detail: { catalog: catErr || a, browse: b } };
+  if (!b.ok) {
+    if (o.gs) o.gs.steps.push({ step: "browse_token", status: b.status || 0 });
+    return { ok: false, err: "token", list: [], from: "",
+             detail: { catalog: catErr || a, browse: b } };
+  }
   const q2 = new URLSearchParams({ gtin: g, limit: "10" });
   const r2 = await net(run, EBAY_API + "/buy/browse/v1/item_summary/search?" + q2.toString(),
     { headers: { authorization: "Bearer " + b.token, accept: "application/json",
@@ -669,15 +684,192 @@ async function ebayCatalogSearch(env, run, gtin) {
   const t2 = await r2.text();
   if (!r2.ok) {
     run.errors++; run.notes.push("browse -> " + r2.status);
+    if (o.gs) o.gs.steps.push({ step: "browse_search", status: r2.status });
     return { ok: false, err: "browse_" + r2.status, list: [], from: "",
              detail: { catalog: catErr || a, browse: { status: r2.status, body: t2.slice(0, 300) } } };
   }
   run.pages++;
   let d2 = {}; try { d2 = JSON.parse(t2); } catch (e) { d2 = {}; }
+  if (o.gs) { o.gs.steps.push({ step: "browse_search", status: r2.status }); o.gs.browsed = true;
+              await gspecBrowse(env, run, b.token, d2, o.gs); }
   return { ok: true, from: "browse", list: catFromBrowse(d2),
            note: "カタログのスコープが無いので、出品の検索からePIDだけ拾いました"
                  + "（画像はカタログ画像ではありません）",
            detail: { catalog: catErr || a } };
+}
+
+/* ===== 8.193（カジの依頼）ゲームの Item specifics を JAN から入れる =====
+   聖剣伝説2（JAN 4988601009973・PS4）で Publisher・Genre・Release Year が空のまま出品になっていた。
+   JAN から次の順で取る（**読むだけ**・eBay にも Amazon にも書き込まない）。前の段で取れなかった項目だけを次の段で埋める。
+     1) eBay カタログ：product_summary/search（gtin）で ePID → GET /commerce/catalog/v1_beta/product/{epid} の aspects
+     2) Browse：item_summary/search?gtin= で見つけた出品（GSPEC_BROWSE_MAX 件まで）を getItem で開き、localizedAspects から。
+        出品ごとに値が違うときは、いちばん多い値（同じ数なら先に出てきた出品の値）
+     3) Amazon（SP-API・日本）の商品情報：Publisher（publisher → manufacturer）と発売年（release_date）。Genre は入れない
+   返す項目：Publisher・Genre・Release Year（＋あれば Sub-Genre・Rating・Video Game Series）。
+   Platform と Region Code は返さない（アプリの値を使う・上書きしない）。
+   カタログが 401／403 で使えないときは need_scope にスコープの名前を入れる（画面と報告に出す）。 */
+const GSPEC_MAIN = ["Publisher", "Genre", "Release Year"];
+const GSPEC_KEYS = GSPEC_MAIN.concat(["Sub-Genre", "Rating", "Video Game Series"]);
+const GSPEC_BROWSE_MAX = 3;
+const GSPEC_NAMES = { publisher: "Publisher", genre: "Genre", releaseyear: "Release Year", yearofrelease: "Release Year",
+  subgenre: "Sub-Genre", rating: "Rating", videogameseries: "Video Game Series" };
+function gspecKeyOf(name) { return GSPEC_NAMES[String(name || "").toLowerCase().replace(/[^a-z]/g, "")] || ""; }
+/* 値をそろえる。Release Year は4桁の年だけ（2018-05-31 → 2018）。ほかは空白を詰めて65文字まで。 */
+function gspecVal(k, v) {
+  const s = String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  if (k === "Release Year") { const m = /(?:^|\D)(19[5-9]\d|20\d\d)(?:\D|$)/.exec(s); return m ? m[1] : ""; }
+  return s.slice(0, 65);
+}
+function gspecNew() { return { vals: {}, src: {}, steps: [], need_scope: "", epid: "" }; }
+function gspecPut(gs, vals, src) {
+  let n = 0;
+  for (const k of GSPEC_KEYS) {
+    if (gs.vals[k] || !vals || !vals[k]) continue;
+    gs.vals[k] = vals[k]; gs.src[k] = src; n++;
+  }
+  return n;
+}
+const gspecMiss = (gs) => GSPEC_MAIN.some((k) => !gs.vals[k]);
+/* カタログが 401／403 で通らない＝スコープの付与が無い。名前を控える。 */
+function gspecScope(gs, step, status) {
+  if (status === 401 || status === 403 || step === "catalog_token") gs.need_scope = EBAY_CAT_SCOPE;
+  if (step === "catalog_token") gs.steps.push({ step, status: status || 0 });
+}
+/* カタログの product の aspects：[{ localizedName, localizedValues:[…] }]。値が複数なら1つ目。 */
+function gspecFromCatalog(d) {
+  const out = {};
+  for (const a of (d && d.aspects) || []) {
+    const k = gspecKeyOf(a && a.localizedName);
+    if (!k || out[k]) continue;
+    const v = gspecVal(k, ((a && a.localizedValues) || [])[0]);
+    if (v) out[k] = v;
+  }
+  return out;
+}
+/* Browse の getItem の localizedAspects：[{ name, value }]。 */
+function gspecFromBrowseItem(d) {
+  const out = {};
+  for (const a of (d && d.localizedAspects) || []) {
+    const k = gspecKeyOf(a && a.name);
+    if (!k || out[k]) continue;
+    const v = gspecVal(k, a && a.value);
+    if (v) out[k] = v;
+  }
+  return out;
+}
+/* 出品ごとの値から、項目ごとにいちばん多い値（大文字小文字は同じに数える・同じ数なら先の出品）。 */
+function gspecVote(list) {
+  const out = {};
+  for (const k of GSPEC_KEYS) {
+    const cnt = new Map();
+    (list || []).forEach((o, i) => {
+      const v = o && o[k]; if (!v) return;
+      const key = String(v).toLowerCase();
+      const c = cnt.get(key) || { v, n: 0, i };
+      c.n++; cnt.set(key, c);
+    });
+    let best = null;
+    for (const c of cnt.values()) if (!best || c.n > best.n || (c.n === best.n && c.i < best.i)) best = c;
+    if (best) out[k] = best.v;
+  }
+  return out;
+}
+/* Amazon（SP-API）の商品情報 → Publisher と Release Year（Genre は入れない）。 */
+function gspecFromAmazonItem(it) {
+  const at = (it && it.attributes) || {}, sm = ((it && it.summaries) || [])[0] || {};
+  const first = (k) => {
+    for (const x of (at[k] || [])) if (x && typeof x.value === "string" && x.value.trim()) return x.value.trim();
+    return "";
+  };
+  return { Publisher: gspecVal("Publisher", first("publisher") || first("manufacturer") || sm.manufacturer || ""),
+           "Release Year": gspecVal("Release Year", first("release_date") || sm.releaseDate || "") };
+}
+const ebayJsonHead = (token) => ({ authorization: "Bearer " + token, accept: "application/json",
+  "Accept-Language": "en-US", "X-EBAY-C-MARKETPLACE-ID": "EBAY_US" });
+/* 1) ePID → product の aspects。日本の JAN の候補を先に（無ければ1つ目）。 */
+async function gspecCatalog(env, run, token, list, gs) {
+  const pick = (list || []).find((x) => x.epid && x.jp) || (list || []).find((x) => x.epid);
+  if (!pick) { gs.steps.push({ step: "catalog_product", skip: "no_epid" }); return; }
+  const r = await net(run, EBAY_API + "/commerce/catalog/v1_beta/product/" + encodeURIComponent(pick.epid),
+                      { headers: ebayJsonHead(token) });
+  const t = await r.text();
+  gs.steps.push({ step: "catalog_product", status: r.status });
+  if (!r.ok) { run.notes.push("catalog product -> " + r.status); gspecScope(gs, "catalog_product", r.status); return; }
+  run.pages++;
+  let d = {}; try { d = JSON.parse(t); } catch (e) { d = {}; }
+  gs.epid = pick.epid;
+  gspecPut(gs, gspecFromCatalog(d), "catalog");
+}
+/* 2) Browse で見つけた出品を getItem で開く（GSPEC_BROWSE_MAX 件まで）。 */
+async function gspecBrowse(env, run, token, d2, gs) {
+  const ids = [];
+  for (const x of (d2 && d2.itemSummaries) || []) {
+    const id = String((x && x.itemId) || "");
+    if (/^v1\|\d+\|\d+$/.test(id) && ids.indexOf(id) < 0) ids.push(id);
+    if (ids.length >= GSPEC_BROWSE_MAX) break;
+  }
+  if (!ids.length) { gs.steps.push({ step: "browse_item", skip: "no_item" }); return; }
+  const per = [];
+  for (const id of ids) {
+    const r = await net(run, EBAY_API + "/buy/browse/v1/item/" + encodeURIComponent(id), { headers: ebayJsonHead(token) });
+    const t = await r.text();
+    gs.steps.push({ step: "browse_item", status: r.status });
+    if (!r.ok) { run.notes.push("browse item -> " + r.status); continue; }
+    run.pages++;
+    let d = {}; try { d = JSON.parse(t); } catch (e) { d = {}; }
+    per.push(gspecFromBrowseItem(d));
+  }
+  gs.browse_n = per.length;
+  gspecPut(gs, gspecVote(per), "browse");
+}
+/* カタログは使えたが項目が足りないとき、Browse でも探す（JAN で出品を検索 → getItem）。 */
+async function gspecBrowseByGtin(env, run, g, gs) {
+  const b = await ebayAppToken(env, run, EBAY_BASE_SCOPE);
+  if (!b.ok) { gs.steps.push({ step: "browse_token", status: b.status || 0 }); return; }
+  const q = new URLSearchParams({ gtin: g, limit: "10" });
+  const r = await net(run, EBAY_API + "/buy/browse/v1/item_summary/search?" + q.toString(), { headers: ebayJsonHead(b.token) });
+  const t = await r.text();
+  gs.steps.push({ step: "browse_search", status: r.status });
+  if (!r.ok) { run.notes.push("browse -> " + r.status); return; }
+  run.pages++;
+  let d = {}; try { d = JSON.parse(t); } catch (e) { d = {}; }
+  await gspecBrowse(env, run, b.token, d, gs);
+}
+/* 3) Amazon（SP-API・日本）を JAN で引く（searchCatalogItems を1回）。 */
+async function gspecAmazonByJan(env, run, g) {
+  const q = new URLSearchParams({ identifiers: g, identifiersType: "EAN", marketplaceIds: MP_FE,
+    includedData: "attributes,summaries" });
+  const r = await spCall(env, run, "/catalog/2022-04-01/items?" + q.toString(), { label: "searchCatalogItems" });
+  if (!r.ok) return { st: r.status || 0, vals: null };
+  const it = ((r.data && r.data.items) || [])[0] || null;
+  return { st: r.status || 200, vals: it ? gspecFromAmazonItem(it) : null };
+}
+/* JAN → ゲームの Item specifics。opt.amz … すでに取ってある Amazon の値（スマホで出品の「引く」で取った分）。
+   opt.amzLook … 無ければ SP-API を JAN で引く。opt.cat … すでに呼んだ ebayCatalogSearch の結果（同じ gs を使ったもの）。 */
+async function gspecByGtin(env, run, gtin, opt) {
+  const o = opt || {};
+  const g = String(gtin || "").replace(/\D/g, "");
+  const gs = o.gs || gspecNew();
+  if (g.length < 8) { gs.err = "bad_gtin"; return gs; }
+  try {
+    if (!o.searched) await ebayCatalogSearch(env, run, g, { gs });
+    if (gspecMiss(gs) && !gs.browsed) { gs.browsed = true; await gspecBrowseByGtin(env, run, g, gs); }
+    if (gspecMiss(gs)) {
+      let av = o.amz || null;
+      if (!av && o.amzLook) {
+        const a = await gspecAmazonByJan(env, run, g);
+        gs.steps.push({ step: "amazon", status: a.st });
+        av = a.vals;
+      } else if (av) gs.steps.push({ step: "amazon", skip: "have" });
+      if (av) gspecPut(gs, { Publisher: av.Publisher || "", "Release Year": av["Release Year"] || "" }, "amazon");
+    }
+  } catch (e) {
+    gs.err = String((e && e.message) || e).slice(0, 160);
+    run.notes.push("Item specifics：" + gs.err.slice(0, 80));
+  }
+  delete gs.browsed;
+  return gs;
 }
 
 /* ---- Amazon SP-API ---- */
@@ -15874,6 +16066,9 @@ async function directPlatTexts(env, run, asin, name, cls) {
         cls.ptype = t(pt.productType, 60);
         cls.brand = t(sm.brand || ((at.brand || [])[0] || {}).value);
         cls.manufacturer = t(sm.manufacturer || ((at.manufacturer || [])[0] || {}).value);
+        /* 8.193 ゲームの Item specifics の最後の手段（eBay で取れなかったとき）：Publisher と発売年。同じ呼び出しの中身から。 */
+        const ga = gspecFromAmazonItem(it);
+        cls.publisher = t(ga.Publisher, 65); cls.release_year = t(ga["Release Year"], 4);
       }
     }
   } catch (e) { run.notes.push("機種の手がかり：" + String((e && e.message) || e).slice(0, 80)); }
@@ -15889,6 +16084,7 @@ async function directLook(env, url) {
   if (!directJanOk(jan)) { res.error = "bad_jan"; res.detail = "JAN（8桁か13桁）を入れてください"; return res; }
   res.jan = jan;
   const run = newRun("direct-look");
+  let gsP = null;
   try {
     const f = await mwAsinFind(env, run, [jan]);
     const g = (f.map || {})[jan] || null;
@@ -15904,6 +16100,8 @@ async function directLook(env, url) {
       const cls = {};
       res.plat_texts = await directPlatTexts(env, run, g.asin, res.name, cls);
       res.cls = cls;
+      /* 8.193 ゲームの Item specifics（Publisher・Genre・Release Year など）を eBay から。値段を取るのと並べて走らせる。 */
+      gsP = gspecByGtin(env, run, jan, { amz: { Publisher: cls.publisher || "", "Release Year": cls.release_year || "" } });
       try {
         const low = await amazonLowest(env, run, lowestReqs([{ asin: g.asin, cond: "new" }, { asin: g.asin, cond: "used" }]));
         const pick = (k) => { const v = low[g.asin + "|" + k]; return v ? { low: Number(v.low) || 0, n: Number(v.lowN) || 0 } : null; };
@@ -15912,6 +16110,7 @@ async function directLook(env, url) {
     } else {
       res.why = String((f.why || {})[jan] || "Amazon のカタログにこの JAN がありません");
     }
+    res.gspec = await (gsP || gspecByGtin(env, run, jan, {}));
     res.ok = true;
   } catch (e) {
     res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200);
@@ -19455,6 +19654,17 @@ async function jobCatFindKick(env) {
   const qs = k.split("|").map((x) => x.trim()).filter(Boolean).slice(0, CAT_FIND_MAX);
   const out = { at: nowIso(), rows: [] };
   for (const q of qs) {
+    /* 8.193「jan 4988601009973」の形なら、その JAN のゲームの Item specifics を引いてみる（読むだけ・カタログのスコープの確かめ）。
+       控えるのは JAN の下4桁・段ごとの返事の番号・取れた値と取った先だけ。 */
+    const jm = /^jan\s*:?\s*(\d{8}|\d{13})$/i.exec(q);
+    if (jm) {
+      const run = newRun("gspec-check");
+      const gs = await gspecByGtin(env, run, jm[1], { amzLook: true });
+      await saveRun(env, run);
+      out.rows.push({ q: "jan …" + jm[1].slice(-4), ok: !gs.err, err: String(gs.err || "").slice(0, 120),
+        gspec: { vals: gs.vals, src: gs.src, steps: gs.steps.slice(0, 12), need_scope: gs.need_scope } });
+      continue;
+    }
     const r = await ebayCatFind(env, q);
     out.rows.push({ q: q.slice(0, 120), ok: !!r.ok, err: r.ok ? "" : String(r.detail || r.error || "").slice(0, 120),
       cands: (r.rows || []).slice(0, 3).map((x) => ({ code: x.code, name: String(x.name || "").slice(0, 80), path: String(x.path || "").slice(0, 200) })) });
@@ -29066,18 +29276,29 @@ async function getCatalog(env, body) {
     list.push(n);
     if (list.length >= CATALOG_MAX) break;
   }
+  /* 8.193 ゲームの行の JAN（gspec_gtins）は、Item specifics（Publisher・Genre・Release Year など）も一緒に返す。 */
+  const want = {};
+  for (const g of (Array.isArray(body && body.gspec_gtins) ? body.gspec_gtins : []).slice(0, CATALOG_MAX * 2))
+    want[String(g || "").replace(/\D/g, "")] = 1;
   const out = {};
-  let from = "", note = "", detail = null;
+  let from = "", note = "", detail = null, need_scope = "", gsN = 0;
   for (const g of list) {
-    const r = await ebayCatalogSearch(env, run, g);
+    const gs = want[g] ? gspecNew() : null;
+    const r = await ebayCatalogSearch(env, run, g, gs ? { gs } : null);
     out[g] = { ok: !!r.ok, from: r.from || "", list: r.list || [], err: r.err || "" };
+    if (gs) {
+      out[g].gspec = await gspecByGtin(env, run, g, { gs, searched: true, amzLook: true });
+      if (gs.need_scope) need_scope = gs.need_scope;
+      if (Object.keys(gs.vals).length) gsN++;
+    }
     if (r.from) from = r.from;
     if (r.note) note = r.note;
     if (r.detail) detail = r.detail;
   }
-  run.notes.push("カタログ照合 " + list.length + "件" + (from ? ("／" + from) : ""));
+  run.notes.push("カタログ照合 " + list.length + "件" + (from ? ("／" + from) : "")
+    + (Object.keys(want).length ? ("・Item specifics " + gsN + "件") : ""));
   /* 実行の記録（saveRun）にも note があるので、こちらは別の名前で返す。 */
-  return Object.assign({ gtins: out, from, fallback_note: note, detail },
+  return Object.assign({ gtins: out, from, fallback_note: note, detail, need_scope },
                        await saveRun(env, run));
 }
 /* カタログのスコープが今のトークンで足りるかを確かめる。
@@ -30284,7 +30505,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

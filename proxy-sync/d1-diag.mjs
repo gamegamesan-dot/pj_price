@@ -1105,6 +1105,17 @@ export function catFindText(v) {
   const out = ["調べた時刻 " + clean(o.at, 30)];
   for (const r of (o.rows || [])) {
     out.push("「" + clean(r.q, 120) + "」" + (r.ok ? "" : ("　調べられませんでした：" + clean(r.err, 120))));
+    /* 8.193 JAN の Item specifics（段ごとの返事の番号・取れた値と取った先。Video Game Series は値を出さない）。 */
+    if (r.gspec) {
+      const g = r.gspec;
+      out.push("   段ごとの返事：" + ((g.steps || []).map((x) => clean(x.step, 20) + " " + (x.skip ? clean(x.skip, 12) : (Number(x.status) || 0))).join("・") || "なし"));
+      /* スコープの名前は https:// を外して出す（clean は URL を伏せるため）。 */
+      if (g.need_scope) out.push("   ⚠ eBay カタログが使えません。必要なスコープ：" + clean(String(g.need_scope).replace(/^https?:\/\//, ""), 100));
+      for (const k of ["Publisher", "Genre", "Release Year", "Sub-Genre", "Rating", "Video Game Series"]) {
+        const v = (g.vals || {})[k], src = (g.src || {})[k];
+        out.push("   " + k + "：" + (v ? ((k === "Video Game Series" ? "（値は出さない）" : clean(v, 65)) + "（" + clean(src, 10) + "）") : "取れず"));
+      }
+    }
     (r.cands || []).forEach((c, i) => out.push("   " + (i + 1) + ". " + clean(c.code, 12) + "　" + clean(c.name, 80) + (c.path ? ("（" + clean(c.path, 200) + "）") : "")));
   }
   return out;

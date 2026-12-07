@@ -1046,6 +1046,9 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" style="margin-top:0" id="csvSoldNote">相場（総額$）から送料を引いた値段で出します。相場が未入力の行はそのままです。</div>
       <button class="btn" id="csvGenAll" style="width:100%;margin-top:8px">英題と出品文を一括作成</button>
       <div class="note2" id="csvTitleNote"></div>
+      <!-- 8.193 ゲームの行の Publisher・Genre・Release Year を JAN から（pj-sync が eBay カタログ → eBay の出品 → Amazon の順で取る・読むだけ）。 -->
+      <button class="btn" id="csvGspec" style="width:100%;margin-top:8px">選んだゲームの行に Publisher・Genre・Release Year を JAN から入れる</button>
+      <div class="note2" id="csvGspecNote"></div>
       <!-- 対象の行があるときだけ出す（csvGroupsRender が出し入れする）。 -->
       <button class="btn" id="csvRevive2" style="width:100%;margin-top:8px;display:none">既存の出品を復活させるCSV</button>
       <div class="warn" id="csvReviveNote" style="display:none;margin-top:8px"></div>
@@ -10742,6 +10745,79 @@ function dpSpecRebuild(r,titleChanged){
     if(nm)sp.gameName=nm;
   }
 }
+/* ===== 8.193（カジの依頼）ゲームの Item specifics（Publisher・Genre・Release Year）を JAN から自動で入れる =====
+   pj-sync が eBay カタログ（ePID の商品情報）→ eBay の出品（getItem・いちばん多い値）→ Amazon（Publisher と発売年）の順で取った値を、
+   行の specs に入れる（publisher・genre・year・あれば gSubGenre・gRating・gSeries）。
+   ・自動で入れた項目は specs.gAuto に取った先を控え、画面に「自動（eBay カタログ など）」と出す
+   ・手で直した項目（specs.gManual）と、自動ではない値がすでに入っている項目は上書きしない
+   ・取れなかった項目は今のまま（詳細では「空」）。Platform と Region Code は触らない（アプリの値のまま） */
+var GSPEC_MAP=[['Publisher','publisher'],['Genre','genre'],['Release Year','year'],
+  ['Sub-Genre','gSubGenre'],['Rating','gRating'],['Video Game Series','gSeries']];
+var GSPEC_SRC_JA={ catalog:'eBay カタログ', browse:'eBay の出品', amazon:'Amazon' };
+function gspecField(nm){
+  for(var i=0;i<GSPEC_MAP.length;i++)if(GSPEC_MAP[i][0]===nm)return GSPEC_MAP[i][1];
+  return '';
+}
+/* 返り：入れた（入れ替えた）項目の数。 */
+function gspecApply(r,gs){
+  if(!r||!gs||!gs.vals)return 0;
+  var sp=r.specs=r.specs||{}, au=sp.gAuto=sp.gAuto||{}, man=sp.gManual||{}, n=0;
+  GSPEC_MAP.forEach(function(m){
+    var v=String(gs.vals[m[0]]||'').trim(); if(!v)return;
+    if(man[m[1]])return;                                   // 手で直した
+    var cur=String(sp[m[1]]||'').trim();
+    if(cur&&!au[m[1]])return;                              // 自動ではない値がもう入っている
+    var src=String((gs.src||{})[m[0]]||'auto');
+    /* Amazon の Publisher は日本語のことが多い。⚙「メーカーごとの原産国」の表（か既定の表）に英語の名前があればそれにする。 */
+    if(m[0]==='Publisher'&&/[^\x00-\x7F]/.test(v)){ var en=gspecEnOf(v); if(en)v=en; }
+    if(cur!==v||au[m[1]]!==src){ sp[m[1]]=v; au[m[1]]=src; n++; }
+  });
+  sp.gAt=new Date().toISOString();
+  return n;
+}
+/* 日本語のメーカー名 → 英語の名前（⚙の表の3列目・既定の表 MAKER_BRAND）。無ければ空。 */
+function gspecEnOf(v){
+  var k=makerKey(v), b='';
+  try{ csvMakerRows().forEach(function(x){ if(!b&&x.key===k&&x.brand)b=x.brand; }); }catch(e){}
+  Object.keys(MAKER_BRAND).forEach(function(m){ if(!b&&makerKey(m)===k)b=MAKER_BRAND[m]; });
+  return b;
+}
+/* その項目のいまの値が自動で入れたものなら、取った先（catalog／browse／amazon）。 */
+function gspecAutoOf(r,nm){
+  var f=gspecField(nm), sp=(r&&r.specs)||{};
+  if(!f||!sp.gAuto||!sp.gAuto[f]||!String(sp[f]||'').trim())return '';
+  /* スマホで出品の欄で手で直した値（dpSpec）が違えば、自動ではない。 */
+  var ov=r.dpSpec||{};
+  for(var k in ov)if(ov.hasOwnProperty(k)&&k.replace(/^\*?C:/,'')===nm&&String(ov[k]||'').trim()!==String(sp[f]||'').trim())return '';
+  return sp.gAuto[f];
+}
+function gspecTag(r,nm){
+  var s=gspecAutoOf(r,nm); if(!s)return '';
+  return ' <span class="gAuto" data-gauto="'+escA(nm)+'" style="display:inline-block;padding:0 5px;border-radius:8px;background:#e6f0fa;color:#2f6fb0;font-size:10.5px;font-weight:normal;white-space:nowrap">自動（'+esc(GSPEC_SRC_JA[s]||s)+'）</span>';
+}
+/* 手で直した。自動の印を外し、以後は自動で上書きしない（空にしたときも）。 */
+function gspecManual(r,nm,v){
+  var f=gspecField(nm); if(!f||!r)return false;
+  var sp=r.specs=r.specs||{};
+  sp[f]=String(v||'').trim();
+  if(sp.gAuto)delete sp.gAuto[f];
+  sp.gManual=sp.gManual||{}; sp.gManual[f]=true;
+  return true;
+}
+/* POST /catalog の返り（gtins[JAN].gspec）をゲームの行に入れる。返り：1項目でも取れた行の数。 */
+function gspecFromCatalogRes(rows,d){
+  var n=0;
+  rows.forEach(function(r){
+    if(String(r.cat||'')!=='139973')return;
+    var g=String(r.jan||'').replace(/\D/g,''), x=((d&&d.gtins)||{})[g];
+    if(!x||!x.gspec||!Object.keys(x.gspec.vals||{}).length)return;
+    gspecApply(r,x.gspec); n++;
+  });
+  return n;
+}
+function gspecScopeText(d){
+  return (d&&d.need_scope)?('　⚠ eBay カタログの商品情報が使えません（必要なスコープ：'+String(d.need_scope)+'）。eBay の出品と Amazon から取れた分だけ入れました。'):'';
+}
 /* 「Platform を ○○ に直す」。amazon … Amazon の機種に戻す（手で選んだ値を消す） */
 function dpPlatSet(spec,amazon){
   var r=dpRow(); if(!r||String(r.itemId||'').trim())return;
@@ -10818,6 +10894,8 @@ function dpBuildRow(){
   }else{ base.titleManual=false; base.titleEn=''; base.descHtml=''; }   // 欄を空にした＝作り直す
   /* 8.187 フィギュアなどで Brand が空なら、Amazon のブランドの英語の部分を入れる（英語が無ければ空のまま）。 */
   if(fig&&!String(sp.brand||'').trim()){ var ab=dpAmzBrand(L); if(ab){ sp.brand=ab; sp.brandAmz=true; } }
+  /* 8.193 ゲームの Publisher・Genre・Release Year など（引いたときに pj-sync が JAN から取った値）。手で直した値は残す。 */
+  if(!fig&&L&&L.gspec&&String(L.jan||'')===jan)gspecApply(base,L.gspec);
   /* 8.183 Item specifics を作り直す（Platform は Amazon の機種から・手で直した値は残す）。 */
   dpSpecRebuild(base,titleChanged&&!!ten);
   base.wManual=false; base.weight=csvWeightFor(base);
@@ -11016,6 +11094,9 @@ function dpIssuesOf(r,o){
     if(ap&&tp&&tp!==ap.spec)iss.push('英題の機種（'+tp+'）が Amazon の機種（'+ap.spec+'）と違います。英題が正しいか確かめてください');
     /* Item specifics の欄で手で直した Platform が英題と違うとき（行の specs だけを見る今の確かめでは拾えない）。 */
     if(tp&&cur&&tp!==cur&&!csvPlatOff(r))iss.push('英題と Platform が食い違う（英題：'+tp+'／Platform：'+cur+'）');
+    /* 8.193 Amazon から自動で入れた Publisher が日本語のまま（⚙の表に英語の名前が無い）。止めはしない。 */
+    var pub=String(o['C:Publisher']||'').trim();
+    if(pub&&/[^\x00-\x7F]/.test(pub)&&gspecAutoOf(r,'Publisher'))warn.push('Publisher（'+pub+'）が日本語のままです（Amazon の表記）。Item specifics の欄で英語に直してください');
   }
   var dup=done?null:csvDupListing(r), jl=done?null:csvJanLive(r);
   if(dup)iss.push('同じ商品・同じ状態の出品が eBay にあります（ItemID '+dup.itemId+'・数量 '+dup.qty+'）。新しく出さずに数量を増やしてください');
@@ -11065,10 +11146,12 @@ function dpEditRender(){
     +'<option value="fast"'+(r.fastShip?' selected':'')+'>即発送（'+esc(csvShipFast())+'）</option></select></div>';
   var keys=Object.keys(o).filter(function(k){ return /^\*?C:/.test(k); });
   if(keys.length){
-    h+='<details class="exp" style="margin-top:6px"><summary>Item specifics（'+keys.length+'項目）</summary>';
+    var nAuto=keys.filter(function(k){ return !!gspecAutoOf(r,k.replace(/^\*?C:/,'')); }).length;
+    h+='<details class="exp" style="margin-top:6px"><summary>Item specifics（'+keys.length+'項目'+(nAuto?('・JAN から自動 '+nAuto):'')+'）</summary>';
     keys.forEach(function(k,i){
       var need=k.charAt(0)==='*', nm=k.replace(/^\*?C:/,'');
       var pnote=(/^(Compatible )?Platform$/.test(nm)&&r.platSrc)?(' <span class="note2" style="margin:0;font-size:11px">（'+({ amazon_attr:'Amazon の商品情報から', amazon_browse:'Amazon の分類から', amazon_name:'Amazon の商品名から', manual:'手で選んだ値' }[r.platSrc]||'')+'）</span>'):'';
+      pnote+=gspecTag(r,nm);                 // 8.193 JAN から自動で入れた値
       h+='<div class="rowv"><label for="dpSp'+i+'">'+esc(nm)+(need?' <b style="color:var(--bad)">必須</b>':'')+pnote+'</label>'
         +'<input type="text" id="dpSp'+i+'" data-dpspec="'+esc(k)+'" maxlength="65" value="'+esc(String(o[k]||''))+'"'+dis+'></div>';
     });
@@ -11120,7 +11203,9 @@ function dpEditRender(){
   $('dpShip').addEventListener('change',function(){ r.fastShip=(this.value==='fast'); dpChanged(); csvSaveList(); });
   [].slice.call(el.querySelectorAll('[data-dpspec]')).forEach(function(inp){
     inp.addEventListener('change',function(){
-      r.dpSpec=r.dpSpec||{}; r.dpSpec[this.getAttribute('data-dpspec')]=String(this.value||'').trim();
+      var k=this.getAttribute('data-dpspec');
+      r.dpSpec=r.dpSpec||{}; r.dpSpec[k]=String(this.value||'').trim();
+      gspecManual(r,k.replace(/^\*?C:/,''),this.value);   // 8.193 Publisher などは行の値も直し、自動の印を外す
       dpChanged(); csvSaveList(); dpEditRender();
     });
   });
@@ -11373,7 +11458,7 @@ function dpQDetailOpen(id){
   h+=sec('Item specifics（'+keys.length+'項目）')+'<table id="dpQDSpecs" style="width:100%;border-collapse:collapse;font-size:12.5px">'
     +keys.map(function(k){ var nm=k.replace(/^\*?C:/,''), v=String(o[k]||'');
       return '<tr><td style="padding:2px 6px 2px 0;color:var(--ink-2);vertical-align:top;width:42%">'+esc(nm)+(k.charAt(0)==='*'?' <b style="color:var(--bad);font-size:10.5px">必須</b>':'')+'</td>'
-        +'<td style="padding:2px 0;overflow-wrap:anywhere">'+(v?esc(v):'<span style="color:var(--bad)">空</span>')+'</td></tr>'; }).join('')+'</table>';
+        +'<td style="padding:2px 0;overflow-wrap:anywhere">'+(v?(esc(v)+gspecTag(r,nm)):'<span style="color:var(--bad)">空</span>')+'</td></tr>'; }).join('')+'</table>';
   var desc=String(o['*Description']||r.descHtml||'');
   h+=sec('説明文（eBay に出す本文）')+(desc?('<iframe id="dpQDDesc" title="説明文（eBay に出す本文）" sandbox="allow-same-origin" srcdoc="'+escA(desc)+'" style="width:100%;height:260px;border:1px solid var(--line);border-radius:4px;background:#fff"></iframe>')
     :'<div class="warn">説明文がありません（「英題・出品文・値段を作る」で作ります）</div>');
@@ -14188,6 +14273,28 @@ function csvFigFields(r){
    値は specs.aspects に項目名のまま持つ（列ヘッダと同じ名前で書き出す）。 */
 /* 行の型番（MPN・8.68）。MW の商品情報の「メーカーコード」を手で入れられる
    ようにする。空のままなら「Does not apply」で出す（JAN は入れない）。 */
+/* 8.193 ゲームの行の Publisher・Genre・Release Year（＋JAN から取れた Sub-Genre・Rating・Video Game Series）。
+   JAN から自動で入れた値には「自動（取った先）」と出す。ここで直すとその値を使い、自動では上書きしない。空は「空」。 */
+function csvGameSpecFields(r){
+  if(String(r.cat||'')!=='139973')return '';
+  var sp=r.specs||{}, names=['Publisher','Genre','Release Year'];
+  ['Sub-Genre','Rating','Video Game Series'].forEach(function(nm){ if(String(sp[gspecField(nm)]||'').trim())names.push(nm); });
+  var empty=names.filter(function(nm){ return !String(sp[gspecField(nm)]||'').trim(); }).length;
+  var auto=names.filter(function(nm){ return !!gspecAutoOf(r,nm); }).length;
+  var h='<details data-gspbox="'+escA(r.id)+'" style="margin-top:2px"><summary class="note2" style="margin:0">Publisher・Genre・Release Year'
+    +(auto?('　<span style="color:#2f6fb0">自動 '+auto+'</span>'):'')
+    +(empty?('　<span style="color:var(--bad)">空 '+empty+'</span>'):'')+'</summary><div style="padding:2px 0 0">';
+  names.forEach(function(nm){
+    var v=String(sp[gspecField(nm)]||''), tg=gspecTag(r,nm);
+    h+='<div style="display:flex;gap:6px;align-items:center;margin-top:4px">'
+      +'<span class="note2" style="margin:0;flex:0 0 120px;line-height:1.3">'+esc(nm)+(tg?('<br>'+tg):'')+'</span>'
+      +'<input type="text" data-gsp="'+escA(nm)+'" data-gspid="'+escA(r.id)+'" maxlength="65" value="'+escA(v)+'" placeholder="空"'
+      +' style="flex:1 1 0;min-width:0;padding:5px;font-size:13px;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></div>';
+  });
+  h+='<div class="note2" style="margin:2px 0 0">「自動」は JAN から入れた値です（eBay カタログ → eBay の出品 → Amazon の順）。'
+    +'ここで直すとその値を使い、自動では上書きしません。JAN から入れるには、行を選んで「選んだゲームの行に Publisher・Genre・Release Year を JAN から入れる」を押してください。</div>';
+  return h+'</div></details>';
+}
 function csvMpnField(r){
   var v=String((r.specs||{}).mpn||'').trim();
   return '<details style="margin-top:2px"><summary class="note2" style="margin:0">'
@@ -14312,6 +14419,7 @@ function csvTitleBox(r){
   h=pre+h;
   if(csvTitleKind(r)==='fig')h+=csvFigFields(r);
   h+=csvAspectFields(r);                 // 8.65 登録したカテゴリの必須の項目
+  h+=csvGameSpecFields(r);               // 8.193 ゲームの Publisher・Genre・Release Year（自動／手で）
   h+=csvMpnField(r);                     // 8.68 型番（MPN）
   if((r.titleCands||[]).length)
     h+='<details style="margin-top:2px"><summary class="note2" style="margin:0">候補にした元タイトル '
@@ -15312,6 +15420,14 @@ $('csvList').addEventListener('input',function(e){
      英題欄の表示と文字数も入れ替える（行は作り直さない＝いま触っている欄を消さない）。 */
   /* 8.65 登録したカテゴリの Item specifics。項目名のまま specs.aspects に持つ。
      行は作り直さない（いま触っている欄が消えないように）。 */
+  /* 8.193 ゲームの Publisher・Genre・Release Year。手で直した値として持つ（自動の印を外す）。 */
+  var gk=t.getAttribute('data-gsp');
+  if(gk){
+    var rg=csvRowById(t.getAttribute('data-gspid')); if(!rg)return;
+    gspecManual(rg,gk,t.value);
+    csvSaveList();
+    return;
+  }
   /* 8.74 メーカー名（MW の行）。行に持たせる。 */
   var mm=t.getAttribute('data-mwmaker');
   if(mm){
@@ -16682,6 +16798,10 @@ function csvRowFor(r,raw){
     o['C:Genre']=sp.genre||'';
     o['C:Region Code']='NTSC-J (Japan)';
     o['C:Release Year']=sp.year||'';
+    /* 8.193 JAN から取れたとき（か手で入れたとき）だけ足す（空の列は今までどおり出さない）。 */
+    if(String(sp.gSubGenre||'').trim())o['C:Sub-Genre']=sp.gSubGenre;
+    if(String(sp.gRating||'').trim())o['C:Rating']=sp.gRating;
+    if(String(sp.gSeries||'').trim())o['C:Video Game Series']=sp.gSeries;
     o['C:Country of Origin']='Japan';
     o['C:MPN']=csvMpnOf(r);               // 8.68 型番（無ければ Does not apply）
   }else if(csvCatD1(r.cat)){
@@ -17084,13 +17204,15 @@ function csvNewCatRun(){
     alert('JANのある行がありません。カタログの照合はJANで行います。'); return; }
   var b=$('csvNewCat'); b.disabled=true; b.textContent='照合中…';
   $('csvNewCatNote').textContent='eBayカタログに問い合わせています…';
+  /* 8.193 ゲームの行は Publisher・Genre・Release Year も一緒に取る（gspec_gtins）。 */
+  var gsG=rows.filter(function(r){ return String(r.cat||'')==='139973'; }).map(function(r){ return String(r.jan).replace(/\D/g,''); });
   fetch(syncUrl()+'/catalog',{method:'POST',
     headers:{'content-type':'application/json','X-PJ-Key':syncApiKey()},
     body:JSON.stringify({gtins:rows.map(function(r){
-      return String(r.jan).replace(/\D/g,''); })})})
+      return String(r.jan).replace(/\D/g,''); }),gspec_gtins:gsG})})
     .then(function(res){ if(!res.ok)throw new Error('HTTP '+res.status); return res.json(); })
     .then(function(d){
-      var at=new Date().toISOString(), hit=0, none=0;
+      var at=new Date().toISOString(), hit=0, none=0, gsN=gspecFromCatalogRes(rows,d);
       rows.forEach(function(r){
         var g=String(r.jan).replace(/\D/g,''), res=(d.gtins||{})[g];
         var list=(res&&res.list)||[];
@@ -17103,11 +17225,54 @@ function csvNewCatRun(){
       csvNewSave(); csvRender();
       $('csvNewCatNote').textContent='照合しました：候補あり '+hit+'件／候補なし '+none+'件'
         +(noJan?('　JANなし '+noJan+'件は照合できません。'):'')
-        +(d.fallback_note?('　※'+d.fallback_note):'');
+        +(d.fallback_note?('　※'+d.fallback_note):'')
+        +(gsG.length?('　ゲームの行の Publisher・Genre・Release Year：取れた '+gsN+'件／'+gsG.length+'件'):'')
+        +(gsG.length?gspecScopeText(d):'');
     })
     ['catch'](function(e){ $('csvNewCatNote').textContent='照合に失敗：'+e.message; })
     .then(function(){ b.disabled=false; b.textContent='② 選んだ行のeBayカタログを照合（JAN）'; });
 }
+
+/* ---- 8.193 選んだゲームの行の Publisher・Genre・Release Year を JAN から ----
+   pj-sync の POST /catalog に gspec_gtins を付けて送る（20件ずつ・読むだけ）。手で直した値は上書きしない。 */
+var CSV_GSPEC_LABEL='選んだゲームの行に Publisher・Genre・Release Year を JAN から入れる';
+function csvGspecRun(){
+  var ids=csvPickIds();
+  if(!ids.length){ alert('一覧の各カードの左上のチェックで行を選んでください。'); return; }
+  if(!syncUrl()){ alert('設定の「pj-sync のURL」を入れてください。'); return; }
+  if(!syncKeyReady('csvGspecNote'))return;
+  var rows=ids.map(csvRowById).filter(function(r){
+    return r&&String(r.cat||'')==='139973'&&String(r.jan||'').replace(/\D/g,'').length>=8; });
+  var skip=ids.length-rows.length;
+  if(!rows.length){ alert('JAN のあるゲームの行がありません（Publisher・Genre・Release Year はゲームのカテゴリの行に入れます）。'); return; }
+  var b=$('csvGspec'); b.disabled=true; b.textContent='取っています…';
+  var parts=[], got=0, scope=null, chain=Promise.resolve();
+  for(var i=0;i<rows.length;i+=20)parts.push(rows.slice(i,i+20));
+  parts.forEach(function(part,pi){
+    chain=chain.then(function(){
+      $('csvGspecNote').textContent='eBay カタログなどに問い合わせています…（'+(pi+1)+'／'+parts.length+'）';
+      var gt=part.map(function(r){ return String(r.jan).replace(/\D/g,''); });
+      return fetch(syncUrl()+'/catalog',{method:'POST',
+        headers:{'content-type':'application/json','X-PJ-Key':syncApiKey()},
+        body:JSON.stringify({gtins:gt,gspec_gtins:gt})})
+        .then(function(res){ if(!res.ok)throw new Error('HTTP '+res.status); return res.json(); })
+        .then(function(d){ got+=gspecFromCatalogRes(part,d); if(d&&d.need_scope)scope=d; });
+    });
+  });
+  chain.then(function(){
+    var left=rows.filter(function(r){ var sp=r.specs||{};
+      return !String(sp.publisher||'').trim()||!String(sp.genre||'').trim()||!String(sp.year||'').trim(); }).length;
+    $('csvGspecNote').textContent='取れた行 '+got+'／'+rows.length+'行'
+      +(left?('　まだ空の項目がある行 '+left+'行（カードの「Publisher・Genre・Release Year」で手で入れられます）'):'')
+      +(skip?('　ゲームでない行・JAN なしの '+skip+'行は入れません。'):'')+gspecScopeText(scope);
+  })['catch'](function(e){
+    $('csvGspecNote').textContent='取れませんでした：'+e.message+(got?('（それまでに '+got+'行 入れました）'):'');
+  }).then(function(){
+    csvSaveList(); try{ csvRender(); }catch(e){}
+    b.disabled=false; b.textContent=CSV_GSPEC_LABEL;
+  });
+}
+$('csvGspec').onclick=csvGspecRun;
 
 /* ---- カタログのスコープの確認 ---- */
 function csvNewCheckRun(){
@@ -38698,7 +38863,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v444';   // sw.js の const V と必ず同じ値にする
+var APP_V='v445';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

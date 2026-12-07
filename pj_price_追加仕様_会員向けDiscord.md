@@ -11984,3 +11984,35 @@ pj-sync 側でも、API で出品した品の items に「写真を eBay 保管�
 | `tests/mwflip.mjs` | 45 | 原因の再現（同じデータで Amazon の値段の古さだけ違う：25時間前は判断保留・49時間前は数量0・数量0の行も売値を上げて戻さない）／戻すときの文言（在庫が戻った・赤字が直った・売れたあと・記録なし）／日次：欠品と本当の赤字は0・古いだけは何も送らない・知らせは0にした品を先に品ごとの理由つき・記録／毎時の確認は同じ中身なら出し直さない／⚙ 入なら毎時でも数量1に戻すだけ（売値は変えない）／売れた W- の記録／診断の区分（品切れ・揺れ・日次待ち・赤字・不明・14日以上）・公開のログは下4桁だけ・Discord は分けて送る／診断の SQL が今の表で通る |
 
 デプロイ：pj-sync（段取り D・記録・migrate-0092）と画面（⚙）v444。配信の中身・会員の見え方は変わらない。
+
+## 8.193 ゲームの Item specifics（Publisher・Genre・Release Year）を JAN から自動で入れる（v445・カジの依頼）
+
+起きたこと：スマホで出品と eBay タブ（出品CSV）で、ゲームの Item specifics の Publisher・Genre・Release Year が空になる（例：JAN 4988601009973 聖剣伝説2 PS4）。Publisher は単品の計算の欄で手で入れたときだけ、Genre と Release Year はどこからも入れていなかった。
+
+### pj-sync（読むだけ・eBay にも Amazon にも書き込まない）
+
+JAN から次の順で取る。**前の段で取れなかった項目だけ**次の段で埋め、項目ごとに取った先（catalog／browse／amazon）を返す（`gspecByGtin`）。
+
+1. **eBay カタログ**：`ebayCatalogSearch` で ePID が取れたら、続けて `GET /commerce/catalog/v1_beta/product/{epid}`（日本の JAN の候補を先に）を呼び、`aspects` から Publisher・Genre・Release Year（あれば Sub-Genre・Rating・Video Game Series も）。値が複数なら1つ目
+2. **Browse**：カタログが使えない（今の Browse への切り替え）か、カタログで足りないとき、`item_summary/search?gtin=` で見つけた出品（3件まで）を `GET /buy/browse/v1/item/{item_id}` で開き、`localizedAspects` から同じ項目。**出品で値が違うときはいちばん多い値**（大文字小文字は同じに数える・同じ数なら先の出品）。読み取りの見張り（ALLOWED）に getItem（GET・番号は v1|数字|数字 の形だけ）を足した
+3. **Amazon（SP-API・日本）**：どちらでも取れなければ、catalog items の Publisher（publisher → manufacturer）と発売年（release_date）。**Genre は入れない**。スマホで出品の「引く」では、機種の手がかりと同じ1回の呼び出しの中身を使う（呼び出しは増えない）。出品CSVタブからは JAN で1回引く
+
+- Release Year は4桁の年だけ（2018-02-15 → 2018）。値は65文字まで
+- **Platform と Region Code は返さない**（アプリの値を優先・上書きしない）
+- カタログが 401／403（トークンが取れない・スコープが無い）なら `need_scope` に **`https://api.ebay.com/oauth/api_scope/commerce.catalog.readonly`** を入れて返す（画面に出す）
+- 返す場所：`GET /direct/look`（スマホで出品の「引く」）の `gspec`、`POST /catalog` の `gtins[JAN].gspec`（`gspec_gtins` に入れた JAN だけ。入れなければ今までどおり＝呼び出しも増えない）
+- Actions で確かめる：ワークフローの `cat_find` に「jan 4988601009973」を入れて流すと（dry_run 切）、15分ごとの回がその JAN で引いてみて、もう一度流すと段ごとの返事の番号・スコープの不足・取れた値と取った先がログに出る（JAN は下4桁・Video Game Series の値は出さない）
+
+### 画面
+
+- **スマホで出品**：「引く」の返りの値を、ゲームのカテゴリの行の specs（publisher・genre・year・gSubGenre・gRating・gSeries）に入れる。Item specifics の欄に「**自動（eBay カタログ／eBay の出品／Amazon）**」と出し、見出しに「JAN から自動 N」。欄で直すと**その値を使い、自動の印を外し、引き直しても上書きしない**（specs.gManual）。出品待ちの詳細の Item specifics にも「自動」。取れなかった項目は今のまま（詳細で「空」）
+- **出品CSVタブ**：ゲームの行のカードに「Publisher・Genre・Release Year」（自動 N・空 N）を足し、欄で手で直せる。行を選んで「**選んだゲームの行に Publisher・Genre・Release Year を JAN から入れる**」（20件ずつ POST /catalog）。② eBay カタログの照合でも、ゲームの行は一緒に入れる
+- CSV の列：Sub-Genre・Rating・Video Game Series は**取れた（か手で入れた）行だけ**足す。ほかの行の列は今までどおり
+- Amazon の Publisher が日本語なら、⚙「メーカーごとの原産国」の表の英語の名前（3列目）にする。無ければ日本語のまま入れて、スマホで出品で「Publisher が日本語のままです（英語に直してください）」の注意（止めはしない）
+
+| 試験 | 件数 | 見ること |
+| --- | --- | --- |
+| `tests/gspec.mjs` | 46 | JAN 4988601009973 → カタログの product から Publisher=Square Enix・Genre=Action RPG・Release Year=2018（Rating・Video Game Series も・Platform と Region Code は返さない）／スコープが無い → Browse の出品3件を getItem・多い方・スコープの名前／product が 403／段ごとに足りない項目だけ埋める／eBay で取れない → Amazon の Publisher と発売年（Genre は空）／頼まなければ呼び出しは今までどおり／「引く」の返り・Amazon をもう1回引かない／値のそろえ方・読み取りの見張り／cat_find の「jan …」とログ（下4桁） |
+| `tests/gspecui.js` | 32 | スマホで出品：引いたら自動で入る・「自動（eBay カタログ）」・Platform と Region Code はそのまま／詳細の「自動」と「空」／手で直したら自動を外し引き直しても上書きしない／日本語の Publisher（⚙の表の英語の名前・無ければ注意）／出品CSVタブ：選んだゲームの行だけ・CSV の列・カードの「自動」・スコープの名前・手で直した値を上書きしない／② の照合でもゲームの行に入れる／取っていない行の列は今までどおり／出品しない |
+
+デプロイ：pj-sync（読み取りの見張りに getItem を足す・`/direct/look` と `/catalog` の返りを足す）と画面 v445。配送設定・配信の中身・会員の見え方は変わらない。
