@@ -888,6 +888,8 @@ body.staff #syncOnHandFix{display:none !important}
             <button class="btn primary" id="dpShotTake" style="flex:3;padding:14px 4px;font-size:16px">● 撮る</button>
             <button class="btn" id="dpShotClose" style="flex:2;padding:14px 4px;white-space:nowrap">閉じて加工</button>
           </div>
+          <!-- 8.185 撮った写真を小さく並べる（× で消せる）。 -->
+          <div id="dpShotStrip" style="display:flex;gap:6px;overflow-x:auto;margin-top:6px;padding-bottom:2px"></div>
           <div class="note2" id="dpShotNote" style="margin:4px 0 0"></div>
           <button class="btn" id="dpShotNative" style="width:100%;padding:9px 4px;margin-top:4px;font-size:13px">端末のカメラで撮る（1枚ずつ・きれいに撮れる）</button>
         </div>
@@ -11182,11 +11184,13 @@ function dpBgShow(){
   a.style.display=on?'':'none';
   if(!on){ try{ dpShotStop(); }catch(e){} }
   dpBgRender();
+  if(on)dpBgRestore();                      // 8.185 前に撮って上げていない写真を戻す
 }
 function dpBgNote(t,bad){ var el=$('dpBgNote'); if(!el)return; el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
 function dpBgClear(){
-  dpBg.items.forEach(function(it){ try{ URL.revokeObjectURL(it.srcURL); }catch(e){} try{ if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){} dpBgZoomFree(it); });
-  dpBg.items=[]; dpBgRender(); dpBgNote('');
+  dpBg.items.forEach(function(it){ try{ URL.revokeObjectURL(it.srcURL); }catch(e){} try{ if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){} dpBgZoomFree(it);
+    if(dpBgIdbOk())pjIdbDel(DP_BGQ+it.id); });   // 8.185 控えからも消す
+  dpBg.items=[]; dpBgSaveIds(); dpBgRender(); dpBgNote('');
 }
 /* ---- 端末の控え（Cache Storage）。無い端末（file:・プライベートなど）は毎回取る ---- */
 function dpBgBytes(url){
@@ -11622,8 +11626,10 @@ function dpBgRun(){
   if(it&&dpShot.on){ dpShotStop(); return Promise.resolve(); }
   if(!it){ dpBgSay(); dpBgRender(); return Promise.resolve(); }   // 終わったら「選んだ写真を上げる」を押せるように描き直す
   dpBg.busy=true;
-  if(it.mode!=='light'&&!dpBg.loadMs)dpBgNote('切り抜きのモデルを用意しています…（初回だけ約16MB を取って、この端末に控えます）');
-  return dpBgOne(it).then(function(){ dpBg.busy=false; return dpBgRun(); },function(){ dpBg.busy=false; return dpBgRun(); });
+  /* 8.185 進み具合（「3/6枚を加工中」）。 */
+  var tot=dpBg.items.length, nth=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }).length+1;
+  dpBgNote(nth+'/'+tot+'枚を加工中…'+((it.mode!=='light'&&!dpBg.loadMs)?'（切り抜きのモデルを用意しています。初回だけ約16MB を取って、この端末に控えます）':''));
+  return dpBgOne(it).then(function(){ dpBg.busy=false; dpBgSaveIt(it); return dpBgRun(); },function(){ dpBg.busy=false; dpBgSaveIt(it); return dpBgRun(); });
 }
 function dpBgSay(){
   var done=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }), ms=done.filter(function(x){ return x.st==='done'; }).map(function(x){ return x.ms; });
@@ -11633,27 +11639,103 @@ function dpBgSay(){
     +(dpBg.loadMs?('・モデルの用意 '+(dpBg.loadMs/1000).toFixed(1)+'秒（'+(dpBg.from==='cache'?'この端末の控えから':'初回の取得')+'）'):'')
     +'。使う写真を選んで「選んだ写真を上げる」を押してください。');
 }
+/* ===== 8.185（カジの依頼）まとめて撮って、まとめて加工・まとめて上げる =====
+   ・撮った写真（と加工後）は、上げ終わるまで端末に一時保存する（IndexedDB・pj:bgq:…）。途中でアプリが閉じても消えない
+   ・次に開いたとき（⚙が入で「スマホで出品」が出たとき）に戻し、加工がまだの写真は加工する
+   ・上げ終わった・× で消した・「新しい品を始める」・新しい JAN の写真は、控えからも消す */
+var DP_BGQ='pj:bgq:';
+function dpBgIdbOk(){ return !!(typeof pjIdb!=='undefined'&&pjIdb); }
+function dpBgSaveIds(){ if(!dpBgIdbOk())return Promise.resolve(); return pjIdbPut(DP_BGQ+'ids',dpBg.items.map(function(x){ return x.id; })); }
+function dpBgSaveIt(it){
+  if(!dpBgIdbOk()||!it||dpBg.items.indexOf(it)<0)return Promise.resolve();   // もう上げた・消した写真は書かない
+  return pjIdbPut(DP_BGQ+it.id,{ id:it.id, src:it.src, mode:it.mode, pick:it.pick, st:(it.st==='run'?'wait':it.st),
+    out:(it.st==='done'&&it.out)?it.out:null, warn:it.warn||[], err:it.err||'', ms:it.ms||0, at:Date.now() }).then(dpBgSaveIds);
+}
+function dpBgDelIt(id){
+  if(!dpBgIdbOk())return Promise.resolve();
+  return pjIdbDel(DP_BGQ+id).then(dpBgSaveIds);
+}
+/* 端末の控えから戻す（1回だけ）。返り：戻した枚数 */
+function dpBgRestore(){
+  if(dpBg.restored||!dpBgIdbOk())return Promise.resolve(0);
+  dpBg.restored=true;
+  return pjIdbGet(DP_BGQ+'ids').then(function(ids){
+    ids=Array.isArray(ids)?ids:[];
+    var have={}; dpBg.items.forEach(function(x){ have[x.id]=1; });
+    return ids.reduce(function(chain,id){
+      return chain.then(function(a){
+        if(have[id])return a;
+        return pjIdbGet(DP_BGQ+id).then(function(v){ if(v&&v.src)a.push(v); return a; },function(){ return a; });
+      });
+    },Promise.resolve([]));
+  }).then(function(list){
+    list.forEach(function(v){
+      var it={ id:v.id, src:v.src, srcURL:URL.createObjectURL(v.src), mode:DP_BG_MODES[v.mode]?v.mode:dpBgDefMode(),
+        st:(v.st==='done'&&v.out)?'done':(v.st==='fail'?'fail':'wait'), out:v.out||null, outURL:v.out?URL.createObjectURL(v.out):'',
+        ms:v.ms||0, warn:v.warn||[], err:v.err||'', pick:v.pick||'out', restored:true };
+      dpBg.items.push(it);
+    });
+    if(list.length){
+      dpBgRender();
+      dpBgNote('前に撮った写真 '+list.length+'枚を戻しました（上げ終わるまで、この端末に控えてあります）。');
+      if(!dpShot.on&&dpBg.items.some(function(x){ return x.st==='wait'; }))dpBgRun();
+    }
+    return list.length;
+  })['catch'](function(){ return 0; });
+}
+/* あと何枚入れられるか（出品の写真＋加工の欄で 12枚まで）。 */
+function dpBgRoom(){ return Math.max(0,DP_PICS_MAX-dp.pics.length-dpBg.items.length); }
+/* 撮影の枠の下に、撮った写真（加工待ち）を小さく並べる。 */
+function dpShotStripRender(){
+  var el=$('dpShotStrip'); if(!el)return;
+  var list=dpBg.items.filter(function(x){ return x.st==='wait'; });
+  el.innerHTML=list.map(function(it){
+    return '<div style="position:relative;flex:0 0 64px;width:64px;height:64px">'
+      +'<img src="'+esc(it.srcURL)+'" alt="" style="width:64px;height:64px;object-fit:cover;border:1px solid var(--line);border-radius:3px">'
+      +'<button class="btn" data-dpshotdel="'+esc(it.id)+'" aria-label="この写真を消す" style="position:absolute;right:-4px;top:-4px;min-width:24px;min-height:24px;padding:0 4px;font-size:13px;line-height:1;border-radius:12px">×</button></div>';
+  }).join('');
+  [].slice.call(el.querySelectorAll('[data-dpshotdel]')).forEach(function(b){
+    b.onclick=function(){ dpBgRemove(this.getAttribute('data-dpshotdel')); return false; };
+  });
+  var room=dpBgRoom();
+  if($('dpShotCount'))$('dpShotCount').textContent=list.length+'枚（あと'+room+'枚）';
+  if($('dpShotTake'))$('dpShotTake').disabled=(room<=0);
+}
+/* 加工の欄から1枚消す（控えからも）。 */
+function dpBgRemove(id){
+  var i=-1; dpBg.items.forEach(function(x,k){ if(x.id===id)i=k; });
+  var it=dpBg.items[i]; if(!it||it.st==='run')return Promise.resolve();
+  try{ URL.revokeObjectURL(it.srcURL); if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){}
+  dpBgZoomFree(it); dpBg.items.splice(i,1);
+  dpBgRender(); dpBgSay();
+  return dpBgDelIt(id);
+}
 /* 8.184 やり方の初期値：ゲーム（139973）は「箱もの（四角に整える）」、ほかは「背景を白（切り抜き）」。 */
 function dpBgDefMode(){ return String(($('dpCat')||{}).value||'139973')==='139973'?'box':'cut'; }
 var DP_BG_MODES={ box:'箱もの（四角に整える）', cut:'背景を白（切り抜き）', light:'明るさと白の補正だけ（切り抜きなし）' };
 /* 撮った・選んだ写真を加工の欄に入れる。 */
 function dpBgQueue(files){
-  var room=DP_PICS_MAX-dp.pics.length-dpBg.items.length;
-  if(room<=0){ dpBgNote('写真は '+DP_PICS_MAX+'枚までです。',1); return Promise.resolve(); }
+  var room=dpBgRoom();
+  var full='写真は '+DP_PICS_MAX+'枚までです（出品の写真 '+dp.pics.length+'枚・加工の欄 '+dpBg.items.length+'枚）。いらない写真を × で消すと入れられます。';
+  if(room<=0){ dpBgNote('⚠ '+full,1); if(dpShot.on)dpShotNote('⚠ '+full,1); return Promise.resolve(); }
   var list=[].slice.call(files).slice(0,room);
   list.forEach(function(f){
-    dpBg.items.push({ id:'b'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), src:f, srcURL:URL.createObjectURL(f),
-      mode:dpBgDefMode(), st:'wait', out:null, outURL:'', ms:0, warn:[], err:'', pick:'out' });
+    var it={ id:'b'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), src:f, srcURL:URL.createObjectURL(f),
+      mode:dpBgDefMode(), st:'wait', out:null, outURL:'', ms:0, warn:[], err:'', pick:'out' };
+    dpBg.items.push(it);
+    dpBgSaveIt(it);                         // 8.185 上げ終わるまで端末に控える
   });
-  if(files.length>list.length)dpBgNote((files.length-list.length)+'枚は '+DP_PICS_MAX+'枚を超えるので入れていません。',1);
   dpBgRender();
+  if(files.length>list.length){ dpBgNote('⚠ '+(files.length-list.length)+'枚は入れていません。'+full,1); }
   /* 8.184 画面のカメラで撮っているあいだは加工しない（閉じたら加工する。重い処理でカメラが止まらなくなるのを防ぐ）。 */
-  if(dpShot.on){ dpBgNote(dpBg.items.length+'枚 撮りました。撮り終えたら「閉じて加工」を押してください。'); return Promise.resolve(); }
+  if(dpShot.on){ if(files.length<=list.length)dpBgNote(dpBg.items.length+'枚 撮りました。撮り終えたら「閉じて加工」を押してください。'); return Promise.resolve(); }
   return dpBgRun();
 }
 function dpBgRender(){
   var box=$('dpBgBox'); if(!box)return;
-  if(!dpBg.items.length){ box.innerHTML=''; return; }
+  dpShotStripRender();
+  /* 8.185 撮っているあいだは、撮影の枠の下の小さな一覧だけ（大きな一覧は閉じてから）。 */
+  if(!dpBg.items.length||dpShot.on){ box.innerHTML=''; return; }
   var st={ wait:'待っています', run:'加工しています…', done:'', fail:'' };
   var h=dpBg.items.map(function(it,i){
     var cap={ light:'明るさと白の補正', box:'箱もの・背景を白', cut:'背景を白' }[it.mode]||'背景を白';
@@ -11684,24 +11766,28 @@ function dpBgRender(){
       +'</div>';
   }).join('');
   var ready=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }).length;
+  var doneN=dpBg.items.filter(function(x){ return x.st==='done'; }).length;
+  /* 8.185 全部 加工後を使う（加工できた写真だけ）。 */
+  if(doneN>=2)h+='<button class="btn" id="dpBgAllOut" style="width:100%;padding:9px 4px;margin-top:8px"'+((dpBg.up||dpBg.busy)?' disabled':'')+'>全部 加工後を使う（'+doneN+'枚）</button>';
   h+='<button class="btn primary" id="dpBgUp" style="width:100%;padding:11px 4px;margin-top:8px"'+((ready&&!dpBg.up&&!dpBg.busy)?'':' disabled')+'>選んだ写真を上げる（'+ready+'枚）</button>'
     +'<div class="note2" style="margin-top:2px">元の写真も画像サーバーに残します（中古品の状態の確認用・出品には使いません）。</div>';
   box.innerHTML=h;
   [].slice.call(box.querySelectorAll('[data-dpbgpick]')).forEach(function(b){
     b.onclick=function(){ var it=dpBg.items[+this.getAttribute('data-i')]; if(!it)return false;
       if(this.getAttribute('data-dpbgpick')==='out'&&it.st!=='done')return false;
-      it.pick=this.getAttribute('data-dpbgpick'); dpBgRender(); return false; };
+      it.pick=this.getAttribute('data-dpbgpick'); dpBgSaveIt(it); dpBgRender(); return false; };
   });
   [].slice.call(box.querySelectorAll('[data-dpbgdel]')).forEach(function(b){
-    b.onclick=function(){ var i=+this.getAttribute('data-dpbgdel'), it=dpBg.items[i]; if(!it||it.st==='run')return false;
-      try{ URL.revokeObjectURL(it.srcURL); if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){}
-      dpBgZoomFree(it); dpBg.items.splice(i,1); dpBgRender(); dpBgSay(); return false; };
+    b.onclick=function(){ var it=dpBg.items[+this.getAttribute('data-dpbgdel')]; if(it)dpBgRemove(it.id); return false; };
   });
   [].slice.call(box.querySelectorAll('[data-dpbgmode]')).forEach(function(sel){
     sel.onchange=function(){ var it=dpBg.items[+this.getAttribute('data-dpbgmode')]; if(!it||it.st==='run')return;
-      it.mode=DP_BG_MODES[this.value]?this.value:'cut'; it.st='wait'; dpBgRender(); dpBgRun(); };
+      it.mode=DP_BG_MODES[this.value]?this.value:'cut'; it.st='wait'; dpBgSaveIt(it); dpBgRender(); dpBgRun(); };
   });
   if($('dpBgUp'))$('dpBgUp').onclick=function(){ dpBgUpload(); return false; };
+  if($('dpBgAllOut'))$('dpBgAllOut').onclick=function(){
+    dpBg.items.forEach(function(x){ if(x.st==='done'){ x.pick='out'; dpBgSaveIt(x); } });
+    dpBgRender(); return false; };
 }
 /* 元の写真を残す（長辺 2400px まで・JPEG）。 */
 function dpBgOrigUp(blob){
@@ -11723,23 +11809,24 @@ function dpBgUpload(){
     return chain.then(function(){
       dpBgNote((k+1)+'/'+list.length+' を上げています…（元の写真も残します）');
       var useOut=(it.pick==='out'&&it.st==='done'&&it.out);
-      return dpBgOrigUp(it.src).then(function(orig){
-        var main=useOut
-          ?csvPicUpload(it.out).then(function(d){ return { url:d.url, key:d.key||'', w:DP_BG_SIDE, h:DP_BG_SIDE, sq:true }; })
-          :onePicUp(it.src);
-        return main.then(function(p){
-          p.orig=orig; p.bg=useOut?it.mode:''; if(useOut)p.bgMs=it.ms;
-          dp.pics.push(p); ok++;
-          var i=dpBg.items.indexOf(it);
-          if(i>=0){ try{ URL.revokeObjectURL(it.srcURL); if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){} dpBgZoomFree(it); dpBg.items.splice(i,1); }
-          dpPicRender();
-        });
+      /* 8.185 元の写真と使う写真を同時に上げる（撮った順に足すので、1枚目がメイン）。 */
+      var main=useOut
+        ?csvPicUpload(it.out).then(function(d){ return { url:d.url, key:d.key||'', w:DP_BG_SIDE, h:DP_BG_SIDE, sq:true }; })
+        :onePicUp(it.src);
+      return Promise.all([dpBgOrigUp(it.src),main]).then(function(x){
+        var orig=x[0], p=x[1];
+        p.orig=orig; p.bg=useOut?it.mode:''; if(useOut)p.bgMs=it.ms; p.bgId=it.id;
+        dp.pics.push(p); ok++;
+        var i=dpBg.items.indexOf(it);
+        if(i>=0){ try{ URL.revokeObjectURL(it.srcURL); if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){} dpBgZoomFree(it); dpBg.items.splice(i,1); }
+        dpSave(); dpPicRender();
+        return dpBgDelIt(it.id);            // 上げ終わったら控えから消す
       })['catch'](function(){ ng++; });
     });
-  },Promise.resolve()).then(function(){
+  },Promise.resolve()).then(function(){ return dpBgSaveIds(); }).then(function(){
     dpBg.up=false; dp.picBusy=false;
     dpChanged(); dpPicRender(); dpBgRender(); dpSave();
-    dpBgNote(ok+'枚を出品の写真に足しました（元の写真も残しました）。'+(ng?('　'+ng+'枚は上げられませんでした（もう一度押してください）。'):''),ng>0);
+    dpBgNote(ok+'枚を出品の写真に足しました（いま '+dp.pics.length+'/'+DP_PICS_MAX+'枚・元の写真も残しました）。'+(ng?('　'+ng+'枚は上げられませんでした（もう一度押してください）。'):''),ng>0);
   });
 }
 /* ---- 撮る（画面の中のカメラ・続けて何枚も）---- */
@@ -11757,15 +11844,16 @@ function dpShotStop(){
   if(v){ try{ v.pause(); }catch(e){} try{ v.srcObject=null; }catch(e){} try{ v.removeAttribute('src'); v.load(); }catch(e){} }
   dpShot.stream=null; dpShot.all=[]; dpShot.on=false;
   if($('dpShotBox'))$('dpShotBox').style.display='none';
+  if(was)dpBgRender();
   if(was&&dpBg.items.some(function(x){ return x.st==='wait'; }))setTimeout(function(){ dpBgRun(); },120);
 }
 function dpShotStart(){
-  if(dpShot.on)return;
+  if(dpShot.on||!dpBgOn())return;          // ⚙「背景を白にする」が切なら起動しない
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ $('dpShotFile').click(); return; }
   try{ if(dpCam&&dpCam.on)dpCamStop(); }catch(e){}
   dpShot.on=true; dpShot.n=0;
   $('dpShotBox').style.display='';
-  if($('dpShotCount'))$('dpShotCount').textContent='0枚';
+  dpBgRender();                             // 撮っているあいだは大きな一覧を畳む・小さな一覧と残りの枚数
   dpShotNote('カメラを起動しています…（はじめてのときは、カメラの許可を聞かれます）');
   navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:{ ideal:'environment' }, width:{ ideal:3840 }, height:{ ideal:2160 } } })
     .then(function(stream){
@@ -11800,6 +11888,10 @@ function dpShotView(v){
 function dpShotTake(){
   var v=$('dpShotVideo');
   if(!dpShot.on||!v||!v.videoWidth)return Promise.resolve();
+  /* 8.185 12枚（出品の写真＋加工の欄）を超えるときは撮らずに知らせる（今までは黙って入れていなかった）。 */
+  if(dpBgRoom()<=0){
+    dpShotNote('⚠ 写真は '+DP_PICS_MAX+'枚までです（出品の写真 '+dp.pics.length+'枚・撮った写真 '+dpBg.items.length+'枚）。いらない写真を × で消すと撮れます。',1);
+    dpShotStripRender(); return Promise.resolve(); }
   var r=dpShotView(v);
   var c=dpCv(Math.round(r.w),Math.round(r.h));
   c.getContext('2d').drawImage(v,r.x,r.y,r.w,r.h,0,0,c.width,c.height);
@@ -11807,9 +11899,11 @@ function dpShotTake(){
   v.style.opacity='0.4'; setTimeout(function(){ v.style.opacity=''; },120);
   return dpCvBlob(c,0.92).then(function(b){
     dpShot.n++;
-    if($('dpShotCount'))$('dpShotCount').textContent=dpShot.n+'枚';
-    dpShotNote('撮った '+dpShot.n+'枚（'+c.width+'×'+c.height+'）。続けて撮れます。撮り終えたら「閉じて加工」。');
-    return dpBgQueue([b]);
+    return dpBgQueue([b]).then(function(){
+      var room=dpBgRoom();
+      dpShotNote('撮った '+dpShot.n+'枚（'+c.width+'×'+c.height+'）。'+(room>0?('あと '+room+'枚撮れます。'):'<b>これで '+DP_PICS_MAX+'枚です。</b>')
+        +'撮り終えたら「閉じて加工」で、まとめて白くします。');
+    });
   });
 }
 $('dpShotBtn').onclick=function(){ dpShotStart(); return false; };
@@ -37286,7 +37380,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v436';   // sw.js の const V と必ず同じ値にする
+var APP_V='v437';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

@@ -119,7 +119,8 @@ console.log('=== ③ 画面の中のカメラで続けて撮る（撮ってい�
   const t=await p.evaluate(async()=>({ n:dpBg.items.length, on:dpShot.on, note:$('dpShotNote').textContent, st:dpBg.items.map((x)=>x.st), runs:window.__runs,
     cnt:$('dpShotCount').textContent, dim:await window.__pix(dpBg.items[0].src,[[0.5,0.5]]) }));
   console.log('   撮った写真 '+t.dim.w+'×'+t.dim.h);
-  ok(t.n===2&&t.on&&/撮った 2枚/.test(t.note)&&t.cnt==='2枚','★★★続けて何枚も撮れる（2枚撮ってもカメラは開いたまま・枠に枚数）');
+  console.log('   '+JSON.stringify({ n:t.n, on:t.on, note:t.note, cnt:t.cnt }));
+  ok(t.n===2&&t.on&&/撮った 2枚/.test(t.note)&&t.cnt==='2枚（あと10枚）','★★★続けて何枚も撮れる（2枚撮ってもカメラは開いたまま・枠に枚数）');
   ok(Math.abs(t.dim.w-810)<=2&&t.dim.h===1080,'★★撮れるのは枠に映っている範囲だけ（1920×1080 の映像から、3:4 の 810×1080）');
   ok(t.st.join()==='wait,wait'&&t.runs===r0,'★★撮っているあいだは加工しない（重い処理でカメラが止まらなくなるのを防ぐ）');
   const tr=await p.evaluate(()=>dpShot.stream.getTracks().length);
@@ -256,8 +257,8 @@ console.log('=== ⑨ 選んだ写真を上げる（元の写真も残す）===')
   ok(t.pics.length===2&&t.q===0,'★★選んだ写真を出品の写真に足す（加工の欄は空になる）');
   ok(t.pics[0].bg==='box'&&t.pics[0].w===1600&&t.pics[0].o&&t.pics[0].o!==t.pics[0].url,'★★★加工後を選んだ写真：白の正方形を上げ、元の写真も別に残す');
   ok(t.pics[1].bg===''&&t.pics[1].o,'元の写真を選んだ写真：元の写真を今までどおり（縮めて正方形）上げ、元の写真も残す');
-  ok(t.up.length===4&&t.up[0].w===2400&&t.up[1].w===1600&&t.up[1].h===1600,'★元の写真は長辺 2400px まで（中古品の状態の確認用）・加工後は 1600×1600');
-  ok(/2枚を出品の写真に足しました（元の写真も残しました）/.test(t.note)&&/背景を白（箱）/.test(t.strip)&&/元/.test(t.strip),'写真の欄に「背景を白（箱）」と元の写真へのリンク');
+  ok(t.up.length===4&&t.up.filter((u)=>u.w===2400).length===1&&t.up.filter((u)=>u.w===1600&&u.h===1600).length===2,'★元の写真は長辺 2400px まで（中古品の状態の確認用）・加工後は 1600×1600');
+  ok(/2枚を出品の写真に足しました（いま 2\/12枚・元の写真も残しました）/.test(t.note)&&/背景を白（箱）/.test(t.strip)&&/元/.test(t.strip),'写真の欄に「背景を白（箱）」と元の写真へのリンク');
   await p.evaluate(()=>{ $('dpJan').value='4902370550467'; dp.jan='4902370550467'; $('dpName').value='テストの箱'; $('dpCost').value='1000'; dpBuildRow(); });
   const r=await p.evaluate(()=>{ const r=dpRow(); return { po:r.picsOrig.map((x)=>x&&x.bg), pics:r.pics.length, has:r.picsOrig.every((x)=>x&&/img\.example/.test(x.url)) }; });
   ok(r.pics===2&&r.has&&r.po.join()==='box,','★行に元の写真（picsOrig）を控える（出品には使わない）');
@@ -306,6 +307,73 @@ console.log('=== ⑪ 穴を埋める・外側の四角（凸包）===');
   const w=await p.evaluate(()=>({ mode:dpBg.items[0].mode, warn:dpBg.items[0].warn, pick:dpBg.items[0].pick }));
   ok(w.mode==='box'&&w.warn.some((x)=>/箱の形に見えません/.test(x))&&w.pick==='orig','★★★箱ものなのに箱の形に見えないとき（枠いっぱいに撮って絵だけを拾った など）は知らせて元の写真を選んでおく');
   await p.evaluate(()=>{ window.__mask=null; dpBgClear(); });
+}
+console.log('=== ⑫ まとめて撮る・まとめて加工・まとめて上げる（8.185）===');
+{
+  await p.evaluate(()=>{ $('dpBgWhiteOn').checked=true; $('dpBgWhiteOn').dispatchEvent(new Event('change')); dpBgClear(); dp.pics=[]; dpPicRender(); window.__up=[]; window.__stopped=0; $('dpCat').value='139973'; });
+  ok((await p.evaluate(()=>{ $('dpBgWhiteOn').checked=false; dpShotStart(); const on=dpShot.on; $('dpBgWhiteOn').checked=true; return on; }))===false,'⚙が切ならカメラを起動しない');
+  await p.evaluate(()=>dpShotStart());
+  await wait(()=>dpShot.on&&$('dpShotVideo').videoWidth>0);
+  for(let k=0;k<7;k++)await p.evaluate(()=>dpShotTake());
+  await p.waitForTimeout(200);
+  const a=await p.evaluate(()=>({ thumbs:$('dpShotStrip').querySelectorAll('img').length, dels:$('dpShotStrip').querySelectorAll('[data-dpshotdel]').length,
+    cnt:$('dpShotCount').textContent, list:$('dpBgBox').innerHTML, st:dpBg.items.map((x)=>x.st).join() }));
+  ok(a.thumbs===7&&a.dels===7&&a.cnt==='7枚（あと5枚）','★★★撮った写真を撮影の枠の下に小さく並べる（× 付き）・あと何枚撮れるか');
+  ok(a.list===''&&a.st.split(',').every((x)=>x==='wait'),'撮っているあいだは大きな一覧を出さない・加工もしない');
+  await p.evaluate(()=>{ $('dpShotStrip').querySelectorAll('[data-dpshotdel]')[6].click(); });
+  const b=await p.evaluate(()=>({ thumbs:$('dpShotStrip').querySelectorAll('img').length, n:dpBg.items.length, ids:dpBg.items.map((x)=>x.id) }));
+  ok(b.thumbs===6&&b.n===6,'★いらない写真は × で消せる（7 → 6枚）');
+  /* 進み具合を控える。 */
+  await p.evaluate(()=>{ window.__notes=[]; const keep=dpBgNote; dpBgNote=function(t,bad){ window.__notes.push(String(t||'')); return keep(t,bad); }; });
+  await p.click('#dpShotClose');
+  await wait(()=>dpBg.items.length===6&&dpBg.items.every((x)=>x.st==='done')&&!dpBg.busy,20000);
+  const c=await p.evaluate(()=>({ notes:window.__notes.filter((x)=>/枚を加工中/.test(x)), cards:$('dpBgBox').querySelectorAll('[data-dpbg]').length, up:($('dpBgUp')||{}).textContent,
+    all:($('dpBgAllOut')||{}).textContent, on:dpShot.on, done:dpBg.items.filter((x)=>x.st==='done').length, sum:$('dpBgNote').textContent }));
+  console.log('   '+c.notes.join(' / '));
+  ok(!c.on&&c.done===6&&c.cards===6,'★★★「閉じて加工」で、撮った6枚をまとめて加工して一覧に並べる（1/1枚にならない）');
+  ok(c.notes.some((x)=>/^3\/6枚を加工中/.test(x))&&c.notes.some((x)=>/^6\/6枚を加工中/.test(x)),'★★進み具合（「3/6枚を加工中」）');
+  ok(/6\/6枚を加工しました/.test(c.sum)&&/全部 加工後を使う（6枚）/.test(c.all)&&/選んだ写真を上げる（6枚）/.test(c.up),'★★「全部 加工後を使う」・「選んだ写真を上げる（6枚）」');
+  await p.evaluate(()=>{ dpBg.items[1].pick='orig'; dpBg.items[4].pick='orig'; dpBgRender(); });
+  await p.click('#dpBgAllOut');
+  ok((await p.evaluate(()=>dpBg.items.every((x)=>x.pick==='out'))),'★「全部 加工後を使う」で6枚とも加工後に');
+  const order=await p.evaluate(()=>dpBg.items.map((x)=>x.id));
+  await p.evaluate(()=>dpBgUpload());
+  const d=await p.evaluate(async()=>({ n:dp.pics.length, cnt:$('dpPicCount').textContent, ids:dp.pics.map((x)=>x.bgId), main:$('dpPicBox').querySelector('[data-dppic="0"]').textContent,
+    q:dpBg.items.length, ids0:await pjIdbGet('pj:bgq:ids'), note:$('dpBgNote').textContent }));
+  ok(d.n===6&&d.cnt==='6'&&d.q===0&&/いま 6\/12枚/.test(d.note),'★★★まとめて上げると 6/12枚になる');
+  ok(JSON.stringify(d.ids)===JSON.stringify(order)&&/1 メイン/.test(d.main),'★★並び順は撮った順・1枚目がメイン');
+  ok(Array.isArray(d.ids0)&&d.ids0.length===0,'★上げ終わったら端末の一時保存から消す');
+}
+
+console.log('=== ⑬ 写真アプリから4枚まとめて選ぶ・途中でアプリが閉じても消えない・12枚まで ===');
+{
+  await p.evaluate(async()=>{ dp.pics=[]; dpPicRender();
+    const fs=[]; for(let k=0;k<4;k++)fs.push(new File([await window.__photo(1600,1200)],'IMG_00'+k+'.JPG',{ type:'image/jpeg' }));
+    const dt=new DataTransfer(); fs.forEach((f)=>dt.items.add(f)); $('dpPicFile').files=dt.files; $('dpPicFile').dispatchEvent(new Event('change')); });
+  const multi=await p.evaluate(()=>$('dpPicFile').multiple);
+  await wait(()=>dpBg.items.length===4&&dpBg.items.every((x)=>x.st==='done')&&!dpBg.busy,20000);
+  const a=await p.evaluate(()=>({ n:dpBg.items.length, cards:$('dpBgBox').querySelectorAll('[data-dpbg]').length, modes:dpBg.items.map((x)=>x.mode).join() }));
+  ok(multi&&a.n===4&&a.cards===4&&a.modes==='box,box,box,box','★★★「写真を足す」で写真アプリから4枚まとめて選んでも、同じように加工して並ぶ');
+  /* 途中でアプリが閉じた：画面の中の一覧は消えるが、端末の一時保存から戻る。 */
+  await p.evaluate(async()=>{ await new Promise((r)=>setTimeout(r,300));
+    dpBg.items=[]; dpBg.restored=false; dpBgRender(); });
+  await p.evaluate(()=>dpBgShow());
+  await wait(()=>dpBg.items.length===4&&!dpBg.busy,8000);
+  const b=await p.evaluate(()=>({ n:dpBg.items.length, st:dpBg.items.map((x)=>x.st).join(), restored:dpBg.items.every((x)=>x.restored), note:$('dpBgNote').textContent, cards:$('dpBgBox').querySelectorAll('[data-dpbg]').length }));
+  ok(b.n===4&&b.st==='done,done,done,done'&&b.restored&&b.cards===4&&/前に撮った写真 4枚を戻しました/.test(b.note),'★★★途中でアプリが閉じても、撮った写真（と加工後）は端末に一時保存してあって戻る');
+  await p.evaluate(()=>dpBgRemove(dpBg.items[0].id));
+  const c=await p.evaluate(async()=>({ ids:await pjIdbGet('pj:bgq:ids') }));
+  ok(c.ids.length===3,'× で消した写真は一時保存からも消す');
+  /* 12枚まで：出品の写真が 11枚あると、撮れるのはあと1枚（黙って捨てずに知らせる）。 */
+  await p.evaluate(()=>{ dpBgClear(); dp.pics=[]; for(let k=0;k<11;k++)dp.pics.push({ url:'https://img.example/i/x'+k+'.jpg', key:'x'+k, w:1600, h:1600 }); dpPicRender(); });
+  await p.evaluate(()=>dpShotStart());
+  await wait(()=>dpShot.on&&$('dpShotVideo').videoWidth>0);
+  await p.evaluate(async()=>{ await dpShotTake(); await dpShotTake(); });
+  const d=await p.evaluate(()=>({ n:dpBg.items.length, note:$('dpShotNote').textContent, dis:$('dpShotTake').disabled, cnt:$('dpShotCount').textContent }));
+  ok(d.n===1&&d.dis&&d.cnt==='1枚（あと0枚）'&&/写真は 12枚までです（出品の写真 11枚・撮った写真 1枚）/.test(d.note),'★★12枚を超えるときは撮らずに知らせる（「撮る」を押せなくする）');
+  await p.evaluate(()=>{ dpShotStop(); });
+  await wait(()=>!dpBg.busy&&dpBg.items.every((x)=>x.st!=='wait'),8000);
+  await p.evaluate(()=>{ dpBgClear(); dp.pics=[]; dpPicRender(); });
 }
 await T.done();
 })();
