@@ -112,7 +112,7 @@ console.log('=== ④ 確認の画面（形式・開始価格・即決価格・�
 {
   await p.evaluate(()=>dpVerifyGo());
   await p.waitForTimeout(200);
-  const t=await p.evaluate(()=>({ b:window.__verify[window.__verify.length-1], html:$('dpConfirm').textContent, btn:!!$('dpAddBtn') }));
+  const t=await p.evaluate(()=>({ b:window.__verify[window.__verify.length-1], html:$('dpConfirm').textContent, btn:!!$('dpQueueBtn') }));
   console.log('   '+JSON.stringify({ f:t.b.cols['*Format'], d:t.b.cols['*Duration'], s:t.b.cols['*StartPrice'], bin:t.b.cols.BuyItNowPrice, q:t.b.cols['*Quantity'], qty:t.b.qty }));
   console.log('   '+t.html.replace(/\s+/g,' ').slice(0,400));
   ok(t.b.cols['*Format']==='Auction'&&t.b.cols['*Duration']==='5'&&t.b.cols['*StartPrice']==='16.54'&&t.b.cols.BuyItNowPrice==='29.80'&&t.b.cols['*Quantity']==='1'&&t.b.qty===1,'★★確かめに送る：オークション・5日・開始価格 $16.54・即決価格 $29.80・数量1');
@@ -121,7 +121,7 @@ console.log('=== ④ 確認の画面（形式・開始価格・即決価格・�
   ok(/開始価格 \$16\.54/.test(t.html)&&/即決価格 \$29\.80/.test(t.html),'★★★開始価格・即決価格');
   ok(/終わる日時（日本時間）12\/14（月）13:20 ごろ/.test(t.html),'★★★終わる日時（日本時間）');
   ok(/日本語名：ジョジョ/.test(t.html)&&/英語タイトル：.*JoJo/.test(t.html),'日本語名と英語タイトルも出す');
-  ok(t.btn&&(await p.evaluate(()=>window.__add.length))===0,'★★★「出品する」は出すが押さない（/direct/add は呼ばない）');
+  ok(t.btn&&(await p.evaluate(()=>window.__add.length))===0,'★★★「出品待ちに入れる」は出すが押さない（/direct/add は呼ばない・8.188 出品はまとめて）');
   await p.selectOption('#dpDays','7');
   ok((await p.evaluate(()=>$('dpConfirm').innerHTML))==='','期間を変えたら前の確認は使わない（もう一度「確認」）');
 }

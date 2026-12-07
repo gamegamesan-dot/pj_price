@@ -479,7 +479,9 @@ body.staff #syncOnHandFix{display:none !important}
   <section id="dpBox" data-toc="スマホで出品" style="display:none">
     <div class="h">スマホで出品（eBay に直接）</div>
     <div class="body">
-      <div class="note2" style="margin-top:0">JAN を撮る → 仕入れ値 → 写真 → 「確認」 → 「出品する」。せどりすとの取り込みと CSV はこれまでどおり使えます。</div>
+      <div class="note2" style="margin-top:0">JAN を撮る → 仕入れ値 → 写真 → 「確認して出品待ちに入れる」→ あとで「⑤ 出品待ち」からまとめて出品。せどりすとの取り込みと CSV はこれまでどおり使えます。</div>
+      <!-- 8.188 出品待ちの件数（下の ⑤ からまとめて出品）。 -->
+      <div class="note2" id="dpQTop" style="margin:2px 0 0;color:var(--good)"></div>
       <!-- 8.177 pj-sync 側の⚙の値（画面の⚙と食い違っていないか）。 -->
       <div class="note2" id="dpSrvNote" style="margin-top:2px"></div>
       <div class="cfgsub">① JAN</div>
@@ -569,10 +571,13 @@ body.staff #syncOnHandFix{display:none !important}
       <button class="btn primary" id="dpMake" style="width:100%;padding:11px 4px">英題・出品文・値段を作る</button>
       <div class="note2" id="dpMakeNote"></div>
       <div id="dpEdit"></div>
-      <button class="btn primary" id="dpVerify" style="width:100%;padding:12px 4px;margin-top:8px;display:none">eBay に出品する（確認）</button>
+      <button class="btn primary" id="dpVerify" style="width:100%;padding:12px 4px;margin-top:8px;display:none">確認して出品待ちに入れる</button>
       <div id="dpConfirm"></div>
       <div id="dpResult"></div>
       <button class="btn" id="dpReset" style="width:100%;margin-top:10px">新しい品を始める（入力を空にする）</button>
+      <!-- 8.188 出品待ち（1品ずつではなく、あとでまとめて API で出品する）。 -->
+      <div class="cfgsub" id="dpQTitle">⑤ 出品待ち（あとでまとめて出品）</div>
+      <div id="dpQueue"></div>
     </div>
   </section>
   </div>
@@ -10555,8 +10560,20 @@ function dpLookGo(){
 }
 /* ---- 写真（1点ものの写真と同じ口：縮める → 横長は正方形 → pj-img に上げる）---- */
 function dpPicNote(t,bad){ var el=$('dpPicNote'); el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
+/* 8.188（カジの報告）写真を上げたのに「写真なし」：英題・値段を作った（行ができた）あとに写真を足すと、
+   行の写真が古いままだった。出品の写真を変えたら、まだ出品していない行の写真もそろえる。 */
+function dpSyncPics(){
+  var r=dpRow();
+  if(!r||String(r.itemId||'').trim())return;
+  var a=dp.pics.map(function(p){ return { url:p.url, key:p.key||'', w:+p.w||0, h:+p.h||0 }; });
+  if(JSON.stringify(a)===JSON.stringify(r.pics||[]))return;
+  r.pics=a;
+  r.picsOrig=dp.pics.map(function(p){ return (p.orig&&p.orig.url)?{ url:p.orig.url, key:p.orig.key||'', bg:p.bg||'' }:null; });
+  csvSaveList();
+}
 function dpPicRender(){
   var box=$('dpPicBox'); if(!box)return;
+  try{ dpSyncPics(); }catch(e){}
   $('dpPicCount').textContent=String(dp.pics.length);
   if(!dp.pics.length){ box.innerHTML=''; return; }
   /* 8.187 1列に3枚。タップで大きく見る。下に小さい ← × →（1枚目がメイン）。 */
@@ -10938,6 +10955,8 @@ function dpProfitHtml(r,o){
     +'<span style="display:block;font-size:11px;color:var(--mute)">eBay タブ・出品リストと同じ式（手数料・広告費は⚙・送料は送料の重さ '+(+r.weight||0)+'g から・為替 '+(+$('fx').value||0)+'円）</span></div>';
 }
 function dpEditRender(){
+  try{ dpSyncPics(); }catch(e){}                  // 8.188 行の写真を出品の写真とそろえる（「写真なし」と出ないように）
+  try{ dpQueueRender(); }catch(e){}               // 8.188 出品待ち
   var el=$('dpEdit'), r=dpRow();
   $('dpVerify').style.display='none';
   if(!el)return;
@@ -11009,8 +11028,10 @@ function dpEditRender(){
   if(done&&auc)h+='<div class="note2" style="margin-top:6px">この品はオークションで出品しました（ItemID <b>'+esc(done)+'</b>・'+esc(dpAucBadgeText(r))+'）。'
     +'終わったら出品リストに「落札」か「終了・未落札」と出ます（再出品は手で）。</div>';
   else if(done)h+='<div class="note2" style="margin-top:6px">この品は出品しました（ItemID <b>'+esc(done)+'</b>）。値段や数量の直しは、これまでどおり出品リスト・販売連携から行えます。</div>';
+  /* 8.188 出品待ちに入れた品：まとめて出品のときに確かめ直すので、ここでは確認を出さない。 */
+  if(!done&&r.dpQueued)h+='<div class="note2" style="margin-top:6px;color:var(--good)">この品は<b>出品待ち</b>に入っています（まとめて出品するときに、いまの中身で確かめ直します）。待ちから外すときは「⑤ 出品待ち」の「外す」。</div>';
   el.innerHTML=h;
-  $('dpVerify').style.display=(done||iss.length)?'none':'';
+  $('dpVerify').style.display=(done||iss.length||r.dpQueued)?'none':'';
   if(done)return;
   $('dpTitle').addEventListener('input',function(){
     r.titleEn=this.value; r.titleManual=true; $('dpTitleN').textContent=String(this.value.length);
@@ -11058,9 +11079,7 @@ function dpVerifyGo(){
   var ai=dpAucIssues(r);
   if(ai.length){ out.innerHTML='<div class="warn">⚠ '+ai.map(esc).join('<br>⚠ ')+'</div>'; return; }
   r.pics=dp.pics.map(function(p){ return { url:p.url, key:p.key||'', w:+p.w||0, h:+p.h||0 }; });
-  var body={ sku:r.sku, jan:r.jan, asin:r.asin||'', cond:(r.condId===1000?'new':'used'),
-    qty:(r.dpFmt==='auction')?1:r.qty, cost_yen:r.cost, bought_on:r.boughtOn||jstToday(), weight_g:r.weight||0,
-    title_ja:r.titleJa||'', cols:dpCols(r), pics:r.pics.map(function(p){ return p.url; }) };
+  var body=dpVerifyBody(r);
   dp.busy=true; $('dpVerify').disabled=true;
   out.innerHTML='<div class="note2">写真を eBay に預けて、出品できるか確かめています（まだ出品はしません）…</div>';
   dpPost('/direct/verify',body).then(function(v){
@@ -11104,10 +11123,11 @@ function dpConfirmRender(){
     +'<div>手数料の見込み（出品手数料）$'+(+v.fee_total||0).toFixed(2)+(fees?('（'+fees+'）'):'')
     +'<span class="note2" style="display:block;margin:0">売れたときの手数料（落札手数料など）は入っていません。</span></div>'
     +(v.warnings&&v.warnings.length?('<div style="margin-top:4px"><b>警告</b>'+dpErrList(v.warnings,true)+'</div>'):'')
-    +'<button class="btn primary" id="dpAddBtn" style="width:100%;padding:12px 4px;margin-top:8px">出品する</button>'
-    +'<div class="note2">確かめてから6時間のうちに押してください。二度押しても二重には出品しません。</div></div>';
+    /* 8.188 1品ずつは出品しない：出品待ちに入れて、あとで「⑤ 出品待ち」からまとめて出品する。 */
+    +'<button class="btn primary" id="dpQueueBtn" style="width:100%;padding:12px 4px;margin-top:8px">出品待ちに入れる（あとでまとめて出品）</button>'
+    +'<div class="note2">まだ出品しません。出品待ちの品は「⑤ 出品待ち」の「まとめて出品する」で、1件ずつ確かめ直してから出品します。</div></div>';
   out.innerHTML=h;
-  $('dpAddBtn').onclick=dpAddGo;
+  $('dpQueueBtn').onclick=dpQueueGo;
 }
 /* 8.183 ドルの入力欄の行。入力欄と「$」をひとまとまりにして、狭い画面でも「$」だけが下の行に落ちないようにする。 */
 function dpUsdRow(id,label,val,dis,ph){
@@ -11124,56 +11144,150 @@ function dpConfirmPrice(o,v){
     return '<div>形式 <b>オークション</b>・期間 <b>'+days+'日</b>・数量 1</div>'
       +'<div>開始価格 <b>$'+(+o['*StartPrice']).toFixed(2)+'</b>・即決価格 '+(bin>0?('<b>$'+bin.toFixed(2)+'</b>'):'<b>なし</b>')+'</div>'
       +'<div>終わる日時（日本時間）<b>'+esc(dpJstEnd(end))+'</b> ごろ'
-      +'<span class="note2" style="display:block;margin:0">いま「出品する」を押した場合（出品した時刻から'+days+'日）。ベストオファー・最低落札価格はありません。</span></div>';
+      +'<span class="note2" style="display:block;margin:0">いま出品した場合（出品した時刻から'+days+'日）。ベストオファー・最低落札価格はありません。</span></div>';
   }
   return '<div>形式 固定価格・売値 <b>$'+(+o['*StartPrice']).toFixed(2)+'</b>'
     +(o.MinimumBestOfferPrice?('・最低売値 $'+esc(o.MinimumBestOfferPrice)):'')+'・数量 '+esc(String(o['*Quantity']))+'</div>';
 }
-/* 「出品する」：AddFixedPriceItem（オークションは AddItem）。押せるのは確かめが通った下書きだけ。 */
-function dpAddGo(){
-  var btn=$('dpAddBtn');
-  if(dp.busy||!dp.draft)return;
-  dp.busy=true; if(btn){ btn.disabled=true; btn.textContent='出品しています…'; }
-  var draft=dp.draft, r=dpRow();
-  dpPost('/direct/add',{ draft:draft }).then(function(a){
-    dp.busy=false;
-    var res=$('dpResult');
-    if(a&&a.ok&&a.item_id){
-      if(r){ r.itemId=String(a.item_id); r.uploadErr=''; r.listedAt=new Date().toISOString();
-        /* 8.181 オークション：終わる日時と様子を行に控える（出品リストの印）。 */
-        if(a.fmt==='auction'){ r.dpFmt='auction'; r.aucEnd=String(a.end_at||''); r.aucState=String(a.auc_state||'live'); r.aucResult=''; }
-        csvSaveList(); }
-      dp.draft=null; dp.ver=null; $('dpConfirm').innerHTML='';
-      var aucDone=(a.fmt==='auction');
-      res.innerHTML='<div style="border:2px solid var(--good);border-radius:6px;padding:8px;margin-top:8px">'
-        +'✓ 出品しました'+(a.same?'（前に押したときに出品できていました）':'')
-        +'<br>ItemID <b class="num">'+esc(String(a.item_id))+'</b>'
-        +'<br><a href="'+esc(String(a.url||('https://www.ebay.com/itm/'+a.item_id)))+'" target="_blank" rel="noopener">eBay で見る</a>'
-        +(a.warnings&&a.warnings.length?dpErrList(a.warnings,true):'')
-        +(aucDone?('<br>オークション・終わる日時（日本時間）<b>'+esc(dpJstEnd(a.end_at)||'—')+'</b>'
-          +'<div class="note2">仕入れ値・仕入日・JAN は pj に残しました。オークションは自動値下げ・売値の自動反映の対象外です。'
-          +'終わったら出品リストに「落札」か「終了・未落札」と出ます（再出品は手で）。</div></div>')
-          :'<div class="note2">仕入れ値・仕入日・JAN・数量は pj に残しました。行は出品リストに残るので、値段や数量の直しはこれまでどおりできます。</div></div>');
-      dpEditRender();
-      try{ csvRender(); }catch(e){}
-      return;
+/* ===== 8.188（カジの依頼）出品は1品ずつではなく、出品待ちに入れて、あとでまとめて API で出品する =====
+   ・1品ごと：「確認して出品待ちに入れる」＝VerifyAdd（確かめるだけ）→ 確認の画面 →「出品待ちに入れる」（まだ出品しない）
+   ・「出品待ち」の一覧（④ の下）：写真・英題・値段・見込みの利益・状態。「外す」で待ちから外す（行は出品リストに残る）
+   ・「まとめて出品する（N件）」→ 確かめの画面（件数・固定価格／オークションの数）→「N件を出品する」で、1件ずつ順に
+     確かめ直し（Verify・下書きを作り直す）→ 出品（AddFixedPriceItem／AddItem）。押せるのは確かめが通った下書きだけ（今までどおり）
+   ・二重に出品しない：まとめて出品している間はボタンを止める。1件ごとの二重の防ぎ（下書きの状態・Item.UUID・同じ SKU）は pj-sync のまま。
+     出品の途中で通信が切れた品は、その下書きの番号を行に控え、次にまとめて出品するときは同じ下書きで送り直す（eBay が同じ UUID の2回目を断り、前の ItemID を返す）
+   ・できなかった品は待ちに残し、理由を行に出す */
+var dpQ={ busy:false, ask:false, st:{}, note:'' };
+function dpQueueRows(){
+  return csvList.filter(function(r){ return r&&r.src==='direct'&&r.dpQueued&&!String(r.itemId||'').trim(); });
+}
+/* 確かめに送る中身（1品）。写真は行の写真（出品の写真と同じ並び・1枚目がメイン）。 */
+function dpVerifyBody(r){
+  return { sku:r.sku, jan:r.jan, asin:r.asin||'', cond:(r.condId===1000?'new':'used'),
+    qty:(r.dpFmt==='auction')?1:r.qty, cost_yen:r.cost, bought_on:r.boughtOn||jstToday(), weight_g:r.weight||0,
+    title_ja:r.titleJa||'', cols:dpCols(r), pics:(r.pics||[]).map(function(p){ return p.url; }) };
+}
+/* 出品できたときに行へ控える（ItemID・出品した時刻・オークションの終わる日時）。 */
+function dpAddApply(r,a){
+  r.itemId=String(a.item_id); r.uploadErr=''; r.listedAt=new Date().toISOString();
+  r.dpQueued=false; r.dpDraft=''; r.dpBatchErr='';
+  /* 8.181 オークション：終わる日時と様子を行に控える（出品リストの印）。 */
+  if(a.fmt==='auction'){ r.dpFmt='auction'; r.aucEnd=String(a.end_at||''); r.aucState=String(a.auc_state||'live'); r.aucResult=''; }
+  csvSaveList();
+}
+/* 確認の画面の「出品待ちに入れる」。 */
+function dpQueueGo(){
+  var r=dpRow(); if(!r||!dp.draft)return;
+  r.dpQueued=true; r.dpQueuedAt=new Date().toISOString(); r.dpBatchErr=''; r.dpDraft='';
+  csvSaveList();
+  dp.draft=null; dp.ver=null; $('dpConfirm').innerHTML='';
+  var n=dpQueueRows().length;
+  $('dpResult').innerHTML='<div style="border:2px solid var(--good);border-radius:6px;padding:8px;margin-top:8px">✓ 出品待ちに入れました（いま <b>'+n+'件</b>・まだ出品していません）'
+    +'<div class="note2">「新しい品を始める」で次の品へ。まとめて出品は下の「⑤ 出品待ち」から。</div></div>';
+  dpQueueRender(); dpEditRender();
+}
+function dpQueueOff(id){
+  var r=csvList.filter(function(x){ return x.id===id; })[0]; if(!r||dpQ.busy)return;
+  r.dpQueued=false; r.dpBatchErr=''; csvSaveList(); dpQueueRender(); dpEditRender();
+}
+function dpQueueRender(){
+  var el=$('dpQueue'); if(!el)return;
+  var list=dpQueueRows(), top=$('dpQTop');
+  if(top)top.innerHTML=list.length?('出品待ち <b>'+list.length+'件</b>（下の「⑤ 出品待ち」からまとめて出品）'):'';
+  if(!list.length&&!dpQ.note){ el.innerHTML='<div class="note2" style="margin:2px 0">出品待ちはありません。1品ごとに「確認して出品待ちに入れる」で入れて、あとでまとめて出品します。</div>'; return; }
+  var auc=list.filter(function(r){ return r.dpFmt==='auction'; }).length;
+  var h=list.map(function(r){
+    var B=dpBase(r), pr=dpProfitAt(r,B.price), st=dpQ.st[r.id]||'', p0=(r.pics||[])[0];
+    var stTxt=st==='run'?'<b style="color:#2f6fb0">出品しています…</b>':(r.dpBatchErr?('<span style="color:var(--bad)">⚠ '+esc(r.dpBatchErr)+'</span>'):'待ち');
+    return '<div data-dpq="'+esc(r.id)+'" style="display:flex;gap:6px;align-items:flex-start;border:1px solid var(--line);border-radius:6px;padding:5px;margin-top:5px">'
+      +(p0?('<img src="'+esc(String(p0.url))+'" alt="" style="width:56px;height:56px;object-fit:cover;flex:0 0 56px;border:1px solid var(--line)">'):'<div style="width:56px;height:56px;flex:0 0 56px;border:1px dashed var(--line)"></div>')
+      +'<div style="flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.4">'
+      +'<div style="font-weight:700;overflow-wrap:anywhere">'+esc(String(r.titleEn||r.titleJa||'').slice(0,80))+'</div>'
+      +'<div style="color:var(--ink-2)">'+(r.dpFmt==='auction'?('オークション 開始 $'+dpAucOf(r,B).start.toFixed(2)):('固定価格 $'+B.price.toFixed(2)+'・数量 '+(+r.qty||1)))
+      +(pr?('・見込みの利益 <b'+(pr.yen<0?' style="color:var(--bad)"':'')+'>¥'+pr.yen.toLocaleString()+'</b>'):'')+'・写真 '+(r.pics||[]).length+'枚</div>'
+      +'<div>'+stTxt+'</div></div>'
+      +'<button class="btn" data-dpqoff="'+esc(r.id)+'" style="flex:0 0 auto;min-height:30px;padding:3px 8px;font-size:12px"'+(dpQ.busy?' disabled':'')+'>外す</button></div>';
+  }).join('');
+  if(list.length){
+    if(dpQ.ask&&!dpQ.busy){
+      h+='<div style="border:2px solid var(--good);border-radius:6px;padding:8px;margin-top:8px">'
+        +'<b>'+list.length+'件を eBay に出品します</b>（固定価格 '+(list.length-auc)+'件・オークション '+auc+'件）'
+        +'<div class="note2" style="margin:2px 0 0">1件ずつ確かめ直してから出品します。確かめが通らない品は出品せずに待ちに残し、理由を出します。</div>'
+        +'<div style="display:flex;gap:6px;margin-top:6px"><button class="btn primary" id="dpQGo" style="flex:2;padding:11px 4px">'+list.length+'件を出品する</button>'
+        +'<button class="btn" id="dpQNo" style="flex:1;padding:11px 4px">やめる</button></div></div>';
+    }else{
+      h+='<button class="btn primary" id="dpQAll" style="width:100%;padding:12px 4px;margin-top:8px"'+(dpQ.busy?' disabled':'')+'>'
+        +(dpQ.busy?'まとめて出品しています…':('まとめて出品する（'+list.length+'件）'))+'</button>';
     }
-    if(btn){ btn.disabled=false; btn.textContent='出品する'; }
-    res.innerHTML='<div class="warn" style="margin-top:8px"><b>出品できませんでした：</b>'+esc(String((a&&(a.detail||a.error))||'原因不明'))
-      +dpErrList((a||{}).errors,false)
-      +'<div class="note2">入力はそのまま残っています。</div></div>';
-    if(a&&(a.error==='expired'||a.error==='not_verified'||a.error==='add_ng')){ dp.draft=null; }
-  })['catch'](function(e){
-    dp.busy=false;
-    if(btn){ btn.disabled=false; btn.textContent='出品する'; }
-    $('dpResult').innerHTML='<div class="warn" style="margin-top:8px">⚠ 通信できませんでした（'+esc(e.message)+'）。'
-      +'出品できたか分からないときは、2分ほど待ってからもう一度「出品する」を押してください（二重には出品しません）。</div>';
+  }
+  if(dpQ.note)h+='<div style="margin-top:6px">'+dpQ.note+'</div>';
+  el.innerHTML=h;
+  [].slice.call(el.querySelectorAll('[data-dpqoff]')).forEach(function(b){ b.onclick=function(){ dpQueueOff(this.getAttribute('data-dpqoff')); return false; }; });
+  if($('dpQAll'))$('dpQAll').onclick=function(){ if(dpQ.busy)return false; dpQ.ask=true; dpQ.note=''; dpQueueRender(); return false; };
+  if($('dpQNo'))$('dpQNo').onclick=function(){ dpQ.ask=false; dpQueueRender(); return false; };
+  if($('dpQGo'))$('dpQGo').onclick=function(){ dpBatchGo(); return false; };
+}
+/* 1品を出品する：控えた下書きがあれば、まずそれで送り直す（途中で通信が切れた品）。無ければ確かめ直して新しい下書きで。 */
+function dpBatchOne(r){
+  var local=csvIssues(r).filter(function(x){ return x!=='Amazon優先'; }).concat(dpAucIssues(r));
+  if(!(r.pics||[]).length)local.unshift('写真を1枚以上入れてください');
+  if(local.length)return Promise.resolve({ ok:false, why:local.join('・') });
+  var add=function(draft){
+    r.dpDraft=draft; csvSaveList();
+    return dpPost('/direct/add',{ draft:draft }).then(function(a){
+      if(a&&a.ok&&a.item_id){ dpAddApply(r,a); return { ok:true, a:a }; }
+      if(a&&(a.error==='expired'||a.error==='not_verified'||a.error==='add_ng')){ r.dpDraft=''; csvSaveList(); }
+      return { ok:false, why:String((a&&(a.detail||a.error))||'原因不明')+((a&&a.errors&&a.errors.length)?('（'+a.errors.map(function(e){ return String(e.ja||e.short||e.code||''); }).filter(Boolean).join('・')+'）'):''), retry:(a&&(a.error==='expired'||a.error==='not_verified')) };
+    },function(e){
+      return { ok:false, why:'通信できませんでした（'+String(e.message||e)+'）。2分ほど待ってから、もう一度まとめて出品してください（同じ下書きで送り直すので、二重には出品しません）' };
+    });
+  };
+  var fresh=function(){
+    return dpPost('/direct/verify',dpVerifyBody(r)).then(function(v){
+      if(!(v&&v.ok&&v.draft)){
+        var why=String((v&&(v.detail||v.error))||'確かめが通りませんでした');
+        if(v&&v.errors&&v.errors.length)why+='（'+v.errors.map(function(e){ return String(e.ja||e.short||e.code||''); }).filter(Boolean).join('・')+'）';
+        return { ok:false, why:why };
+      }
+      return add(String(v.draft));
+    },function(e){ return { ok:false, why:'通信できませんでした（'+String(e.message||e)+'）' }; });
+  };
+  if(String(r.dpDraft||'').trim())return add(String(r.dpDraft)).then(function(x){ return (!x.ok&&x.retry)?fresh():x; });
+  return fresh();
+}
+/* まとめて出品（1件ずつ順に）。 */
+function dpBatchGo(){
+  if(dpQ.busy)return Promise.resolve();
+  var list=dpQueueRows().slice();
+  if(!list.length)return Promise.resolve();
+  dpQ.busy=true; dpQ.ask=false; dpQ.st={}; dpQ.note='';
+  var okN=0, ngN=0, done=[];
+  dpQueueRender();
+  return list.reduce(function(chain,r,k){
+    return chain.then(function(){
+      dpQ.st[r.id]='run';
+      dpQ.note='<span class="note2">'+(k+1)+'/'+list.length+'件目を出品しています…</span>';
+      dpQueueRender();
+      return dpBatchOne(r).then(function(x){
+        delete dpQ.st[r.id];
+        if(x.ok){ okN++; done.push(x.a); }
+        else { ngN++; r.dpBatchErr=String(x.why||'').slice(0,300); csvSaveList(); }
+      });
+    });
+  },Promise.resolve()).then(function(){
+    dpQ.busy=false;
+    dpQ.note='<div style="border:2px solid '+(ngN?'var(--bad)':'var(--good)')+';border-radius:6px;padding:8px">'
+      +'✓ 出品した <b>'+okN+'件</b>'+(ngN?('・<span style="color:var(--bad)">できなかった <b>'+ngN+'件</b>（待ちに残しました。理由は各行）</span>'):'')
+      +(done.length?('<div style="margin-top:4px;font-size:12.5px">'+done.map(function(a){ return 'ItemID <a href="'+esc(String(a.url||('https://www.ebay.com/itm/'+a.item_id)))+'" target="_blank" rel="noopener" class="num">'+esc(String(a.item_id))+'</a>'+(a.same?'（前に出品できていました）':''); }).join('<br>')+'</div>'):'')
+      +'<div class="note2">仕入れ値・仕入日・JAN・数量は pj に残しました。行は出品リストに残るので、値段や数量の直しはこれまでどおりできます。</div></div>';
+    dpQueueRender(); dpEditRender();
+    try{ csvRender(); }catch(e){}
   });
 }
 function dpReset(){
   if(dp.busy||dp.picBusy)return;
   var r=dpRow();
-  if(dp.pics.length&&!(r&&String(r.itemId||'').trim())
+  if(dp.pics.length&&!(r&&(String(r.itemId||'').trim()||r.dpQueued))
      &&!confirm('入力と写真を空にします。出品していない行は出品リストに残ります。よいですか？'))return;
   try{ dpBgClear(); }catch(e){}
   dp={ jan:'', look:null, rowId:'', pics:[], draft:null, ver:null, busy:false, picBusy:false };
@@ -12164,7 +12278,7 @@ function dpBgRun(){
   /* 8.185 進み具合（「3/6枚を加工中」）。 */
   var tot=dpBg.items.length, nth=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }).length+1;
   var pr=dpPrWant(it);
-  dpBgNote(nth+'/'+tot+'枚を加工中…'+(pr?'（Photoroom）':'')+((it.mode!=='light'&&!pr&&!dpBg.loadMs)?'（切り抜きのモデルを用意しています。初回だけ約16MB を取って、この端末に控えます）':''));
+  dpBgNote(nth+'/'+tot+'枚を加工中…'+(pr?'（Photoroom）':'')+((it.mode!=='light'&&!pr&&!dpBg.m)?'（切り抜きのモデルを用意しています。初回だけ約16MB を取って、この端末に控えます）':''));
   return dpBgOne(it).then(function(){ dpBg.busy=false; dpBgSaveIt(it); return dpBgRun(); },function(){ dpBg.busy=false; dpBgSaveIt(it); return dpBgRun(); });
 }
 function dpBgSay(){
@@ -12172,7 +12286,8 @@ function dpBgSay(){
   if(!dpBg.items.length){ dpBgNote(''); return; }
   dpBgNote(done.length+'/'+dpBg.items.length+'枚を加工しました'
     +(ms.length?('（1枚あたり平均 '+(ms.reduce(function(p,q){ return p+q; },0)/ms.length/1000).toFixed(1)+'秒）'):'')
-    +(dpBg.loadMs?('・モデルの用意 '+(dpBg.loadMs/1000).toFixed(1)+'秒（'+(dpBg.from==='cache'?'この端末の控えから':'初回の取得')+'）'):'')
+    /* 8.188 控えから一瞬で読めたとき（0ms）も出す（時間ではなく、どこから読んだかで見る）。 */
+    +(dpBg.from?('・モデルの用意 '+(dpBg.loadMs/1000).toFixed(1)+'秒（'+(dpBg.from==='cache'?'この端末の控えから':'初回の取得')+'）'):'')
     +'。使う写真を選んで「選んだ写真を上げる」を押してください。'
     +(dpBg.items.some(function(x){ return x.eng==='pr'; })&&dpPr.key?('<br>'+dpPrUsedText()):''));
 }
@@ -38088,7 +38203,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v439';   // sw.js の const V と必ず同じ値にする
+var APP_V='v440';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
