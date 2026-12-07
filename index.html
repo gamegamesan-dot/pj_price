@@ -2814,7 +2814,7 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" style="margin-top:2px" id="autoMdCfgNote"></div>
       <hr style="border:0;border-top:1px solid var(--line);margin:10px 0">
       <div class="cfgsub">出品時の開始価格</div>
-      <div class="rowv"><label>出品時の開始価格</label><select id="csvStartMode"><option value="amz">Amazon基準の推奨売値（高めから始める）</option><option value="cost">仕入値基準の推奨売値</option></select><div class="note2" style="margin-top:2px">「Amazon基準」は、Amazonの最安値を仕入値とみなした推奨売値と、仕入値基準の推奨売値の<b>高いほう</b>で出品します（最低売値より下にはなりません）。Amazonの最安値が取れていない行・フィギュアのみ（箱なし）・無在庫は、これまでどおり仕入値基準です。</div></div>
+      <div class="rowv"><label>出品時の開始価格</label><select id="csvStartMode"><option value="cost" selected>仕入値基準の推奨売値（既定）</option><option value="amz">Amazon基準の推奨売値（高めから始める）</option></select><div class="note2" style="margin-top:2px">8.196 どの端末でも pj-sync の値を使います（既定は仕入値基準：有在庫はすぐ現金化したいので、売値は仕入れ値から決める。Amazon の最安値との差が大きすぎるときだけ手で足す）。「Amazon基準」は、Amazonの最安値を仕入値とみなした推奨売値と、仕入値基準の推奨売値の<b>高いほう</b>で出品します（最低売値より下にはなりません）。Amazonの最安値が取れていない行・フィギュアのみ（箱なし）・無在庫は、これまでどおり仕入値基準です。</div></div>
       <hr style="border:0;border-top:1px solid var(--line);margin:10px 0">
       <div class="cfgsub">値下げの回数と間隔</div>
       <div class="row"><label>値下げの間隔</label><input type="number" id="csvMarkDays" value="3" step="1" min="1" inputmode="numeric"><span class="unit">日</span></div>
@@ -4374,7 +4374,8 @@ var ADV_AMZ=['amzFeeRate','amzFbaFee'];
    **Worker がこの設定を読んで動く**ので、必ず D1 に送る
    （v136 では送っていなかったため、画面で「オン」にしても Worker 側は
    オフのままだった。2026-10-15 に直した）。 */
-var ADV_MD=['autoMdMode','autoMdMax','csvMarkDays'];
+/* 8.196 出品時の開始価格（csvStartMode）も pj-sync に控え、どの端末でも同じ値にする。 */
+var ADV_MD=['autoMdMode','autoMdMax','csvMarkDays','csvStartMode'];
 var ADV_RV=['autoRvMode','autoRvMax','autoRvPct','csvReviewAbs','csvReviewPct'];
 /* フェイズB（FBAで売れたら数量0・再調達）。Worker が読む設定（7.47）。 */
 /* 再調達中の売値の追従（6.70／7.48）。Worker が読む設定。 */
@@ -4868,6 +4869,15 @@ function advPull(){
     .then(function(d){
       if(!d||d.ok!==true)return;
       advSentMark(d.settings);         // 差分の基準（7.109）
+      /* 8.196 pj-sync に開始価格の決め方がまだ無ければ、仕入値基準（cost）を入れて送る（管理者の端末だけ）。 */
+      if(!isStaff()&&!(d.settings&&d.settings.csvStartMode)){
+        setTimeout(function(){
+          var el=$('csvStartMode'); if(!el)return;
+          el.value='cost'; try{ csvSaveCfg(); }catch(e){}
+          advTouch();
+          try{ csvRender(); }catch(e){}
+        },0);
+      }
       var at=String(d.at||'');
       /* 6.142：**作業者の端末は pj-sync の値を正とする**。
          作業者は設定を送れない（Worker が 403）ので、その端末で何かを
@@ -5681,7 +5691,7 @@ function cfgLineRender(){
     +esc(g('csvMarkTimes'))+'回（最低$'+esc(g('csvMarkStep'))+'）'
     +'　自動値下げ '+({off:'オフ',plan:'予定だけ',on:'オン'}[g('autoMdMode')]||'オフ')
     +'　自動反映 '+({off:'オフ',confirm:'確認',auto:'自動'}[g('autoRvMode')]||'オフ')
-    +'　開始 '+(g('csvStartMode')==='cost'?'仕入値基準':'Amazon基準')
+    +'　開始 '+(g('csvStartMode')==='amz'?'Amazon基準':'仕入値基準')
     +'　見直し $'+esc(g('csvReviewAbs'))+'かつ'
     +esc(g('csvReviewPct'))+'%　Amazon手数料 '+esc(g('amzFeeRate'))+'%＋FBA'
     +esc(g('amzFbaFee'))+'円　取り込み上限 '+esc(g('syncLimit'))+'件'+btn;
@@ -14507,7 +14517,8 @@ function csvMarkTimes(){
      値下げ幅 … （開始価格 − 最低売値）÷ 回数。最低 $1・$0.01単位。
    幅は出品したときに決めて D1 に残し、途中で変えない（pj-sync の自動値下げが使う）。 */
 function csvStartMode(){
-  return (($('csvStartMode')||{}).value==='cost')?'cost':'amz';
+  /* 8.196 既定は仕入値基準（Amazon基準は選んだときだけ）。 */
+  return (($('csvStartMode')||{}).value==='amz')?'amz':'cost';
 }
 // Amazonの最安値（円）を仕入値とみなした推奨売値。最安値が無い行は0
 function csvAmzRecOf(r){
@@ -38989,7 +39000,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v447';   // sw.js の const V と必ず同じ値にする
+var APP_V='v448';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

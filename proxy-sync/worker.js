@@ -1823,7 +1823,9 @@ const SET_ADMIN_ONLY = ["mwRankCaps", "mwDgTypes", "mwAutoMode", "mwAutoPerHour"
   /* 7.126：在庫の動きの目安と知らせの形（スレッド・全件出し）。【T】 */
   "mwNtThread", "mwNtRest", "mwSaleNote", "mwWeek",
   /* 7.129：手数料の「だめ」の自動の切り分け。【V の続き】 */
-  "mwFeeWhyAuto"];
+  "mwFeeWhyAuto",
+  /* 8.196 出品時の開始価格の決め方（仕入値基準／Amazon基準）。どの端末でも同じ値にする。 */
+  "csvStartMode"];
 const SET_LOG_MAX = 50;              // ⚙に出す履歴の件数
 const SET_LOG_KEEP = 200;            // D1 に残す履歴の件数（古いものは捨てる）
 function settingsBlank(v) {
