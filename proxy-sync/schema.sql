@@ -1490,3 +1490,24 @@ CREATE TABLE IF NOT EXISTS mw_manual (
   made_at    TEXT NOT NULL,
   at         TEXT NOT NULL
 );
+
+-- 8.192 MW 無在庫（W-）の数量の変更の記録（migrate-0092）。
+CREATE TABLE IF NOT EXISTS mw_drop_log (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  at        TEXT NOT NULL,
+  jan       TEXT NOT NULL,
+  item_id   TEXT,
+  act       TEXT NOT NULL,             -- zero / relist / restock / up / sold
+  why_kind  TEXT,                      -- gone / stock0 / loss / duty / sold / none
+  why       TEXT,
+  src       TEXT,                      -- daily / hourly / import / screen / order
+  cost_src  TEXT,
+  amz_age_h INTEGER,
+  price     REAL,
+  floor     REAL,
+  cap       REAL,
+  to_price  REAL,
+  ok        INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_mw_drop_log_jan ON mw_drop_log(jan, id);
+CREATE INDEX IF NOT EXISTS idx_mw_drop_log_at ON mw_drop_log(at);

@@ -9,6 +9,7 @@
    使い方（proxy-sync で）:
      node d1-diag.mjs --mw-csv      # 取り込みの記録を出す（読むだけ）
      node d1-diag.mjs --title-len   # 出品済みの無在庫の題名の長さ（数だけ・8.108）
+     node d1-diag.mjs --mw-zero     # 8.192 MW 無在庫（W-）の数量0の出品の区分（読むだけ・一覧は社内用の Discord）
      node d1-diag.mjs --kick        # 「いますぐ取り込む」の印を置く
                                     # （pj-sync の15分ごとの回が拾って取り込む）
      node d1-diag.mjs … --db pj-sync --local */
@@ -18,6 +19,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { findWrangler } from "./d1-exec.mjs";
 import { runJson, parseJsonRows } from "./d1-migrate.mjs";
+import { Q_ZERO, zeroAll, zeroLogLines, zeroDiscordMsgs, mapsOf } from "./mwzero-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1176,7 +1178,7 @@ export function subKickText(v) {
   return out;
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   const at = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : ""; };
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1291,6 +1293,60 @@ function main() {
         : ("印を置けませんでした（終了コード " + r.status + "）"));
       if (r.status !== 0) process.exit(1);
     }
+  }
+  if (args.includes("--mw-zero")) {
+    console.log("\n=== 8.192 MW 無在庫（W-）の数量0の出品（読むだけ・eBay は変えない）===");
+    const big = (sql) => runJson(how, db, local, sql);
+    const need = (k, sql) => { const r = big(sql); if (!r.ok) console.log("（" + k + " を読めませんでした：" + clean(r.err, 160) + "）"); return r.ok ? (r.rows || []) : []; };
+    const q = {};
+    q.items = need("items", Q_ZERO.items);
+    q.mw = need("mw_stock", Q_ZERO.mw);
+    q.market = need("mw_market", Q_ZERO.market);
+    let az = big(Q_ZERO.amz); if (!az.ok) az = big(Q_ZERO.amzNoSame);
+    q.amz = az.ok ? (az.rows || []) : [];
+    q.orders = need("orders", Q_ZERO.orders);
+    q.moves = need("mw_move", Q_ZERO.moves);
+    const lg = big(Q_ZERO.log); q.log = lg.ok ? (lg.rows || []) : [];
+    console.log("記録の表（mw_drop_log）：" + (lg.ok ? ("あり（" + q.log.length + "品）") : "まだ無い（migrate-0092 の前）"));
+    const hd = big(Q_ZERO.hold);
+    let st = {};
+    try { st = ((JSON.parse(((need("settings", Q_ZERO.settings)[0]) || {}).v || "{}")) || {}).settings || {}; } catch (e) { st = {}; }
+    /* 為替は pj-sync の控え（KV）。読めなければ⚙の値。 */
+    let fx = 0, fxFrom = "⚙";
+    try {
+      const k = spawnSync(process.execPath, [how.path, "kv", "key", "get", "fx.usdjpy", "--binding", "SYNC_CACHE", local ? "--local" : "--remote"],
+        { encoding: "utf8", windowsHide: true, cwd: here });
+      const t = String(k.stdout || ""); const i = t.indexOf("{");
+      if (k.status === 0 && i >= 0) { const o = JSON.parse(t.slice(i)); if (Number(o.rate) > 50) { fx = Number(o.rate); fxFrom = "pj-sync の控え"; } }
+    } catch (e) { fx = 0; }
+    const W = (await import("./worker.js")).__test;
+    const S = W.pricingS(st, fx || undefined);
+    console.log("為替 " + (fx || S.fx) + " 円（" + fxFrom + "）");
+    const res = zeroAll(W, S, st, q.items, mapsOf(q, hd.ok ? hd.rows : []), Date.now());
+    const focus = String(process.env.MW_ZERO_JANS || at("--mw-zero-jans") || "").split(/[\s,]+/).filter((x) => /^\d{13}$/.test(x));
+    for (const line of zeroLogLines(res, focus)) console.log(line);
+    /* 直近の回（件数と時刻だけ）。 */
+    const runs = need("sync_runs", Q_ZERO.runs);
+    console.log("\n直近の MW 無在庫の回（日本時間・件数だけ）：");
+    const jst = (v) => { const t = Date.parse(String(v || "")); return t ? new Date(t + 9 * 3600000).toISOString().slice(5, 16).replace("T", " ") : "?"; };
+    for (const r of runs.filter((x) => x.kind === "mw-drop").slice(0, 30))
+      console.log("  " + jst(r.started_at) + " mw-drop " + clean(r.note, 200));
+    for (const r of runs.filter((x) => x.kind === "mw-auto" || x.kind === "mw-amz").slice(0, 12))
+      console.log("  " + jst(r.started_at) + " " + r.kind + " " + clean(String(r.note || "").replace(/Amazonで調べる/g, "Amazon"), 160));
+    for (const r of need("mw_runs", Q_ZERO.imports)) console.log("  在庫CSV の取り込み " + jst(r.at));
+    /* JAN を全部並べた一覧（と金額）は社内用の Discord へ。 */
+    const hook = process.env.DISCORD_WEBHOOK_URL || "";
+    if (hook && res.list.length) {
+      const msgs = zeroDiscordMsgs(res);
+      let sent = 0;
+      for (const body of msgs) {
+        const r = spawnSync("curl", ["-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", hook],
+          { input: JSON.stringify({ content: body, allowed_mentions: { parse: [] } }), encoding: "utf8" });
+        if (r.status === 0) sent++;
+        spawnSync("sleep", ["1"]);
+      }
+      console.log("\n一覧（JAN を全部・金額つき）を社内用の Discord に送りました：" + sent + "/" + msgs.length + "通");
+    } else console.log("\n一覧は Discord に送っていません（宛先が無いか、数量0の出品がありません）");
   }
   if (args.includes("--jan-why")) {
     const jan = janWhyOf(process.env.JAN_WHY || at("--jan-why"));

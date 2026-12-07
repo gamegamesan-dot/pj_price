@@ -136,6 +136,16 @@ on:
         description: '配送ポリシーの書き換えの、前の回の結果を見る（読むだけ）'
         type: boolean
         default: false
+      # 8.192（カジの報告）MW 無在庫（W-）の数量0の出品を区分する（読むだけ・eBay も D1 も変えない）。
+      # ログは件数と JAN の下4桁だけ。JAN を全部並べた一覧（と金額）は社内用の Discord に送る。
+      mw_zero_diag:
+        description: 'MW 無在庫（W-）の数量0の出品を区分する（読むだけ・一覧は社内用の Discord）'
+        type: boolean
+        default: false
+      mw_zero_jans:
+        description: '数量0の診断で詳しく見る JAN（空白区切り・ログには下4桁だけ）'
+        type: string
+        default: ''
 
 # 同時に2本走らせない（同じ D1 と同じ Worker を触るので）。
 # 走っている途中のものは止めない（D1 の作業を中断させない）。
@@ -397,6 +407,15 @@ jobs:
           # 8.157 基準の時刻（形が違えば使わない・d1-diag の sinceOk で確かめる）。
           AUTO_SINCE: ${{ inputs.auto_since }}
         run: node d1-diag.mjs --mw-csv --mw-match --title-len --mem-tags --sub-count --sub-week --discount-test --cfg-keys --mon-count --ship-short --genre-count --auto-why
+
+      - name: MW 無在庫（W-）の数量0の出品を区分する（読むだけ）
+        if: inputs.mw_zero_diag
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          MW_ZERO_JANS: ${{ inputs.mw_zero_jans }}
+        run: node d1-diag.mjs --mw-zero
 
       - name: デプロイしない理由を出す
         if: inputs.deploy && inputs.dry_run

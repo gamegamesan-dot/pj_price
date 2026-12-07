@@ -103,8 +103,10 @@ console.log('\n=== ② ③ CSV の書き出し ===');
   ok(t.done.join()==='s1,s2'&&t.skip===3,'★出品済みの行は今までどおり「出品済み」・除外の合計に入る');
   /* 確認の文 */
   msgs=[];
-  await p.evaluate(()=>{ try{ csvExportRun(null); }catch(e){} });
-  await p.waitForTimeout(200);
+  /* 確認の文（confirm）は非同期に届くので、決まった時間ではなく届くまで待つ（全件テストの重いときに 200ms では間に合わなかった）。 */
+  const exErr=await p.evaluate(()=>{ try{ csvExportRun(null); return ''; }catch(e){ return String(e&&e.stack||e); } });
+  if(exErr)console.log('   csvExportRun の例外：'+exErr.slice(0,300));
+  for(let k=0;k<50&&!msgs.length;k++)await p.waitForTimeout(100);
   const m=msgs.join('\n');
   console.log('   '+m.split('\n').filter((x)=>/出品中|BURAI/.test(x)).join(' / '));
   ok(/eBay に同じ JAN が出品中 1件/.test(m)&&/BURAI MSX2（MW 無在庫）：eBay に同じ JAN が出品中（新品・ItemID 111111111111）/.test(m),

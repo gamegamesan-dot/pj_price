@@ -1543,13 +1543,11 @@ async function fxGet(env, run, force) {
    shared/pricing.js に渡す「設定オブジェクト」を作る。
    広告料率は**「自動処理の広告料率」（autoAdRate・既定6%）**を使う。
    eBayタブの adRate はその場の計算用なので送られてこない（6.74）。 */
-async function pricingSettings(env, run) {
-  let st = {};
-  try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
-  let fx = null;
-  try { fx = await fxGet(env, run || newRun("fx"), false); } catch (e) { fx = null; }
-  const S = PRICING.settings({
-    fx: (fx && fx.rate) || st.fx,
+/* 8.192 ⚙と為替から値付けの設定を作る（診断の d1-diag からも同じものを使う）。 */
+function pricingS(st, fxRate) {
+  st = st || {};
+  return PRICING.settings({
+    fx: fxRate || st.fx,
     fxc: st.fxc, fee: st.fee, intlFee: st.intlFee,
     adRate: (st.autoAdRate === undefined || st.autoAdRate === null || st.autoAdRate === "")
       ? AUTO_AD_DEFAULT : st.autoAdRate,
@@ -1558,6 +1556,13 @@ async function pricingSettings(env, run) {
     saleRate: st.saleRate, targetMode: st.targetMode,
     dutyShip: st.dutyShip, taxRefund: st.taxRefund, stampDisc: st.stampDisc,
   });
+}
+async function pricingSettings(env, run) {
+  let st = {};
+  try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+  let fx = null;
+  try { fx = await fxGet(env, run || newRun("fx"), false); } catch (e) { fx = null; }
+  const S = pricingS(st, fx && fx.rate);
   return { S: S, st: st, fx: fx };
 }
 const AUTO_AD_DEFAULT = 6;         // 自動処理の広告料率の既定（画面と同じ）
@@ -2209,6 +2214,14 @@ async function syncOrders(env, run, days, maxItems) {
 
      一点物・無在庫には立てない（7.54）。立てるかどうかは skStampOff ＝
      shared/pricing.js の skKeepOff に1か所だけ。 */
+  /* 8.192 MW 無在庫（W-）が売れたら記録する（数量0になった理由が「売れた」と分かるように）。 */
+  try {
+    const wSold = soldE.filter((x) => fresh[x.orderId + "|" + x.line] && /^W-\d{13}$/.test(String(x.sku || "")));
+    if (wSold.length) await mwDropLogPut(env, run, "order", wSold.map((x) => ({ ok: true,
+      x: { jan: String(x.sku).slice(2), item_id: "", act: "sold", why_kind: "sold",
+           why: "eBay で売れた（数量 " + (Number(x.qty) || 0) + "・注文 …" + String(x.orderId || "").slice(-4) + "）",
+           price: x.price } })));
+  } catch (e) { run.notes.push("mw-sold-log: " + String((e && e.message) || e)); }
   {
     const freshE = soldE.filter((x) => fresh[x.orderId + "|" + x.line]);
     const flg = {};
@@ -8257,7 +8270,7 @@ async function mwStockPut(env, body) {
         if (res.zero_on && !res.warn) {
           /* 7.110：知らせは取り込みの1通にまとめるので、ここでは出さない。 */
           const z = await jobMwDrop(env, { approve: true, only: "zero",
-                                           quiet: true, guard: true });
+                                           quiet: true, guard: true, src: "import" });
           res.zeroed = Number((z && z.mode === "auto" && !z.guard && z.zero) || 0);
           res.zero_need = Number((z && z.need) || 0);
           res.zero_left = Number((z && z.left) || 0);
@@ -10293,8 +10306,14 @@ function mwJanOfSku(sku) {
    ⚙の「Amazon の値段も仕入れ値の候補にする」（mwAmzCost・既定オン）で切れる。
    返り：{ cost, src:'mw'|'amz', mw, amz, why } */
 const MW_COST_SRC = { mw: "MW", amz: "Amazon" };
+/* 8.192（カジの報告）出品中の W- の Amazon の値段は「24時間を過ぎたら :37 の回で取り直す」ので、取り直す直前は毎日
+   いったん「古い」になる。日次（3時台）がそこに当たると、仕入れ基準が Amazon → MW（高い）に入れ替わって「赤字 → 数量0」、
+   取り直した直後の毎時の回では「戻せる」になり、同じデータで 0 と 1 を行き来していた（日次まで1日0のまま）。
+   古くても MW_DROP_AMZ_HOLD_MS（48時間）以内の Amazon の値段で利益が出る行は、数量0・値上げをしないで「判断保留」にする
+   （戻す・値上げの判断は今までどおり24時間以内の値段だけで行う＝戻す方向は増やさない）。 */
+const MW_DROP_AMZ_HOLD_MS = 48 * 3600000;
 function mwDropCost(S, mw, amz, st) {
-  const o = { cost: 0, src: "", mw: 0, amz: 0, why: "" };
+  const o = { cost: 0, src: "", mw: 0, amz: 0, why: "", amz_last: 0, amz_age_h: null };
   const fee = Number((S && S.mwShipFee) || 0);
   const w = Number((mw && mw.wholesale) || 0);
   if (w > 0) o.mw = Math.round(w * 1.1) + fee;
@@ -10316,9 +10335,12 @@ function mwDropCost(S, mw, amz, st) {
                 asin: amz.asin, same_asin: amz.same_asin,
                 wholesale: mw && mw.wholesale }, st && st.mwMisX).bad
     : false;
+  if (t) o.amz_age_h = Math.max(0, Math.floor((Date.now() - t) / 3600000));
   if (mis) o.why = "Amazon は商品違いの疑い（仕入れ値に使いません）";
   else if (useAmz && lowA > 0 && fresh) o.amz = lowA;
   else if (useAmz && lowA > 0 && !fresh) o.why = "Amazon の値段が古い（24時間超）";
+  /* 8.192 古くても取れていた値段（商品違いの疑いが無く、⚙で使う設定のとき）。判断保留に使う。 */
+  if (!mis && useAmz && lowA > 0 && t) o.amz_last = lowA;
   if (o.mw > 0 && o.amz > 0) {
     if (o.amz < o.mw) { o.cost = o.amz; o.src = "amz"; }
     else { o.cost = o.mw; o.src = "mw"; }
@@ -10341,18 +10363,27 @@ function dutyFeeOf(S) {
   return Math.max(0, (Number(o.fee) || 0) + (Number(o.intlFee) || 0)) / 100;
 }
 /* 1行ぶんの判定。値付けの式は shared/pricing.js のものだけを使う。 */
-function mwDropPlan(S, r, mw, mk, over, amz, st, duty) {
-  const o = { act: "", why: "", to: 0, qty: 0 };
+/* 8.192 数量1に戻すときの文言は、0にした理由（mw_drop_log の最後の記録）で分ける。
+   last … 'gone'|'stock0'（MW の欠品）・'loss'（赤字）・'sold'（売れた）・''（記録なし） */
+function mwBackWhy(last, stock, costText) {
+  if (last === "gone" || last === "stock0") return "MWに在庫が戻った（在庫 " + stock + "点）";
+  if (last === "loss") return "赤字が直ったので戻す（" + (costText || "仕入れ基準が下がった") + "）";
+  if (last === "sold") return "売れたあと、MW に在庫があり利益も出るので戻す（在庫 " + stock + "点）";
+  return "MW に在庫があり利益も出るので戻す（在庫 " + stock + "点・0にした理由の記録なし）";
+}
+function mwDropPlan(S, r, mw, mk, over, amz, st, duty, opt) {
+  const o = { act: "", why: "", to: 0, qty: 0, kind: "" };
   const qty = Number(r.ebay_qty) || 0;
   const now = Number(r.ebay_price) || 0;
+  const last = String(((opt || {}).last) || "");
   /* MW から消えた（欠品）。 */
   if (!mw || mw.gone_at) {
-    if (qty > 0) { o.act = "zero"; o.why = "MWで欠品"; }
+    if (qty > 0) { o.act = "zero"; o.kind = "gone"; o.why = "MWで欠品"; }
     return o;
   }
   const stock = Number(mw.stock) || 0;
   if (stock <= 0) {
-    if (qty > 0) { o.act = "zero"; o.why = "MWの在庫が0"; }
+    if (qty > 0) { o.act = "zero"; o.kind = "stock0"; o.why = "MWの在庫が0"; }
     return o;
   }
   /* 7.112：**MW と Amazon の安いほう**を仕入れ値にする。
@@ -10360,7 +10391,7 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty) {
   const cc = mwDropCost(S, mw, amz, st);
   const cost = cc.cost;
   o.cost = cost; o.cost_src = cc.src; o.cost_mw = cc.mw; o.cost_amz = cc.amz;
-  o.cost_text = mwCostText(cc);
+  o.cost_text = mwCostText(cc); o.amz_age_h = cc.amz_age_h;
   if (!(cost > 0)) return o;
   /* 7.112：Amazon の重さ（梱包重量）があれば送料もそれで出す。
      手で直した重さ（weight_g）があるときはそれを優先する。 */
@@ -10388,7 +10419,7 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty) {
   const dFee = dutyFeeOf(S);
   if (rule && DUTYRULE.never(rule, dFee)) {
     o.duty = "never";
-    if (qty > 0) { o.act = "zero"; o.why = "関税の高い種類（カテゴリ " + rule.cat + "）：どんな売値でも決まりを満たせないので数量0"; }
+    if (qty > 0) { o.act = "zero"; o.kind = "duty"; o.why = "関税の高い種類（カテゴリ " + rule.cat + "）：どんな売値でも決まりを満たせないので数量0"; }
     else o.why = "関税の高い種類（カテゴリ " + rule.cat + "）：どんな売値でも決まりを満たせないので戻しません";
     return o;
   }
@@ -10404,16 +10435,27 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty) {
   const cap = low > 0 ? (low * (over || MW_D_OVER) - g) : 0;
   o.cap = cap > 0 ? Math.round(cap * 100) / 100 : 0;
   /* 欠品から戻った（数量0で、MW に在庫があり、利益も出る）。 */
+  /* 8.192 Amazon の値段が「古い」だけで MW 基準になっている行（48時間以内に取れていた値段のほうが安い）。 */
+  const staleA = (cc.src === "mw" && cc.amz_last > 0 && cc.amz_last < cc.mw && !cc.amz
+    && cc.amz_age_h !== null && cc.amz_age_h * 3600000 <= MW_DROP_AMZ_HOLD_MS && !rule)
+    ? PRICING.priceFor(S, cc.amz_last, w, 0) : null;
   if (qty <= 0) {
+    /* 数量0の行：MW 基準では「売値を上げて戻す」「戻せない」でも、Amazon の値段（古い）なら今の売値で戻せるときは、
+       取り直してから判断する（売値を上げない・数量も変えない）。 */
+    if (staleA && !(now >= p.floor && (!cap || now <= cap)) && now >= staleA.floor && (!cap || now <= cap)) {
+      o.kind = "hold";
+      o.why = "判断保留：Amazon の値段が古い（" + cc.amz_age_h + "時間前）。その値段なら今の売値で戻せるので、取り直してから戻します";
+      return o;
+    }
     if (now >= p.floor && (!cap || now <= cap)) {
-      o.act = "relist"; o.qty = 1;
-      o.why = "MWに在庫が戻った（在庫 " + stock + "点）";
+      o.act = "relist"; o.qty = 1; o.kind = last || "none";
+      o.why = mwBackWhy(last, stock, o.cost_text);
       return o;
     }
     /* いまの売値では下限を割るので、売値を直してから戻す。 */
     if (!cap || p.price <= cap) {
-      o.act = "restock"; o.to = p.price; o.qty = 1;
-      o.why = "MWに在庫が戻ったので売値を直して数量1";
+      o.act = "restock"; o.to = p.price; o.qty = 1; o.kind = last || "none";
+      o.why = mwBackWhy(last, stock, o.cost_text) + "・売値を直して数量1";
       return o;
     }
     o.why = "戻せません（目標利益の売値が相場の"
@@ -10422,8 +10464,19 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty) {
   }
   /* 出ている売値が下限利益を割っている（卸値が上がった）。 */
   if (now > 0 && now < p.floor) {
+    /* 8.192 仕入れ基準が MW なのは、Amazon の値段が「古い」だけのせいかもしれない。
+       48時間以内に取れていた Amazon の値段なら利益が出る（下限を割らない）行は、数量0にも値上げにもしない。 */
+    if (staleA) {
+      const pA = staleA;
+      if (now >= pA.floor) {
+        o.kind = "hold";
+        o.why = "判断保留：Amazon の値段が古い（" + cc.amz_age_h + "時間前）。その値段なら利益が出るので、"
+          + "取り直すまで数量0・値上げをしません（MW 基準なら下限 $" + p.floor.toFixed(2) + "）";
+        return o;
+      }
+    }
     if (cap && p.price > cap) {
-      o.act = "zero";
+      o.act = "zero"; o.kind = "loss";
       o.why = (cc.src === "amz" ? "Amazon の最安値" : "卸値")
         + "が上がり、相場の" + Math.round((over || MW_D_OVER) * 100)
         + "%以内では利益が出ない（" + (o.cost_text || "") + "）";
@@ -10456,6 +10509,12 @@ async function jobMwDrop(env, opt) {
        値上げと数量1に戻すのは今までどおり（毎時は予定・日次で実行）。 */
     const only = String(o.only || "");
     res.only = only;
+    /* 8.192 exec:'relist' … 確認の回（毎時）でも「数量1に戻す（いまの売値で利益が出る）」だけは実行する（⚙ mwDropHourly）。
+       src … 記録（mw_drop_log）に残す呼び出し元（daily／hourly／import／screen）。 */
+    const execRelist = mode !== "auto" && String(o.exec || "") === "relist";
+    res.exec = execRelist ? "relist" : "";
+    res.src = String(o.src || (mode === "auto" ? (only === "zero" ? "import" : "daily") : "hourly")).slice(0, 12);
+    res.held_stale = 0; res.held_list = [];
     /* W- の SKU を持つ出品だけ。 */
     const q = await env.DB.prepare(
       `SELECT asin, cond, title, ebay_item_id, ebay_sku, ebay_qty, ebay_price,
@@ -10511,15 +10570,18 @@ async function jobMwDrop(env, opt) {
        **欠品の数量0だけは続ける**（売れてから仕入れられない、を防ぐため）。 */
     const held = await holdSet(env);
     res.hold = 0;
+    /* 8.192 数量0の出品の「0にした理由」（最後の記録）。戻すときの文言を分ける。 */
+    const lastBy = await mwDropLastKinds(env, rows.filter((r) => (Number(r.ebay_qty) || 0) <= 0).map((r) => mwJanOfSku(r.ebay_sku)).filter(Boolean));
     /* 判定。 */
     let todo = [];
     for (const r of rows) {
       const j = mwJanOfSku(r.ebay_sku);
       if (!j) { res.skipped++; continue; }
-      const pl = mwDropPlan(S, r, mwBy[j], mkBy[j], over, azBy[j], ps.st);
+      const pl = mwDropPlan(S, r, mwBy[j], mkBy[j], over, azBy[j], ps.st, null, { last: lastBy[j] || "" });
       if (!pl.act) {
         if (pl.why) res.plan.push({ jan: j, why: pl.why,
           cost_src: pl.cost_src || "", cost_text: pl.cost_text || "" });
+        if (pl.kind === "hold") { res.held_stale++; if (res.held_list.length < 30) res.held_list.push({ jan: j, why: pl.why, title: String(r.title || r.ebay_sku || "").slice(0, 60) }); }
         continue;
       }
       if (only === "zero" && pl.act !== "zero") continue;   // 7.73
@@ -10533,7 +10595,8 @@ async function jobMwDrop(env, opt) {
       if (todo.length >= limit) { res.left = (Number(res.left) || 0) + 1; continue; }
       todo.push({ jan: j, item_id: String(r.ebay_item_id), act: pl.act,
                   kind: (pl.act === "up") ? "price" : pl.act,
-                  to: pl.to, qty: pl.qty, why: pl.why,
+                  to: pl.to, qty: pl.qty, why: pl.why, why_kind: pl.kind || "",
+                  floor: pl.pf || 0, cap: pl.cap || 0, price: Number(r.ebay_price) || 0, amz_age_h: pl.amz_age_h,
                   /* 7.112：どちらを仕入れ基準にしたか。 */
                   cost_src: pl.cost_src || "", cost_text: pl.cost_text || "",
                   title: String(r.title || r.ebay_sku || ""),
@@ -10547,12 +10610,12 @@ async function jobMwDrop(env, opt) {
     res.duty = 0; res.cat_wait = 0;
     const chg = todo.filter((x) => x.act !== "zero");
     if (Object.keys(dRules).length && chg.length) {
-      const cats = await itemCats(env, run, chg.map((x) => x.item_id), mode === "auto" && !res.guard);
+      const cats = await itemCats(env, run, chg.map((x) => x.item_id), (mode === "auto" || execRelist) && !res.guard);
       todo = todo.filter((x) => {
         if (x.act === "zero") return true;
         const cat = cats[x.item_id];
         if (cat === undefined) {
-          if (mode === "auto" && x.act !== "up") {
+          if ((mode === "auto" || (execRelist && x.act === "relist")) && x.act !== "up") {
             res.cat_wait++;
             res.plan.push({ jan: x.jan, why: "eBay のカテゴリを確かめられなかったので、数量を戻すのは次の回に回します" });
             return false;
@@ -10562,14 +10625,14 @@ async function jobMwDrop(env, opt) {
         const rule = DUTYRULE.ofCat(dRules, cat);
         if (!rule) return true;
         const pl2 = mwDropPlan(S, x.row, mwBy[x.jan], mkBy[x.jan], over, azBy[x.jan], ps.st,
-          { rule: rule, prof: String(x.row.prof || "") });
+          { rule: rule, prof: String(x.row.prof || "") }, { last: lastBy[x.jan] || "" });
         if (!pl2.act) {
           res.duty++;
           res.plan.push({ jan: x.jan, why: pl2.why || ("関税の高い種類（カテゴリ " + rule.cat + "）：変えるものはありません"), duty: true });
           return false;
         }
         x.act = pl2.act; x.kind = (pl2.act === "up") ? "price" : pl2.act;
-        x.to = pl2.to; x.qty = pl2.qty;
+        x.to = pl2.to; x.qty = pl2.qty; x.why_kind = pl2.kind || x.why_kind;
         x.why = pl2.why + "（関税の高い種類：" + DUTYRULE.text(rule, dutyFeeOf(S)) + "）";
         return true;
       });
@@ -10589,8 +10652,10 @@ async function jobMwDrop(env, opt) {
       }
     }
     res.rows = todo.map((x) => ({ jan: x.jan, act: x.act, to: x.to, qty: x.qty,
-                                  why: x.why, title: x.title.slice(0, 60) }));
-    if (mode !== "auto" || !todo.length || res.guard) {
+                                  why: x.why, kind: x.why_kind || "", title: x.title.slice(0, 60) }));
+    /* 8.192 確認の回（毎時）でも ⚙ mwDropHourly が入なら「数量1に戻す（いまの売値のまま）」だけ実行する。 */
+    const exec = (mode === "auto") ? todo : (execRelist && !res.guard ? todo.filter((x) => x.act === "relist") : []);
+    if (!exec.length || res.guard) {
       /* 確認モードでは eBay を1回も呼ばない（8.97 の歯止めが効いた回も）。 */
       for (const x of todo) {
         if (x.act === "zero") res.zero++;
@@ -10600,16 +10665,23 @@ async function jobMwDrop(env, opt) {
       }
       res.ok = true;
       run.notes.push("MW無在庫（確認）：数量0 " + res.zero + "／値上げ " + res.up
-        + "／数量1 " + (res.relist + res.restock) + "件");
+        + "／数量1 " + (res.relist + res.restock) + "件"
+        + (res.held_stale ? ("／判断保留（Amazon の値段が古い）" + res.held_stale + "件") : ""));
       /* 8.97 取り込みの中（quiet）からは知らせない（取り込みの1通にまとめる）。 */
       if (!o.quiet) await mwDropNotify(env, run, res, false);
       return Object.assign(await saveRun(env, run), res);
     }
+    /* 8.192 毎時に戻した行のほか（数量0・値上げ・売値を直して戻す）は、確認として数える。 */
+    if (exec !== todo) {
+      res.plan_rest = todo.filter((x) => exec.indexOf(x) < 0).map((x) => ({ jan: x.jan, act: x.act, why: x.why, kind: x.why_kind || "", title: x.title.slice(0, 60) }));
+      res.rows = exec.map((x) => ({ jan: x.jan, act: x.act, to: x.to, qty: x.qty, why: x.why, kind: x.why_kind || "", title: x.title.slice(0, 60) }));
+    }
     /* 実行。ReviseInventoryStatus は1回4件まで。 */
     const token = await ebayToken(env, run);
     const stmts = [];
-    for (let i = 0; i < todo.length; i += RV_BATCH) {
-      const part = todo.slice(i, i + RV_BATCH);
+    const logs = [];
+    for (let i = 0; i < exec.length; i += RV_BATCH) {
+      const part = exec.slice(i, i + RV_BATCH);
       const send = part.map((x) => ({
         item_id: x.item_id,
         kind: (x.act === "zero") ? "zero"
@@ -10625,6 +10697,7 @@ async function jobMwDrop(env, opt) {
         const good = !!(r2 && typeof r2.ok === "function" && r2.ok(x.item_id));
         const ef = (!good && r2 && typeof r2.errFor === "function") ? r2.errFor(x.item_id) : null;
         const bad = good ? "" : ((ef && ef.why) || (r2 && r2.why) || "eBay が受け付けませんでした");
+        logs.push({ x: x, ok: !bad });
         if (bad) {
           res.failed++;
           stmts.push(env.DB.prepare(
@@ -10655,9 +10728,12 @@ async function jobMwDrop(env, opt) {
       }
     }
     await runBatch(env, run, stmts);
+    /* 8.192 品ごとの記録（いつ・どの処理が・なぜ）。表が無い（migrate-0092 の前）なら何もしない。 */
+    try { await mwDropLogPut(env, run, res.src, logs); } catch (e) { run.notes.push("mw-drop-log: " + String((e && e.message) || e)); }
     res.ok = true;
-    run.notes.push("MW無在庫：数量0 " + res.zero + "／値上げ " + res.up
-      + "／数量1 " + (res.relist + res.restock) + "／失敗 " + res.failed + "件");
+    run.notes.push("MW無在庫" + (exec !== todo ? "（毎時・数量1に戻すだけ）" : "") + "：数量0 " + res.zero + "／値上げ " + res.up
+      + "／数量1 " + (res.relist + res.restock) + "／失敗 " + res.failed + "件"
+      + (res.held_stale ? ("／判断保留（Amazon の値段が古い）" + res.held_stale + "件") : ""));
     /* 7.110：取り込みの中から呼ばれたときは知らせない（1通にまとめる）。 */
     if (!o.quiet) await mwDropNotify(env, run, res, true);
   } catch (e) {
@@ -10666,22 +10742,93 @@ async function jobMwDrop(env, opt) {
   }
   return Object.assign(await saveRun(env, run), res);
 }
+/* ===== 8.192 段取り D の品ごとの記録（mw_drop_log・migrate-0092）=====
+   いつ・どの処理（daily／hourly／import／screen／order）が・なぜ（kind）数量を変えたか。
+   kind … gone（MW で欠品）・stock0（MW の在庫0）・loss（赤字）・duty（関税の決まり）・sold（売れた）・
+          戻すときは 0 にした理由（gone／stock0／loss／sold／none） */
+async function mwDropLogOk(env) { return await colOk(env, "mw_drop_log", "why_kind"); }
+async function mwDropLogPut(env, run, src, logs) {
+  if (!(logs && logs.length) || !(await mwDropLogOk(env))) return 0;
+  const at = nowIso();
+  await runBatch(env, run, logs.map((l) => { const x = l.x || {};
+    return env.DB.prepare(
+      `INSERT INTO mw_drop_log (at,jan,item_id,act,why_kind,why,src,cost_src,amz_age_h,price,floor,cap,to_price,ok)
+       VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)`)
+      .bind(at, String(x.jan || ""), String(x.item_id || ""), String(x.act || ""), String(x.why_kind || ""),
+            String(x.why || "").slice(0, 300), String(src || ""), String(x.cost_src || ""),
+            (x.amz_age_h === null || x.amz_age_h === undefined) ? null : Number(x.amz_age_h),
+            Number(x.price) || null, Number(x.floor) || null, Number(x.cap) || null, Number(x.to) || null, l.ok ? 1 : 0); }));
+  return logs.length;
+}
+/* 数量0にした最後の理由（zero か sold の最後の記録）。 */
+async function mwDropLastKinds(env, jans) {
+  const out = {};
+  const list = (jans || []).filter(Boolean);
+  if (!list.length || !(await mwDropLogOk(env))) return out;
+  const step = d1Step(1);
+  for (let i = 0; i < list.length; i += step) {
+    const part = list.slice(i, i + step);
+    const q = await env.DB.prepare(
+      `SELECT jan, why_kind FROM mw_drop_log l WHERE ok=1 AND act IN ('zero','sold') AND jan IN (${part.map(() => "?").join(",")})
+         AND id = (SELECT MAX(id) FROM mw_drop_log m WHERE m.jan=l.jan AND m.ok=1 AND m.act IN ('zero','sold'))`).bind(...part).all();
+    for (const x of (q && q.results) || []) out[String(x.jan)] = String(x.why_kind || "");
+  }
+  return out;
+}
+/* 知らせ（8.192 並べ方を変えた）：
+   ① 数量0にした品を先に、品ごとの理由つき（全部）
+   ② 数量1に戻した品は、0にした理由で分ける（MW に在庫が戻った／赤字が直った／売れたあと／記録なし）
+   ③ 売値を上げた品 ④ 判断保留（Amazon の値段が古い）⑤ 失敗
+   確認の回（毎時）は、前の知らせと同じ中身なら12時間は出し直さない（同じ8件を毎時出し続けていた）。 */
+const MW_DROP_SIG_KEY = "mw.drop.plan.sig";
+const MW_DROP_SIG_MS = 12 * 3600000;
+const MW_BACK_HEAD = {
+  gone: "↩ 数量を1に戻す（MW に在庫が戻った）", stock0: "↩ 数量を1に戻す（MW に在庫が戻った）",
+  loss: "↩ 数量を1に戻す（赤字が直った）", sold: "↩ 数量を1に戻す（売れたあと・MW に在庫あり）",
+  none: "↩ 数量を1に戻す（0にした理由の記録なし・MW に在庫あり・利益も出る）" };
+function mwDropNotifyBlocks(res, done) {
+  const rows = res.rows || [];
+  const line = (x) => "・JAN " + x.jan + " " + String(x.title || "") + " … " + x.why;
+  const blocks = [];
+  const zero = rows.filter((x) => x.act === "zero");
+  if (zero.length) blocks.push(["", "🛑 数量を0に" + (done ? "した" : "する予定") + " … " + zero.length + "件"].concat(zero.map(line)));
+  const back = rows.filter((x) => x.act === "relist" || x.act === "restock");
+  const order = ["gone", "loss", "sold", "none"];
+  const kindOf = (x) => { const k = String(x.kind || "none"); return (k === "stock0") ? "gone" : (MW_BACK_HEAD[k] ? k : "none"); };
+  for (const k of order) {
+    const g = back.filter((x) => kindOf(x) === k);
+    if (g.length) blocks.push(["", MW_BACK_HEAD[k] + (done ? "" : "（予定）") + " … " + g.length + "件"].concat(g.map(line)));
+  }
+  const up = rows.filter((x) => x.act === "up");
+  if (up.length) blocks.push(["", "⬆ 売値を上げ" + (done ? "た" : "る予定") + "（仕入れ値が上がった）… " + up.length + "件"].concat(up.map(line)));
+  const rest = res.plan_rest || [];
+  if (rest.length) blocks.push(["", "（毎時は数量1に戻すだけ。次の " + rest.length + "件は日次で：数量0 "
+    + rest.filter((x) => x.act === "zero").length + "・値上げ " + rest.filter((x) => x.act === "up").length
+    + "・売値を直して戻す " + rest.filter((x) => x.act === "restock").length + "）"]);
+  if (res.held_stale) blocks.push(["", "⏸ 判断保留（Amazon の値段が古いだけ・取り直すまで数量0・値上げをしない）… " + res.held_stale + "件"]
+    .concat((res.held_list || []).slice(0, 10).map((x) => "・JAN " + x.jan + " " + String(x.title || "") + " … " + x.why)));
+  if (res.failed) blocks.push(["", "・失敗 … " + res.failed + "件（次の回にやり直します）"]);
+  return blocks;
+}
 async function mwDropNotify(env, run, res, done) {
   const n = res.zero + res.up + res.relist + res.restock;
-  if (!n && !res.failed) return;
-  const t = [];
-  t.push(res.only === "zero"
+  if (!n && !res.failed && !(res.plan_rest || []).length) return;
+  const head = [res.only === "zero"
     ? "🛑 MWで欠品した出品の数量を0にしました（取り込みのたびに自動）"
-    : (done ? "🏷 MW無在庫の見直し"
-            : "🏷 MW無在庫の見直し（確認。まだ変えていません）"));
-  if (res.zero) t.push("・数量を0にした（MWで欠品・赤字）… " + res.zero + "件");
-  if (res.up) t.push("・売値を上げた（卸値が上がった）… " + res.up + "件");
-  if (res.relist + res.restock)
-    t.push("・数量を1に戻した（MWに在庫が戻った）… " + (res.relist + res.restock) + "件");
-  if (res.failed) t.push("・失敗 … " + res.failed + "件（次の回にやり直します）");
-  for (const x of res.rows.slice(0, 10))
-    t.push("  JAN " + x.jan + " " + x.title + " … " + x.why);
-  await notify(env, run, t.join("\n"));
+    : (done ? (res.exec === "relist" ? "🏷 MW無在庫の見直し（毎時：数量1に戻すだけ・⚙）" : "🏷 MW無在庫の見直し")
+            : "🏷 MW無在庫の見直し（確認。まだ変えていません）")];
+  if (!done) {
+    /* 同じ中身の確認は12時間に1回まで。 */
+    const sig = (res.rows || []).map((x) => x.jan + ":" + x.act).sort().join(",") + "|h" + (res.held_stale || 0);
+    let last = null;
+    try { last = JSON.parse((await stateGet(env, MW_DROP_SIG_KEY)) || "null"); } catch (e) { last = null; }
+    if (last && last.sig === sig && Date.now() - Date.parse(String(last.at || "")) < MW_DROP_SIG_MS) {
+      run.notes.push("MW無在庫（確認）：前の知らせと同じなので出していません");
+      return;
+    }
+    try { await stateSet(env, MW_DROP_SIG_KEY, JSON.stringify({ sig: sig, at: nowIso() })).run(); } catch (e) { /* 止めない */ }
+  }
+  await notifyBlocks(env, run, head, mwDropNotifyBlocks(res, done));
 }
 
 /* ===== MW の在庫CSVの取り込みが古いときの催促（7.75）=====
@@ -28409,7 +28556,7 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   "buy_note", "events", "items",
   "jan_map", "md_runs", "mw_amz", "mw_amz_runs", "mw_auto_runs", "mw_buy",
   "mw_img", "mw_market", "mw_mkt_runs", "mw_reg_log", "mw_restrict",
-  "mw_csv_runs", "mw_move", "mw_stat",
+  "mw_csv_runs", "mw_move", "mw_stat", "mw_drop_log",
   "mw_notify", "mw_pic_ng", "mw_rst_runs", "mw_runs", "mw_same", "mw_stock", "mw_sub", "one_item",
   "ebay_cat", "ebay_stat",
   "auto_hold", "direct_list", "mw_manual", "mem", "mem_link", "mem_log", "mem_order", "mon", "mon_pass",
@@ -28503,6 +28650,8 @@ const SCHEMA_FIX = [
   /* 8.181 スマホで出品のオークション。 */
   ["auc_", "migrate-0091-direct-auction.sql"],
   ["mw_manual", "migrate-0089-mw-manual.sql"],
+  /* 8.192 MW 無在庫の数量の変更の記録。 */
+  ["mw_drop_log", "migrate-0092-mw-drop-log.sql"],
   /* 8.179 MW の写真を拡大して使った印。 */
   ["up_from", "migrate-0090-mw-img-up.sql"],
   /* 8.168 販売数の上限を手で直した印。 */
@@ -29889,7 +30038,7 @@ export default {
         /* 段取り D：MW の無在庫を守る（7.72）。既定は「確認してから」。
            approve:true で実際に eBay の数量・売値を変える。 */
         if (kind === "mwdrop")
-          return json(await jobMwDrop(env, { approve: body.approve === true,
+          return json(await jobMwDrop(env, { approve: body.approve === true, src: "screen",
             limit: body.limit, over: body.over,
             /* only:"zero" は数量0だけ（7.73）。 */
             only: body.only }), 200, origin);
@@ -30075,8 +30224,14 @@ export default {
       await jobSoldKeep(env, {});        // 在庫補充（数量を1に戻す）（7.53）
       /* 段取り D：MW の無在庫を守る（7.72）。
          欠品で売り越すのが一番まずいので、毎時「確認」まで走らせる
-         （実際に変えるのは日次、または画面のボタン）。 */
-      await jobMwDrop(env, {});
+         （実際に変えるのは日次、または画面のボタン）。
+         8.192 ⚙「毎時の回でも、MW の在庫があり利益も出る行は数量1に戻す」（mwDropHourly・既定 切）が入なら、
+         数量1に戻す（いまの売値のまま）だけは毎時の回でも実行する。 */
+      {
+        let stD = {};
+        try { stD = (await settingsGet(env)).settings || {}; } catch (e) { stD = {}; }
+        await jobMwDrop(env, { src: "hourly", exec: mwNtOn(stD, "mwDropHourly", false) ? "relist" : "" });
+      }
       /* 在庫の根拠がない出品（7.102）。予定だけのときも毎時数えるが、
          知らせは1日1回にしてある。 */
       try { await jobAmzDrop(env, {}); }
@@ -30121,7 +30276,7 @@ export default {
         await jobRkPrice(env, {});
         /* 段取り D を**実行**する（7.72）。欠品の数量0・卸値上がりの値上げ・
            戻った行の数量1を、ここで実際に eBay へ書き込む。 */
-        await jobMwDrop(env, { approve: true });
+        await jobMwDrop(env, { approve: true, src: "daily" });
       }
     })());
   },
@@ -30129,7 +30284,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,
