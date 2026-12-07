@@ -35,7 +35,9 @@ const setup=async(role,localAt)=>await p.evaluate((o)=>{
       return new Response(JSON.stringify({ok:true,role:o.role}),{status:200});
     if(/\/settings/.test(url)){
       if((i||{}).method==='POST'){
-        window.__posted.push(JSON.parse(i.body));
+        /* 8.196 pj-sync に開始価格が無いときに cost だけを送る1回は数えない（この試験の D1 には無い）。 */
+        const b0=JSON.parse(i.body);
+        if(JSON.stringify(Object.keys(b0.settings||{}))!=='["csvStartMode"]')window.__posted.push(b0);
         if(o.role==='staff')return new Response(JSON.stringify({error:'forbidden'}),{status:403});
         return new Response(JSON.stringify({ok:true,stored:true,at:JSON.parse(i.body).at}),{status:200});
       }

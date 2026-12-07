@@ -54,10 +54,10 @@ console.log('=== ③ pj-sync に値が無ければ cost を入れて送る ===')
   await setup('admin',{ baseProfit:'1000' },'2026-12-01T00:00:00.000Z','amz');
   await p.evaluate(()=>advPull());
   await p.waitForTimeout(1500);
-  const t=await p.evaluate(()=>({ v:$('csvStartMode').value, posted:window.__posted.map((x)=>x.settings) }));
+  const t=await p.evaluate(()=>({ v:$('csvStartMode').value, posted:window.__posted.map((x)=>x.settings), at:advAt }));
   console.log('   '+JSON.stringify(t));
   ok(t.v==='cost','★★pj-sync に値が無ければ、この端末も cost にする');
-  ok(t.posted.length>=1&&t.posted[t.posted.length-1].csvStartMode==='cost','★★★cost を pj-sync に送る');
+  ok(t.posted.length===1&&JSON.stringify(t.posted[0])==='{"csvStartMode":"cost"}','★★★cost だけを pj-sync に送る（ほかの項目・端末の時刻は変えない）');
   await setup('staff',{ baseProfit:'1000' },'2026-12-01T00:00:00.000Z','amz');
   await p.evaluate(()=>advPull());
   await p.waitForTimeout(1500);

@@ -4871,11 +4871,16 @@ function advPull(){
       advSentMark(d.settings);         // 差分の基準（7.109）
       /* 8.196 pj-sync に開始価格の決め方がまだ無ければ、仕入値基準（cost）を入れて送る（管理者の端末だけ）。 */
       if(!isStaff()&&!(d.settings&&d.settings.csvStartMode)){
+        /* この1項目だけを送る（端末の設定の時刻 advAt と、ほかの知らせは変えない）。 */
         setTimeout(function(){
           var el=$('csvStartMode'); if(!el)return;
           el.value='cost'; try{ csvSaveCfg(); }catch(e){}
-          advTouch();
           try{ csvRender(); }catch(e){}
+          fetch(syncUrl()+'/settings',{method:'POST',
+            headers:{'content-type':'application/json','X-PJ-Key':syncApiKey()},
+            body:JSON.stringify({ at:new Date().toISOString(), settings:{ csvStartMode:'cost' }, user:true })})
+            .then(function(r){ return r.json(); })
+            .then(function(x){ if(x&&x.ok===true)advSentMark({ csvStartMode:'cost' }); })['catch'](function(){});
         },0);
       }
       var at=String(d.at||'');
