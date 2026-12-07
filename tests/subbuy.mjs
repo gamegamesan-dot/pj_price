@@ -163,9 +163,13 @@ console.log('=== ⑦ 会員の一覧・確認用の出力・表が無いとき =
   await env.DB.prepare(`INSERT INTO mem (cust,dc,plan,paid_to,state,at,created_at) VALUES (?1,'2','light',?2,'active',?3,?3)`)
     .bind(C1,new Date(Date.now()+20*86400000).toISOString(),new Date().toISOString()).run();
   const wkNow=SUBPLAN.weekKey(Date.now(),'');
+  /* ③ の「次の週」の注文（2026-12-08 の週）は、いまがその週になると今週に数えてしまう（12/8 から落ちていた）。
+     その注文は遠い週へよけてから、2026-12-01 の週の注文を「いまの週」に移す。 */
+  if(wkNow!=='2026-12-01')await env.DB.prepare(`UPDATE sub_buy SET week='2000-01-04' WHERE cust=?1 AND order_id='9104'`).bind(C1).run();
   await env.DB.prepare(`UPDATE sub_buy SET week=?1 WHERE cust=?2 AND week='2026-12-01'`).bind(wkNow,C1).run();
   const d=await api('/mem');
   const me=(d.rows||[]).filter((x)=>x.cust===C1)[0]||{};
+  console.log('   '+JSON.stringify({ week:d.week, wkNow, ok:d.week_ok, n:me.week_n, cap:me.week_cap }));
   ok(d.week_ok===true&&d.week===wkNow&&me.week_n===3&&me.week_cap===5,'★★★会員の一覧に「今週◯点／上限◯点」を返す');
   const q=DIAG.Q_SUB_WEEK;
   ok(/substr\(cust,-4\)/.test(q)&&!/name|title|price|email/.test(q),'★★★確認用の出力は会員番号の下4桁・数だけ');
