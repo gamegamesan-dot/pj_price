@@ -15,6 +15,9 @@ import { zeroAll, zeroLogLines, zeroDiscordMsgs, mapsOf, Q_ZERO } from '../proxy
 const T=harness('Worker：MW 無在庫の数量0と1の行き来（8.192）');
 const ok=T.ok;
 const { T:W }=await loadWorker('mwflip');
+/* 8.195 ⚙「相場を見ずに出す」（mwNoGate・既定オン）。この試験は「切」＝今までどおり相場の115%で止める決まりを確かめる。 */
+{ const _dp=W.mwDropPlan; W.mwDropPlan=(S,r,mw,mk,over,amz,st,duty,opt)=>_dp(S,r,mw,mk,over,amz,st,duty,Object.assign({ noGate:false },opt||{})); }
+
 const env=makeEnv({ STAFF_KEY:'staff-key-123', EBAY_CLIENT_ID:'ci', EBAY_CLIENT_SECRET:'cs', EBAY_USER_REFRESH_TOKEN:'rt', EBAY_REFRESH_TOKEN:'rt',
   LWA_CLIENT_ID:'a', LWA_CLIENT_SECRET:'b', LWA_REFRESH_TOKEN:'c' });
 let sent=[], notes=[], eOrders=[];
@@ -38,7 +41,7 @@ globalThis.fetch=async(u,i)=>{
   throw new Error('外へ出てはいけない: '+url);
 };
 const ST={ fx:160, fxc:2, fee:13.6, intlFee:1.35, autoAdRate:6, feeTax:10, fixed:0.40, pack:150, shipCharge:15, usTaxRate:8,
-  baseProfit:1000, linkRate:30, saleRate:15, targetMode:'auto', mwShipFee:176 };
+  baseProfit:1000, linkRate:30, saleRate:15, targetMode:'auto', mwShipFee:176, mwNoGate:false };
 const setSt=async(extra)=>{ await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('ui.settings',?1,'x')
   ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(JSON.stringify({ at:new Date().toISOString(), settings:Object.assign({},ST,extra||{}) })).run(); };
 await setSt();

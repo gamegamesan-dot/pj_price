@@ -3107,6 +3107,8 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="note2" style="margin:0 0 4px">在庫CSVを取り込んだ回（自動・手動）に、MW で欠品した W- の出品の数量を0にします。1回 60件まで（残りは次の取り込み）。数量0にする出品が、いま出ている W- の出品の<b>3割以上かつ10件以上</b>の回は、CSV の取得ミスとみなして書き込まず、取り込みの知らせで言います。</div>
         <!-- 8.192（カジの報告）毎時の回でも、MW の在庫があり利益も出る W- の出品は数量1に戻す（既定 切）。 -->
         <div class="chk"><input type="checkbox" id="mwDropHourly"><label for="mwDropHourly" style="flex:1"><b>毎時の回でも、MW の在庫があり利益も出る行は数量1に戻す</b>（既定 切。切なら今までどおり日次（JST 3時台）だけ）</label></div>
+        <!-- 8.195（カジの決定 2026-12-08）相場で止めずに出す。pj-sync も同じ値を読む（毎日の見直しで相場の115%を使わない）。 -->
+        <div class="chk"><input type="checkbox" id="mwNoGate" checked><label for="mwNoGate" style="flex:1"><b>相場を見ずに出す</b>（既定オン。後回し（相場の115%超）・相場が未調査・調べられなかった行も出品リストに入れ、pj-sync の毎日の見直しでも相場の上限を使いません。売値は目標利益の売値（相場の97%のほうが高いときだけ上げる）。オフで今までどおり115%で止める）</label></div>
         <div class="note2" style="margin:0 0 4px">数量0の W- の出品で、MW に在庫があり、いまの売値のままで利益が出て相場の115%以内のものだけを、毎時の回で数量1に戻します（売値は変えません）。数量0にする・値上げ・売値を直して戻すのは今までどおり日次だけです。</div>
         <div class="chk"><input type="checkbox" id="mwNtDrop" checked><label for="mwNtDrop" style="flex:1">eBay 無在庫が売り切れたら知らせる（数量0にしました）</label></div>
         <div class="chk"><input type="checkbox" id="mwNtBuy" checked><label for="mwNtBuy" style="flex:1">仕入れる印の商品が売り切れたら知らせる（注文前）</label></div>
@@ -4594,6 +4596,8 @@ var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 'mwZeroOnImport',
                 /* 8.192 毎時の回でも数量1に戻す（既定 切・pj-sync が読む）。 */
                 'mwDropHourly',
+                /* 8.195 相場を見ずに出す（既定オン・pj-sync が読む）。 */
+                'mwNoGate',
                 /* 8.32 仕入れタブを開いたら一覧を自動で出す（この端末だけ）。 */
                 'mwAmzAuto',
                 /* 無在庫の仕入れ値に Amazon も入れるか（6.152／7.112）。
@@ -9053,7 +9057,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'mwSaleNote','mwNtThread',
                  /* 7.141（【2】）一度に消えた回のしきい値。 */
                  'mwWipePct','mwWipeMin',
-                 'mwNtDrop','mwNtBuy','mwNtNew','mwAmzCost','mwZeroOnImport','mwDropHourly',
+                 'mwNtDrop','mwNtBuy','mwNtNew','mwAmzCost','mwZeroOnImport','mwDropHourly','mwNoGate',
                  'csvShipProfileMw','csvShipDaysMw',
                  'csvShipProfileMw2','csvShipDaysMw2',
                  /* 在庫の根拠がない出品（6.139）。Worker も読む。 */
@@ -14573,6 +14577,8 @@ function csvStartPrice(r){
     var a=csvAmzRecOf(r);
     if(a>base)base=a;
   }
+  /* 8.195 相場を見ずに出す MW の行：相場の97%のほうが高かったときの売値（入れたときに控えた値）。 */
+  if(r.dropship&&+r.mwSellUp>base)base=+r.mwSellUp;
   if(base<fl)base=fl;
   /* 8.127 関税の高い種類は、決まりの売値を下回らせない（推奨売値を csvRecalc で上げてあるが、
      古い控えの行でも下回らないように、ここでも確かめる）。 */
@@ -20275,7 +20281,8 @@ function mwListRow(r,pics,n){
   var sl=rec?mwSell(r,rec):null;
   var cat=mwCatOf(r);
   var jan=String(r.jan||'').replace(/\D/g,'');
-  var mkOk=!!(rec&&mwMktJudge(r,rec).k==='mktok');     // 8.96
+  /* 8.96 相場に合わせれば出せる行は「相場で出す」。8.195 相場を見ずに出すときは下げない（目標利益の売値・相場の97%が高ければそれ）。 */
+  var mkOk=!mwNoGateOn()&&!!(rec&&mwMktJudge(r,rec).k==='mktok');
   return { id:'w'+Date.now().toString(36)+n.toString(36),
     src:'mw', sku:'', jan:jan, asin:String(r.asin||''),
     titleJa:String(r.mw_name||r.name||''), titleEn:'', cat:cat, catFixed:true,
@@ -20321,6 +20328,8 @@ function mwListRow(r,pics,n){
     /* 8.96 相場に合わせれば出せる行は、入れた時点で「相場で出す」にする
        （相場は判定と同じ値・請求送料は米国向け）。目標利益に戻すのは今までどおり。 */
     priceMode:mkOk?'sold':'', mktAuto:mkOk,
+    /* 8.195 相場を見ずに出すとき：売値は目標利益の売値。相場の97%（mwSell）のほうが高いときだけ、その値で出す（下げない）。 */
+    mwSellUp:(mwNoGateOn()&&sl&&rec&&sl.price>rec.price+0.005)?Math.round(sl.price*100)/100:0,
     picsEps:0, picsErr:'',
     titleStatus:'', titleCands:[], titleNote:'', titleManual:false,
     /* 8.77 Platform は MW の機種（NS・PS5 など）から入れる。
@@ -20336,6 +20345,9 @@ function mwListRow(r,pics,n){
    対象は **①出品候補 と ②相場なし**（相場なしは目標利益の売値で出す）。
    ③後回し（相場の115%超）は外す。入らない行は**理由を返す**。
    '' を返したら入れられる。 */
+/* 8.195（カジの決定 2026-12-08）⚙「相場を見ずに出す」（既定オン）。定期出品の予定タスクがこの関数で方式を見分ける。 */
+function mwNoGateOn(){ var el=$('mwNoGate'); return el?!!el.checked:true; }
+window.mwNoGateOn=mwNoGateOn;
 function mwPushWhy(r){
   if(!r)return '行がありません';
   if(!((+r.pics_ok||0)>0))return '写真なし（先に写真を取り込んでください）';
@@ -20343,9 +20355,12 @@ function mwPushWhy(r){
   var rec=mwRec(r);
   if(!rec)return '値段を出せません（卸値が読めません）';
   var j=mwMktJudge(r,rec);
-  if(j.k==='none')return '相場をまだ調べていません（「eBayの相場を調べる」）';
-  if(j.k==='err')return '相場を調べられませんでした（次の調査でやり直します）';
-  if(j.k==='high')return '後回し（相場の'+(j.pct||'')+'%）';
+  /* 8.195 相場を見ずに出すときは、後回し・未調査・調べられなかったを理由に止めない。 */
+  if(!mwNoGateOn()){
+    if(j.k==='none')return '相場をまだ調べていません（「eBayの相場を調べる」）';
+    if(j.k==='err')return '相場を調べられませんでした（次の調査でやり直します）';
+    if(j.k==='high')return '後回し（相場の'+(j.pct||'')+'%）';
+  }
   /* 無在庫の配送ポリシー（6.134）。どちらのポリシーでも間に合わない行は出せない。 */
   var need=(+r.ship_days||0)+2;
   var pk=csvShipMwPick(need);
@@ -20479,8 +20494,8 @@ function mwPushBtn(r){
   if(!jan)return '';
   var rec=mwRec(r);
   var k=rec?mwMktJudge(r,rec).k:'';
-  /* ③後回しの行には出さない（入れない決まりなので・6.136）。 */
-  if(k==='high')return '';
+  /* ③後回しの行には出さない（入れない決まりなので・6.136）。8.195 相場を見ずに出すときは出す。 */
+  if(k==='high'&&!mwNoGateOn())return '';
   var why=mwPushWhy(r);
   if(!why)
     return '<div style="display:flex;gap:6px;margin-top:4px">'
@@ -30457,7 +30472,8 @@ function mwPicCand(){
     (mwRows||[]).forEach(function(r){
       var k='';
       try{ k=mwMktJudge(r,mwRec(r)).k; }catch(e){ k=''; }
-      mark(r,(k==='ok'||k==='mktok'||k==='nomkt'));
+      /* 8.195 相場を見ずに出すときは、後回し・未調査・調べられなかった行も写真を取る候補にする。 */
+      mark(r,(k==='ok'||k==='mktok'||k==='nomkt'||(mwNoGateOn()&&(k==='high'||k==='none'||k==='err'))));
     });
   }catch(e){}
   /* 刈取（Amazon FBA）の「仕入れる」の印。 */
@@ -38973,7 +38989,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v446';   // sw.js の const V と必ず同じ値にする
+var APP_V='v447';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

@@ -10,6 +10,8 @@ const T=harness('画面：MWの相場と写真');
 const ok=T.ok;
 (async()=>{
 const p=await T.open();
+/* 8.195 ⚙「相場を見ずに出す」（既定オン）。この試験は「切」＝相場の115%で止める今までの決まりを確かめる。 */
+await p.evaluate(()=>{ const el=$('mwNoGate'); if(el)el.checked=false; });
 p.on('dialog',async d=>{ await d.accept(); });
 
 let posts=[], mktReply=null, imgReply=null, uploads=[];

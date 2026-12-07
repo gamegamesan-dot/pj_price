@@ -24,6 +24,9 @@ import * as DIAG from '../proxy-sync/d1-diag.mjs';
 const T=harness('Worker：手で直した出品と、関税の高い種類（8.127）');
 const ok=T.ok;
 const { worker, T:W }=await loadWorker('hold');
+/* 8.195 ⚙「相場を見ずに出す」（mwNoGate・既定オン）。この試験は「切」＝今までどおり相場の115%で止める決まりを確かめる。 */
+{ const _dp=W.mwDropPlan; W.mwDropPlan=(S,r,mw,mk,over,amz,st,duty,opt)=>_dp(S,r,mw,mk,over,amz,st,duty,Object.assign({ noGate:false },opt||{})); }
+
 
 /* ---- 偽の eBay ---- */
 let sent=[], reads=[], notes=[], catOf={}, getFail=false, extraOf={};
@@ -47,7 +50,7 @@ globalThis.fetch=async(u,i)=>{
   if(/discord/.test(url)){ notes.push(JSON.parse(i.body).content||''); return new Response(null,{status:204}); }
   throw new Error('外へ出てはいけない: '+url);
 };
-const SET={ fx:160, fxc:2, fee:13.6, intlFee:1.35, autoAdRate:6, feeTax:10, fixed:0.40, pack:150, shipCharge:15, usTaxRate:8,
+const SET={ mwNoGate:false, fx:160, fxc:2, fee:13.6, intlFee:1.35, autoAdRate:6, feeTax:10, fixed:0.40, pack:150, shipCharge:15, usTaxRate:8,
   baseProfit:1000, linkRate:30, saleRate:15, targetMode:'auto', mwShipFee:176 };
 const mkEnv=async(set)=>{
   const env=makeEnv({ STAFF_KEY:'staff-key-123', EBAY_CLIENT_ID:'ci', EBAY_CLIENT_SECRET:'cs', EBAY_USER_REFRESH_TOKEN:'rt' });
@@ -117,29 +120,29 @@ console.log('=== ② 判定（mwDropPlan）：関税の高い種類 ===');
   const need=DUTY.priceOf(r,base.price,EF), needF=DUTY.priceOf(r,base.floor,EF);
   console.log('   いつもの売値 $'+base.price+'（下限 $'+base.floor+'）→ 決まりの売値 $'+need+'（下限 $'+needF+'）');
   /* 専用のポリシーではない行：数量0からは戻さない・売値も変えない。 */
-  let p=W.mwDropPlan(S,{ ebay_qty:0, ebay_price:base.price, weight_g:150 },MW,MK,0,null,{},{ rule:r, prof:'W2000-MW' });
+  let p=W.mwDropPlan(S,{ ebay_qty:0, ebay_price:base.price, weight_g:150 },MW,MK,0,null,{ mwNoGate:false },{ rule:r, prof:'W2000-MW' });
   console.log('   '+p.why);
   ok(p.act===''&&/関税の高い種類（カテゴリ 171831）/.test(p.why)&&/W2000-MW-POUCH ではない/.test(p.why),'★★★ほかのポリシーで出ている行は、数量を戻さない');
-  p=W.mwDropPlan(S,{ ebay_qty:1, ebay_price:1, weight_g:150 },MW,MK,0,null,{},{ rule:r, prof:'W2000-MW' });
+  p=W.mwDropPlan(S,{ ebay_qty:1, ebay_price:1, weight_g:150 },MW,MK,0,null,{ mwNoGate:false },{ rule:r, prof:'W2000-MW' });
   ok(p.act==='','★★★ほかのポリシーで出ている行は、売値も変えない（値上げもしない・数量0にもしない）');
-  p=W.mwDropPlan(S,{ ebay_qty:1, ebay_price:base.price, weight_g:150 },null,MK,0,null,{},{ rule:r, prof:'W2000-MW' });
+  p=W.mwDropPlan(S,{ ebay_qty:1, ebay_price:base.price, weight_g:150 },null,MK,0,null,{ mwNoGate:false },{ rule:r, prof:'W2000-MW' });
   ok(p.act==='zero'&&/欠品/.test(p.why),'★★★欠品の数量0は、どのポリシーでも続ける');
   /* 専用のポリシーの行：決まりの売値で判定する。 */
-  p=W.mwDropPlan(S,{ ebay_qty:0, ebay_price:base.price, weight_g:150 },MW,MK,0,null,{},{ rule:r, prof:'W2000-MW-POUCH' });
+  p=W.mwDropPlan(S,{ ebay_qty:0, ebay_price:base.price, weight_g:150 },MW,MK,0,null,{ mwNoGate:false },{ rule:r, prof:'W2000-MW-POUCH' });
   ok(p.act==='restock'&&p.to===need&&p.qty===1,'★★★専用のポリシーの行は、決まりの売値に直してから戻す（いつもの売値では戻さない）');
-  p=W.mwDropPlan(S,{ ebay_qty:0, ebay_price:need, weight_g:150 },MW,MK,0,null,{},{ rule:r, prof:'w2000-mw-pouch' });
+  p=W.mwDropPlan(S,{ ebay_qty:0, ebay_price:need, weight_g:150 },MW,MK,0,null,{ mwNoGate:false },{ rule:r, prof:'w2000-mw-pouch' });
   ok(p.act==='relist','★★売値が決まりを満たしていれば、そのまま数量1に戻す');
-  p=W.mwDropPlan(S,{ ebay_qty:1, ebay_price:base.price, weight_g:150 },MW,MK,0,null,{},{ rule:r, prof:'W2000-MW-POUCH' });
+  p=W.mwDropPlan(S,{ ebay_qty:1, ebay_price:base.price, weight_g:150 },MW,MK,0,null,{ mwNoGate:false },{ rule:r, prof:'W2000-MW-POUCH' });
   ok(p.act==='up'&&p.to===need,'★★★出ている売値が決まりの下限を割っていたら、決まりの売値に上げる');
-  p=W.mwDropPlan(S,{ ebay_qty:1, ebay_price:need, weight_g:150 },MW,MK,0,null,{},{ rule:r, prof:'W2000-MW-POUCH' });
+  p=W.mwDropPlan(S,{ ebay_qty:1, ebay_price:need, weight_g:150 },MW,MK,0,null,{ mwNoGate:false },{ rule:r, prof:'W2000-MW-POUCH' });
   ok(p.act==='','★決まりを満たしていれば何もしない');
   /* 満たせない＝決まりの売値が相場の上限を超える → 出さない。相場と比べる送料はアメリカの $25。 */
   const cap=(low)=>low*1.15-25;
   const lowNg=Math.floor((need+25)/1.15)-1;
-  p=W.mwDropPlan(S,{ ebay_qty:0, ebay_price:base.price, weight_g:150 },MW,{ low:lowNg, low_any:lowNg, n:3 },0,null,{},{ rule:r, prof:'W2000-MW-POUCH' });
+  p=W.mwDropPlan(S,{ ebay_qty:0, ebay_price:base.price, weight_g:150 },MW,{ low:lowNg, low_any:lowNg, n:3 },0,null,{ mwNoGate:false },{ rule:r, prof:'W2000-MW-POUCH' });
   console.log('   相場 $'+lowNg+'（上限 $'+cap(lowNg).toFixed(2)+'）：'+p.why);
   ok(p.act===''&&/戻せません/.test(p.why),'★★★決まりの売値が相場の上限を超えるなら、戻さない（満たせない商品は出品しない）');
-  p=W.mwDropPlan(S,{ ebay_qty:1, ebay_price:base.price, weight_g:150 },MW,{ low:lowNg, low_any:lowNg, n:3 },0,null,{},{ rule:r, prof:'W2000-MW-POUCH' });
+  p=W.mwDropPlan(S,{ ebay_qty:1, ebay_price:base.price, weight_g:150 },MW,{ low:lowNg, low_any:lowNg, n:3 },0,null,{ mwNoGate:false },{ rule:r, prof:'W2000-MW-POUCH' });
   ok(p.act==='zero','★★出ている行も、決まりの売値が相場の上限を超えるなら数量0');
   /* 決まりを渡さなければ、今までどおり。 */
   p=W.mwDropPlan(S,{ ebay_qty:0, ebay_price:base.price, weight_g:150 },MW,MK);

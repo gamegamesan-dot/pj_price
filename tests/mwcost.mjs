@@ -13,6 +13,9 @@ import { harness, loadWorker, makeEnv, get, post, asJson } from './lib.mjs';
 const T=harness('Worker：MW 無在庫の仕入れ値（MW と Amazon の安いほう・7.112）');
 const ok=T.ok;
 const { worker, T:W }=await loadWorker('mwcost');
+/* 8.195 ⚙「相場を見ずに出す」（mwNoGate・既定オン）。この試験は「切」＝今までどおり相場の115%で止める決まりを確かめる。 */
+{ const _dp=W.mwDropPlan; W.mwDropPlan=(S,r,mw,mk,over,amz,st,duty,opt)=>_dp(S,r,mw,mk,over,amz,st,duty,Object.assign({ noGate:false },opt||{})); }
+
 const j=asJson;
 const S={ fx:160, fee:13.6, intlFee:1.65, feeTax:10, fixed:0.4, pack:220,
   adRate:6, baseProfit:1000, linkRate:30, saleRate:15, targetMode:'auto',
@@ -61,20 +64,20 @@ const row={ asin:'B00W000001', cond:'new', prefix:'mwhobby',
 const mw={ jan:'4902370550467', wholesale:9000, stock:5, ship_days:0 };
 const mkt={ low:300, n:3 };
 /* MW だけなら 9000×1.1＋176＝¥10,076 → 売値は高くなる（値上げ）。 */
-let pl=W.mwDropPlan(S,row,mw,mkt,1.15,null,{});
+let pl=W.mwDropPlan(S,row,mw,mkt,1.15,null,{ mwNoGate:false });
 console.log('   MWだけ: '+JSON.stringify({act:pl.act,to:pl.to,src:pl.cost_src,
   cost:pl.cost}));
 ok(pl.cost===10076&&pl.cost_src==='mw','★MW の仕入れ値で計算する');
 ok(pl.act==='up','★★下限を割るので値上げ');
 /* Amazon が ¥4,000 ならそちらが安いので、値上げの幅が小さくなる。 */
-let pl2=W.mwDropPlan(S,row,mw,mkt,1.15,{ amz_low:4000, amz_at:now },{});
+let pl2=W.mwDropPlan(S,row,mw,mkt,1.15,{ amz_low:4000, amz_at:now },{ mwNoGate:false });
 console.log('   Amazon安い: '+JSON.stringify({act:pl2.act,to:pl2.to,
   src:pl2.cost_src,cost:pl2.cost}));
 ok(pl2.cost===4000&&pl2.cost_src==='amz','★★★Amazon が安ければそれで計算する');
 ok(pl2.to<pl.to,'★★★安い仕入れ値なら売値も低くなる');
 ok(/仕入れ基準：Amazon/.test(pl2.cost_text||''),'★★基準を文字でも返す');
 /* 相場が低いと、値上げしても115%を超えるので数量0。 */
-let pl3=W.mwDropPlan(S,row,mw,{ low:20, n:3 },1.15,null,{});
+let pl3=W.mwDropPlan(S,row,mw,{ low:20, n:3 },1.15,null,{ mwNoGate:false });
 console.log('   相場が低い: '+JSON.stringify({act:pl3.act,why:pl3.why}));
 ok(pl3.act==='zero','★★★値上げしても相場の115%を超えるなら数量0');
 ok(/仕入れ基準/.test(pl3.why),'★理由に仕入れ基準を書く');
@@ -82,9 +85,9 @@ ok(/仕入れ基準/.test(pl3.why),'★理由に仕入れ基準を書く');
 console.log('\n=== 【K】Amazon の梱包重量を送料に使う ===');
 /* 重さだけ変えて、送料（＝売値）が変わることを見る。 */
 const light=W.mwDropPlan(S,row,{ jan:'4902370550467', wholesale:9000, stock:5,
-  ship_days:0 },mkt,1.15,{ amz_g:150, amz_at:now },{});
+  ship_days:0 },mkt,1.15,{ amz_g:150, amz_at:now },{ mwNoGate:false });
 const heavy=W.mwDropPlan(S,row,{ jan:'4902370550467', wholesale:9000, stock:5,
-  ship_days:0 },mkt,1.15,{ amz_g:1500, amz_at:now },{});
+  ship_days:0 },mkt,1.15,{ amz_g:1500, amz_at:now },{ mwNoGate:false });
 console.log('   150g→'+light.to+' / 1500g→'+heavy.to);
 ok(heavy.to>light.to,'★★★Amazon の重さ（梱包重量）が送料と売値に効く');
 const hand=W.mwDropPlan(S,Object.assign({},row,{ weight_g:300 }),
@@ -130,7 +133,7 @@ globalThis.fetch=async(u,i)=>{
 await j(await worker.fetch(post('/settings',{ at:now, settings:{
   fx:'160', mwShipFee:'176', baseProfit:'1000', linkRate:'30',
   targetMode:'auto', saleRate:'15', usTaxRate:'8', fee:'13.6',
-  intlFee:'1.65', feeTax:'10', fixed:'0.4', pack:'220', autoAdRate:'6' } }),env));
+  intlFee:'1.65', feeTax:'10', fixed:'0.4', pack:'220', autoAdRate:'6', mwNoGate:false } }),env));
 const seed=(jan,w,asin,low,at)=>{
   env.DB._db.prepare(`INSERT INTO mw_stock (jan,sha,idx,kishu,name,cond,wholesale,
     stock,ship_days,row_hash,pick,seen_at,created_at)

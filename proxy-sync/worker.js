@@ -10631,7 +10631,15 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty, opt) {
   /* 相場の上限（総額）。超える売値では出さない。 */
   const low = (mk && Number(mk.low) > 0) ? Number(mk.low)
             : ((mk && Number(mk.low_any) > 0) ? Number(mk.low_any) : 0);
-  const cap = low > 0 ? (low * (over || MW_D_OVER) - g) : 0;
+  /* 8.195（カジの決定 2026-12-08）⚙「相場を見ずに出す」（mwNoGate・既定オン）。
+     eBay の安い出品には海賊版も多く、日本の正規品は多少高くても売れるので、相場の上限（115%）を使わない：
+     ・卸値・Amazon の値段が上がったら相場に関係なく売値を上げる（相場を理由に数量0にしない）
+     ・欠品から戻ったら相場に関係なく戻す（今の売値で利益が出ればそのまま・出なければ目標利益の売値で）
+     MW の欠品・在庫0・関税の高い種類の決まりで数量0にするのは今までどおり（この上で済ませている）。
+     opt.noGate を渡せばそれを使う（診断で入・切を見比べる）。 */
+  const noGate = (opt && opt.noGate !== undefined) ? !!opt.noGate : mwNtOn(st, "mwNoGate", true);
+  o.no_gate = noGate;
+  const cap = (!noGate && low > 0) ? (low * (over || MW_D_OVER) - g) : 0;
   o.cap = cap > 0 ? Math.round(cap * 100) / 100 : 0;
   /* 欠品から戻った（数量0で、MW に在庫があり、利益も出る）。 */
   /* 8.192 Amazon の値段が「古い」だけで MW 基準になっている行（48時間以内に取れていた値段のほうが安い）。 */
@@ -10700,6 +10708,9 @@ async function jobMwDrop(env, opt) {
     S.mwShipFee = (o.ship_fee === undefined) ? (Number(ps.st.mwShipFee) || 176)
                                              : Number(o.ship_fee);
     const over = Number(o.over) || MW_D_OVER;
+    /* 8.195 ⚙「相場を見ずに出す」（既定オン）。記録と知らせに出す。 */
+    res.no_gate = mwNtOn(ps.st, "mwNoGate", true);
+    run.notes.push("相場の上限：" + (res.no_gate ? "使わない（⚙ 相場を見ずに出す）" : Math.round(over * 100) + "%"));
     const limit = Math.max(1, Math.min(MW_D_MAX, mwNum(o.limit) || MW_D_MAX));
     const mode = (o.approve || o.mode === "auto") ? "auto" : "confirm";
     res.mode = mode;

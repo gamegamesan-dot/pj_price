@@ -14,6 +14,8 @@ const T = harness('画面：MW の写真をページ単位で取り込む（6.15
 const ok = T.ok;
 (async()=>{
 const p=await T.open();
+/* 8.195 ⚙「相場を見ずに出す」（既定オン）。この試験は「切」＝相場の115%で止める今までの決まりを確かめる。 */
+await p.evaluate(()=>{ const el=$('mwNoGate'); if(el)el.checked=false; });
 let dlg=[], cancel=false;
 p.on('dialog',async d=>{ dlg.push(d.message());
   if(cancel)await d.dismiss(); else await d.accept(); });

@@ -10,6 +10,9 @@ import { harness, loadWorker, makeEnv, asJson } from './lib.mjs';
 const T=harness('Worker：段取り D（MW無在庫）');
 const ok=T.ok;
 const { worker, T:W }=await loadWorker('mwdrop');
+/* 8.195 ⚙「相場を見ずに出す」（mwNoGate・既定オン）。この試験は「切」＝今までどおり相場の115%で止める決まりを確かめる。 */
+{ const _dp=W.mwDropPlan; W.mwDropPlan=(S,r,mw,mk,over,amz,st,duty,opt)=>_dp(S,r,mw,mk,over,amz,st,duty,Object.assign({ noGate:false },opt||{})); }
+
 const env=makeEnv({ STAFF_KEY:'staff-key-123',
   EBAY_CLIENT_ID:'ci', EBAY_CLIENT_SECRET:'cs', EBAY_REFRESH_TOKEN:'rt',
   LWA_CLIENT_ID:'a', LWA_CLIENT_SECRET:'b', LWA_REFRESH_TOKEN:'c' });
