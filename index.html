@@ -479,7 +479,7 @@ body.staff #syncOnHandFix{display:none !important}
   <section id="dpBox" data-toc="スマホで出品" style="display:none">
     <div class="h">スマホで出品（eBay に直接）</div>
     <div class="body">
-      <div class="note2" style="margin-top:0">JAN を撮る → 仕入れ値 → 写真 → 「確認して出品待ちに入れる」→ あとで「⑤ 出品待ち」からまとめて出品。せどりすとの取り込みと CSV はこれまでどおり使えます。</div>
+      <div class="note2" style="margin-top:0">JAN を撮る → 仕入れ値 → 写真 → 「出品待ちに入れる」→ あとで「⑤ 出品待ち」からまとめて出品（eBay での確かめはそのとき1件ずつ）。せどりすとの取り込みと CSV はこれまでどおり使えます。</div>
       <!-- 8.188 出品待ちの件数（下の ⑤ からまとめて出品）。 -->
       <div class="note2" id="dpQTop" style="margin:2px 0 0;color:var(--good)"></div>
       <!-- 8.177 pj-sync 側の⚙の値（画面の⚙と食い違っていないか）。 -->
@@ -571,13 +571,19 @@ body.staff #syncOnHandFix{display:none !important}
       <button class="btn primary" id="dpMake" style="width:100%;padding:11px 4px">英題・出品文・値段を作る</button>
       <div class="note2" id="dpMakeNote"></div>
       <div id="dpEdit"></div>
-      <button class="btn primary" id="dpVerify" style="width:100%;padding:12px 4px;margin-top:8px;display:none">確認して出品待ちに入れる</button>
+      <!-- 8.190 1品ごとの確認（Verify）はやめた：足りないものが無ければ、そのまま ⑤ 出品待ちに入れる。 -->
+      <button class="btn primary" id="dpVerify" style="width:100%;padding:12px 4px;margin-top:8px;display:none">出品待ちに入れる</button>
       <div id="dpConfirm"></div>
       <div id="dpResult"></div>
       <button class="btn" id="dpReset" style="width:100%;margin-top:10px">新しい品を始める（入力を空にする）</button>
       <!-- 8.188 出品待ち（1品ずつではなく、あとでまとめて API で出品する）。 -->
       <div class="cfgsub" id="dpQTitle">⑤ 出品待ち（あとでまとめて出品）</div>
+      <div class="note2" style="margin:0">カードをタップすると、写真・説明文・Item specifics・利益の内訳などを見られます（直す・待ちから外すも）。</div>
       <div id="dpQueue"></div>
+      <!-- 8.190 待ちから外した品（直して入れ直せる）と、出品済み（Item ID と eBay の出品ページ）。 -->
+      <div id="dpQOff"></div>
+      <div class="cfgsub" id="dpDoneTitle" style="display:none">出品済み（スマホで出品）</div>
+      <div id="dpDone"></div>
     </div>
   </section>
   </div>
@@ -7040,6 +7046,8 @@ function descHTML(){
 }
 function h2(t){return '<h2 style="font-size:15px;margin:0 0 8px;padding-left:10px;border-left:4px solid #1c1c1c;">'+t+'</h2>';}
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+/* 8.190 属性の値（"…" の中）に入れるとき用：引用符も逃がす（説明文の HTML を srcdoc に入れるときなど）。 */
+function escA(s){return esc(s).replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 // 原産国が中国のときだけ Authenticity ブロックを出す（Made in China での偽物疑いを先回りで防ぐ）
 function isChinaOrigin(){var o=(originValue()||'').trim().toLowerCase();return o.indexOf('china')>=0||o.indexOf('中国')>=0;}
 
@@ -10761,6 +10769,9 @@ function dpBuildRow(){
   /* カテゴリを変えたときは今までの切り替え（原産国・状態の表）を通す（r.cat を書き換える前に）。 */
   if(r&&String(r.cat)!==cat)csvCatApply(r,cat,true);
   base.sku=keepSku?r.sku:dpSkuOf(key,code);
+  /* 8.190 Amazon の情報を行にも控える（出品待ちの「直す」で開き直したとき・ほかの品のカードの確かめに使う）。 */
+  if(L&&(L.found||L.ok))base.dpLook={ ok:true, found:!!L.found, asin:String(L.asin||''), name:String(L.name||''), gram:+L.gram||0, rank:+L.rank||0,
+    low:L.low||null, cls:L.cls||null, plat_texts:Array.isArray(L.plat_texts)?L.plat_texts.slice(0,8):[] };
   base.jan=jan; base.asin=asin; base.titleJa=name; base.cat=cat; base.catFixed=true; base.catDone=true;
   base.condId=condId; base.condErr=false; base.condSrc=code; base.qty=qty; base.cost=cost;
   base.wRaw=gram; base.rank=+L.rank||0; base.baseYen=dpAmzYen(code);
@@ -10907,9 +10918,10 @@ function dpAucSync(force){
     return n;
   })['catch'](function(){ return 0; });
 }
-/* 入力が変わったら、確かめた結果は使えない（もう一度「確認」）。 */
+/* 入力が変わったら、「出品待ちに入れる」の前の知らせは消す（押し直したときに確かめ直す）。 */
 function dpChanged(){
-  if(dp.draft||dp.ver){ dp.draft=null; dp.ver=null; $('dpConfirm').innerHTML=''; }
+  dp.draft=null; dp.ver=null;
+  if($('dpConfirm'))$('dpConfirm').innerHTML='';
 }
 /* eBay に送る中身（CSV の列の名前）。写真は別に送る（PicURL は使わない）。 */
 function dpCols(r){
@@ -10966,6 +10978,34 @@ function dpProfitHtml(r,o){
     }).join('')
     +'<span style="display:block;font-size:11px;color:var(--mute)">eBay タブ・出品リストと同じ式（手数料・広告費は⚙・送料は送料の重さ '+(+r.weight||0)+'g から・為替 '+(+$('fx').value||0)+'円）</span></div>';
 }
+/* 8.190 出品待ちに入れる前の確かめ（画面の中だけ・eBay には送らない）。④ の ⚠・「出品待ちに入れる」・出品待ちのカードで同じものを使う。
+   look はその品の Amazon の情報（開いている品は dp.look・ほかの品は行に控えた dpLook）。 */
+function dpIssuesOf(r,o){
+  o=o||dpCols(r);
+  var done=String(r.itemId||'').trim();
+  var look=(r.id===dp.rowId)?dp.look:(r.dpLook||null);
+  var iss=csvIssues(r).filter(function(x){ return x!=='Amazon優先'; });
+  if(!done)iss=iss.concat(dpAucIssues(r));       // 8.181 オークションの開始価格・即決価格
+  /* 8.183 Platform と Amazon の機種・英題の機種。食い違えば「Platform を ○○ に直す」。 */
+  var platBtns='', warn=[];
+  if(!done&&String(r.cat||'')==='139973'){
+    var pc=dpPlatCol(o), cur=pc?String(o[pc]||'').trim():'', ap=dpAmzPlat(look), th=csvPlatInEn(r.titleEn), tp=th&&th.plat?th.plat.spec:'';
+    if(ap&&cur!==ap.spec){
+      /* 止めはしない（Amazon の情報が違うこともある）。入れる前に知らせて、このままでよいか聞く。 */
+      warn.push('Platform（'+(cur||'なし')+'）が Amazon の機種（'+ap.spec+'）と違います');
+      platBtns+='<button class="btn" data-dpplat="'+esc(ap.spec)+'" data-dpplatamz="1" style="width:100%;margin-top:4px;padding:8px 4px;background:#8a4f00;color:#fff;border-color:#8a4f00">Platform を '+esc(ap.spec)+' に直す（Amazon の機種）</button>';
+    }
+    if(tp&&tp!==cur&&!(ap&&tp===ap.spec))
+      platBtns+='<button class="btn" data-dpplat="'+esc(tp)+'" style="width:100%;margin-top:4px;padding:8px 4px">Platform を '+esc(tp)+' に直す（英題に合わせる）</button>';
+    if(ap&&tp&&tp!==ap.spec)iss.push('英題の機種（'+tp+'）が Amazon の機種（'+ap.spec+'）と違います。英題が正しいか確かめてください');
+    /* Item specifics の欄で手で直した Platform が英題と違うとき（行の specs だけを見る今の確かめでは拾えない）。 */
+    if(tp&&cur&&tp!==cur&&!csvPlatOff(r))iss.push('英題と Platform が食い違う（英題：'+tp+'／Platform：'+cur+'）');
+  }
+  var dup=done?null:csvDupListing(r), jl=done?null:csvJanLive(r);
+  if(dup)iss.push('同じ商品・同じ状態の出品が eBay にあります（ItemID '+dup.itemId+'・数量 '+dup.qty+'）。新しく出さずに数量を増やしてください');
+  else if(jl)iss.push('同じ JAN・同じ状態の行に ItemID があります（'+jl.itemId+'）');
+  return { iss:iss, warn:warn, platBtns:platBtns };
+}
 function dpEditRender(){
   try{ dpSyncPics(); }catch(e){}                  // 8.188 行の写真を出品の写真とそろえる（「写真なし」と出ないように）
   try{ dpQueueRender(); }catch(e){}               // 8.188 出品待ち
@@ -11018,32 +11058,19 @@ function dpEditRender(){
     });
     h+='</details>';
   }
-  var iss=csvIssues(r).filter(function(x){ return x!=='Amazon優先'; });
-  if(!done)iss=iss.concat(dpAucIssues(r));       // 8.181 オークションの開始価格・即決価格
-  /* 8.183 Platform と Amazon の機種・英題の機種。食い違えば「Platform を ○○ に直す」。 */
-  var platBtns='';
-  if(!done&&String(r.cat||'')==='139973'){
-    var pc=dpPlatCol(o), cur=pc?String(o[pc]||'').trim():'', ap=dpAmzPlat(dp.look), th=csvPlatInEn(r.titleEn), tp=th&&th.plat?th.plat.spec:'';
-    if(ap&&cur!==ap.spec)
-      platBtns+='<button class="btn" data-dpplat="'+esc(ap.spec)+'" data-dpplatamz="1" style="width:100%;margin-top:4px;padding:8px 4px;background:#8a4f00;color:#fff;border-color:#8a4f00">Platform を '+esc(ap.spec)+' に直す（Amazon の機種）</button>';
-    if(tp&&tp!==cur&&!(ap&&tp===ap.spec))
-      platBtns+='<button class="btn" data-dpplat="'+esc(tp)+'" style="width:100%;margin-top:4px;padding:8px 4px">Platform を '+esc(tp)+' に直す（英題に合わせる）</button>';
-    if(ap&&tp&&tp!==ap.spec)iss.push('英題の機種（'+tp+'）が Amazon の機種（'+ap.spec+'）と違います。英題が正しいか確かめてください');
-    /* Item specifics の欄で手で直した Platform が英題と違うとき（行の specs だけを見る今の確かめでは拾えない）。 */
-    if(tp&&cur&&tp!==cur&&!csvPlatOff(r))iss.push('英題と Platform が食い違う（英題：'+tp+'／Platform：'+cur+'）');
-  }
-  var dup=done?null:csvDupListing(r), jl=done?null:csvJanLive(r);
-  if(dup)iss.push('同じ商品・同じ状態の出品が eBay にあります（ItemID '+dup.itemId+'・数量 '+dup.qty+'）。新しく出さずに数量を増やしてください');
-  else if(jl)iss.push('同じ JAN・同じ状態の行に ItemID があります（'+jl.itemId+'）');
+  var IS=dpIssuesOf(r,o), iss=IS.iss, platBtns=IS.platBtns;
   if(iss.length)h+='<div class="warn" style="margin-top:6px">⚠ '+iss.map(esc).join('<br>⚠ ')+platBtns+'</div>';
   else if(platBtns)h+='<div style="margin-top:6px">'+platBtns+'</div>';
   if(done&&auc)h+='<div class="note2" style="margin-top:6px">この品はオークションで出品しました（ItemID <b>'+esc(done)+'</b>・'+esc(dpAucBadgeText(r))+'）。'
     +'終わったら出品リストに「落札」か「終了・未落札」と出ます（再出品は手で）。</div>';
   else if(done)h+='<div class="note2" style="margin-top:6px">この品は出品しました（ItemID <b>'+esc(done)+'</b>）。値段や数量の直しは、これまでどおり出品リスト・販売連携から行えます。</div>';
   /* 8.188 出品待ちに入れた品：まとめて出品のときに確かめ直すので、ここでは確認を出さない。 */
-  if(!done&&r.dpQueued)h+='<div class="note2" style="margin-top:6px;color:var(--good)">この品は<b>出品待ち</b>に入っています（まとめて出品するときに、いまの中身で確かめ直します）。待ちから外すときは「⑤ 出品待ち」の「外す」。</div>';
+  if(!done&&r.dpQueued)h+='<div class="note2" id="dpQueuedNote" style="margin-top:6px;color:var(--good)">この品は<b>出品待ち</b>に入っています。ここで直した中身で出品します（まとめて出品するときに eBay で確かめます）。待ちから外すときは「⑤ 出品待ち」のカードをタップ →「待ちから外す」。</div>';
+  if(!done&&!r.dpQueued&&IS.warn.length)h+='<div class="note2" style="margin-top:6px;color:#8a4f00">△ '+IS.warn.map(esc).join('<br>△ ')+'</div>';
   el.innerHTML=h;
-  $('dpVerify').style.display=(done||iss.length||r.dpQueued)?'none':'';
+  /* 8.190 足りないものがあっても押せる（押したときに、入れずにその場で知らせる）。 */
+  $('dpVerify').style.display=(done||r.dpQueued)?'none':'';
+  $('dpVerify').setAttribute('data-ng',iss.length?'1':'0');
   if(done)return;
   $('dpTitle').addEventListener('input',function(){
     r.titleEn=this.value; r.titleManual=true; $('dpTitleN').textContent=String(this.value.length);
@@ -11082,64 +11109,54 @@ function dpEditRender(){
     });
   });
 }
-/* 「eBay に出品する（確認）」：写真を eBay に預けて VerifyAddFixedPriceItem（出品はしない）。 */
-function dpVerifyGo(){
-  if(dp.busy)return;
-  var r=dpRow(); if(!r)return;
-  var out=$('dpConfirm');
-  if(!dp.pics.length){ out.innerHTML='<div class="warn">⚠ 写真を1枚以上入れてください。</div>'; return; }
-  var ai=dpAucIssues(r);
-  if(ai.length){ out.innerHTML='<div class="warn">⚠ '+ai.map(esc).join('<br>⚠ ')+'</div>'; return; }
-  r.pics=dp.pics.map(function(p){ return { url:p.url, key:p.key||'', w:+p.w||0, h:+p.h||0 }; });
-  var body=dpVerifyBody(r);
-  dp.busy=true; $('dpVerify').disabled=true;
-  out.innerHTML='<div class="note2">写真を eBay に預けて、出品できるか確かめています（まだ出品はしません）…</div>';
-  dpPost('/direct/verify',body).then(function(v){
-    dp.busy=false; $('dpVerify').disabled=false;
-    dp.ver=v; dp.draft=(v&&v.ok&&v.draft)?v.draft:null;
-    dpConfirmRender();
-  })['catch'](function(e){
-    dp.busy=false; $('dpVerify').disabled=false;
-    out.innerHTML='<div class="warn">⚠ 通信できませんでした（'+esc(e.message)+'）。入力はそのまま残っています。</div>';
-  });
+/* ===== 8.190（カジの依頼）1品ごとの確認をやめる =====
+   ・「出品待ちに入れる」：eBay には送らず（Verify しない）、画面の中だけで確かめて、そのまま ⑤ 出品待ちに入れる
+   ・足りないもの（写真なし・英題なし・説明文なし・Platform の食い違い・オークションの決まり・同じ品の出品 など）が
+     あるときだけ、入れずにボタンの下に出す。止めない注意（Platform が Amazon の機種と違う）は「このまま出品待ちに入れる」で入れられる
+   ・eBay での確かめ（エラーと出品手数料）は「まとめて出品する（N件）」を押したときに1件ずつ（8.188 のまま） */
+function dpQueueCheck(r,usePics){
+  var IS=dpIssuesOf(r), iss=IS.iss.slice();
+  var n=usePics?dp.pics.length:(r.pics||[]).length;
+  if(!n&&iss.indexOf('写真なし')<0)iss.unshift('写真なし');
+  return { iss:iss, warn:IS.warn };
+}
+function dpQueuePut(r){
+  r.dpQueued=true; r.dpQueuedAt=new Date().toISOString(); r.dpBatchErr=''; r.dpDraft=''; r.dpOffAt='';
+  csvSaveList();
+}
+function dpQueueAdd(force){
+  var out=$('dpConfirm'), r=dpRow();
+  if(!r){ out.innerHTML='<div class="warn" style="margin-top:6px">⚠ 先に「英題・出品文・値段を作る」を押してください。</div>'; return false; }
+  if(String(r.itemId||'').trim()||r.dpQueued)return false;
+  try{ dpSyncPics(); }catch(e){}
+  var C=dpQueueCheck(r,true);
+  if(C.iss.length){
+    out.innerHTML='<div class="warn" id="dpQAddNg" style="margin-top:6px"><b>出品待ちに入れられません。</b>次を直してから、もう一度押してください。'
+      +'<br>⚠ '+C.iss.map(esc).join('<br>⚠ ')+'</div>';
+    try{ out.scrollIntoView({ block:'nearest' }); }catch(e){}
+    return false;
+  }
+  if(C.warn.length&&force!==true){
+    out.innerHTML='<div class="warn" id="dpQAddWarn" style="margin-top:6px;border-color:#8a4f00;color:#8a4f00">△ '+C.warn.map(esc).join('<br>△ ')
+      +'<div style="display:flex;gap:6px;margin-top:6px"><button class="btn primary" id="dpQAddForce" style="flex:2;padding:10px 4px">このまま出品待ちに入れる</button>'
+      +'<button class="btn" id="dpQAddBack" style="flex:1;padding:10px 4px">直す</button></div></div>';
+    $('dpQAddForce').onclick=function(){ dpQueueAdd(true); return false; };
+    $('dpQAddBack').onclick=function(){ out.innerHTML=''; try{ $('dpEdit').scrollIntoView({ block:'start' }); }catch(e){} return false; };
+    return false;
+  }
+  dpQueuePut(r);
+  out.innerHTML='';
+  var n=dpQueueRows().length;
+  $('dpResult').innerHTML='<div id="dpQAddOk" style="border:2px solid var(--good);border-radius:6px;padding:8px;margin-top:8px">✓ 出品待ちに入れました（いま <b>'+n+'件</b>・まだ出品していません）'
+    +'<div class="note2">「新しい品を始める」で次の品へ。中身は「⑤ 出品待ち」のカードをタップすると見られます。まとめて出品も ⑤ から。</div></div>';
+  dpQueueRender(); dpEditRender();
+  return true;
 }
 function dpErrList(list,warn){
   return (list||[]).map(function(e){
     return '<div style="margin:2px 0'+(warn?'':';color:var(--bad)')+'">'+(warn?'△ ':'⚠ ')+esc(String(e.ja||''))
       +'<span class="note2" style="display:block;margin:0;font-size:11px">'+esc(String(e.code||''))+' '+esc(String(e.short||''))+'</span></div>';
   }).join('');
-}
-function dpConfirmRender(){
-  var out=$('dpConfirm'), v=dp.ver, r=dpRow();
-  if(!v||!r){ out.innerHTML=''; return; }
-  if(!v.ok){
-    out.innerHTML='<div class="warn" style="margin-top:8px"><b>出品できません：</b>'+esc(String(v.detail||v.error||'原因不明'))
-      +dpErrList(v.errors,false)+dpErrList(v.warnings,true)
-      +(v.item_id?('<br><a href="https://www.ebay.com/itm/'+esc(String(v.item_id))+'" target="_blank" rel="noopener">いまの出品を開く</a>'):'')
-      +'<div class="note2">入力はそのまま残っています。直してから、もう一度「確認」を押してください。</div></div>';
-    return;
-  }
-  var o=dpCols(r);
-  var fees=(v.fee_list||[]).map(function(f){ return esc(String(f.name))+' $'+(+f.usd).toFixed(2); }).join('・');
-  var h='<div style="border:2px solid var(--good);border-radius:6px;padding:8px;margin-top:8px">'
-    +'<b>この内容で出品します（まだ出品していません）</b>'
-    +'<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">'
-    +(v.eps||[]).map(function(u,i){ return '<img src="'+esc(String(u))+'" alt="" style="width:72px;height:72px;object-fit:cover;border:1px solid var(--line)'
-      +(i===0?';outline:2px solid var(--good)':'')+'">'; }).join('')+'</div>'
-    +'<div>日本語名：'+esc(String(r.titleJa||''))+'</div>'
-    +'<div>英語タイトル：<b>'+esc(String(o['*Title']||''))+'</b></div>'
-    +dpConfirmPrice(o,v)
-    +dpProfitHtml(r,o).replace('id="dpProfit"','id="dpProfitConf"')     // 8.187 確認画面にも見込みの利益
-    +'<div>送り方 '+esc(String(o.ShippingProfileName||''))+'・カテゴリ '+esc(csvCatName(String(o['*Category'])))
-    +'・状態 '+esc(CSV_COND_NAME[+o['*ConditionID']]||String(o['*ConditionID']))+'</div>'
-    +'<div>手数料の見込み（出品手数料）$'+(+v.fee_total||0).toFixed(2)+(fees?('（'+fees+'）'):'')
-    +'<span class="note2" style="display:block;margin:0">売れたときの手数料（落札手数料など）は入っていません。</span></div>'
-    +(v.warnings&&v.warnings.length?('<div style="margin-top:4px"><b>警告</b>'+dpErrList(v.warnings,true)+'</div>'):'')
-    /* 8.188 1品ずつは出品しない：出品待ちに入れて、あとで「⑤ 出品待ち」からまとめて出品する。 */
-    +'<button class="btn primary" id="dpQueueBtn" style="width:100%;padding:12px 4px;margin-top:8px">出品待ちに入れる（あとでまとめて出品）</button>'
-    +'<div class="note2">まだ出品しません。出品待ちの品は「⑤ 出品待ち」の「まとめて出品する」で、1件ずつ確かめ直してから出品します。</div></div>';
-  out.innerHTML=h;
-  $('dpQueueBtn').onclick=dpQueueGo;
 }
 /* 8.183 ドルの入力欄の行。入力欄と「$」をひとまとまりにして、狭い画面でも「$」だけが下の行に落ちないようにする。 */
 function dpUsdRow(id,label,val,dis,ph){
@@ -11163,13 +11180,14 @@ function dpConfirmPrice(o,v){
 }
 /* ===== 8.188（カジの依頼）出品は1品ずつではなく、出品待ちに入れて、あとでまとめて API で出品する =====
    ・1品ごと：「確認して出品待ちに入れる」＝VerifyAdd（確かめるだけ）→ 確認の画面 →「出品待ちに入れる」（まだ出品しない）
+     → 8.190 から1品ごとの確認はやめた：「出品待ちに入れる」で画面の中だけ確かめて、そのまま待ちへ（Verify はまとめて出品のとき）
    ・「出品待ち」の一覧（④ の下）：写真・英題・値段・見込みの利益・状態。「外す」で待ちから外す（行は出品リストに残る）
    ・「まとめて出品する（N件）」→ 確かめの画面（件数・固定価格／オークションの数）→「N件を出品する」で、1件ずつ順に
      確かめ直し（Verify・下書きを作り直す）→ 出品（AddFixedPriceItem／AddItem）。押せるのは確かめが通った下書きだけ（今までどおり）
    ・二重に出品しない：まとめて出品している間はボタンを止める。1件ごとの二重の防ぎ（下書きの状態・Item.UUID・同じ SKU）は pj-sync のまま。
      出品の途中で通信が切れた品は、その下書きの番号を行に控え、次にまとめて出品するときは同じ下書きで送り直す（eBay が同じ UUID の2回目を断り、前の ItemID を返す）
    ・できなかった品は待ちに残し、理由を行に出す */
-var dpQ={ busy:false, ask:false, st:{}, note:'' };
+var dpQ={ busy:false, ask:false, st:{}, note:'', chk:'', doneN:10 };
 function dpQueueRows(){
   return csvList.filter(function(r){ return r&&r.src==='direct'&&r.dpQueued&&!String(r.itemId||'').trim(); });
 }
@@ -11182,49 +11200,280 @@ function dpVerifyBody(r){
 /* 出品できたときに行へ控える（ItemID・出品した時刻・オークションの終わる日時）。 */
 function dpAddApply(r,a){
   r.itemId=String(a.item_id); r.uploadErr=''; r.listedAt=new Date().toISOString();
-  r.dpQueued=false; r.dpDraft=''; r.dpBatchErr='';
+  r.dpQueued=false; r.dpDraft=''; r.dpBatchErr=''; r.dpOffAt='';
   /* 8.181 オークション：終わる日時と様子を行に控える（出品リストの印）。 */
   if(a.fmt==='auction'){ r.dpFmt='auction'; r.aucEnd=String(a.end_at||''); r.aucState=String(a.auc_state||'live'); r.aucResult=''; }
   csvSaveList();
 }
-/* 確認の画面の「出品待ちに入れる」。 */
-function dpQueueGo(){
-  var r=dpRow(); if(!r||!dp.draft)return;
-  r.dpQueued=true; r.dpQueuedAt=new Date().toISOString(); r.dpBatchErr=''; r.dpDraft='';
-  csvSaveList();
-  dp.draft=null; dp.ver=null; $('dpConfirm').innerHTML='';
-  var n=dpQueueRows().length;
-  $('dpResult').innerHTML='<div style="border:2px solid var(--good);border-radius:6px;padding:8px;margin-top:8px">✓ 出品待ちに入れました（いま <b>'+n+'件</b>・まだ出品していません）'
-    +'<div class="note2">「新しい品を始める」で次の品へ。まとめて出品は下の「⑤ 出品待ち」から。</div></div>';
-  dpQueueRender(); dpEditRender();
-}
 function dpQueueOff(id){
-  var r=csvList.filter(function(x){ return x.id===id; })[0]; if(!r||dpQ.busy)return;
-  r.dpQueued=false; r.dpBatchErr=''; csvSaveList(); dpQueueRender(); dpEditRender();
+  var r=csvRowById(id); if(!r||dpQ.busy)return false;
+  r.dpQueued=false; r.dpBatchErr=''; r.dpOffAt=new Date().toISOString(); csvSaveList();
+  dpQueueRender(); dpEditRender();
+  return true;
+}
+/* ===== 8.190（カジの依頼）出品待ち・出品済みのカードと詳細 =====
+   ・カード：1枚目の写真・英題・形式（固定／オークション）・売値・見込みの利益を小さく。タップで詳細
+   ・詳細：写真（全部・タップで大きく）・英題・説明文（eBay に出す本文）・Item specifics・送り方・売値・最低売値・
+     利益の内訳（eBay タブと同じ式）・出品手数料の見込み。待ちの品は「直す」（その品の入力に戻る）・「待ちから外す」
+   ・出品済みのカード：Item ID と eBay の出品ページへのリンク（API で出品したときに返ってきた ItemID を行に控えたもの） */
+var DP_FEE_KEY='pj:dpfee:v1';
+function dpOffRows(){
+  return csvList.filter(function(r){ return r&&r.src==='direct'&&!r.dpQueued&&!String(r.itemId||'').trim()&&String(r.dpOffAt||''); })
+    .sort(function(a,b){ return String(b.dpOffAt).localeCompare(String(a.dpOffAt)); });
+}
+function dpDoneRows(){
+  return csvList.filter(function(r){ return r&&r.src==='direct'&&String(r.itemId||'').trim(); })
+    .sort(function(a,b){ return String(b.listedAt||'').localeCompare(String(a.listedAt||'')); });
+}
+function dpItemUrl(id){ return 'https://www.ebay.com/itm/'+encodeURIComponent(String(id||'').trim()); }
+/* カードと詳細の「いちばん上の値段」：固定価格は売値、オークションは開始価格（そこで落札したときの利益）。 */
+function dpMainPrice(r,o){
+  var B=dpBase(r,o), auc=(r.dpFmt==='auction');
+  var usd=auc?dpAucOf(r,B).start:B.price;
+  return { auc:auc, usd:usd, label:auc?'開始価格で落札したとき':'売値のとき', pr:dpProfitAt(r,usd), B:B };
+}
+function dpCardHtml(r,kind){
+  var M=dpMainPrice(r), p0=(r.pics||[])[0], st=dpQ.st[r.id]||'';
+  var title=String(r.titleEn||r.titleJa||'').slice(0,80);
+  var stTxt='';
+  if(kind==='done'){
+    var iid=String(r.itemId||'').trim();
+    stTxt='Item ID <a href="'+escA(dpItemUrl(iid))+'" target="_blank" rel="noopener" class="num" data-dpitem="'+escA(iid)+'">'+esc(iid)+'</a>'
+      +(r.listedAt?('<span style="color:var(--mute)">・'+esc(jstText(r.listedAt))+'</span>'):'')
+      +(M.auc?('・'+esc(dpAucBadgeText(r))):'');
+  }else if(kind==='off'){
+    stTxt='<span style="color:var(--mute)">待ちから外した品（タップ →「直す」か「出品待ちに戻す」）</span>';
+  }else{
+    var ng=dpQueueCheck(r,false).iss;
+    stTxt=st==='run'?'<b style="color:#2f6fb0">出品しています…</b>'
+      :(r.dpBatchErr?('<span style="color:var(--bad)">⚠ '+esc(r.dpBatchErr)+'</span>')
+      :(ng.length?('<span style="color:var(--bad)">⚠ 直すところがあります（'+esc(ng[0])+(ng.length>1?(' ほか'+(ng.length-1)+'件'):'')+'）</span>'):'待ち'));
+  }
+  return '<div class="dpqcard" role="button" tabindex="0" data-dpqopen="'+escA(r.id)+'" data-kind="'+kind+'" aria-label="詳細を開く：'+escA(title)+'"'
+    +' style="display:flex;gap:7px;align-items:center;border:1px solid var(--line);border-radius:6px;padding:5px;margin-top:5px;cursor:pointer;background:var(--card)">'
+    +(p0?('<img src="'+escA(String(p0.url))+'" alt="" style="width:56px;height:56px;object-fit:contain;background:#fff;flex:0 0 56px;border:1px solid var(--line);border-radius:3px">')
+        :'<div style="width:56px;height:56px;flex:0 0 56px;border:1px dashed var(--line);border-radius:3px;font-size:10px;display:flex;align-items:center;justify-content:center;color:var(--mute)">写真なし</div>')
+    +'<div style="flex:1 1 auto;min-width:0;font-size:12px;line-height:1.4">'
+    +'<div style="font-weight:700;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere">'+esc(title)+'</div>'
+    +'<div style="color:var(--ink-2)"><span data-dpqfmt style="display:inline-block;padding:0 4px;border:1px solid var(--line);border-radius:3px;font-size:11px;margin-right:3px">'+(M.auc?'オークション':'固定')+'</span>'
+    +(M.auc?'開始 ':'売値 ')+'<b>$'+M.usd.toFixed(2)+'</b>'
+    +(M.pr?('・利益 <b data-dpqprof="'+M.pr.yen+'"'+(M.pr.yen<0?' style="color:var(--bad)"':'')+'>¥'+M.pr.yen.toLocaleString()+'</b>'):'')+'</div>'
+    +'<div>'+stTxt+'</div></div>'
+    +'<span aria-hidden="true" style="flex:0 0 auto;font-size:20px;color:var(--mute);padding:0 2px">›</span></div>';
+}
+function dpCardBind(root){
+  [].slice.call(root.querySelectorAll('[data-dpqopen]')).forEach(function(c){
+    var go=function(e){ if(e&&e.target&&e.target.closest&&e.target.closest('a'))return; dpQDetailOpen(c.getAttribute('data-dpqopen')); };
+    c.addEventListener('click',go);
+    c.addEventListener('keydown',function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); go(e); } });
+  });
+}
+/* 利益の内訳（eBay タブ・出品リストと同じ式：shared/pricing.js の zoneProfit・基準の地帯）。 */
+function dpProfitBreak(r,usd){
+  if(!r||!(+usd>0))return null;
+  var m=priceModelFor(csvCostOf(r),r.weight,csvFlatOf(r)), z=m.basisZone, d=m.zoneProfit(+usd,z);
+  if(!d||d.profit===null||d.profit===undefined||!isFinite(d.profit))return null;
+  var G=m.zoneShipCharge(z);
+  return { zone:z, R:m.R, G:G, usd:+usd, gross:(+usd+G)*m.R, fee:d.fb.total*m.R, fb:d.fb, fx:d.fx, duty:d.duty,
+           ship:d.ship, pack:m.K, cost:m.C, refund:!!m.refund, profit:d.profit };
+}
+function dpProfitBreakHtml(r,usd,label){
+  var b=dpProfitBreak(r,usd);
+  if(!b)return '<div class="note2">利益を出せません（仕入れ値・重さ・売値を確かめてください）。</div>';
+  var y=function(v){ return '¥'+Math.round(v).toLocaleString(); };
+  var row=function(k,v,sub,neg,key){ return '<tr data-dpbk="'+key+'"><td style="padding:2px 6px 2px 0;vertical-align:top">'+k+(sub?('<span style="display:block;font-size:11px;color:var(--mute)">'+sub+'</span>'):'')+'</td>'
+    +'<td class="num" style="padding:2px 0;text-align:right;white-space:nowrap;vertical-align:top">'+(neg?'−':'')+y(v)+'</td></tr>'; };
+  var fb=b.fb, fx=+$('fx').value||0, pr=Math.round(b.profit), bad=pr<0;
+  var parts=['販売 $'+fb.fee.toFixed(2)];
+  if(fb.intl)parts.push('海外 $'+fb.intl.toFixed(2));
+  if(fb.ad)parts.push('広告 $'+fb.ad.toFixed(2));
+  if(fb.fixed)parts.push('固定 $'+(+fb.fixed).toFixed(2));
+  if(fb.tax)parts.push('手数料の税 $'+fb.tax.toFixed(2));
+  var h='<table id="dpProfBreak" style="width:100%;border-collapse:collapse;font-size:13px">'
+    +row(esc(label||'売値')+' $'+b.usd.toFixed(2)+(b.G?(' ＋請求送料 $'+b.G.toFixed(2)):''),b.gross,'為替 '+b.R+'円',false,'gross')
+    +row('eBay 手数料・広告費',b.fee,'$'+fb.total.toFixed(2)+'（'+parts.join('・')+'）',true,'fee');
+  if(b.fx>0.5)h+=row('為替の入金コスト',b.fx,'',true,'fx');
+  if(b.duty>0.5)h+=row('関税（米国）',b.duty,'',true,'duty');
+  h+=row('送料',b.ship,esc(ZONE_SHORT[b.zone]+'地帯（'+ZONE_NAME[b.zone]+'）・送料の重さ '+(+r.weight||0)+'g'),true,'ship');
+  if(b.pack>0.5)h+=row('梱包',b.pack,'',true,'pack');
+  h+=row('仕入れ値',b.cost,b.refund?'消費税の還付ぶんを除く':'',true,'cost');
+  h+='<tr data-dpbk="profit" style="border-top:1px solid var(--line)"><td style="padding:3px 6px 2px 0"><b>利益</b></td><td class="num" style="padding:3px 0 2px;text-align:right;white-space:nowrap'+(bad?';color:var(--bad)':'')+'"><b>'+y(pr)+'</b>'
+    +((fx>0&&b.usd>0)?('（'+(pr/(b.usd*fx)*100).toFixed(1)+'%）'):'')+(bad?' 赤字':'')+'</td></tr></table>'
+    +'<div class="note2" style="margin:2px 0 0">eBay タブ・出品リストと同じ式（手数料・広告費は⚙・送料は利益がいちばん薄い地帯）。</div>';
+  return h;
+}
+/* 出品手数料の見込み：eBay で確かめた額（まとめて出品のとき・詳細の「確かめる」）。まだなら、直近に確かめた品の額を参考に。 */
+function dpFeeKeep(r,v){
+  if(!r||!v||!v.ok)return;
+  var f={ usd:Math.round((+v.fee_total||0)*100)/100, list:(v.fee_list||[]).map(function(x){ return { name:String(x.name||''), usd:+x.usd||0 }; }), at:new Date().toISOString() };
+  r.dpFee=f;
+  try{ lsSet(DP_FEE_KEY,JSON.stringify(f)); }catch(e){}
+}
+function dpFeeLast(){ try{ var o=JSON.parse(lsGet(DP_FEE_KEY)||'null'); return (o&&isFinite(+o.usd))?o:null; }catch(e){ return null; } }
+function dpFeeHtml(r){
+  var f=r.dpFee, list=function(x){ return (x.list||[]).filter(function(a){ return a.usd>0; }).map(function(a){ return esc(a.name)+' $'+(+a.usd).toFixed(2); }).join('・'); };
+  var tail='<span class="note2" style="display:block;margin:0">売れたときの手数料（上の利益の内訳）とは別です。まとめて出品するときに、もう一度 eBay で確かめます。</span>';
+  if(f&&isFinite(+f.usd))
+    return '<div id="dpFee"><b>$'+(+f.usd).toFixed(2)+'</b>'+(list(f)?('（'+list(f)+'）'):'')+'<span style="color:var(--mute)">・'+esc(jstText(f.at))+' に eBay で確かめた額</span>'+tail+'</div>';
+  var L=dpFeeLast();
+  return '<div id="dpFee">まだ eBay で確かめていません（「まとめて出品する」を押したときに1件ずつ確かめます）。'
+    +(L?('<br>参考：直近に確かめた品の出品手数料 <b>$'+(+L.usd).toFixed(2)+'</b><span style="color:var(--mute)">（'+esc(jstText(L.at))+'）</span>'):'')+tail+'</div>';
+}
+/* 詳細（全画面の小窓）。 */
+function dpQDetailOpen(id){
+  var r=csvRowById(id); if(!r)return false;
+  var o=dpCols(r), done=String(r.itemId||'').trim(), auc=(r.dpFmt==='auction'), M=dpMainPrice(r,o), B=M.B;
+  var kind=done?'done':(r.dpQueued?'q':'off');
+  var pics=r.pics||[];
+  var sec=function(t){ return '<div class="cfgsub" style="margin-top:10px">'+t+'</div>'; };
+  var h='<div id="dpQD" data-id="'+escA(id)+'" data-kind="'+kind+'" style="font-size:13.5px;line-height:1.5">';
+  h+='<div style="font-size:12px;color:var(--ink-2)">'+({ q:'出品待ち', off:'待ちから外した品', done:'出品済み' }[kind])+'・SKU <span class="num">'+esc(String(r.sku||''))+'</span></div>';
+  if(done)h+='<div id="dpQDItem" style="margin:4px 0;padding:6px 8px;border:2px solid var(--good);border-radius:6px">Item ID <a href="'+escA(dpItemUrl(done))+'" target="_blank" rel="noopener" class="num"><b>'+esc(done)+'</b></a>'
+    +'（タップで eBay の出品ページ）'+(r.listedAt?('<span class="note2" style="display:block;margin:0">'+esc(jstText(r.listedAt))+' に出品'+(auc?('・'+esc(dpAucBadgeText(r))):'')+'</span>'):'')+'</div>';
+  if(kind==='q'&&r.dpBatchErr)h+='<div class="warn" style="margin-top:4px">⚠ 前回まとめて出品したときに出品できませんでした：'+esc(r.dpBatchErr)+'</div>';
+  if(!done){ var C=dpQueueCheck(r,false);
+    if(C.iss.length)h+='<div class="warn" id="dpQDNg" style="margin-top:4px">⚠ 直すところがあります（このままでは出品しません）<br>⚠ '+C.iss.map(esc).join('<br>⚠ ')+'</div>';
+    if(C.warn.length)h+='<div class="note2" style="color:#8a4f00">△ '+C.warn.map(esc).join('<br>△ ')+'</div>'; }
+  h+=sec('写真（'+pics.length+'枚・タップで大きく）');
+  h+=pics.length?('<div class="pgrid" id="dpQDPics">'+pics.map(function(p,i){
+      return '<div class="pcell'+(i===0?' main':'')+'"><img class="pth" data-dpqpic="'+i+'" src="'+escA(String(p.url||''))+'" alt="'+(i+1)+'枚目"><div class="pcap">'+(i===0?'1 メイン':(i+1)+'枚目')+'</div></div>'; }).join('')+'</div>')
+    :'<div class="warn">写真がありません</div>';
+  h+=sec('英題')+'<div id="dpQDTitle" style="font-weight:700;overflow-wrap:anywhere">'+esc(String(o['*Title']||r.titleEn||''))+'</div>'
+    +'<div class="note2" style="margin:0">日本語名：'+esc(String(r.titleJa||''))+'<br>JAN '+esc(String(r.jan||''))+(r.asin?('・ASIN '+esc(String(r.asin))):'')
+    +'・状態 '+esc(CSV_COND_NAME[+o['*ConditionID']]||String(o['*ConditionID']||''))+'・カテゴリ '+esc(csvCatName(String(o['*Category']||'')))+'</div>';
+  h+=sec('値段')+'<div id="dpQDPrice">'
+    +(auc?dpConfirmPrice(o,null)
+      :('<div>形式 <b>固定価格</b>・売値 <b>$'+B.price.toFixed(2)+'</b>・数量 '+esc(String(o['*Quantity']||''))+'</div>'
+        +'<div>最低売値 <b>$'+B.fl.toFixed(2)+'</b>'+(o.MinimumBestOfferPrice?('（ベストオファーの自動拒否 $'+esc(String(o.MinimumBestOfferPrice))+' 未満）'):'（ベストオファーなし）')+'</div>'))
+    +'<div class="note2" style="margin:0">推奨売値 $'+(+r.price||0).toFixed(2)+'・仕入れ値 ¥'+(+r.cost||0).toLocaleString()+'</div></div>';
+  h+=sec('利益の内訳（'+M.label+'）')+dpProfitBreakHtml(r,M.usd,auc?'開始価格':'売値');
+  h+=dpProfitHtml(r,o).replace('id="dpProfit"','id="dpProfitQD"');
+  h+=sec('送り方')+'<div id="dpQDShip">配送ポリシー <b>'+esc(String(o.ShippingProfileName||''))+'</b>（'+(r.fastShip?'即発送':'通常')+'）'
+    +'・送料の重さ '+(+r.weight||0)+'g'+(o['*Location']?('・発送元 '+esc(String(o['*Location']))):'')+'</div>';
+  var keys=Object.keys(o).filter(function(k){ return /^\*?C:/.test(k); });
+  h+=sec('Item specifics（'+keys.length+'項目）')+'<table id="dpQDSpecs" style="width:100%;border-collapse:collapse;font-size:12.5px">'
+    +keys.map(function(k){ var nm=k.replace(/^\*?C:/,''), v=String(o[k]||'');
+      return '<tr><td style="padding:2px 6px 2px 0;color:var(--ink-2);vertical-align:top;width:42%">'+esc(nm)+(k.charAt(0)==='*'?' <b style="color:var(--bad);font-size:10.5px">必須</b>':'')+'</td>'
+        +'<td style="padding:2px 0;overflow-wrap:anywhere">'+(v?esc(v):'<span style="color:var(--bad)">空</span>')+'</td></tr>'; }).join('')+'</table>';
+  var desc=String(o['*Description']||r.descHtml||'');
+  h+=sec('説明文（eBay に出す本文）')+(desc?('<iframe id="dpQDDesc" title="説明文（eBay に出す本文）" sandbox="allow-same-origin" srcdoc="'+escA(desc)+'" style="width:100%;height:260px;border:1px solid var(--line);border-radius:4px;background:#fff"></iframe>')
+    :'<div class="warn">説明文がありません（「英題・出品文・値段を作る」で作ります）</div>');
+  h+=sec('出品手数料の見込み')+dpFeeHtml(r);
+  if(!done){
+    h+='<div id="dpQDChk" class="note2" style="margin:4px 0 0">'+(r.dpCheck?dpCheckText(r.dpCheck):'')+'</div>'
+      +'<button class="btn" id="dpQDVerify" style="width:100%;margin-top:4px;padding:9px 4px"'+((dpQ.busy||dpQ.chk)?' disabled':'')+'>'+(dpQ.chk===id?'eBay で確かめています…':'手数料とエラーを eBay で確かめる（出品はしない）')+'</button>'
+      +'<div style="display:flex;gap:6px;margin-top:8px">'
+      +'<button class="btn primary" id="dpQDEdit" style="flex:1;padding:11px 4px"'+(dpQ.busy?' disabled':'')+'>直す</button>'
+      +(kind==='q'?'<button class="btn" id="dpQDOff" style="flex:1;padding:11px 4px"'+(dpQ.busy?' disabled':'')+'>待ちから外す</button>'
+                  :'<button class="btn" id="dpQDBack" style="flex:1;padding:11px 4px">出品待ちに戻す</button>')+'</div>'
+      +'<div class="note2" id="dpQDNote" style="margin:4px 0 0"></div>';
+  }
+  h+='</div>';
+  pjLightOpen(h,function(d){
+    d.setAttribute('data-item',id);
+    var f=$('dpQDDesc');
+    if(f)f.addEventListener('load',function(){ try{ var b=f.contentDocument&&f.contentDocument.body; if(b)f.style.height=Math.max(120,Math.min(640,b.scrollHeight+20))+'px'; }catch(e){} });
+    [].slice.call(d.querySelectorAll('[data-dpqpic]')).forEach(function(im){ im.onclick=function(){ dpQPicOpen(id,+this.getAttribute('data-dpqpic')); }; });
+    if($('dpQDEdit'))$('dpQDEdit').onclick=function(){
+      if(!dpOpenRow(id)&&(dp.busy||dp.picBusy||dpQ.busy)&&$('dpQDNote'))
+        $('dpQDNote').textContent=dpQ.busy?'まとめて出品している最中です。終わってから直してください。':'写真を上げている途中です。終わってからもう一度押してください。';
+      return false; };
+    if($('dpQDOff'))$('dpQDOff').onclick=function(){ if(dpQueueOff(id))dpQDetailOpen(id); return false; };
+    if($('dpQDBack'))$('dpQDBack').onclick=function(){ dpQueueBack(id); return false; };
+    if($('dpQDVerify'))$('dpQDVerify').onclick=function(){ dpQCheck(id); return false; };
+  });
+  return true;
+}
+/* 詳細の写真を大きく（「← 詳細にもどる」で戻る）。 */
+function dpQPicOpen(id,i){
+  var r=csvRowById(id), p=r&&(r.pics||[])[i]; if(!p)return;
+  pjLightOpen('<button class="btn" id="dpQPicBack" style="min-height:40px;margin-bottom:6px">← 詳細にもどる</button>'
+    +'<div class="note2" style="margin:0 0 4px"><b>'+(i===0?'1 メイン':String(i+1)+'枚目')+'</b>（'+(r.pics||[]).length+'枚のうち）</div>'
+    +'<img src="'+escA(String(p.url||''))+'" alt="" style="width:100%;object-fit:contain;background:#fff;border:1px solid var(--line)">',
+    function(){ $('dpQPicBack').onclick=function(){ dpQDetailOpen(id); return false; }; });
+}
+/* 外した品を出品待ちに戻す（入れる前と同じ確かめ）。 */
+function dpQueueBack(id){
+  var r=csvRowById(id); if(!r||String(r.itemId||'').trim())return false;
+  var C=dpQueueCheck(r,r.id===dp.rowId), note=$('dpQDNote');
+  if(C.iss.length){ if(note){ note.innerHTML='⚠ 出品待ちに戻せません：'+C.iss.map(esc).join('・')+'。「直す」で直してください。'; note.style.color='var(--bad)'; } return false; }
+  dpQueuePut(r); dpQueueRender(); dpEditRender(); dpQDetailOpen(id);
+  return true;
+}
+function dpCheckText(c){
+  if(!c)return '';
+  if(c.ok)return '✓ '+esc(jstText(c.at))+' に eBay で確かめました：出品できます'+((c.warns&&c.warns.length)?('（△ '+c.warns.map(esc).join('・')+'）'):'')+'。';
+  return '<span style="color:var(--bad)">⚠ '+esc(jstText(c.at))+' に eBay で確かめたら通りませんでした：'+esc(String(c.why||''))+'</span>';
+}
+/* 詳細の「手数料とエラーを eBay で確かめる」（出品はしない・下書きは使わない＝まとめて出品のときに作り直す）。 */
+function dpQCheck(id){
+  var r=csvRowById(id); if(!r||dpQ.busy||dpQ.chk||String(r.itemId||'').trim())return Promise.resolve(false);
+  var C=dpQueueCheck(r,r.id===dp.rowId);
+  if(C.iss.length){ var n=$('dpQDChk'); if(n){ n.innerHTML='<span style="color:var(--bad)">⚠ 先に直してください：'+C.iss.map(esc).join('・')+'</span>'; } return Promise.resolve(false); }
+  dpQ.chk=id;
+  if($('dpQDVerify')){ $('dpQDVerify').disabled=true; $('dpQDVerify').textContent='eBay で確かめています…'; }
+  var at=new Date().toISOString();
+  return dpPost('/direct/verify',dpVerifyBody(r)).then(function(v){
+    if(v&&v.ok){ dpFeeKeep(r,v); r.dpCheck={ ok:true, at:at, warns:(v.warnings||[]).map(function(e){ return String(e.ja||e.short||e.code||''); }).filter(Boolean).slice(0,3) }; }
+    else{ var why=String((v&&(v.detail||v.error))||'確かめが通りませんでした');
+      if(v&&v.errors&&v.errors.length)why+='（'+v.errors.map(function(e){ return String(e.ja||e.short||e.code||''); }).filter(Boolean).join('・')+'）';
+      r.dpCheck={ ok:false, at:at, why:why.slice(0,300) }; }
+    return true;
+  },function(e){ r.dpCheck={ ok:false, at:at, why:'通信できませんでした（'+String(e.message||e)+'）' }; return true; })
+  .then(function(x){
+    dpQ.chk=''; csvSaveList();
+    var d=$('pjLight'); if(d&&d.style.display==='block'&&d.getAttribute('data-item')===id)dpQDetailOpen(id);
+    return x;
+  });
+}
+/* 「直す」：その品を上の入力（① 〜 ④）に開く。待ちの品は待ちに入ったまま（直した中身で出品する）。 */
+function dpOpenRow(id){
+  var r=csvRowById(id); if(!r||dp.busy||dp.picBusy||dpQ.busy||String(r.itemId||'').trim())return false;
+  var cur=dpRow();
+  if(!(cur&&cur.id===id)){
+    var bgN=(dpBg&&dpBg.items)?dpBg.items.length:0;
+    if(((!cur&&(dp.jan||dp.pics.length))||bgN)&&!confirm(bgN?('背景を白にする途中の写真（'+bgN+'枚）は消えます。開いてよいですか？')
+      :'いま入力中の品（まだ「英題・出品文・値段を作る」を押していない品）の入力は消えます。開いてよいですか？'))return false;
+    try{ dpBgClear(); }catch(e){}
+    if($('dpPicAsk')){ $('dpPicAsk').style.display='none'; dpPicAskFiles=null; }
+    var L=(r.dpLook&&typeof r.dpLook==='object')?r.dpLook
+      :(r.asin?{ ok:true, found:true, asin:r.asin, name:String(r.titleJa||''), gram:+r.wRaw||0, rank:+r.rank||0 }:{ ok:true, found:false });
+    dp.jan=String(r.jan||''); dp.look=L; dp.rowId=r.id; dp.draft=null; dp.ver=null;
+    dp.pics=(r.pics||[]).map(function(p,i){
+      var q={ url:p.url, key:p.key||'', w:+p.w||0, h:+p.h||0 }, og=(r.picsOrig||[])[i];
+      if(og&&og.url){ q.orig={ url:og.url, key:og.key||'' }; if(og.bg)q.bg=og.bg; }
+      return q; });
+    dp.title=r.titleEn?{ text:String(r.titleEn), srcText:'出品待ちの行から', status:'', manual:true, specs:null, jan:dp.jan }:null;
+    dp.lookedJan=dp.jan; dp.lookingJan=''; dp.catNote=null; dp.catManualJan=dp.jan;
+    $('dpJan').value=L.found?'':dp.jan;
+    $('dpName').value=String(r.titleJa||''); $('dpCost').value=String(r.cost||'');
+    var cd=String(r.condSrc||(r.condId===1000?'N':'UVG'));
+    if([].some.call($('dpCond').options,function(op){ return op.value===cd; }))$('dpCond').value=cd;
+    $('dpQty').value=String(r.qty||1); dpCatOpts(String(r.cat||''));
+    $('dpGram').value=(+r.wRaw>0)?String(r.wRaw):''; $('dpDate').value=String(r.boughtOn||'')||jstToday();
+    $('dpTen').value=String(r.titleEn||'');
+    ['dpConfirm','dpResult','dpMakeNote','dpPicNote','dpCatNote'].forEach(function(k){ if($(k))$(k).innerHTML=''; });
+    dpTenShow(); dpLookShow(); try{ dpCatNoteShow(); }catch(e){} dpPicRender(); dpEditRender(); dpSave();
+  }
+  dpJanNote(r.dpQueued?'出品待ちの品を開きました。直した中身で出品します（待ちには入ったまま）。'
+    :'待ちから外した品を開きました。直したら「出品待ちに入れる」で入れ直せます。');
+  pjLightClose();
+  try{ $('dpBox').scrollIntoView({ block:'start' }); }catch(e){}
+  return true;
 }
 function dpQueueRender(){
   var el=$('dpQueue'); if(!el)return;
   var list=dpQueueRows(), top=$('dpQTop');
   if(top)top.innerHTML=list.length?('出品待ち <b>'+list.length+'件</b>（下の「⑤ 出品待ち」からまとめて出品）'):'';
-  if(!list.length&&!dpQ.note){ el.innerHTML='<div class="note2" style="margin:2px 0">出品待ちはありません。1品ごとに「確認して出品待ちに入れる」で入れて、あとでまとめて出品します。</div>'; return; }
+  dpOffDoneRender();
+  if(!list.length&&!dpQ.note){ el.innerHTML='<div class="note2" style="margin:2px 0">出品待ちはありません。1品ごとに「出品待ちに入れる」で入れて、あとでまとめて出品します。</div>'; return; }
   var auc=list.filter(function(r){ return r.dpFmt==='auction'; }).length;
-  var h=list.map(function(r){
-    var B=dpBase(r), pr=dpProfitAt(r,B.price), st=dpQ.st[r.id]||'', p0=(r.pics||[])[0];
-    var stTxt=st==='run'?'<b style="color:#2f6fb0">出品しています…</b>':(r.dpBatchErr?('<span style="color:var(--bad)">⚠ '+esc(r.dpBatchErr)+'</span>'):'待ち');
-    return '<div data-dpq="'+esc(r.id)+'" style="display:flex;gap:6px;align-items:flex-start;border:1px solid var(--line);border-radius:6px;padding:5px;margin-top:5px">'
-      +(p0?('<img src="'+esc(String(p0.url))+'" alt="" style="width:56px;height:56px;object-fit:cover;flex:0 0 56px;border:1px solid var(--line)">'):'<div style="width:56px;height:56px;flex:0 0 56px;border:1px dashed var(--line)"></div>')
-      +'<div style="flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.4">'
-      +'<div style="font-weight:700;overflow-wrap:anywhere">'+esc(String(r.titleEn||r.titleJa||'').slice(0,80))+'</div>'
-      +'<div style="color:var(--ink-2)">'+(r.dpFmt==='auction'?('オークション 開始 $'+dpAucOf(r,B).start.toFixed(2)):('固定価格 $'+B.price.toFixed(2)+'・数量 '+(+r.qty||1)))
-      +(pr?('・見込みの利益 <b'+(pr.yen<0?' style="color:var(--bad)"':'')+'>¥'+pr.yen.toLocaleString()+'</b>'):'')+'・写真 '+(r.pics||[]).length+'枚</div>'
-      +'<div>'+stTxt+'</div></div>'
-      +'<button class="btn" data-dpqoff="'+esc(r.id)+'" style="flex:0 0 auto;min-height:30px;padding:3px 8px;font-size:12px"'+(dpQ.busy?' disabled':'')+'>外す</button></div>';
-  }).join('');
+  var h=list.map(function(r){ return dpCardHtml(r,'q'); }).join('');
   if(list.length){
     if(dpQ.ask&&!dpQ.busy){
       h+='<div style="border:2px solid var(--good);border-radius:6px;padding:8px;margin-top:8px">'
         +'<b>'+list.length+'件を eBay に出品します</b>（固定価格 '+(list.length-auc)+'件・オークション '+auc+'件）'
-        +'<div class="note2" style="margin:2px 0 0">1件ずつ確かめ直してから出品します。確かめが通らない品は出品せずに待ちに残し、理由を出します。</div>'
+        +'<div class="note2" style="margin:2px 0 0">1件ずつ eBay で確かめて（エラーと出品手数料）から出品します。確かめが通らない品は出品せずに待ちに残し、理由を出します。</div>'
         +'<div style="display:flex;gap:6px;margin-top:6px"><button class="btn primary" id="dpQGo" style="flex:2;padding:11px 4px">'+list.length+'件を出品する</button>'
         +'<button class="btn" id="dpQNo" style="flex:1;padding:11px 4px">やめる</button></div></div>';
     }else{
@@ -11234,10 +11483,28 @@ function dpQueueRender(){
   }
   if(dpQ.note)h+='<div style="margin-top:6px">'+dpQ.note+'</div>';
   el.innerHTML=h;
-  [].slice.call(el.querySelectorAll('[data-dpqoff]')).forEach(function(b){ b.onclick=function(){ dpQueueOff(this.getAttribute('data-dpqoff')); return false; }; });
+  dpCardBind(el);
   if($('dpQAll'))$('dpQAll').onclick=function(){ if(dpQ.busy)return false; dpQ.ask=true; dpQ.note=''; dpQueueRender(); return false; };
   if($('dpQNo'))$('dpQNo').onclick=function(){ dpQ.ask=false; dpQueueRender(); return false; };
   if($('dpQGo'))$('dpQGo').onclick=function(){ dpBatchGo(); return false; };
+}
+/* 待ちから外した品（最近の5件）と、出品済み（最近の10件・「もっと見る」で10件ずつ）。 */
+function dpOffDoneRender(){
+  var off=$('dpQOff'), done=$('dpDone'), dt=$('dpDoneTitle');
+  if(off){
+    var ol=dpOffRows();
+    off.innerHTML=ol.length?('<details class="exp" style="margin-top:8px"><summary>待ちから外した品（'+ol.length+'件）</summary>'
+      +ol.slice(0,5).map(function(r){ return dpCardHtml(r,'off'); }).join('')+'</details>'):'';
+    dpCardBind(off);
+  }
+  if(done){
+    var dl=dpDoneRows(), n=Math.max(10,dpQ.doneN||10);
+    if(dt)dt.style.display=dl.length?'':'none';
+    done.innerHTML=dl.slice(0,n).map(function(r){ return dpCardHtml(r,'done'); }).join('')
+      +(dl.length>n?('<button class="btn" id="dpDoneMore" style="width:100%;margin-top:5px;padding:8px 4px">もっと見る（あと '+(dl.length-n)+'件）</button>'):'');
+    dpCardBind(done);
+    if($('dpDoneMore'))$('dpDoneMore').onclick=function(){ dpQ.doneN=n+10; dpOffDoneRender(); return false; };
+  }
 }
 /* 1品を出品する：控えた下書きがあれば、まずそれで送り直す（途中で通信が切れた品）。無ければ確かめ直して新しい下書きで。 */
 function dpBatchOne(r){
@@ -11256,6 +11523,7 @@ function dpBatchOne(r){
   };
   var fresh=function(){
     return dpPost('/direct/verify',dpVerifyBody(r)).then(function(v){
+      if(v&&v.ok)dpFeeKeep(r,v);                 // 8.190 出品手数料（詳細の「出品手数料の見込み」に出す）
       if(!(v&&v.ok&&v.draft)){
         var why=String((v&&(v.detail||v.error))||'確かめが通りませんでした');
         if(v&&v.errors&&v.errors.length)why+='（'+v.errors.map(function(e){ return String(e.ja||e.short||e.code||''); }).filter(Boolean).join('・')+'）';
@@ -11536,7 +11804,7 @@ $('dpCat').addEventListener('change',function(){
   if(dp.title&&!dp.title.manual&&String($('dpName').value||'').trim())dpTitleGo(true);
 });
 $('dpMake').onclick=dpMakeGo;
-$('dpVerify').onclick=dpVerifyGo;
+$('dpVerify').onclick=function(){ dpQueueAdd(); return false; };
 $('dpReset').onclick=dpReset;
 /* ===== 8.182（カジの依頼）写真をカメラで撮って、背景を白にしてから使う（⚙ dpBgWhiteOn・既定 切）=====
    ・「📸 写真を撮る」：画面の中に背面カメラの映像 →「● 撮る」で続けて何枚も撮れる（閉じるまで）。
@@ -35371,6 +35639,8 @@ var SYNC_VERDICT={
    状態コードは N だけが新品（csvCustomLabel の -U の付け方と揃えてある）。 */
 function syncKeyOf(r){
   var asin=String(r.asin||'').trim();
+  /* 8.190 スマホで出品した ASIN の無い品は、pj-sync と同じ見かけの ASIN（J<JAN>）。 */
+  if(!asin&&r.src==='direct'&&/^(\d{8}|\d{13})$/.test(String(r.jan||'')))asin='J'+String(r.jan);
   if(!asin)return '';
   // カートリッジのみ（-C）は箱付き中古（-U）とは別の行
   if(r.cartOnly)return asin+'|cart';
@@ -37826,6 +38096,11 @@ function syncLoadRun(done,quiet){
 }
 $('syncLoad').onclick=function(){ syncLoadRun(); };
 /* 出品リストの名簿を送る。手元在庫の印は「FBA在庫が未確認の行」に付ける。 */
+/* 8.190 スマホで出品した行（D-）のうち、まだ出品していない行（eBay に無い）とオークションは名簿に入れない。
+   ・出品前の行を送ると、eBay に無い品が手元在庫として pj-sync に入る（仕入れの記録も Amazon の照会に入る形で作られる）
+   ・オークションは価格の元データ（items）に入れない決まり（8.181：自動値下げ・自動反映・在庫補充の対象にしない）
+   出品した固定価格の品は、API で出品したときに pj-sync が自分で控えている（skus・items：ItemID・SKU・仕入れ値・重さ・手元在庫）。 */
+function dpRosterSkip(r){ return !!(r&&r.src==='direct'&&(!String(r.itemId||'').trim()||r.dpFmt==='auction')); }
 /* 名簿を送る。結果ファイルの取り込みからも呼ぶので、関数にしてある。
    quiet=true のときは出せない理由を alert せず、done に渡して静かに終わる。 */
 function syncPushRun(done,quiet){
@@ -37851,7 +38126,8 @@ function syncPushRun(done,quiet){
   /* 仕入れ前の候補（まだ出品しておらず仕入値が仮の行）は送らない。
      送ると販売連携で「eBayに出ているのにFBA在庫が無い」などの警告が出てしまう。 */
   var skipPre=csvList.filter(csvPreBuyRow).length;
-  var items=csvList.filter(function(r){ return !csvPreBuyRow(r); }).map(function(r){
+  var skipDp=csvList.filter(function(r){ return !csvPreBuyRow(r)&&dpRosterSkip(r); }).length;
+  var items=csvList.filter(function(r){ return !csvPreBuyRow(r)&&!dpRosterSkip(r); }).map(function(r){
     var key=syncKeyOf(r);
     /* 無在庫の行は手元に在庫を持たないので、手元在庫の印を付けない。
        出品リストでの指定と、D1 側に既に付いている印のどちらでも無在庫とみなす。 */
@@ -37861,6 +38137,9 @@ function syncPushRun(done,quiet){
             mode:r.zeroAct||'hold', one_off:!!r.oneOff, fba_link:!!r.fba,
             dropship:drop,
             on_hand:!!(onHandOn&&key&&!stocked[key]&&!drop) };
+    /* 8.190 スマホで出品した品は手元から発送する（出品したときに pj-sync も手元在庫として控えている）。
+       名簿の「手元在庫の印」の⚙や ASIN の有無で、その印を下ろさない。 */
+    if(r.src==='direct'&&/^D-/.test(String(r.sku||'')))o.on_hand=!!(key&&!stocked[key]);
     /* カートリッジのみは手元から発送するので、手元にある数も送る
        （出品リストの数量をそのまま。eBayの数量と合っているかの見張りに使う）。 */
     if(csvIsLoose(r))o.hand_qty=Math.max(1,Number(r.qty||1));
@@ -37885,6 +38164,8 @@ function syncPushRun(done,quiet){
                            +'（SKU・ASINの形が合いません）。'):'')))
       +(skipPre?('　仕入れ前の候補 '+skipPre+'件は送っていません'
                  +'（出品してから送ります）。'):'')
+      +(skipDp?('　スマホで出品のまだ出品していない品・オークション '+skipDp+'件は送っていません'
+                 +'（出品した固定価格の品は pj-sync が出品したときに控えています）。'):'')
       +(figOneN?('　中古フィギュア '+figOneN+'件に一点物の印を付けました。'):'')
       +'　手元在庫の印 '+items.filter(function(x){return x.on_hand;}).length+'件。'
       +'　価格の元データ（実重量 '
@@ -38215,7 +38496,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v441';   // sw.js の const V と必ず同じ値にする
+var APP_V='v442';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

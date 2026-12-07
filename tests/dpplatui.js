@@ -42,7 +42,8 @@ const st=()=>p.evaluate(()=>{ const r=dpRow(); if(!r)return null; const o=dpCols
   const w=$('dpEdit').querySelector('.warn');
   return { title:r.titleEn, plat:o[pc], spPlat:(r.specs||{}).platform, game:(r.specs||{}).gameName, src:r.platSrc, manual:r.platManual||'',
     warn:w?w.textContent:'', btns:[].slice.call($('dpEdit').querySelectorAll('[data-dpplat]')).map((b)=>b.textContent),
-    verify:$('dpVerify').style.display, spec:(()=>{ const el=[].slice.call($('dpEdit').querySelectorAll('[data-dpspec]')).filter((x)=>/Platform/.test(x.getAttribute('data-dpspec')))[0]; return el?el.value:''; })(),
+    /* 8.190 「出品待ちに入れる」は押せるが、直すところがあれば入れない（data-ng）。 */
+    verify:($('dpVerify').style.display==='none'||$('dpVerify').getAttribute('data-ng')==='1')?'none':'', spec:(()=>{ const el=[].slice.call($('dpEdit').querySelectorAll('[data-dpspec]')).filter((x)=>/Platform/.test(x.getAttribute('data-dpspec')))[0]; return el?el.value:''; })(),
     note:$('dpEdit').textContent }; });
 
 console.log('=== ① Amazon の機種を読む ===');
@@ -70,7 +71,7 @@ console.log('=== ② 英題を手で「PS5 …」にして作る → Platform �
   ok(t.plat==='Sony PlayStation 3'&&t.src==='amazon_attr','★★★Platform は英題（PS5）ではなく Amazon の機種（PS3）から入れる');
   ok(/Amazon の商品情報から/.test(t.note),'Item specifics の Platform に「Amazon の商品情報から」と出す');
   ok(/英題と Platform が食い違う/.test(t.warn)&&/英題の機種（Sony PlayStation 5）が Amazon の機種（Sony PlayStation 3）と違います/.test(t.warn),'★英題と食い違えば今の警告に加えて「Amazon の機種と違う」と出す');
-  ok(t.btns.length===1&&/Platform を Sony PlayStation 5 に直す（英題に合わせる）/.test(t.btns[0])&&t.verify==='none','★「Platform を ○○ に直す」ボタン・確認は出さない');
+  ok(t.btns.length===1&&/Platform を Sony PlayStation 5 に直す（英題に合わせる）/.test(t.btns[0])&&t.verify==='none','★「Platform を ○○ に直す」ボタン・出品待ちに入れられない');
 }
 
 console.log('=== ③ 前の Platform（PS5）が残っていても、英題を PS3 に直したら Platform も PS3 ===');
@@ -85,7 +86,7 @@ console.log('=== ③ 前の Platform（PS5）が残っていても、英題を P
   console.log('   '+JSON.stringify({ title:t.title, plat:t.plat, game:t.game, warn:t.warn, btns:t.btns, verify:t.verify }));
   ok(t.plat==='Sony PlayStation 3'&&t.spec==='Sony PlayStation 3','★★★英題を PS5 → PS3 に直したら Platform も PS3 になる');
   ok(t.game==="JoJo's Bizarre Adventure All Star Battle",'Game Name も英題から作り直す');
-  ok(!t.warn&&!t.btns.length&&t.verify==='','★★食い違いが消えて「確認」を出せる');
+  ok(!t.warn&&!t.btns.length&&t.verify==='','★★食い違いが消えて出品待ちに入れられる');
   /* 「作る」を押し直しても同じ。 */
   await p.evaluate(()=>{ const r=dpRow(); r.specs.platform='Sony PlayStation 5'; csvSaveList(); dpMakeGo(); });
   await p.waitForTimeout(200);

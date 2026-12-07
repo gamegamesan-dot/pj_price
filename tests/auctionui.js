@@ -5,6 +5,7 @@
      期間（3・5・7・10日・初期値7日）・数量は1・売値と最低売値（ベストオファーの自動拒否）の欄は隠す・最低落札価格は付けない
    ・送り方・Item specifics・写真は固定価格と同じ
    ・確認の画面：形式・開始価格・即決価格・期間・終わる日時（日本時間）
+     → 8.190 から1品ごとの確認はやめた。同じものを ⑤ 出品待ちのカードの詳細に出す
    ・出品リスト：「オークション（終わる …）」「落札」「終了・未落札」の印と絞り込み（GET /direct/auc）
    **「出品する」は押さない**（/direct/add は呼ばない）。pj-sync への通信はすべて作り物。 */
 const { harness } = require('./lib');
@@ -88,18 +89,18 @@ console.log('=== ③ 即決価格が eBay の決まりに合わないとき ==='
   const start=await p.evaluate(()=>+$('dpAucStart').value);
   await p.fill('#dpAucStart','20'); await p.dispatchEvent('#dpAucStart','change');
   await p.fill('#dpBin','25'); await p.dispatchEvent('#dpBin','change');
-  const t=await p.evaluate(()=>({ warn:($('dpEdit').querySelector('.warn')||{}).textContent||'', v:$('dpVerify').style.display, min:$('dpEdit').textContent }));
+  const t=await p.evaluate(()=>({ warn:($('dpEdit').querySelector('.warn')||{}).textContent||'', ng:$('dpVerify').getAttribute('data-ng'), min:$('dpEdit').textContent }));
   console.log('   '+t.warn);
   ok(/即決価格は開始価格の30%増し（\$26\.00）以上/.test(t.warn),'★★★即決価格が開始価格の30%増しに届かないと画面で知らせる');
-  ok(t.v==='none','★★★「確認」を出さない（出品させない）');
+  ok(t.ng==='1','★★★出品待ちに入れられない（出品させない）');
   const n0=await p.evaluate(()=>window.__verify.length);
-  await p.evaluate(()=>dpVerifyGo());
-  ok((await p.evaluate(()=>window.__verify.length))===n0&&/30%増し/.test(await p.evaluate(()=>$('dpConfirm').textContent)),'押しても確かめに送らない');
+  await p.evaluate(()=>{ $('dpVerify').click(); });
+  ok((await p.evaluate(()=>window.__verify.length))===n0&&/30%増し/.test(await p.evaluate(()=>$('dpConfirm').textContent))&&(await p.evaluate(()=>dpQueueRows().length))===0,'押しても待ちに入れない・その場で知らせる');
   await p.fill('#dpBin','26'); await p.dispatchEvent('#dpBin','change');
-  ok((await p.evaluate(()=>$('dpVerify').style.display))==='','ちょうど 30%増し（$26.00）なら出せる');
+  ok((await p.evaluate(()=>$('dpVerify').getAttribute('data-ng')))==='0','ちょうど 30%増し（$26.00）なら入れられる');
   await p.fill('#dpBin',''); await p.dispatchEvent('#dpBin','change');
-  const u=await p.evaluate(()=>({ bin:$('dpBin').value, ph:$('dpBin').placeholder, v:$('dpVerify').style.display, o:dpCols(dpRow()).BuyItNowPrice }));
-  ok(u.bin===''&&u.ph==='なし'&&u.v===''&&u.o==='','★即決価格は任意（空にすると付けない）');
+  const u=await p.evaluate(()=>({ bin:$('dpBin').value, ph:$('dpBin').placeholder, ng:$('dpVerify').getAttribute('data-ng'), o:dpCols(dpRow()).BuyItNowPrice }));
+  ok(u.bin===''&&u.ph==='なし'&&u.ng==='0'&&u.o==='','★即決価格は任意（空にすると付けない）');
   await p.fill('#dpAucStart',String(start)); await p.dispatchEvent('#dpAucStart','change');
   await p.fill('#dpBin','29.80'); await p.dispatchEvent('#dpBin','change');
   await p.selectOption('#dpDays','5');
@@ -108,22 +109,28 @@ console.log('=== ③ 即決価格が eBay の決まりに合わないとき ==='
   await p.fill('#dpAucStart','16.54'); await p.dispatchEvent('#dpAucStart','change');
 }
 
-console.log('=== ④ 確認の画面（形式・開始価格・即決価格・期間・終わる日時）===');
+console.log('=== ④ 出品待ちのカードの詳細（形式・開始価格・即決価格・期間・終わる日時）===');
 {
-  await p.evaluate(()=>dpVerifyGo());
+  await p.evaluate(()=>{ $('dpVerify').click(); $('dpQueue').querySelector('[data-dpqopen]').click(); });
+  const v0=await p.evaluate(()=>window.__verify.length);
+  await p.evaluate(()=>{ $('dpQDVerify').click(); });             // 任意の「eBay で確かめる」（出品はしない）
   await p.waitForTimeout(200);
-  const t=await p.evaluate(()=>({ b:window.__verify[window.__verify.length-1], html:$('dpConfirm').textContent, btn:!!$('dpQueueBtn') }));
+  const t=await p.evaluate(()=>({ b:window.__verify[window.__verify.length-1], html:$('dpQD').textContent, btn:dpQueueRows().length===1 }));
+  ok((await p.evaluate(()=>window.__verify.length))===v0+1,'確かめは押したときだけ');
   console.log('   '+JSON.stringify({ f:t.b.cols['*Format'], d:t.b.cols['*Duration'], s:t.b.cols['*StartPrice'], bin:t.b.cols.BuyItNowPrice, q:t.b.cols['*Quantity'], qty:t.b.qty }));
   console.log('   '+t.html.replace(/\s+/g,' ').slice(0,400));
   ok(t.b.cols['*Format']==='Auction'&&t.b.cols['*Duration']==='5'&&t.b.cols['*StartPrice']==='16.54'&&t.b.cols.BuyItNowPrice==='29.80'&&t.b.cols['*Quantity']==='1'&&t.b.qty===1,'★★確かめに送る：オークション・5日・開始価格 $16.54・即決価格 $29.80・数量1');
   ok(t.b.cols.ShippingProfileName&&t.b.pics.length===2,'送り方・写真は固定価格と同じ');
   ok(/形式 オークション/.test(t.html)&&/期間 5日/.test(t.html)&&/数量 1/.test(t.html),'★★★確認の画面に 形式・期間・数量');
   ok(/開始価格 \$16\.54/.test(t.html)&&/即決価格 \$29\.80/.test(t.html),'★★★開始価格・即決価格');
-  ok(/終わる日時（日本時間）12\/14（月）13:20 ごろ/.test(t.html),'★★★終わる日時（日本時間）');
-  ok(/日本語名：ジョジョ/.test(t.html)&&/英語タイトル：.*JoJo/.test(t.html),'日本語名と英語タイトルも出す');
-  ok(t.btn&&(await p.evaluate(()=>window.__add.length))===0,'★★★「出品待ちに入れる」は出すが押さない（/direct/add は呼ばない・8.188 出品はまとめて）');
+  ok(/終わる日時（日本時間）\d+\/\d+（.）\d+:\d+ ごろ/.test(t.html)&&/いま出品した場合/.test(t.html),'★★★終わる日時（日本時間・いま出品した場合）');
+  ok(/日本語名：ジョジョ/.test(t.html)&&/英題JoJo|JoJo/.test(t.html),'日本語名と英題も出す');
+  ok(t.btn&&(await p.evaluate(()=>window.__add.length))===0,'★★★出品待ちに入れるだけ（/direct/add は呼ばない・8.188 出品はまとめて）');
+  await p.evaluate(()=>pjLightClose());
   await p.selectOption('#dpDays','7');
-  ok((await p.evaluate(()=>$('dpConfirm').innerHTML))==='','期間を変えたら前の確認は使わない（もう一度「確認」）');
+  await p.evaluate(()=>{ $('dpQueue').querySelector('[data-dpqopen]').click(); });
+  ok(/期間 7日/.test(await p.evaluate(()=>$('dpQD').textContent)),'期間を変えたら詳細もいまの中身（7日）');
+  await p.evaluate(()=>pjLightClose());
 }
 
 console.log('=== ⑤ 固定価格に戻す ===');
@@ -131,9 +138,9 @@ console.log('=== ⑤ 固定価格に戻す ===');
   await p.selectOption('#dpFmt','fixed');
   const t=await p.evaluate(()=>{ const o=dpCols(dpRow()); return { price:!!$('dpPrice'), floor:!!$('dpFloor'), start:!!$('dpAucStart'), f:o['*Format'], d:o['*Duration'], q:o['*Quantity'], bo:o.BestOfferEnabled, bin:o.BuyItNowPrice }; });
   ok(t.price&&t.floor&&!t.start&&t.f==='FixedPrice'&&t.d==='GTC'&&String(t.q)==='3'&&t.bo==='1'&&!t.bin,'★固定価格に戻せば今までどおり（売値・最低売値・GTC・数量3・ベストオファー）');
-  await p.evaluate(()=>dpVerifyGo());
-  await p.waitForTimeout(200);
-  ok(/形式 固定価格・売値/.test(await p.evaluate(()=>$('dpConfirm').textContent)),'確認の画面に「形式 固定価格」');
+  await p.evaluate(()=>{ $('dpQueue').querySelector('[data-dpqopen]').click(); });
+  ok(/形式 固定価格・売値/.test(await p.evaluate(()=>$('dpQD').textContent)),'詳細に「形式 固定価格」');
+  await p.evaluate(()=>pjLightClose());
 }
 
 console.log('=== ⑥ 出品リストの印（オークション・落札・終了・未落札）===');

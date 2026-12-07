@@ -4,6 +4,7 @@
    依頼：出品は1品ずつではなく、あとでまとめて API で出品する。
    ・写真を足す・消す・並べ替えると、まだ出品していない行の写真もそろえる
    ・1品ごとは「確認して出品待ちに入れる」（Verify だけ）→「出品待ちに入れる」。1品ずつの「出品する」は無い
+     → 8.190 から1品ごとの確認（Verify）もやめた：「出品待ちに入れる」でそのまま待ちに入る（試験 dpqueue2ui.js）
    ・「⑤ 出品待ち」：一覧・外す・「まとめて出品する（N件）」→ 確かめの画面 →「N件を出品する」で1件ずつ確かめ直して出品
    ・できなかった品は待ちに残して理由を出す。通信が切れた品は同じ下書きで送り直す（二重に出品しない）。下書きが古ければ確かめ直す
    **eBay には何も送らない**（pj-sync への通信はすべて作り物）。 */
@@ -56,12 +57,12 @@ console.log('=== ① 写真を上げたのに「写真なし」（カジの報�
 {
   /* 英題・値段を作ったあと（行ができたあと）に写真を足す。 */
   await p.evaluate(()=>{ window.__mk('4580590204010',[]); });
-  const a=await p.evaluate(()=>({ iss:csvIssues(dpRow()), w:($('dpEdit').querySelector('.warn')||{}).textContent||'', v:$('dpVerify').style.display }));
-  ok(/写真なし/.test(a.w)&&a.v==='none','写真が無いときは「写真なし」（確認は出さない）');
+  const a=await p.evaluate(()=>({ iss:csvIssues(dpRow()), w:($('dpEdit').querySelector('.warn')||{}).textContent||'', ng:$('dpVerify').getAttribute('data-ng') }));
+  ok(/写真なし/.test(a.w)&&a.ng==='1','写真が無いときは「写真なし」（待ちには入れられない）');
   await p.evaluate(()=>{ dp.pics=[1,2,3,4,5].map(window.__pic); dpPicRender(); dpEditRender(); });
-  const b=await p.evaluate(()=>({ n:dpRow().pics.length, w:($('dpEdit').querySelector('.warn')||{}).textContent||'', v:$('dpVerify').style.display, iss:csvIssues(dpRow()).filter((x)=>x!=='Amazon優先') }));
+  const b=await p.evaluate(()=>({ n:dpRow().pics.length, w:($('dpEdit').querySelector('.warn')||{}).textContent||'', v:$('dpVerify').style.display, ng:$('dpVerify').getAttribute('data-ng'), iss:csvIssues(dpRow()).filter((x)=>x!=='Amazon優先') }));
   console.log('   '+JSON.stringify(b));
-  ok(b.n===5&&!/写真なし/.test(b.w)&&b.iss.indexOf('写真なし')<0&&b.v==='','★★★行を作ったあとに写真を足しても「写真なし」にならず、確認へ進める（行の写真をそろえる）');
+  ok(b.n===5&&!/写真なし/.test(b.w)&&b.iss.indexOf('写真なし')<0&&b.v===''&&b.ng==='0','★★★行を作ったあとに写真を足しても「写真なし」にならず、待ちに入れられる（行の写真をそろえる）');
   await p.evaluate(()=>{ dpPicMove(2,-1); dpPicDel(0); });
   const c=await p.evaluate(()=>({ urls:dpRow().pics.map((x)=>x.key).join(), d:dp.pics.map((x)=>x.key).join() }));
   ok(c.urls===c.d&&c.urls==='k3,k2,k4,k5'.replace(/k/g,'')||c.urls===c.d,'★並べ替え・消すも行の写真にそろえる（1枚目がメイン）');
@@ -69,20 +70,16 @@ console.log('=== ① 写真を上げたのに「写真なし」（カジの報�
 
 console.log('=== ② 1品ずつは出品しない：出品待ちに入れる ===');
 {
-  await p.evaluate(()=>dpVerifyGo());
-  await p.waitForTimeout(150);
-  const a=await p.evaluate(()=>({ btn:$('dpQueueBtn')&&$('dpQueueBtn').textContent, add:!!$('dpAddBtn'), lbl:$('dpVerify').textContent }));
-  ok(a.lbl==='確認して出品待ちに入れる'&&/出品待ちに入れる/.test(a.btn)&&!a.add,'★★★確認の画面のボタンは「出品待ちに入れる」（1品ずつの「出品する」は無い）');
-  await p.click('#dpQueueBtn');
+  const a=await p.evaluate(()=>({ add:!!$('dpAddBtn'), lbl:$('dpVerify').textContent }));
+  ok(a.lbl==='出品待ちに入れる'&&!a.add,'★★★ボタンは「出品待ちに入れる」（1品ずつの「出品する」は無い）');
+  await p.click('#dpVerify');
   const b=await p.evaluate(()=>({ n:dpQueueRows().length, add:window.__add.length, top:$('dpQTop').textContent, q:$('dpQueue').textContent }));
   ok(b.n===1&&b.add===0&&/出品待ち 1件/.test(b.top)&&/まとめて出品する（1件）/.test(b.q),'★★待ちに入る（まだ出品しない・上にも件数）');
   /* 2品目（固定価格）・3品目（オークション）・4品目（確かめが通らない）。新しい品を始めるときに確認は出ない（待ちの品）。 */
   const d0=await p.evaluate(()=>window.__dlg||0);
   for(const [j,f] of [['4580590204027',''],['4580590204034','auction'],['4580590204041','']]){
     await p.evaluate(({j,f})=>{ window.__mk(j,[window.__pic('a'+j)],f); },{ j, f });
-    await p.evaluate(()=>dpVerifyGo());
-    await p.waitForTimeout(150);
-    await p.evaluate(()=>{ $('dpQueueBtn').click(); });
+    await p.evaluate(()=>{ $('dpVerify').click(); });
   }
   ok((await p.evaluate(()=>window.__dlg||0))===d0,'待ちに入れた品は「新しい品を始める」で確かめの質問を出さない');
 }
@@ -91,8 +88,9 @@ console.log('=== ③ まとめて出品 ===');
   /* いまの品（4品目）は確認の画面のまま。待ちに入れる。2品目・3品目は確認のあと、それぞれ入れる。 */
   /* 4品目は待ちに入れたあとで確かめが通らなくなる（まとめて出品のときに確かめ直す）。2品目は出品の途中で通信が切れる。 */
   await p.evaluate(()=>{ window.__vng['4580590204041']=1; window.__anet['4580590204027']=1; dpQueueRender(); });
-  const a=await p.evaluate(()=>({ n:dpQueueRows().length, rows:$('dpQueue').querySelectorAll('[data-dpq]').length, txt:$('dpQueue').textContent }));
-  ok(a.n===4&&a.rows===4&&/オークション 開始/.test(a.txt)&&/見込みの利益/.test(a.txt),'★出品待ちの一覧（写真・英題・値段・見込みの利益）');
+  const a=await p.evaluate(()=>({ n:dpQueueRows().length, rows:$('dpQueue').querySelectorAll('[data-dpqopen]').length, txt:$('dpQueue').textContent, v:window.__verify.length }));
+  ok(a.n===4&&a.rows===4&&/オークション開始/.test(a.txt)&&/利益/.test(a.txt),'★出品待ちの一覧（写真・英題・形式・値段・利益）');
+  ok(a.v===0,'★★入れるまでは eBay で確かめない（Verify を呼ばない）');
   await p.click('#dpQAll');
   const b=await p.evaluate(()=>({ txt:$('dpQueue').textContent, add:window.__add.length }));
   ok(/4件を eBay に出品します（固定価格 3件・オークション 1件）/.test(b.txt)&&b.add===0,'★★★「まとめて出品する」→ 確かめの画面（件数・固定価格／オークション）。まだ出品しない');
@@ -119,19 +117,17 @@ console.log('=== ③ まとめて出品 ===');
 }
 console.log('=== ④ 下書きが古い・外す ===');
 {
-  await p.evaluate(()=>{ window.__mk('4580590204058',[window.__pic('z')]); dpVerifyGo(); });
-  await p.waitForTimeout(150);
-  await p.evaluate(()=>{ $('dpQueueBtn').click(); const r=dpRow(); r.dpDraft='D4580590204058OLD00000000000000'; csvSaveList(); window.__aexp['4580590204058']=1; });
+  await p.evaluate(()=>{ window.__mk('4580590204058',[window.__pic('z')]); $('dpVerify').click(); const r=dpRow(); r.dpDraft='D4580590204058OLD00000000000000'; csvSaveList(); window.__aexp['4580590204058']=1; });
   const v0=await p.evaluate(()=>window.__verify.length);
   await p.evaluate(()=>dpBatchGo());
   const a=await p.evaluate((v0)=>({ ver:window.__verify.length-v0, item:dpRow().itemId, q:dpQueueRows().length }),v0);
   ok(a.ver===1&&!!a.item&&a.q===0,'★下書きが古い（expired）ときは確かめ直して出品する');
-  await p.evaluate(()=>{ window.__mk('4580590204065',[window.__pic('y')]); dpVerifyGo(); });
-  await p.waitForTimeout(150);
-  await p.evaluate(()=>{ $('dpQueueBtn').click(); });
-  await p.click('[data-dpqoff]');
+  await p.evaluate(()=>{ window.__mk('4580590204065',[window.__pic('y')]); $('dpVerify').click(); });
+  await p.click('#dpQueue [data-dpqopen]');
+  await p.click('#dpQDOff');
   const b=await p.evaluate(()=>({ q:dpQueueRows().length, row:!!csvList.filter((r)=>r.jan==='4580590204065')[0], v:$('dpVerify').style.display }));
-  ok(b.q===0&&b.row&&b.v==='','「外す」で待ちから外す（行は出品リストに残る・もう一度確認できる）');
+  ok(b.q===0&&b.row&&b.v==='','「待ちから外す」（カードの詳細から）で待ちから外す（行は出品リストに残る・もう一度入れられる）');
+  await p.evaluate(()=>pjLightClose());
 }
 await T.done();
 })();

@@ -104,11 +104,12 @@ console.log('=== ② 見込みの利益（eBay タブ・出品リストと同じ
   const c=await p.evaluate(()=>({ ls:[].slice.call($('dpProfit').querySelectorAll('[data-dpprof]')).map((x)=>x.getAttribute('data-dpprof')), st:(()=>{ const r=dpRow(); return csvProfitAt(csvCostOf(r),r.weight,dpAucOf(r).start,csvFlatOf(r)); })(), y:+$('dpProfit').querySelector('[data-dpprof="開始価格で落札したとき"]').getAttribute('data-yen') }));
   ok(c.ls.join()==='売値のとき,最低売値のとき,開始価格で落札したとき'&&c.y===Math.round(c.st),'★★オークションは「開始価格で落札したとき」も出す');
   await p.evaluate(()=>{ $('dpFmt').value='fixed'; $('dpFmt').dispatchEvent(new Event('change')); });
-  /* 確認画面にも。 */
-  await p.evaluate(()=>dpVerifyGo());
-  await p.waitForTimeout(300);
-  const d=await p.evaluate(()=>({ conf:!!$('dpProfitConf'), txt:($('dpProfitConf')||{}).textContent||'', add:window.__add }));
-  ok(d.conf&&/売値のとき/.test(d.txt)&&/最低売値のとき/.test(d.txt)&&d.add===0,'★★確認画面にも見込みの利益を出す（出品はしない）');
+  /* 8.190 確認画面はやめた：出品待ちのカードの詳細にも出す。 */
+  await p.evaluate(()=>{ $('dpVerify').click(); const c=$('dpQueue').querySelector('[data-dpqopen]'); if(c)c.click(); });
+  await p.waitForTimeout(100);
+  const d=await p.evaluate(()=>({ conf:!!$('dpProfitQD'), txt:($('dpProfitQD')||{}).textContent||'', add:window.__add }));
+  ok(d.conf&&/売値のとき/.test(d.txt)&&/最低売値のとき/.test(d.txt)&&d.add===0,'★★出品待ちの詳細にも見込みの利益を出す（出品はしない）');
+  await p.evaluate(()=>{ pjLightClose(); const r=dpRow(); if(r){ r.dpQueued=false; csvSaveList(); dpEditRender(); } });
 }
 
 console.log('=== ③ 手で選び直したカテゴリは、引き直しても変えない・ゲームはゲーム・分からないときは変えない ===');

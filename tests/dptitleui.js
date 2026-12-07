@@ -135,12 +135,14 @@ console.log('=== ④ 作る → 確認（日本語名と英語タイトルの両
   ok(r.en===(await st()).ten&&(await st()).titles===n0,'行の英題は上の欄のまま（作り直しで API を呼び直さない）');
   ok(r.ja==='ジョジョの奇妙な冒険 オールスターバトル(通常版) - PS3'&&/^D-B00BHAF688-N-/.test(r.sku),'行は新しい品（SKU は D-<ASIN>-N-…）');
   ok(!!r.plat&&/JoJo/.test(r.gn||''),'英題の API の結果（機種・ゲーム名）を行に移す（Item specifics 用）');
-  await p.evaluate(()=>dpVerifyGo());
+  /* 8.190 確認の画面はやめた：出品待ちのカードの詳細に日本語名と英題。確かめに送る中身は詳細の「eBay で確かめる」で見る。 */
+  await p.evaluate(()=>{ $('dpVerify').click(); $('dpQueue').querySelector('[data-dpqopen]').click(); $('dpQDVerify').click(); });
   await settle();
-  const c=await p.evaluate(()=>({ html:$('dpConfirm').textContent, add:window.__add.length, v:window.__verify.length, body:window.__verify[window.__verify.length-1] }));
-  ok(/日本語名：ジョジョの奇妙な冒険 オールスターバトル\(通常版\) - PS3/.test(c.html)&&/英語タイトル：.*JoJo's Bizarre Adventure All Star Battle/.test(c.html),'★★★「確認」の画面に日本語名と英語タイトルの両方');
+  const c=await p.evaluate(()=>({ html:$('dpQD').textContent, add:window.__add.length, v:window.__verify.length, body:window.__verify[window.__verify.length-1] }));
+  ok(/日本語名：ジョジョの奇妙な冒険 オールスターバトル\(通常版\) - PS3/.test(c.html)&&/英題.*JoJo's Bizarre Adventure All Star Battle/.test(c.html),'★★★出品待ちの詳細に日本語名と英題');
   ok(c.v===1&&c.body.cols['*Title']===r.en&&c.body.title_ja===r.ja,'確かめに送る英題・日本語名');
-  ok(c.add===0&&/まだ出品していません/.test(c.html),'★★★「出品する」は押さない（/direct/add は呼ばない）');
+  ok(c.add===0,'★★★「出品する」は押さない（/direct/add は呼ばない）');
+  await p.evaluate(()=>{ pjLightClose(); const r=dpRow(); r.dpQueued=false; csvSaveList(); dpEditRender(); });
 }
 
 console.log('=== ⑤ 英語タイトルを手で直せる ===');
