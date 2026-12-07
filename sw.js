@@ -1,5 +1,5 @@
 // バージョンを変えるとキャッシュが更新されます
-const V = 'pj-pricing-v433';
+const V = 'pj-pricing-v434';
 const ASSETS = [
   './',
   './index.html',
@@ -58,7 +58,11 @@ const ASSETS = [
      アプリ全体が入らなくなるのを避ける）
    ・内容は版で固定されているので、取れたらキャッシュ優先で返す */
 const EXTRA = [
-  'https://cdn.jsdelivr.net/npm/@zxing/browser@0.2.1/umd/zxing-browser.min.js'
+  'https://cdn.jsdelivr.net/npm/@zxing/browser@0.2.1/umd/zxing-browser.min.js',
+  /* 8.182 写真の背景を白にする部品（onnxruntime-web・MIT）の小さいファイル。本体の .wasm（約11MB）と
+     モデルは、画面が自分の控え（pj-bg-v1）に入れる（使う人だけが取る）。 */
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.wasm.min.js',
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort-wasm-simd-threaded.mjs'
 ];
 
 /* 先読みは必ずサーバーから取り直す（cache:'reload'）。
@@ -75,10 +79,13 @@ self.addEventListener('install', e => {
       .catch(() => {})))));
 });
 
+/* 8.182 写真の背景を白にするモデル・部品の控え（画面が自分で入れる）。版を上げても消さない
+   （約16MB を毎回取り直さない）。中身は版を固定した URL だけなので古くならない。 */
+const KEEP = /^pj-bg-/;
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k))))
+      .then(ks => Promise.all(ks.filter(k => k !== V && !KEEP.test(k)).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
       /* 開いたままの画面に知らせる。clients.claim() はSWを引き継ぐだけで、
          画面のHTMLは古いまま残る（ホーム画面アプリでは特に起きやすい）。 */
@@ -117,6 +124,8 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (new URL(e.request.url).origin !== self.location.origin) return;
+  /* 8.182 切り抜きのモデルは画面が自分の控え（pj-bg-v1）で扱う。ここでは素通り（二重に控えない）。 */
+  if (/\/models\//.test(new URL(e.request.url).pathname)) return;
   /* 画面そのもの（HTML）は、ブラウザのHTTPキャッシュを通さずに取り直す。
      通してしまうと古いHTMLが返り、SWだけ新しい状態になることがある。 */
   const doc = e.request.mode === 'navigate' || e.request.destination === 'document';

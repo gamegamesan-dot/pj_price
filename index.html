@@ -873,6 +873,22 @@ body.staff #syncOnHandFix{display:none !important}
         <span class="note2" style="margin:0"><span id="dpPicCount">0</span>/12枚</span>
       </div>
       <input type="file" id="dpPicFile" accept="image/*" multiple style="display:none">
+      <!-- 8.182 写真をカメラで撮って、背景を白にしてから使う（⚙ dpBgWhiteOn が入のときだけ出す・既定 切）。 -->
+      <div id="dpBgArea" style="display:none">
+        <button class="btn" id="dpShotBtn" style="width:100%;padding:11px 4px;margin-top:6px">📸 写真を撮る（背景を白に）</button>
+        <input type="file" id="dpShotFile" accept="image/*" capture="environment" style="display:none">
+        <div id="dpShotBox" style="display:none;margin-top:6px;border:1px solid var(--line);border-radius:6px;padding:6px">
+          <video id="dpShotVideo" playsinline muted autoplay style="width:100%;max-height:60vh;background:#000;border-radius:4px;display:block"></video>
+          <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
+            <button class="btn primary" id="dpShotTake" style="flex:2;padding:14px 4px;font-size:16px">● 撮る</button>
+            <button class="btn" id="dpShotClose" style="flex:1;padding:14px 4px">閉じる</button>
+          </div>
+          <div class="note2" id="dpShotNote" style="margin:4px 0 0"></div>
+          <button class="btn" id="dpShotNative" style="width:100%;padding:9px 4px;margin-top:4px;font-size:13px">端末のカメラで撮る（1枚ずつ・きれいに撮れる）</button>
+        </div>
+        <div id="dpBgBox"></div>
+        <div class="note2" id="dpBgNote"></div>
+      </div>
       <div id="dpPicBox"></div>
       <div class="note2" id="dpPicNote"></div>
       <div class="cfgsub">④ 英題・値段</div>
@@ -3191,6 +3207,9 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" style="margin-top:0">ふだんは使わないので隠しています。オンにすると出品CSVタブに「無在庫（新品・カタログ画像）で出す」の欄（①〜④とスコープの確認）が出ます。しくみは消していないので、いつでも戻せます。</div>
       <!-- 8.174 スマホから eBay に直接出品（既定 切）。pj-sync も読む（ADV_SUBCHK で送る）。 -->
       <div class="chk"><input type="checkbox" id="ebayDirectOn"><label for="ebayDirectOn" style="flex:1"><b>スマホから eBay に直接出品</b>（せどりすとを通さない・既定 切）</label></div>
+      <!-- 8.182 スマホで出品の写真の背景を白にする（既定 切・画面だけで動く）。 -->
+      <div class="chk"><input type="checkbox" id="dpBgWhiteOn"><label for="dpBgWhiteOn" style="flex:1"><b>背景を白にする</b>（スマホで出品の写真・既定 切）</label></div>
+      <div class="note2" style="margin-top:0">入にすると「スマホで出品」に「📸 写真を撮る（背景を白に）」が出ます。撮った写真ごとに、スマホの中で背景を切り抜いて白にし（外へは送りません）、商品の周りに少し余白を残した正方形（1600px）にそろえます。加工前と加工後を並べて、1枚ずつ「加工後を使う／元の写真を使う」を選べます。元の写真も画像サーバーに残します（中古品の状態の確認用）。切のあいだは今までどおりです。</div>
       <!-- 8.179 MW の小さい写真（長辺 300〜499px）を長辺 1000px に拡大して使う（既定 切・pj-sync も読む）。 -->
       <div class="chk"><input type="checkbox" id="mwPicUpOn"><label for="mwPicUpOn" style="flex:1"><b>MWの小さい写真を拡大して使う</b>（既定 切）</label></div>
       <div class="note2" style="margin-top:0">入にすると、MW の写真を取り込むとき、長辺が 300〜499px の写真を長辺 1000px に拡大して使います（300px 未満は今までどおり外します）。拡大した写真を使った行には「拡大」の印が付き、出品リストの絞り込みで探せます。切のあいだは今までどおりです。</div>
@@ -4438,6 +4457,8 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 'subCardBold',
                 /* 8.174 スマホから eBay に直接出品（既定 切・pj-sync も読む）。 */
                 'ebayDirectOn',
+                /* 8.182 スマホで出品の写真の背景を白にする（既定 切・画面だけで使う。端末どうしでそろえるために送る）。 */
+                'dpBgWhiteOn',
                 /* 8.176 手動追加の MW の品を配信候補に含める（既定 切・pj-sync も読む）。 */
                 'mwManualOn'];
 /* 8.179 MW の種類ごとの既定カテゴリ（端末と pj-sync に控える）。 */
@@ -10026,7 +10047,8 @@ function dpShow(){
   var box=$('dpBox'); if(!box||!dp)return;
   var on=dpOn();
   box.style.display=on?'':'none';
-  if(!on){ try{ if(dpCam&&dpCam.on)dpCamStop(); }catch(e){} return; }
+  if(!on){ try{ if(dpCam&&dpCam.on)dpCamStop(); }catch(e){} try{ dpShotStop(); }catch(e){} return; }
+  try{ dpBgShow(); }catch(e){}
   if(!dpLoaded){ dpLoaded=true; dpCatOpts(''); dpLoad(); try{ dpSrvCheck(); }catch(e){}
     /* 8.180 前の版で作った行は、行の英題を上の欄に写す。 */
     try{ var r0=dpRow(); if(!$('dpTen').value&&r0&&r0.titleEn){ $('dpTen').value=r0.titleEn; dpTenShow(); } }catch(e){} }
@@ -10102,6 +10124,7 @@ function dpJanSet(code){
   return true;
 }
 function dpClearItem(){
+  try{ dpBgClear(); }catch(e){}       // 8.182 前の品の加工待ちの写真も消す
   dp.rowId=''; dp.pics=[]; dp.title=null; dp.lookedJan='';
   ['dpName','dpCost','dpGram','dpTen'].forEach(function(id){ if($(id))$(id).value=''; });
   if($('dpQty'))$('dpQty').value='1';
@@ -10333,7 +10356,10 @@ function dpPicRender(){
         +'<img src="'+esc(String(p.url||''))+'" alt="" style="width:96px;height:96px;object-fit:cover;display:block;margin:0 auto">'
         +'<div class="note2" style="margin:2px 0;font-size:11px">'
         +(i===0?'<b style="color:var(--good)">1 メイン</b>':String(i+1))
-        +(small?'<br><b style="color:var(--bad)">長辺 '+lg+'px</b>':'')+'</div>'
+        +(small?'<br><b style="color:var(--bad)">長辺 '+lg+'px</b>':'')
+        /* 8.182 背景を白にした写真・明るさ補正の写真・元の写真へのリンク。 */
+        +(p.bg==='cut'?'<br><span style="color:#2f6fb0">背景を白</span>':(p.bg==='light'?'<br><span style="color:#2f6fb0">明るさ補正</span>':''))
+        +((p.orig&&p.orig.url&&p.orig.url!==p.url)?(' <a href="'+esc(String(p.orig.url))+'" target="_blank" rel="noopener">元</a>'):'')+'</div>'
         +'<div style="display:flex;gap:2px;justify-content:center">'
         +'<button class="btn" '+btn+' aria-label="前へ"'+(i===0?' disabled':'')+' onclick="dpPicMove('+i+',-1);return false">←</button>'
         +'<button class="btn" '+btn+' aria-label="消す" onclick="dpPicDel('+i+');return false">×</button>'
@@ -10352,11 +10378,17 @@ function dpPicDel(i){
   var p=dp.pics.splice(i,1)[0];
   /* まだ出品していない写真だけ画像サーバーから消す（出品に使った写真は残す）。 */
   var r=dpRow();
-  if(p&&p.key&&!(r&&String(r.itemId||'').trim()))csvPicDelete(p.key);
+  if(p&&p.key&&!(r&&String(r.itemId||'').trim())){
+    csvPicDelete(p.key);
+    /* 8.182 元の写真（加工前）も一緒に消す（出品していない写真だけ）。 */
+    if(p.orig&&p.orig.key&&p.orig.key!==p.key)csvPicDelete(p.orig.key);
+  }
   dpChanged(); dpPicRender(); dpSave();
 }
-function dpPicAdd(files){
+function dpPicAdd(files,raw){
   if(!files||!files.length)return Promise.resolve();
+  /* 8.182 ⚙「背景を白にする」が入なら、選んだ写真も加工の欄に入れる（加工前と加工後を見てから上げる）。 */
+  if(!raw&&dpBgOn())return dpBgQueue(files);
   if(dp.picBusy){ dpPicNote('いま写真を上げています。終わってからもう一度選んでください。',1); return Promise.resolve(); }
   if(!csvImgBase()||!csvImgToken()){ dpPicNote('⚙の「画像サーバーURL」と「アップロードトークン」を入れてください。',1); return Promise.resolve(); }
   var room=DP_PICS_MAX-dp.pics.length;
@@ -10425,6 +10457,8 @@ function dpBuildRow(){
   base.wRaw=gram; base.rank=+L.rank||0; base.baseYen=dpAmzYen(code);
   base.boughtOn=String($('dpDate').value||'')||jstToday();
   base.pics=dp.pics.map(function(p){ return { url:p.url, key:p.key||'', w:+p.w||0, h:+p.h||0 }; });
+  /* 8.182 元の写真（加工前・画像サーバーに残したもの）。出品には使わない（中古品の状態の確認用）。 */
+  base.picsOrig=dp.pics.map(function(p){ return (p.orig&&p.orig.url)?{ url:p.orig.url, key:p.orig.key||'', bg:p.bg||'' }:null; });
   var sp=base.specs=base.specs||{};
   if(!r){
     sp.scale=csvScaleFrom(name); sp.height=csvHeightFrom(name);
@@ -10795,6 +10829,7 @@ function dpReset(){
   var r=dpRow();
   if(dp.pics.length&&!(r&&String(r.itemId||'').trim())
      &&!confirm('入力と写真を空にします。出品していない行は出品リストに残ります。よいですか？'))return;
+  try{ dpBgClear(); }catch(e){}
   dp={ jan:'', look:null, rowId:'', pics:[], draft:null, ver:null, busy:false, picBusy:false };
   ['dpJan','dpName','dpCost','dpGram','dpTen'].forEach(function(id){ $(id).value=''; });
   $('dpQty').value='1'; $('dpCond').value='N'; $('dpDate').value=jstToday();
@@ -11009,6 +11044,496 @@ $('dpCat').addEventListener('change',function(){
 $('dpMake').onclick=dpMakeGo;
 $('dpVerify').onclick=dpVerifyGo;
 $('dpReset').onclick=dpReset;
+/* ===== 8.182（カジの依頼）写真をカメラで撮って、背景を白にしてから使う（⚙ dpBgWhiteOn・既定 切）=====
+   ・「📸 写真を撮る」：画面の中に背面カメラの映像 →「● 撮る」で続けて何枚も撮れる（閉じるまで）。
+     画面のカメラが使えない・解像度が低いときは「端末のカメラで撮る」（1枚ずつ・capture）
+   ・撮った写真ごとに、**スマホの中で**背景を切り抜いて白（#FFFFFF）にし、商品の周りに少し余白を残した
+     正方形（1600px）にそろえる。外部の API には送らない
+       切り抜き：U²-Netp（u2netp・Apache License 2.0・xuebinqin/U-2-Net。ONNX は rembg の配布物）を
+                 onnxruntime-web 1.20.1（MIT・jsdelivr・版を固定）の WebAssembly で動かす
+       モデル（./models/u2netp.onnx・約4.4MB）と ORT の本体（.wasm・約11MB）は、初回だけ取って
+       端末の控え（Cache Storage「pj-bg-v1」）に入れる。2回目からは控えから読む（版を変えても消さない）
+   ・加工前と加工後を並べ、1枚ずつ「加工後を使う／元の写真を使う」を選ぶ。やり方は
+     「背景を白（切り抜き）」と「明るさと白の補正だけ（切り抜きなし）」から選び直せる。失敗したら元の写真に戻る
+   ・透明なパッケージ・シュリンク・反射で切り抜きが崩れていそうなとき（輪郭がぼやける・光の反射が多い・
+     端まで残る・かけらが多い）は「元の写真か明るさ補正をおすすめします」と出し、元の写真を選んでおく
+   ・選んだ写真を今までどおり pj-img（R2）に上げて出品に使う。元の写真（長辺 2400px まで）も R2 に残す
+     （中古品の状態の確認用・出品には使わない・行の picsOrig に控える）
+   ・1枚ごとの処理時間を出す（初回はモデルの読み込みの時間も別に出す） */
+var DP_BG_ORT='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
+var DP_BG_ORT_JS=DP_BG_ORT+'ort.wasm.min.js';
+var DP_BG_ORT_WASM=DP_BG_ORT+'ort-wasm-simd-threaded.wasm';
+var DP_BG_MODEL='./models/u2netp.onnx';
+var DP_BG_MODEL_NAME='U²-Netp（u2netp・Apache License 2.0）';
+var DP_BG_CACHE='pj-bg-v1';
+var DP_BG_IN=320;          // モデルの入力（320×320）
+var DP_BG_SIDE=1600;       // 仕上がりの正方形
+var DP_BG_PAD=0.07;        // 商品の周りの余白（1辺の 7%）
+var DP_BG_WORK=2400;       // 切り抜きに使う元の写真の長辺の上限
+var DP_ORIG_LONG=2400;     // 元の写真を残すときの長辺の上限
+var dpBg={ items:[], busy:false, m:null, loadMs:0, from:'', up:false };
+function dpBgOn(){ var el=$('dpBgWhiteOn'); return !!(el&&el.checked)&&dpOn(); }
+function dpBgShow(){
+  var a=$('dpBgArea'); if(!a)return;
+  var on=dpBgOn();
+  a.style.display=on?'':'none';
+  if(!on){ try{ dpShotStop(); }catch(e){} }
+  dpBgRender();
+}
+function dpBgNote(t,bad){ var el=$('dpBgNote'); if(!el)return; el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
+function dpBgClear(){
+  dpBg.items.forEach(function(it){ try{ URL.revokeObjectURL(it.srcURL); }catch(e){} try{ if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){} });
+  dpBg.items=[]; dpBgRender(); dpBgNote('');
+}
+/* ---- 端末の控え（Cache Storage）。無い端末（file:・プライベートなど）は毎回取る ---- */
+function dpBgBytes(url){
+  var C=null;
+  var open=(typeof caches!=='undefined'&&caches&&caches.open)
+    ?Promise.resolve().then(function(){ return caches.open(DP_BG_CACHE); })['catch'](function(){ return null; })
+    :Promise.resolve(null);
+  return open.then(function(c){
+    C=c;
+    return c?c.match(url)['catch'](function(){ return null; }):null;
+  }).then(function(hit){
+    if(hit)return hit.arrayBuffer().then(function(b){ return { buf:b, from:'cache' }; });
+    return fetch(url,{ mode:'cors' }).then(function(res){
+      if(!res.ok)throw new Error('HTTP '+res.status+'（'+url.split('/').pop()+'）');
+      var copy=res.clone();
+      return res.arrayBuffer().then(function(b){
+        var put=C?C.put(url,copy)['catch'](function(){}):Promise.resolve();
+        return put.then(function(){ return { buf:b, from:'net' }; });
+      });
+    });
+  });
+}
+/* ORT の JS（約50KB）と読み込み役の .mjs（約25KB）は jsdelivr の URL のまま読む
+   （sw.js の EXTRA に入れてあるので、2回目からは SW の控えから返る）。 */
+function dpBgOrtLoad(){
+  if(window.ort&&window.ort.InferenceSession)return Promise.resolve(window.ort);
+  return Promise.resolve(DP_BG_ORT_JS).then(function(src){ return new Promise(function(res,rej){
+    var sc=document.createElement('script');
+    sc.src=src; sc.async=true; sc.crossOrigin='anonymous';
+    sc.onload=function(){ window.ort?res(window.ort):rej(new Error('切り抜きの部品（onnxruntime-web）を読めませんでした')); };
+    sc.onerror=function(){ rej(new Error('切り抜きの部品（onnxruntime-web）を取れませんでした（通信を確かめてください）')); };
+    document.head.appendChild(sc);
+  }); });
+}
+/* モデルを1回だけ用意する（ORT・.wasm・モデル）。返り：{ ort, sess, ms, from } */
+function dpBgModel(){
+  if(dpBg.m)return dpBg.m;
+  var t0=Date.now();
+  dpBg.m=dpBgOrtLoad().then(function(ort){
+    return Promise.all([dpBgBytes(DP_BG_ORT_WASM),dpBgBytes(DP_BG_MODEL)]).then(function(x){
+      try{
+        ort.env.wasm.numThreads=1;            // GitHub Pages は SharedArrayBuffer を使えない
+        ort.env.wasm.proxy=false;
+        ort.env.wasm.wasmPaths=DP_BG_ORT;     // 読み込み役（.mjs）の場所
+        ort.env.wasm.wasmBinary=x[0].buf;     // 本体（.wasm・約11MB）は端末の控えから渡す（2回目からは通信しない）
+      }catch(e){}
+      return ort.InferenceSession.create(new Uint8Array(x[1].buf),{ executionProviders:['wasm'], graphOptimizationLevel:'all' })
+        .then(function(sess){
+          var from=(x[0].from==='cache'&&x[1].from==='cache')?'cache':'net';
+          dpBg.loadMs=Date.now()-t0; dpBg.from=from;
+          return { ort:ort, sess:sess, ms:dpBg.loadMs, from:from };
+        });
+    });
+  })['catch'](function(e){ dpBg.m=null; throw e; });
+  return dpBg.m;
+}
+function dpCv(w,h){ var c=document.createElement('canvas'); c.width=w; c.height=h; return c; }
+function dpCvBlob(cv,q){
+  return new Promise(function(res,rej){ cv.toBlob(function(b){ b?res(b):rej(new Error('書き出せませんでした')); },'image/jpeg',q||0.92); });
+}
+/* 写真を読む（向きをそろえ、長辺 lim まで縮める）。返り：{ cv, w, h } */
+function dpBgLoad(blob,lim){
+  var p=(typeof createImageBitmap==='function')
+    ?createImageBitmap(blob,{ imageOrientation:'from-image' })
+    :picSqLoad(blob).then(function(L){ return L.img; });
+  return p.then(function(bm){
+    var w=bm.width||bm.naturalWidth, h=bm.height||bm.naturalHeight, k=Math.min(1,lim/Math.max(w,h));
+    var W=Math.max(1,Math.round(w*k)), H=Math.max(1,Math.round(h*k));
+    var cv=dpCv(W,H), g=cv.getContext('2d');
+    g.imageSmoothingEnabled=true; g.imageSmoothingQuality='high';
+    g.drawImage(bm,0,0,W,H);
+    try{ if(bm.close)bm.close(); }catch(e){}
+    return { cv:cv, w:W, h:H };
+  });
+}
+/* モデルで前景の濃さ（0〜1・320×320）を出す。rembg と同じ前処理（最大値で割る → 平均と標準偏差）。 */
+function dpBgMask(M,cv){
+  var S=DP_BG_IN, c=dpCv(S,S), g=c.getContext('2d');
+  g.imageSmoothingEnabled=true; g.imageSmoothingQuality='high';
+  g.drawImage(cv,0,0,S,S);
+  var d=g.getImageData(0,0,S,S).data, n=S*S, mx=1, i;
+  for(i=0;i<n;i++){ var q=i*4; if(d[q]>mx)mx=d[q]; if(d[q+1]>mx)mx=d[q+1]; if(d[q+2]>mx)mx=d[q+2]; }
+  var f=new Float32Array(3*n);
+  for(i=0;i<n;i++){ var o=i*4;
+    f[i]=(d[o]/mx-0.485)/0.229; f[n+i]=(d[o+1]/mx-0.456)/0.224; f[2*n+i]=(d[o+2]/mx-0.406)/0.225; }
+  var feeds={}; feeds[M.sess.inputNames[0]]=new M.ort.Tensor('float32',f,[1,3,S,S]);
+  return M.sess.run(feeds).then(function(out){
+    var a=out[M.sess.outputNames[0]].data, lo=Infinity, hi=-Infinity, m=new Float32Array(n);
+    for(i=0;i<n;i++){ if(a[i]<lo)lo=a[i]; if(a[i]>hi)hi=a[i]; }
+    var r=(hi-lo)||1;
+    for(i=0;i<n;i++)m[i]=(a[i]-lo)/r;
+    return m;
+  });
+}
+/* 商品だけを残す：前景のかたまりのうち、いちばん大きいかたまりと、それに近い・真ん中にあるかたまりだけ。
+   周りの小物（マグ・本など）は外す。返り：{ m（外した後の濃さ）, drop（外したかたまりの数）, parts（残したかたまりの数） } */
+function dpBgKeep(m){
+  var S=DP_BG_IN, n=S*S, lab=new Int32Array(n), comps=[], i;
+  for(i=0;i<n;i++){
+    if(m[i]<=0.5||lab[i])continue;
+    var id=comps.length+1, st=[i], c={ id:id, area:0, x0:S, y0:S, x1:-1, y1:-1, sx:0, sy:0 };
+    lab[i]=id;
+    while(st.length){
+      var j=st.pop(), x=j%S, y=(j/S)|0;
+      c.area++; c.sx+=x; c.sy+=y;
+      if(x<c.x0)c.x0=x; if(x>c.x1)c.x1=x; if(y<c.y0)c.y0=y; if(y>c.y1)c.y1=y;
+      if(x>0&&!lab[j-1]&&m[j-1]>0.5){ lab[j-1]=id; st.push(j-1); }
+      if(x<S-1&&!lab[j+1]&&m[j+1]>0.5){ lab[j+1]=id; st.push(j+1); }
+      if(y>0&&!lab[j-S]&&m[j-S]>0.5){ lab[j-S]=id; st.push(j-S); }
+      if(y<S-1&&!lab[j+S]&&m[j+S]>0.5){ lab[j+S]=id; st.push(j+S); }
+    }
+    comps.push(c);
+  }
+  if(!comps.length)return { m:m, drop:0, parts:0 };
+  /* いちばん大きいかたまり（真ん中に近いほど少し有利）。 */
+  var score=function(c){ var cx=c.sx/c.area/S-0.5, cy=c.sy/c.area/S-0.5; return c.area*(1.2-Math.min(1,Math.sqrt(cx*cx+cy*cy))); };
+  var L=comps.reduce(function(a,b){ return score(b)>score(a)?b:a; });
+  var g=Math.round(S*0.04);
+  var near=function(c){ return !(c.x0>L.x1+g||c.x1<L.x0-g||c.y0>L.y1+g||c.y1<L.y0-g); };
+  var keep=comps.filter(function(c){
+    if(c===L)return true;
+    if(c.area<Math.max(6,L.area*0.003))return near(c);                 // 小さなかけら：商品の近くだけ
+    var cx=c.sx/c.area/S, cy=c.sy/c.area/S;
+    return near(c)||(c.area>=L.area*0.2&&cx>0.3&&cx<0.7&&cy>0.3&&cy<0.7);
+  });
+  /* 残すかたまりの範囲（少し広げる）の外は 0 にする（外したかたまりのぼやけた縁も消す）。 */
+  var X0=S, Y0=S, X1=-1, Y1=-1;
+  keep.forEach(function(c){ X0=Math.min(X0,c.x0); Y0=Math.min(Y0,c.y0); X1=Math.max(X1,c.x1); Y1=Math.max(Y1,c.y1); });
+  X0=Math.max(0,X0-g); Y0=Math.max(0,Y0-g); X1=Math.min(S-1,X1+g); Y1=Math.min(S-1,Y1+g);
+  var ok={}; keep.forEach(function(c){ ok[c.id]=1; });
+  var out=new Float32Array(n);
+  for(i=0;i<n;i++){
+    var xx=i%S, yy=(i/S)|0;
+    if(xx<X0||xx>X1||yy<Y0||yy>Y1)continue;
+    if(lab[i]&&!ok[lab[i]])continue;
+    out[i]=m[i];
+  }
+  var areas=keep.map(function(c){ return c.area; }).sort(function(p,q){ return q-p; });
+  return { m:out, drop:comps.length-keep.length, parts:keep.length, second:areas.length>1?areas[1]/areas[0]:0 };
+}
+/* 切り抜きが崩れていそうかの目安（320×320 の濃さ・元の写真・dpBgKeep の結果）。返り：{ fail, warn:[文], fg, soft, border, glare, parts, second }
+   線は試験用の写真（ゲームの箱・フィギュア・シュリンク・透明なケース）で決めた：
+     glare（前景のうち、明るくて色の薄い所の割合）… 透明なケース 0.42／シュリンクの箱 0.13／ほか 0.06 以下 → 0.25
+     second（2番目に大きいかたまり÷いちばん大きいかたまり）… 周りの物が一緒に残ると 0.1 前後 → 0.08 */
+function dpBgJudge(m,cv,kp){
+  var S=DP_BG_IN, n=S*S, fg=0, soft=0, bd=0, bdN=0, i, x, y;
+  for(i=0;i<n;i++){ var v=m[i]; if(v>0.5)fg++; if(v>0.1&&v<0.9)soft++; }
+  for(x=0;x<S;x++){ [0,S-1].forEach(function(yy){ bdN++; if(m[yy*S+x]>0.5)bd++; }); }
+  for(y=1;y<S-1;y++){ [0,S-1].forEach(function(xx){ bdN++; if(m[y*S+xx]>0.5)bd++; }); }
+  /* かけら（80×80 に落として、前景のまとまりを数える。前景の 3% 以上のまとまりだけ）。 */
+  var G=80, k=S/G, grid=new Uint8Array(G*G), seen=new Uint8Array(G*G), parts=0, gfg=0;
+  for(y=0;y<G;y++)for(x=0;x<G;x++){ if(m[Math.floor(y*k+k/2)*S+Math.floor(x*k+k/2)]>0.5){ grid[y*G+x]=1; gfg++; } }
+  for(i=0;i<G*G;i++){
+    if(!grid[i]||seen[i])continue;
+    var st=[i], sz=0; seen[i]=1;
+    while(st.length){ var j=st.pop(); sz++; var jx=j%G, jy=(j/G)|0;
+      [[1,0],[-1,0],[0,1],[0,-1]].forEach(function(dd){ var nx=jx+dd[0], ny=jy+dd[1];
+        if(nx<0||ny<0||nx>=G||ny>=G)return; var t=ny*G+nx; if(grid[t]&&!seen[t]){ seen[t]=1; st.push(t); } }); }
+    if(sz>=Math.max(4,gfg*0.03))parts++;
+  }
+  /* 光の反射（前景の中の、明るくて色の薄い所）。透明なケース・シュリンクの映り込みで多い。 */
+  var g=dpCv(S,S).getContext('2d'); g.drawImage(cv,0,0,S,S);
+  var d=g.getImageData(0,0,S,S).data, hot=0;
+  for(i=0;i<n;i++){ if(m[i]>0.5){ var o=i*4, mx=Math.max(d[o],d[o+1],d[o+2]), mn=Math.min(d[o],d[o+1],d[o+2]);
+    if(mx>204&&(mx-mn)/mx<0.12)hot++; } }
+  var second=(kp&&kp.second)||0;
+  var r={ fg:fg/n, soft:fg?soft/fg:1, border:bd/bdN, glare:fg?hot/fg:0, parts:parts, second:second, warn:[], fail:'' };
+  if(r.fg<0.02)r.fail='商品を見つけられませんでした';
+  else{
+    if(r.fg>0.92)r.warn.push('背景と商品を見分けられませんでした');
+    if(r.soft>0.35)r.warn.push('輪郭がはっきりしません（透明なパッケージ・シュリンクなど）');
+    if(r.glare>0.25)r.warn.push('白っぽく光っている所が多い（透明なケース・シュリンク・反射など）');
+    if(r.border>0.3)r.warn.push('写真の端まで切り抜きが残っています');
+    if(r.parts>=3||second>=0.08)r.warn.push('周りの物や背景の一部が一緒に残っているかもしれません');
+  }
+  return r;
+}
+/* 濃さ（320×320）→ 元の写真の大きさの切り抜き（白の正方形・余白つき）。 */
+function dpBgCompose(cv,m){
+  var S=DP_BG_IN, W=cv.width, H=cv.height, n=S*S, i;
+  /* 元の大きさに広げてから、濃さをくっきりさせる（0.35〜0.65 を 0〜1 に）。広げる前にくっきりさせると段が出るので、あとで。 */
+  var mc=dpCv(S,S), mg=mc.getContext('2d'), id=mg.createImageData(S,S);
+  for(i=0;i<n;i++){ var o=i*4; id.data[o]=id.data[o+1]=id.data[o+2]=255; id.data[o+3]=Math.round(Math.max(0,Math.min(1,m[i]))*255); }
+  mg.putImageData(id,0,0);
+  var big=dpCv(W,H), bg=big.getContext('2d');
+  bg.imageSmoothingEnabled=true; bg.imageSmoothingQuality='high';
+  bg.drawImage(mc,0,0,W,H);
+  var bd=bg.getImageData(0,0,W,H), ba=bd.data, LUT=new Uint8ClampedArray(256);
+  for(i=0;i<256;i++)LUT[i]=Math.round(Math.max(0,Math.min(1,(i/255-0.35)/0.3))*255);
+  for(i=3;i<ba.length;i+=4)ba[i]=LUT[ba[i]];
+  bg.putImageData(bd,0,0);
+  /* 前景の範囲（濃さ 0.5 以上）。 */
+  var x0=S, y0=S, x1=-1, y1=-1, x, y;
+  for(y=0;y<S;y++)for(x=0;x<S;x++){ if(m[y*S+x]>0.5){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; } }
+  if(x1<0)return null;
+  var bx=x0*W/S, by=y0*H/S, bw=(x1-x0+1)*W/S, bh=(y1-y0+1)*H/S;
+  /* 商品だけ（濃さで透かす）。 */
+  var fgc=dpCv(W,H), fgg=fgc.getContext('2d');
+  fgg.drawImage(cv,0,0);
+  fgg.globalCompositeOperation='destination-in';
+  fgg.drawImage(big,0,0);
+  var out=dpCv(DP_BG_SIDE,DP_BG_SIDE), og=out.getContext('2d');
+  og.fillStyle='#FFFFFF'; og.fillRect(0,0,DP_BG_SIDE,DP_BG_SIDE);
+  og.imageSmoothingEnabled=true; og.imageSmoothingQuality='high';
+  var room=DP_BG_SIDE*(1-2*DP_BG_PAD), k=room/Math.max(bw,bh);
+  var dw=bw*k, dh=bh*k;
+  og.drawImage(fgc,bx,by,bw,bh,(DP_BG_SIDE-dw)/2,(DP_BG_SIDE-dh)/2,dw,dh);
+  return out;
+}
+/* 明るさと白の補正だけ（切り抜きなし）。写真の縁の色を白に近づけ、白い正方形に入れる。 */
+function dpBgLight(cv){
+  var W=cv.width, H=cv.height, g=cv.getContext('2d'), d=g.getImageData(0,0,W,H), a=d.data;
+  var R=[], G=[], B=[], step=Math.max(1,Math.round(Math.max(W,H)/400)), e=Math.max(2,Math.round(Math.min(W,H)*0.05)), x, y;
+  var take=function(xx,yy){ var o=(yy*W+xx)*4; R.push(a[o]); G.push(a[o+1]); B.push(a[o+2]); };
+  for(x=0;x<W;x+=step){ for(y=0;y<e;y+=step){ take(x,y); take(x,H-1-y); } }
+  for(y=e;y<H-e;y+=step){ for(x=0;x<e;x+=step){ take(x,y); take(W-1-x,y); } }
+  /* 白の基準は、縁のうち明るいほうの 15%（壁・紙など）。机の色に引っぱられない。 */
+  var idx=R.map(function(v,k){ return k; }).sort(function(p,q){ return (0.299*R[q]+0.587*G[q]+0.114*B[q])-(0.299*R[p]+0.587*G[p]+0.114*B[p]); });
+  var top=idx.slice(0,Math.max(1,Math.round(idx.length*0.15))), mR=0, mG=0, mB=0;
+  top.forEach(function(k){ mR+=R[k]; mG+=G[k]; mB+=B[k]; });
+  mR/=top.length; mG/=top.length; mB/=top.length;
+  var lum=0.299*mR+0.587*mG+0.114*mB, gR=1, gG=1, gB=1;
+  if(lum>=60){
+    var kk=Math.max(1,Math.min(1.6,245/lum));
+    var hi=Math.max(mR,mG,mB), lo=Math.max(1,Math.min(mR,mG,mB));
+    gR=gG=gB=kk;
+    if(hi/lo<=1.25){      // 基準がほぼ白・灰色なら色かぶりも直す（直しすぎない：色ごとの差は明るさの ±8% まで）
+      var cg=function(m){ return Math.max(kk*0.92,Math.min(kk*1.08,245/Math.max(1,m))); };
+      gR=cg(mR); gG=cg(mG); gB=cg(mB);
+    }                     // 色のついた背景は明るさだけ
+  }
+  for(var i=0;i<a.length;i+=4){ a[i]=Math.min(255,a[i]*gR); a[i+1]=Math.min(255,a[i+1]*gG); a[i+2]=Math.min(255,a[i+2]*gB); }
+  g.putImageData(d,0,0);
+  var out=dpCv(DP_BG_SIDE,DP_BG_SIDE), og=out.getContext('2d');
+  og.fillStyle='#FFFFFF'; og.fillRect(0,0,DP_BG_SIDE,DP_BG_SIDE);
+  og.imageSmoothingEnabled=true; og.imageSmoothingQuality='high';
+  var k=DP_BG_SIDE/Math.max(W,H), dw=W*k, dh=H*k;
+  og.drawImage(cv,(DP_BG_SIDE-dw)/2,(DP_BG_SIDE-dh)/2,dw,dh);
+  return { cv:out, gain:[gR,gG,gB], lum:lum };
+}
+/* 1枚を加工する。it.mode：cut（背景を白）／light（明るさと白の補正だけ）。 */
+function dpBgOne(it){
+  var t0=Date.now();
+  it.st='run'; it.err=''; it.warn=[]; dpBgRender();
+  var go=(it.mode==='light')
+    ?dpBgLoad(it.src,DP_BG_WORK).then(function(L){ return { cv:dpBgLight(L.cv).cv, warn:[] }; })
+    :dpBgModel().then(function(M){
+      var tm=Date.now();
+      return dpBgLoad(it.src,DP_BG_WORK).then(function(L){
+        return dpBgMask(M,L.cv).then(function(m0){
+          var k=dpBgKeep(m0), m=k.m;
+          var j=dpBgJudge(m,L.cv,k); j.drop=k.drop;
+          if(j.fail)throw new Error(j.fail);
+          var out=dpBgCompose(L.cv,m);
+          if(!out)throw new Error('商品を見つけられませんでした');
+          it.judge=j; it.cutMs=Date.now()-tm;
+          return { cv:out, warn:j.warn };
+        });
+      });
+    });
+  return go.then(function(r){
+    return dpCvBlob(r.cv,0.92).then(function(b){
+      if(it.outURL)try{ URL.revokeObjectURL(it.outURL); }catch(e){}
+      it.out=b; it.outURL=URL.createObjectURL(b); it.st='done'; it.ms=Date.now()-t0; it.warn=r.warn||[];
+      /* 崩れていそうなら元の写真を選んでおく（加工後に切り替えられる）。 */
+      it.pick=(it.warn.length&&it.mode==='cut')?'orig':'out';
+      dpBgRender();
+    });
+  })['catch'](function(e){
+    it.st='fail'; it.err=String((e&&e.message)||e).slice(0,160); it.pick='orig'; it.ms=Date.now()-t0;
+    dpBgRender();
+  });
+}
+function dpBgRun(){
+  if(dpBg.busy)return Promise.resolve();
+  var it=dpBg.items.filter(function(x){ return x.st==='wait'; })[0];
+  if(!it){ dpBgSay(); dpBgRender(); return Promise.resolve(); }   // 終わったら「選んだ写真を上げる」を押せるように描き直す
+  dpBg.busy=true;
+  if(it.mode==='cut'&&!dpBg.loadMs)dpBgNote('切り抜きのモデルを用意しています…（初回だけ約16MB を取って、この端末に控えます）');
+  return dpBgOne(it).then(function(){ dpBg.busy=false; return dpBgRun(); },function(){ dpBg.busy=false; return dpBgRun(); });
+}
+function dpBgSay(){
+  var done=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }), ms=done.filter(function(x){ return x.st==='done'; }).map(function(x){ return x.ms; });
+  if(!dpBg.items.length){ dpBgNote(''); return; }
+  dpBgNote(done.length+'/'+dpBg.items.length+'枚を加工しました'
+    +(ms.length?('（1枚あたり平均 '+(ms.reduce(function(p,q){ return p+q; },0)/ms.length/1000).toFixed(1)+'秒）'):'')
+    +(dpBg.loadMs?('・モデルの用意 '+(dpBg.loadMs/1000).toFixed(1)+'秒（'+(dpBg.from==='cache'?'この端末の控えから':'初回の取得')+'）'):'')
+    +'。使う写真を選んで「選んだ写真を上げる」を押してください。');
+}
+/* 撮った・選んだ写真を加工の欄に入れる。 */
+function dpBgQueue(files){
+  var room=DP_PICS_MAX-dp.pics.length-dpBg.items.length;
+  if(room<=0){ dpBgNote('写真は '+DP_PICS_MAX+'枚までです。',1); return Promise.resolve(); }
+  var list=[].slice.call(files).slice(0,room);
+  list.forEach(function(f){
+    dpBg.items.push({ id:'b'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), src:f, srcURL:URL.createObjectURL(f),
+      mode:'cut', st:'wait', out:null, outURL:'', ms:0, warn:[], err:'', pick:'out' });
+  });
+  if(files.length>list.length)dpBgNote((files.length-list.length)+'枚は '+DP_PICS_MAX+'枚を超えるので入れていません。',1);
+  dpBgRender();
+  return dpBgRun();
+}
+function dpBgRender(){
+  var box=$('dpBgBox'); if(!box)return;
+  if(!dpBg.items.length){ box.innerHTML=''; return; }
+  var st={ wait:'待っています', run:'加工しています…', done:'', fail:'' };
+  var h=dpBg.items.map(function(it,i){
+    var cap=it.mode==='light'?'明るさと白の補正':'背景を白';
+    var right=it.st==='done'?('<img src="'+esc(it.outURL)+'" alt="" style="width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border:1px solid var(--line)">')
+      :('<div style="width:100%;aspect-ratio:1;display:flex;align-items:center;justify-content:center;border:1px dashed var(--line);font-size:12px;text-align:center;padding:4px;box-sizing:border-box">'
+        +(it.st==='fail'?('<span style="color:var(--bad)">⚠ 加工できませんでした<br>'+esc(it.err)+'<br>元の写真を使います</span>'):esc(st[it.st]||''))+'</div>');
+    var pickOut=(it.pick==='out'&&it.st==='done');
+    return '<div data-dpbg="'+i+'" style="border:1px solid var(--line);border-radius:6px;padding:6px;margin-top:6px">'
+      +'<div style="display:flex;gap:6px">'
+      +'<div style="flex:1;text-align:center"><img src="'+esc(it.srcURL)+'" alt="" style="width:100%;aspect-ratio:1;object-fit:contain;background:#eee;border:1px solid var(--line)'+(pickOut?'':';outline:3px solid var(--good)')+'"><div class="note2" style="margin:2px 0">加工前（元の写真）</div></div>'
+      +'<div style="flex:1;text-align:center"><div style="'+(pickOut?'outline:3px solid var(--good)':'')+'">'+right+'</div><div class="note2" style="margin:2px 0">加工後（'+cap+'）'
+      +(it.st==='done'?('・'+(it.ms/1000).toFixed(1)+'秒'):'')+'</div></div></div>'
+      +(it.warn&&it.warn.length?('<div class="warn" style="margin-top:4px;font-size:12px">⚠ 切り抜きが崩れているかもしれません：'+it.warn.map(esc).join('・')
+        +'<br><b>元の写真か「明るさと白の補正だけ」をおすすめします</b>（元の写真を選んであります）</div>'):'')
+      +'<div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">'
+      +'<button class="btn'+(pickOut?' primary':'')+'" data-dpbgpick="out" data-i="'+i+'" style="flex:1;padding:8px 2px;font-size:13px"'+(it.st==='done'?'':' disabled')+' aria-pressed="'+pickOut+'">加工後を使う</button>'
+      +'<button class="btn'+(pickOut?'':' primary')+'" data-dpbgpick="orig" data-i="'+i+'" style="flex:1;padding:8px 2px;font-size:13px" aria-pressed="'+(!pickOut)+'">元の写真を使う</button>'
+      +'<button class="btn" data-dpbgdel="'+i+'" style="flex:0 0 auto;padding:8px 10px" aria-label="この写真を使わない">×</button></div>'
+      +'<div style="display:flex;gap:6px;margin-top:4px;align-items:center"><span class="note2" style="margin:0;white-space:nowrap;flex:0 0 auto">やり方</span>'
+      +'<select data-dpbgmode="'+i+'" style="flex:1 1 auto;min-width:0;width:100%;box-sizing:border-box"'+(it.st==='run'?' disabled':'')+'><option value="cut"'+(it.mode==='cut'?' selected':'')+'>背景を白（切り抜き）</option>'
+      +'<option value="light"'+(it.mode==='light'?' selected':'')+'>明るさと白の補正だけ（切り抜きなし）</option></select></div>'
+      +'</div>';
+  }).join('');
+  var ready=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }).length;
+  h+='<button class="btn primary" id="dpBgUp" style="width:100%;padding:11px 4px;margin-top:8px"'+((ready&&!dpBg.up&&!dpBg.busy)?'':' disabled')+'>選んだ写真を上げる（'+ready+'枚）</button>'
+    +'<div class="note2" style="margin-top:2px">元の写真も画像サーバーに残します（中古品の状態の確認用・出品には使いません）。</div>';
+  box.innerHTML=h;
+  [].slice.call(box.querySelectorAll('[data-dpbgpick]')).forEach(function(b){
+    b.onclick=function(){ var it=dpBg.items[+this.getAttribute('data-i')]; if(!it)return false;
+      if(this.getAttribute('data-dpbgpick')==='out'&&it.st!=='done')return false;
+      it.pick=this.getAttribute('data-dpbgpick'); dpBgRender(); return false; };
+  });
+  [].slice.call(box.querySelectorAll('[data-dpbgdel]')).forEach(function(b){
+    b.onclick=function(){ var i=+this.getAttribute('data-dpbgdel'), it=dpBg.items[i]; if(!it||it.st==='run')return false;
+      try{ URL.revokeObjectURL(it.srcURL); if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){}
+      dpBg.items.splice(i,1); dpBgRender(); dpBgSay(); return false; };
+  });
+  [].slice.call(box.querySelectorAll('[data-dpbgmode]')).forEach(function(sel){
+    sel.onchange=function(){ var it=dpBg.items[+this.getAttribute('data-dpbgmode')]; if(!it||it.st==='run')return;
+      it.mode=(this.value==='light')?'light':'cut'; it.st='wait'; dpBgRender(); dpBgRun(); };
+  });
+  if($('dpBgUp'))$('dpBgUp').onclick=function(){ dpBgUpload(); return false; };
+}
+/* 元の写真を残す（長辺 2400px まで・JPEG）。 */
+function dpBgOrigUp(blob){
+  return dpBgLoad(blob,DP_ORIG_LONG).then(function(L){
+    return dpCvBlob(L.cv,0.9).then(function(b){
+      return csvPicUpload(b).then(function(d){ return { url:d.url, key:d.key||'', w:L.w, h:L.h }; });
+    });
+  });
+}
+/* 選んだ写真を pj-img に上げて、出品の写真に足す（元の写真も残す）。 */
+function dpBgUpload(){
+  if(dpBg.up||dpBg.busy)return Promise.resolve();
+  if(!csvImgBase()||!csvImgToken()){ dpBgNote('⚙の「画像サーバーURL」と「アップロードトークン」を入れてください。',1); return Promise.resolve(); }
+  var list=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; });
+  if(!list.length)return Promise.resolve();
+  dpBg.up=true; dp.picBusy=true; dpBgRender();
+  var ok=0, ng=0;
+  return list.reduce(function(chain,it,k){
+    return chain.then(function(){
+      dpBgNote((k+1)+'/'+list.length+' を上げています…（元の写真も残します）');
+      var useOut=(it.pick==='out'&&it.st==='done'&&it.out);
+      return dpBgOrigUp(it.src).then(function(orig){
+        var main=useOut
+          ?csvPicUpload(it.out).then(function(d){ return { url:d.url, key:d.key||'', w:DP_BG_SIDE, h:DP_BG_SIDE, sq:true }; })
+          :onePicUp(it.src);
+        return main.then(function(p){
+          p.orig=orig; p.bg=useOut?it.mode:''; if(useOut)p.bgMs=it.ms;
+          dp.pics.push(p); ok++;
+          var i=dpBg.items.indexOf(it);
+          if(i>=0){ try{ URL.revokeObjectURL(it.srcURL); if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){} dpBg.items.splice(i,1); }
+          dpPicRender();
+        });
+      })['catch'](function(){ ng++; });
+    });
+  },Promise.resolve()).then(function(){
+    dpBg.up=false; dp.picBusy=false;
+    dpChanged(); dpPicRender(); dpBgRender(); dpSave();
+    dpBgNote(ok+'枚を出品の写真に足しました（元の写真も残しました）。'+(ng?('　'+ng+'枚は上げられませんでした（もう一度押してください）。'):''),ng>0);
+  });
+}
+/* ---- 撮る（画面の中のカメラ・続けて何枚も）---- */
+var dpShot={ on:false, stream:null, n:0, gone:0 };
+function dpShotNote(t,bad){ var el=$('dpShotNote'); if(!el)return; el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
+function dpShotStop(){
+  if(dpShot.gone){ clearInterval(dpShot.gone); dpShot.gone=0; }
+  try{ if(dpShot.stream)dpShot.stream.getTracks().forEach(function(t){ t.stop(); }); }catch(e){}
+  var v=$('dpShotVideo'); if(v){ try{ v.pause(); }catch(e){} v.srcObject=null; }
+  dpShot.stream=null; dpShot.on=false;
+  if($('dpShotBox'))$('dpShotBox').style.display='none';
+}
+function dpShotStart(){
+  if(dpShot.on)return;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ $('dpShotFile').click(); return; }
+  try{ if(dpCam&&dpCam.on)dpCamStop(); }catch(e){}
+  dpShot.on=true; dpShot.n=0;
+  $('dpShotBox').style.display='';
+  dpShotNote('カメラを起動しています…（はじめてのときは、カメラの許可を聞かれます）');
+  navigator.mediaDevices.getUserMedia({ audio:false, video:{ facingMode:{ ideal:'environment' }, width:{ ideal:3840 }, height:{ ideal:2160 } } })
+    .then(function(stream){
+      if(!dpShot.on){ stream.getTracks().forEach(function(t){ t.stop(); }); return; }
+      dpShot.stream=stream;
+      var v=$('dpShotVideo');
+      v.setAttribute('playsinline',''); v.muted=true; v.srcObject=stream;
+      try{ var pp=v.play(); if(pp&&pp['catch'])pp['catch'](function(){}); }catch(e){}
+      dpShotNote('商品を真ん中に入れて「● 撮る」（続けて何枚も撮れます）。撮った写真は下で白くしています。');
+      setTimeout(function(){
+        if(!dpShot.on)return;
+        var s=Math.min(v.videoWidth||0,v.videoHeight||0);
+        if(s&&s<1000)dpShotNote('この端末の画面のカメラは '+v.videoWidth+'×'+v.videoHeight+' です。細かい所まで写したいときは「端末のカメラで撮る」をおすすめします。');
+      },1500);
+      /* 欄が見えなくなった（タブを変えた・⚙を切った・アプリを離れた）ら止める。 */
+      dpShot.gone=setInterval(function(){ if(dpShot.on&&dpCamGone())dpShotStop(); },500);
+    })['catch'](function(e){
+      var n=String((e&&e.name)||''), m=String((e&&e.message)||e||'');
+      dpShotStop();
+      dpBgNote('⚠ カメラを使えませんでした（'+esc(/NotAllowed|Permission|Security/i.test(n+' '+m)?'許可されていません':m.slice(0,80))+'）。'
+        +'「📷 写真を足す」で撮った写真を選ぶか、iPhone は「ぁあ」→「Webサイトの設定」→「カメラ」を「許可」にしてください。',1);
+    });
+}
+function dpShotTake(){
+  var v=$('dpShotVideo');
+  if(!dpShot.on||!v||!v.videoWidth)return Promise.resolve();
+  var c=dpCv(v.videoWidth,v.videoHeight);
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  try{ if(navigator.vibrate)navigator.vibrate(40); }catch(e){}
+  v.style.opacity='0.4'; setTimeout(function(){ v.style.opacity=''; },120);
+  return dpCvBlob(c,0.92).then(function(b){
+    dpShot.n++;
+    dpShotNote('撮った '+dpShot.n+'枚（'+c.width+'×'+c.height+'）。続けて撮れます。終わったら「閉じる」。');
+    return dpBgQueue([b]);
+  });
+}
+$('dpShotBtn').onclick=function(){ dpShotStart(); return false; };
+$('dpShotTake').onclick=function(){ dpShotTake(); return false; };
+$('dpShotClose').onclick=function(){ dpShotStop(); return false; };
+$('dpShotNative').onclick=function(){ $('dpShotFile').click(); return false; };
+$('dpShotFile').addEventListener('change',function(){
+  var files=[].slice.call(this.files||[]); this.value='';
+  if(files.length)dpBgQueue(files);
+});
+if($('dpBgWhiteOn'))$('dpBgWhiteOn').addEventListener('change',function(){ try{ dpBgShow(); }catch(e){} });
+document.addEventListener('visibilitychange',function(){ if(document.hidden&&dpShot.on)dpShotStop(); });
+window.addEventListener('pagehide',function(){ if(dpShot.on)dpShotStop(); });
 try{ dpShow(); }catch(e){}
 
 /* ===== 8.176（カジの依頼）在庫CSVに無い MW の品を手で足す（仕入れタブ・管理者だけ）=====
@@ -36472,7 +36997,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v433';   // sw.js の const V と必ず同じ値にする
+var APP_V='v434';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
