@@ -22,6 +22,15 @@
   --good:#1f7a4d; --bad:#c0392b; --line:#d6d3ca;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+/* 8.187 写真を1列に3枚（加工の一覧・③ 写真の並び）。各写真の下に小さいボタン。 */
+.pgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px}
+.pcell{border:1px solid var(--line);border-radius:6px;padding:3px;min-width:0;background:var(--card)}
+.pcell.main{outline:2px solid var(--good)}
+.pcell img.pth{width:100%;aspect-ratio:1;object-fit:contain;background:#fff;display:block;border-radius:3px;cursor:zoom-in}
+.pcap{font-size:10.5px;line-height:1.3;margin:2px 0;text-align:center;color:var(--ink-2);overflow-wrap:anywhere;min-height:1.3em}
+.pbtns{display:flex;gap:2px}
+.pbtns .btn{flex:1 1 0;min-width:0;padding:3px 0;font-size:11.5px;min-height:30px;line-height:1.1;border-radius:4px}
+.pbtns .btn.on{background:var(--good);color:#fff;border-color:var(--good)}
 html{background:var(--ink)}
 body{
   margin:0;background:var(--paper);color:var(--ink);
@@ -150,6 +159,9 @@ select,input,button,textarea{max-width:100%}
 @media (max-width:379px){ .tabs button{font-size:12px;padding:12px 1px;letter-spacing:-.04em} }
 @media (max-width:339px){ .tabs button{font-size:11px} }
 .tabs button[aria-pressed=true]{background:var(--label);color:var(--ink)}
+/* 8.187 eBay タブの上の「有在庫｜無在庫」は押しやすい大きさに（スマホの幅でも 48px の高さ）。 */
+.tabs.ebtop button{min-height:50px;font-size:16px;letter-spacing:.02em}
+@media (max-width:379px){ .tabs.ebtop button{font-size:15px} }
 td.ok{color:var(--good);font-weight:700;text-align:right;white-space:nowrap}
 /* 一覧の1件分。商品ごとの区切りが分かるように枠で囲む（出品CSVタブ・販売連携タブ共通）。
    写真のない行でも、どの商品のボタンかひと目で分かるようにするため。 */
@@ -410,7 +422,14 @@ body.staff #syncOnHandFix{display:none !important}
 
   <!-- eBayタブの中の切り替え。値付けと出品文を1つのタブにまとめてある。
        どちらも「商品」欄（仕入値・重量）を使うので、この下に共通で置く。 -->
+  <!-- 8.187（カジの依頼）eBay タブの上の切り替え：有在庫｜無在庫（MW）。最後に開いた方を覚える（pj:ebtop:v1）。 -->
+  <div class="tabs ebtop" id="ebTopBar" style="display:none">
+    <button id="ebTopStock" aria-pressed="true">有在庫</button>
+    <button id="ebTopMw" aria-pressed="false">無在庫（MW）</button>
+  </div>
+  <!-- 有在庫の中の切り替え：スマホで出品（8.187 出品CSVタブから移した）｜値付け｜出品文。 -->
   <div class="tabs" id="ebSubBar" style="display:none">
+    <button id="ebSubDirect" class="admcfg" aria-pressed="false">スマホで出品</button>
     <button id="ebSubPrice" aria-pressed="true">値付け</button>
     <button id="ebSubList" aria-pressed="false">出品文</button>
   </div>
@@ -419,7 +438,7 @@ body.staff #syncOnHandFix{display:none !important}
        始まるので、1つのタブにまとめてある。 -->
   <div class="tabs" id="buySubBar" style="display:none">
     <button id="buySubAmz" aria-pressed="true">刈取（Amazon FBA）</button>
-    <button id="buySubMw" aria-pressed="false">無在庫（eBay）</button>
+    <button id="buySubMw" aria-pressed="false" style="display:none">無在庫（eBay）</button>
   </div>
 
   <!-- 計算機の「商品」欄はタブの下。出品CSV・販売連携では switchTab() が隠す。
@@ -451,6 +470,112 @@ body.staff #syncOnHandFix{display:none !important}
       </div><!-- /ebayOnlyItem -->
     </div>
   </section>
+
+  <!-- ===== 8.187（カジの依頼）eBay タブ：有在庫 →「スマホで出品」（出品CSVタブから移した）===== -->
+  <div id="tabDirect" style="display:none">
+  <div class="note2" id="dpOffNote" style="display:none;margin:8px 2px">スマホで出品は⚙「<b>スマホから eBay に直接出品</b>」を入にすると使えます（管理者だけ）。</div>
+  <!-- 8.174 スマホから eBay に直接出品（せどりすとを通さない）。⚙ ebayDirectOn が入のときだけ出す（既定 切）。
+       JAN → 仕入れ値 → 写真 → 「確認」（VerifyAddFixedPriceItem）→ 「出品する」（AddFixedPriceItem）。 -->
+  <section id="dpBox" data-toc="スマホで出品" style="display:none">
+    <div class="h">スマホで出品（eBay に直接）</div>
+    <div class="body">
+      <div class="note2" style="margin-top:0">JAN を撮る → 仕入れ値 → 写真 → 「確認」 → 「出品する」。せどりすとの取り込みと CSV はこれまでどおり使えます。</div>
+      <!-- 8.177 pj-sync 側の⚙の値（画面の⚙と食い違っていないか）。 -->
+      <div class="note2" id="dpSrvNote" style="margin-top:2px"></div>
+      <div class="cfgsub">① JAN</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn primary" id="dpJanCam" style="flex:1 1 140px;padding:11px 4px">📷 バーコードを撮る</button>
+        <input type="text" id="dpJan" inputmode="numeric" autocomplete="off" placeholder="JAN を手で入れる" style="flex:1 1 140px;min-width:0">
+        <button class="btn" id="dpJanGo" style="flex:0 0 auto">引く</button>
+      </div>
+      <input type="file" id="dpJanFile" accept="image/*" capture="environment" style="display:none">
+      <!-- 8.178 カメラを向けるだけで読む（映像はこの端末の中だけで読む・外へは送らない）。 -->
+      <div id="dpCamBox" style="display:none;margin-top:8px">
+        <div style="position:relative;width:100%;max-width:480px;margin:0 auto;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:4/3">
+          <video id="dpVideo" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>
+          <div id="dpCamFrame" aria-hidden="true" style="position:absolute;left:10%;right:10%;top:32%;height:36%;border:3px solid #4caf50;border-radius:8px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)"></div>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn" id="dpTorch" style="flex:1;display:none">🔦 ライト</button>
+          <button class="btn" id="dpCamClose" style="flex:1">閉じる</button>
+        </div>
+        <div class="note2" id="dpCamNote" style="margin-top:4px">バーコードを緑の枠に入れてください。</div>
+      </div>
+      <div id="dpJanBig" class="num" style="font-size:26px;letter-spacing:2px;margin:6px 0 2px;word-break:break-all"></div>
+      <div class="note2" id="dpJanNote" style="margin-top:0"></div>
+      <div class="note2" id="dpLook" style="margin-top:2px"></div>
+      <div class="rowv"><label for="dpName">商品名（日本語）</label><input type="text" id="dpName" placeholder="見つからないときは手で入れる"></div>
+      <!-- 8.180 eBay 用の英語タイトル（引けたら自動で作る・手で直せる）。 -->
+      <div class="rowv"><label for="dpTen">英語タイトル（eBay・<span id="dpTenN">0</span>/80字）</label><input type="text" id="dpTen" maxlength="80" autocomplete="off" placeholder="引けたら自動で作ります"></div>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:2px">
+        <span class="note2" id="dpTenSrc" style="flex:1;margin:0"></span>
+        <button class="btn" id="dpTenGo" style="flex:0 0 auto;padding:6px 8px;font-size:12px">英語タイトルを作る</button>
+      </div>
+      <div class="cfgsub">② 仕入れ</div>
+      <div class="row"><label for="dpCost">仕入れ値（税込）</label><input type="number" id="dpCost" inputmode="numeric" min="1" step="1"><span class="unit">円</span></div>
+      <div class="row"><label for="dpCond">状態</label><select id="dpCond">
+        <option value="N">新品</option><option value="UM">中古・ほぼ新品</option>
+        <option value="UVG">中古・非常に良い</option><option value="UG">中古・良い</option>
+        <option value="UA">中古・可</option></select></div>
+      <div class="row"><label for="dpQty">数量</label><input type="number" id="dpQty" inputmode="numeric" value="1" min="1" max="99" step="1"></div>
+      <div class="row"><label for="dpCat">カテゴリ</label><select id="dpCat"></select></div>
+      <!-- 8.187 Amazon の分類から選んだカテゴリの理由（決まらないときは「確かめてください」）。 -->
+      <div class="note2" id="dpCatNote" style="margin:0 0 4px"></div>
+      <div class="row"><label for="dpGram">重さ（商品だけ）</label><input type="number" id="dpGram" inputmode="numeric" min="0" step="1"><span class="unit">g</span></div>
+      <div class="row"><label for="dpDate">仕入日</label><input type="date" id="dpDate"></div>
+      <div class="cfgsub">③ 写真（1枚目がメイン・12枚まで）</div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <button class="btn" id="dpPicBtn" style="flex:1;padding:11px 4px">📷 写真を足す</button>
+        <span class="note2" style="margin:0"><span id="dpPicCount">0</span>/12枚</span>
+      </div>
+      <input type="file" id="dpPicFile" accept="image/*" multiple style="display:none">
+      <!-- 8.186 ⚙「背景を白にする」が入のとき、写真アプリから選んだ写真を「背景を白くする」か「加工済み（そのまま使う）」か選ぶ（選んだ全部に同じ選択）。 -->
+      <div id="dpPicAsk" style="display:none;border:1px solid var(--line);border-radius:6px;padding:8px;margin-top:6px">
+        <div id="dpPicAskTxt" style="font-size:13.5px"></div>
+        <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+          <button class="btn primary" id="dpPicAskBg" style="flex:1 1 9em;padding:10px 4px">背景を白くする</button>
+          <button class="btn" id="dpPicAskRaw" style="flex:1 1 9em;padding:10px 4px">加工済み（そのまま使う）</button>
+        </div>
+        <button class="btn" id="dpPicAskNo" style="width:100%;margin-top:6px;padding:8px 4px;font-size:13px">やめる</button>
+        <div class="note2" style="margin:4px 0 0">Photoroom アプリなどで白背景にした写真は「加工済み」を選ぶと、二重に加工せずにそのまま上げます。</div>
+      </div>
+      <!-- 8.182 写真をカメラで撮って、背景を白にしてから使う（⚙ dpBgWhiteOn が入のときだけ出す・既定 切）。 -->
+      <div id="dpBgArea" style="display:none">
+        <button class="btn" id="dpShotBtn" style="width:100%;padding:11px 4px;margin-top:6px">📸 写真を撮る（背景を白に）</button>
+        <input type="file" id="dpShotFile" accept="image/*" capture="environment" style="display:none">
+        <div id="dpShotBox" style="display:none;margin-top:6px;border:1px solid var(--line);border-radius:6px;padding:6px">
+          <!-- 8.184 映像は枠いっぱい（cover・縦長）。撮るのは枠に映っている範囲だけ（白い線の内側が撮れる範囲）。 -->
+          <div id="dpShotFrame" style="position:relative;width:100%;aspect-ratio:3/4;max-height:68vh;margin:0 auto;background:#000;border-radius:4px;overflow:hidden">
+            <video id="dpShotVideo" playsinline muted autoplay style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;display:block"></video>
+            <div style="position:absolute;left:6px;top:6px;right:6px;bottom:6px;border:2px solid rgba(255,255,255,.8);border-radius:3px;pointer-events:none"></div>
+            <div id="dpShotCount" style="position:absolute;right:12px;top:12px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;padding:2px 8px;border-radius:10px;pointer-events:none">0枚</div>
+          </div>
+          <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
+            <button class="btn primary" id="dpShotTake" style="flex:3;padding:14px 4px;font-size:16px">● 撮る</button>
+            <button class="btn" id="dpShotClose" style="flex:2;padding:14px 4px;white-space:nowrap">閉じて加工</button>
+          </div>
+          <!-- 8.185 撮った写真を小さく並べる（× で消せる）。 -->
+          <div id="dpShotStrip" style="display:flex;gap:6px;overflow-x:auto;margin-top:6px;padding-bottom:2px"></div>
+          <div class="note2" id="dpShotNote" style="margin:4px 0 0"></div>
+          <button class="btn" id="dpShotNative" style="width:100%;padding:9px 4px;margin-top:4px;font-size:13px">端末のカメラで撮る（1枚ずつ・きれいに撮れる）</button>
+        </div>
+        <div id="dpBgBox"></div>
+        <div class="note2" id="dpBgNote"></div>
+        <div class="note2" id="dpPrNote"></div>
+      </div>
+      <div id="dpPicBox"></div>
+      <div class="note2" id="dpPicNote"></div>
+      <div class="cfgsub">④ 英題・値段</div>
+      <button class="btn primary" id="dpMake" style="width:100%;padding:11px 4px">英題・出品文・値段を作る</button>
+      <div class="note2" id="dpMakeNote"></div>
+      <div id="dpEdit"></div>
+      <button class="btn primary" id="dpVerify" style="width:100%;padding:12px 4px;margin-top:8px;display:none">eBay に出品する（確認）</button>
+      <div id="dpConfirm"></div>
+      <div id="dpResult"></div>
+      <button class="btn" id="dpReset" style="width:100%;margin-top:10px">新しい品を始める（入力を空にする）</button>
+    </div>
+  </section>
+  </div>
 
   <div id="tabPricing" style="display:none">
 
@@ -820,105 +945,8 @@ body.staff #syncOnHandFix{display:none !important}
     </div>
   </section>
 
-  <!-- 8.174 スマホから eBay に直接出品（せどりすとを通さない）。⚙ ebayDirectOn が入のときだけ出す（既定 切）。
-       JAN → 仕入れ値 → 写真 → 「確認」（VerifyAddFixedPriceItem）→ 「出品する」（AddFixedPriceItem）。 -->
-  <section id="dpBox" data-toc="スマホで出品" style="display:none">
-    <div class="h">スマホで出品（eBay に直接）</div>
-    <div class="body">
-      <div class="note2" style="margin-top:0">JAN を撮る → 仕入れ値 → 写真 → 「確認」 → 「出品する」。せどりすとの取り込みと CSV はこれまでどおり使えます。</div>
-      <!-- 8.177 pj-sync 側の⚙の値（画面の⚙と食い違っていないか）。 -->
-      <div class="note2" id="dpSrvNote" style="margin-top:2px"></div>
-      <div class="cfgsub">① JAN</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <button class="btn primary" id="dpJanCam" style="flex:1 1 140px;padding:11px 4px">📷 バーコードを撮る</button>
-        <input type="text" id="dpJan" inputmode="numeric" autocomplete="off" placeholder="JAN を手で入れる" style="flex:1 1 140px;min-width:0">
-        <button class="btn" id="dpJanGo" style="flex:0 0 auto">引く</button>
-      </div>
-      <input type="file" id="dpJanFile" accept="image/*" capture="environment" style="display:none">
-      <!-- 8.178 カメラを向けるだけで読む（映像はこの端末の中だけで読む・外へは送らない）。 -->
-      <div id="dpCamBox" style="display:none;margin-top:8px">
-        <div style="position:relative;width:100%;max-width:480px;margin:0 auto;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:4/3">
-          <video id="dpVideo" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>
-          <div id="dpCamFrame" aria-hidden="true" style="position:absolute;left:10%;right:10%;top:32%;height:36%;border:3px solid #4caf50;border-radius:8px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)"></div>
-        </div>
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn" id="dpTorch" style="flex:1;display:none">🔦 ライト</button>
-          <button class="btn" id="dpCamClose" style="flex:1">閉じる</button>
-        </div>
-        <div class="note2" id="dpCamNote" style="margin-top:4px">バーコードを緑の枠に入れてください。</div>
-      </div>
-      <div id="dpJanBig" class="num" style="font-size:26px;letter-spacing:2px;margin:6px 0 2px;word-break:break-all"></div>
-      <div class="note2" id="dpJanNote" style="margin-top:0"></div>
-      <div class="note2" id="dpLook" style="margin-top:2px"></div>
-      <div class="rowv"><label for="dpName">商品名（日本語）</label><input type="text" id="dpName" placeholder="見つからないときは手で入れる"></div>
-      <!-- 8.180 eBay 用の英語タイトル（引けたら自動で作る・手で直せる）。 -->
-      <div class="rowv"><label for="dpTen">英語タイトル（eBay・<span id="dpTenN">0</span>/80字）</label><input type="text" id="dpTen" maxlength="80" autocomplete="off" placeholder="引けたら自動で作ります"></div>
-      <div style="display:flex;gap:6px;align-items:center;margin-top:2px">
-        <span class="note2" id="dpTenSrc" style="flex:1;margin:0"></span>
-        <button class="btn" id="dpTenGo" style="flex:0 0 auto;padding:6px 8px;font-size:12px">英語タイトルを作る</button>
-      </div>
-      <div class="cfgsub">② 仕入れ</div>
-      <div class="row"><label for="dpCost">仕入れ値（税込）</label><input type="number" id="dpCost" inputmode="numeric" min="1" step="1"><span class="unit">円</span></div>
-      <div class="row"><label for="dpCond">状態</label><select id="dpCond">
-        <option value="N">新品</option><option value="UM">中古・ほぼ新品</option>
-        <option value="UVG">中古・非常に良い</option><option value="UG">中古・良い</option>
-        <option value="UA">中古・可</option></select></div>
-      <div class="row"><label for="dpQty">数量</label><input type="number" id="dpQty" inputmode="numeric" value="1" min="1" max="99" step="1"></div>
-      <div class="row"><label for="dpCat">カテゴリ</label><select id="dpCat"></select></div>
-      <div class="row"><label for="dpGram">重さ（商品だけ）</label><input type="number" id="dpGram" inputmode="numeric" min="0" step="1"><span class="unit">g</span></div>
-      <div class="row"><label for="dpDate">仕入日</label><input type="date" id="dpDate"></div>
-      <div class="cfgsub">③ 写真（1枚目がメイン・12枚まで）</div>
-      <div style="display:flex;gap:6px;align-items:center">
-        <button class="btn" id="dpPicBtn" style="flex:1;padding:11px 4px">📷 写真を足す</button>
-        <span class="note2" style="margin:0"><span id="dpPicCount">0</span>/12枚</span>
-      </div>
-      <input type="file" id="dpPicFile" accept="image/*" multiple style="display:none">
-      <!-- 8.186 ⚙「背景を白にする」が入のとき、写真アプリから選んだ写真を「背景を白くする」か「加工済み（そのまま使う）」か選ぶ（選んだ全部に同じ選択）。 -->
-      <div id="dpPicAsk" style="display:none;border:1px solid var(--line);border-radius:6px;padding:8px;margin-top:6px">
-        <div id="dpPicAskTxt" style="font-size:13.5px"></div>
-        <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
-          <button class="btn primary" id="dpPicAskBg" style="flex:1 1 9em;padding:10px 4px">背景を白くする</button>
-          <button class="btn" id="dpPicAskRaw" style="flex:1 1 9em;padding:10px 4px">加工済み（そのまま使う）</button>
-        </div>
-        <button class="btn" id="dpPicAskNo" style="width:100%;margin-top:6px;padding:8px 4px;font-size:13px">やめる</button>
-        <div class="note2" style="margin:4px 0 0">Photoroom アプリなどで白背景にした写真は「加工済み」を選ぶと、二重に加工せずにそのまま上げます。</div>
-      </div>
-      <!-- 8.182 写真をカメラで撮って、背景を白にしてから使う（⚙ dpBgWhiteOn が入のときだけ出す・既定 切）。 -->
-      <div id="dpBgArea" style="display:none">
-        <button class="btn" id="dpShotBtn" style="width:100%;padding:11px 4px;margin-top:6px">📸 写真を撮る（背景を白に）</button>
-        <input type="file" id="dpShotFile" accept="image/*" capture="environment" style="display:none">
-        <div id="dpShotBox" style="display:none;margin-top:6px;border:1px solid var(--line);border-radius:6px;padding:6px">
-          <!-- 8.184 映像は枠いっぱい（cover・縦長）。撮るのは枠に映っている範囲だけ（白い線の内側が撮れる範囲）。 -->
-          <div id="dpShotFrame" style="position:relative;width:100%;aspect-ratio:3/4;max-height:68vh;margin:0 auto;background:#000;border-radius:4px;overflow:hidden">
-            <video id="dpShotVideo" playsinline muted autoplay style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;display:block"></video>
-            <div style="position:absolute;left:6px;top:6px;right:6px;bottom:6px;border:2px solid rgba(255,255,255,.8);border-radius:3px;pointer-events:none"></div>
-            <div id="dpShotCount" style="position:absolute;right:12px;top:12px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;padding:2px 8px;border-radius:10px;pointer-events:none">0枚</div>
-          </div>
-          <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
-            <button class="btn primary" id="dpShotTake" style="flex:3;padding:14px 4px;font-size:16px">● 撮る</button>
-            <button class="btn" id="dpShotClose" style="flex:2;padding:14px 4px;white-space:nowrap">閉じて加工</button>
-          </div>
-          <!-- 8.185 撮った写真を小さく並べる（× で消せる）。 -->
-          <div id="dpShotStrip" style="display:flex;gap:6px;overflow-x:auto;margin-top:6px;padding-bottom:2px"></div>
-          <div class="note2" id="dpShotNote" style="margin:4px 0 0"></div>
-          <button class="btn" id="dpShotNative" style="width:100%;padding:9px 4px;margin-top:4px;font-size:13px">端末のカメラで撮る（1枚ずつ・きれいに撮れる）</button>
-        </div>
-        <div id="dpBgBox"></div>
-        <div class="note2" id="dpBgNote"></div>
-        <div class="note2" id="dpPrNote"></div>
-      </div>
-      <div id="dpPicBox"></div>
-      <div class="note2" id="dpPicNote"></div>
-      <div class="cfgsub">④ 英題・値段</div>
-      <button class="btn primary" id="dpMake" style="width:100%;padding:11px 4px">英題・出品文・値段を作る</button>
-      <div class="note2" id="dpMakeNote"></div>
-      <div id="dpEdit"></div>
-      <button class="btn primary" id="dpVerify" style="width:100%;padding:12px 4px;margin-top:8px;display:none">eBay に出品する（確認）</button>
-      <div id="dpConfirm"></div>
-      <div id="dpResult"></div>
-      <button class="btn" id="dpReset" style="width:100%;margin-top:10px">新しい品を始める（入力を空にする）</button>
-    </div>
-  </section>
+  <!-- 8.187（カジの依頼）スマホで出品は eBay タブ（有在庫）へ移した。出品CSVタブは、せどりすと CSV の取り込みと書き出しだけ。 -->
+  <div class="note2 admcfg" id="csvDpMoved" style="margin:6px 2px">スマホで出品は <a href="#" onclick="switchTab('P');return false">eBay タブ → 有在庫 →「スマホで出品」</a>へ移しました。</div>
 
   <section>
     <div class="h">出品リスト</div>
@@ -1167,6 +1195,8 @@ body.staff #syncOnHandFix{display:none !important}
 
   <!-- 6.150：このタブ（刈取）の目次。 -->
   <nav class="toc" id="tocAmz"></nav>
+  <!-- 8.187（カジの依頼）仕入れタブの「無在庫（eBay）」は eBay タブ → 無在庫へ移した（作業者の端末でも、ここから開ける）。 -->
+  <div class="note2" id="buyMwMoved" style="margin:6px 2px">無在庫（eBay）は <a href="#" onclick="switchTab('W');return false">eBay タブ → 無在庫</a>へ移しました。</div>
 
   <section data-toc="探す・写真">
     <div class="h">MW の候補を Amazon（国内FBA）で見る</div>
@@ -1285,23 +1315,8 @@ body.staff #syncOnHandFix{display:none !important}
            ・「全プランに配る」は**③に1つだけ**（確認の画面もそのすぐ下）
            ・毎回は使わないものは「そのほかの操作」に畳む（端末に覚える）
            ・1点ものの登録は別のまとまりにして、既定で畳む -->
-      <!-- 8.176 在庫CSVに出てこない MW の品を手で足す（管理者だけ）。⚙「手動追加の商品を配信候補に含める」が入のときだけ候補に入る。 -->
-      <details class="exp grp cfgprice" id="mwManBox" data-exp="mwManual" data-toc="手動追加（MW）" style="margin-top:10px">
-        <summary>在庫CSVに無い MW の品を手で足す<span class="note2" id="mwManCount" style="margin-left:6px"></span></summary>
-        <div class="note2" style="margin-top:4px">MW のサイトにはあるのに在庫CSVに出てこない品を、JAN と卸値で足します。足すと ASIN を引き直し、⚙「<b>手動追加の商品を配信候補に含める</b>」が入のときだけ、ふだんの配信の判定に入ります。在庫CSVに同じ JAN が出てきたら CSV を優先し、手動の行は無効になります。最低購入数はカードに「最低購入数」と出すだけで、判定には使いません。メモは運営だけに見えます。</div>
-        <div class="row"><label for="mwManJan">JAN</label><input type="text" id="mwManJan" inputmode="numeric" autocomplete="off" placeholder="13桁（8桁も可）" style="flex:1"></div>
-        <div class="row"><label for="mwManCost">卸値（税抜・MW の表示）</label><input type="number" id="mwManCost" inputmode="numeric" min="1" step="1"><span class="unit">円</span></div>
-        <div class="row"><label for="mwManMoq">最低購入数（MOQ）</label><input type="number" id="mwManMoq" inputmode="numeric" min="1" step="1" value="1"></div>
-        <div class="row"><label for="mwManStock">在庫数（任意）</label><input type="number" id="mwManStock" inputmode="numeric" min="0" step="1" placeholder="空なら 1"></div>
-        <div class="row"><label for="mwManKishu">機種（任意・MW の書き方）</label><input type="text" id="mwManKishu" autocomplete="off" style="flex:1"></div>
-        <div class="rowv"><label for="mwManMemo">メモ（運営だけ）</label><input type="text" id="mwManMemo" maxlength="300"></div>
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn primary" id="mwManAdd" style="flex:1">足す（ASIN を引き直す）</button>
-          <button class="btn" id="mwManReload" style="flex:0 0 auto">一覧を見る</button>
-        </div>
-        <div class="note2" id="mwManNote"></div>
-        <div id="mwManList"></div>
-      </details>
+      <!-- 8.187 在庫CSVに無い MW の品の手動追加は eBay タブ（無在庫）へ移した。 -->
+      <div class="note2 cfgprice" id="mwManMoved" style="margin:10px 0 0">在庫CSVに無い MW の品の手動追加は <a href="#" onclick="switchTab('W');return false">eBay タブ → 無在庫</a>へ移しました。</div>
       <div data-toc="会員に配信する"></div>
       <div class="note2" style="margin:10px 0 0"><b>会員に配信する</b>　上から順に ①→②→③ と進みます（④に結果が出ます）。</div>
       <div class="substep" id="subStep1">
@@ -1641,6 +1656,26 @@ body.staff #syncOnHandFix{display:none !important}
 
   </div>
 
+  <!-- ===== 8.187（カジの依頼）eBay タブ：無在庫（MW）=====
+       今日の自動出品の状況・MW の無在庫の候補（仕入れタブから）・在庫CSVに無い品の手動追加（仕入れタブから）・
+       無在庫の設定（⚙から）をまとめた。ID はそのまま（定期タスクが画面の部品を ID で押すため）。 -->
+  <div id="tabEbMw" style="display:none">
+  <nav class="toc" id="tocEbMw"></nav>
+  <!-- 8.187 今日の自動出品の状況（MW 無在庫）。eBay に出た件数は pj-sync の出品中から（どの端末でも同じ）、
+       書き出し・外した行・弾かれた行はこの端末の出品リストから（定期タスクは作業用の PC で動く）。 -->
+  <section data-toc="今日の自動出品">
+    <details id="ebMwTodayBox" data-box="1" open>
+      <summary class="h" style="cursor:pointer">今日の自動出品の状況（MW 無在庫）</summary>
+      <div class="body">
+        <div id="ebMwToday"></div>
+        <div style="display:flex;gap:6px;margin-top:8px">
+          <button class="btn" id="ebMwTodayLoad" style="flex:1">eBay の出品中を取り込み直す</button>
+        </div>
+        <div class="note2" id="ebMwTodayNote" style="margin-top:2px"></div>
+      </div>
+    </details>
+  </section>
+
   <!-- ===== 仕入れタブ：無在庫（eBay）＝ MW の無在庫（6.150）=====
        v235 までは**出品CSVタブの中**にあった（csvMwBox）。
        刈取と同じ「仕入れ先の在庫CSV・同じ JAN の行」から始まるので、
@@ -1713,6 +1748,92 @@ body.staff #syncOnHandFix{display:none !important}
     </details>
   </section>
 
+  </div>
+
+  <!-- 8.187 在庫CSVに無い MW の品の手動追加（仕入れタブから移した・管理者だけ）。 -->
+  <section class="cfgprice">
+    <div class="body" style="padding-top:4px">
+      <!-- 8.176 在庫CSVに出てこない MW の品を手で足す（管理者だけ）。⚙「手動追加の商品を配信候補に含める」が入のときだけ候補に入る。 -->
+      <details class="exp grp cfgprice" id="mwManBox" data-exp="mwManual" data-toc="手動追加（MW）" style="margin-top:10px">
+        <summary>在庫CSVに無い MW の品を手で足す<span class="note2" id="mwManCount" style="margin-left:6px"></span></summary>
+        <div class="note2" style="margin-top:4px">MW のサイトにはあるのに在庫CSVに出てこない品を、JAN と卸値で足します。足すと ASIN を引き直し、⚙「<b>手動追加の商品を配信候補に含める</b>」が入のときだけ、ふだんの配信の判定に入ります。在庫CSVに同じ JAN が出てきたら CSV を優先し、手動の行は無効になります。最低購入数はカードに「最低購入数」と出すだけで、判定には使いません。メモは運営だけに見えます。</div>
+        <div class="row"><label for="mwManJan">JAN</label><input type="text" id="mwManJan" inputmode="numeric" autocomplete="off" placeholder="13桁（8桁も可）" style="flex:1"></div>
+        <div class="row"><label for="mwManCost">卸値（税抜・MW の表示）</label><input type="number" id="mwManCost" inputmode="numeric" min="1" step="1"><span class="unit">円</span></div>
+        <div class="row"><label for="mwManMoq">最低購入数（MOQ）</label><input type="number" id="mwManMoq" inputmode="numeric" min="1" step="1" value="1"></div>
+        <div class="row"><label for="mwManStock">在庫数（任意）</label><input type="number" id="mwManStock" inputmode="numeric" min="0" step="1" placeholder="空なら 1"></div>
+        <div class="row"><label for="mwManKishu">機種（任意・MW の書き方）</label><input type="text" id="mwManKishu" autocomplete="off" style="flex:1"></div>
+        <div class="rowv"><label for="mwManMemo">メモ（運営だけ）</label><input type="text" id="mwManMemo" maxlength="300"></div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn primary" id="mwManAdd" style="flex:1">足す（ASIN を引き直す）</button>
+          <button class="btn" id="mwManReload" style="flex:0 0 auto">一覧を見る</button>
+        </div>
+        <div class="note2" id="mwManNote"></div>
+        <div id="mwManList"></div>
+      </details>
+    </div>
+  </section>
+
+  <!-- 8.187 MW 無在庫の設定（⚙「原産国・eBayカテゴリ・出品の既定値」から移した・値はそのまま）。 -->
+  <section class="admcfg" data-toc="無在庫の設定">
+    <details id="ebMwCfgBox" data-box="1">
+      <summary class="h" style="cursor:pointer">無在庫の設定（⚙から移しました）</summary>
+      <div class="body">
+        <div class="note2" style="margin:0 0 6px">値はそのまま（置き場所だけ変えました）。端末と pj-sync への保存も今までどおりです。</div>
+      <!-- 6.152：MW 無在庫の仕入れ値を「MW と Amazon の安いほう」にする。 -->
+      <div class="chk"><input type="checkbox" id="mwAmzCost" checked><label for="mwAmzCost" style="flex:1">Amazon の値段も仕入れ値の候補にする（安いほうを使う）</label></div>
+      <details class="exp" data-exp="mwAmzCost"><summary>仕入れ値の決め方の説明</summary>
+      <div class="note2" style="margin-top:0">MW 無在庫（W-）の仕入れ値を、
+        <b>MW（卸値×1.1＋仕入れ送料）</b>と
+        <b>Amazon の新品最安値（送料込み・ポイントは引きません）</b>の
+        <b>安いほう</b>にします。Amazon の値段は<b>24時間以内に取れた値だけ</b>
+        使います（古い値では決めません）。
+        相場（115%以内の判定）・目標利益の売値・下限の売値も、この仕入れ値で
+        計算します。行には「<b>仕入れ基準：Amazon ¥○○</b>」のように出ます。
+        <br>売れたときは<b>その場で両方の値段を取り直し</b>、安いほうを
+        Discord に知らせます（Amazon なら ASIN・値段・URL と<b>届け先：自宅</b>、
+        MW なら<b>届け先：秋葉原</b>）。どちらでも下限利益を割るときは
+        <b>🔴 の印</b>を付けて知らせます。
+        <br>オフにすると、これまでどおり<b>MW の卸値だけ</b>で決めます。
+        <b>刈取（Amazon FBA）の仕入原価は MW のまま</b>です（実際に MW から
+        仕入れるため）。</div>
+      </details>
+      <div class="rowv"><label>対象の機種</label><input type="text" id="mwKishu" value="NS,NS2,NS2H,P5,P4,b2cchara_figure,figure,FIG,GF,plasticmodel"><div class="note2" style="margin-top:2px">MW の CSV の「機種」の値をカンマで並べます。ここに無い機種は候補に出ません。</div></div>
+      <div class="row"><label>出荷の上限</label><input type="number" id="mwShipMax" value="4" step="1" min="0" max="99" inputmode="numeric"><span class="unit">営業日</span></div>
+      <div class="row"><label>在庫の下限</label><input type="number" id="mwStockMin" value="5" step="1" min="1" inputmode="numeric"><span class="unit">点</span><div class="note2" style="margin-top:2px">手で取り込む間に売り切れるのを防ぐため、<b>既定は5点</b>です。少なくすると候補は増えますが、欠品の危険も増えます。</div></div>
+      <div class="note2" style="margin-top:0">1点しかない商品は売れる前に消えやすいので、既定では2点以上だけを候補にします。</div>
+      <div class="chk"><input type="checkbox" id="mwNewOnly" checked><label for="mwNewOnly" style="flex:1">新品だけを候補にする（新古・中古を除く）</label></div>
+      <!-- 無在庫の配送ポリシーは2つ（6.134）。MW の出荷日数で振り分ける。
+           短いほう（W2000）で間に合う行は短いほうで出し、間に合わない行だけ
+           長いほう（W2000-MW・6日）で出す。どちらも超える行は書き出さない。 -->
+      <details class="exp" data-exp="cfgShipMw"><summary>無在庫（MW）の配送ポリシーの説明</summary>
+      <div class="note2" style="margin:8px 0 2px"><b>無在庫（MW）の配送ポリシー</b>
+        ：行ごとに <b>MW の出荷日数＋2日</b>で振り分けます。
+        <b>短いほうで間に合う行は短いほう</b>、間に合わない行は<b>長いほう</b>、
+        どちらも超える行は<b>書き出しません</b>（出荷に間に合わないため）。
+        <b>短いほうのハンドリングを入れるまでは、すべて長いほうで出します</b>（安全側）。</div>
+      </details>
+      <div class="rowv"><label>短いほうのポリシー名</label><input type="text" id="csvShipProfileMw" value="W2000"><div class="note2" style="margin-top:2px">在庫がすぐ出る行に使います（eBay 側の名前をそのまま）。</div></div>
+      <div class="row"><label>短いほうのハンドリング</label><input type="number" id="csvShipDaysMw" value="0" step="1" min="0" max="30" inputmode="numeric"><span class="unit">日</span><div class="note2" style="margin-top:2px">eBay 側のポリシーに設定した日数を入れてください。<b>0 か空のままなら、すべて長いほうで出します</b>（安全側）。</div></div>
+      <div class="rowv"><label>長いほうのポリシー名</label><input type="text" id="csvShipProfileMw2" value="W2000-MW"><div class="note2" style="margin-top:2px">出荷に日数がかかる行に使います。空なら短いほうだけで振り分けます。</div></div>
+      <div class="row"><label>長いほうのハンドリング</label><input type="number" id="csvShipDaysMw2" value="6" step="1" min="1" max="30" inputmode="numeric"><span class="unit">日</span></div>
+      <div class="note2" id="csvShipMwNote" style="margin:2px 0 0"></div>
+      <div class="row"><label>相場より安く出す割合</label><input type="number" id="mwUnder" value="97" step="1" min="50" max="100" inputmode="numeric"><span class="unit">%</span></div>
+      <div class="note2" style="margin:0 0 2px">eBay の最安値（送料込みの総額）のこの割合で出します。それでも目標利益を割るときは<b>目標利益の売値</b>にします。相場が無い行は目標利益の売値です。</div>
+      <!-- 8.96（カジの依頼）後回し（相場の115%超）でも、相場の値段で出して利益が
+           残る候補を「相場に合わせれば出せる」（mktok）にする。 -->
+      <div class="row"><label for="mwMktOkMin">相場に合わせて出すときの利益の下限</label><input type="number" id="mwMktOkMin" value="700" step="50" min="0" inputmode="numeric"><span class="unit">円</span></div>
+      <div class="row"><label for="mwMktMaxDays">この日数より古い相場は使わない</label><input type="number" id="mwMktMaxDays" value="14" step="1" min="1" max="90" inputmode="numeric"><span class="unit">日</span></div>
+      <div class="note2" style="margin:0 0 2px">後回し（相場の115%超）の候補のうち、<b>eBay の最安値（送料込みの総額）から米国向けの請求送料を引いた値段</b>で出しても利益がこの下限以上になる商品を「<b>相場に合わせれば出せる</b>」にします。出品リストに入れると、売値は自動で「相場で出す」になります（行の「目標利益に戻す」で戻せます）。相場がこの日数より古い商品・最低売値を下回る商品は後回しのままです。</div>
+      <div class="rowv"><label>備考の注意する言葉</label><input type="text" id="mwNoteNg" value="ダメージ,引き上げ,箱潰れ,訳あり,難あり,ジャンク,外箱不良,パッケージ不良"><div class="note2" style="margin-top:2px">この言葉が備考に入っている行は「<b>状態に注意</b>」の印を付け、<b>既定では候補から外します</b>。カンマで並べます。</div></div>
+      <div class="chk"><input type="checkbox" id="mwNoteAll"><label for="mwNoteAll" style="flex:1">状態に注意の行も候補に含める</label></div>
+      <!-- 8.179 MW の小さい写真（長辺 300〜499px）を長辺 1000px に拡大して使う（既定 切・pj-sync も読む）。 -->
+      <div class="chk"><input type="checkbox" id="mwPicUpOn"><label for="mwPicUpOn" style="flex:1"><b>MWの小さい写真を拡大して使う</b>（既定 切）</label></div>
+      <div class="note2" style="margin-top:0">入にすると、MW の写真を取り込むとき、長辺が 300〜499px の写真を長辺 1000px に拡大して使います（300px 未満は今までどおり外します）。拡大した写真を使った行には「拡大」の印が付き、出品リストの絞り込みで探せます。切のあいだは今までどおりです。</div>
+      <!-- 8.179 その種類の商品（MW の機種＋言葉）の既定カテゴリ。カテゴリ候補から選んだときに足せる。 -->
+      <div class="rowv"><label for="mwCatRules">MW の種類ごとの既定カテゴリ</label><textarea id="mwCatRules" rows="3" placeholder="NS|microSD|96991" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px"></textarea><div class="note2" style="margin-top:2px">1行に「<b>MW の機種|商品名に入っている言葉|カテゴリ番号</b>」（機種が空ならどの機種でも）。MW 無在庫を出品リストに入れるとき、上から順に当てはまった行のカテゴリを使います（pj-sync に登録してあるカテゴリだけ）。出品リストのカテゴリ候補から選ぶときに足せます。空なら今までどおりです。</div></div>
+      </div>
+    </details>
+  </section>
   </div>
 
   <div id="tabSync" style="display:none">
@@ -3171,56 +3292,11 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" style="margin-top:0">ビジネスポリシー（下の3つ）を使うときは、この値と返品条件はCSVに出さずポリシー側の設定が使われます。ポリシー名を空にしたときだけ使われます。</div>
       <div class="chk"><input type="checkbox" id="csvAutoParse" checked><label for="csvAutoParse" style="flex:1">英題が空の行を開いたら「自動で振り分け」を実行する</label></div>
       <hr style="border:0;border-top:1px solid var(--line);margin:10px 0">
-      <div class="cfgsub">マッチングワールド（MW）の無在庫</div>
+      <div class="cfgsub">MW の仕入れ送料・無在庫（新品）・スマホで出品</div>
       <div class="row"><label>1点あたりの仕入れ送料</label><input type="number" id="mwShipFee" value="176" step="1" min="0" inputmode="numeric"><span class="unit">円</span></div>
-      <!-- 6.152：MW 無在庫の仕入れ値を「MW と Amazon の安いほう」にする。 -->
-      <div class="chk"><input type="checkbox" id="mwAmzCost" checked><label for="mwAmzCost" style="flex:1">Amazon の値段も仕入れ値の候補にする（安いほうを使う）</label></div>
-      <details class="exp" data-exp="mwAmzCost"><summary>仕入れ値の決め方の説明</summary>
-      <div class="note2" style="margin-top:0">MW 無在庫（W-）の仕入れ値を、
-        <b>MW（卸値×1.1＋仕入れ送料）</b>と
-        <b>Amazon の新品最安値（送料込み・ポイントは引きません）</b>の
-        <b>安いほう</b>にします。Amazon の値段は<b>24時間以内に取れた値だけ</b>
-        使います（古い値では決めません）。
-        相場（115%以内の判定）・目標利益の売値・下限の売値も、この仕入れ値で
-        計算します。行には「<b>仕入れ基準：Amazon ¥○○</b>」のように出ます。
-        <br>売れたときは<b>その場で両方の値段を取り直し</b>、安いほうを
-        Discord に知らせます（Amazon なら ASIN・値段・URL と<b>届け先：自宅</b>、
-        MW なら<b>届け先：秋葉原</b>）。どちらでも下限利益を割るときは
-        <b>🔴 の印</b>を付けて知らせます。
-        <br>オフにすると、これまでどおり<b>MW の卸値だけ</b>で決めます。
-        <b>刈取（Amazon FBA）の仕入原価は MW のまま</b>です（実際に MW から
-        仕入れるため）。</div>
-      </details>
       <div class="note2" style="margin-top:0">MW の送料は1回 ¥880（5万円以上は無料）。取り置きでまとめて5点で発送すると1点 ¥176 になるので、送料無料に届かなくても ¥176 で計算します。仕入値＝<b>卸値×1.1＋この額</b>。</div>
-      <div class="rowv"><label>対象の機種</label><input type="text" id="mwKishu" value="NS,NS2,NS2H,P5,P4,b2cchara_figure,figure,FIG,GF,plasticmodel"><div class="note2" style="margin-top:2px">MW の CSV の「機種」の値をカンマで並べます。ここに無い機種は候補に出ません。</div></div>
-      <div class="row"><label>出荷の上限</label><input type="number" id="mwShipMax" value="4" step="1" min="0" max="99" inputmode="numeric"><span class="unit">営業日</span></div>
-      <div class="row"><label>在庫の下限</label><input type="number" id="mwStockMin" value="5" step="1" min="1" inputmode="numeric"><span class="unit">点</span><div class="note2" style="margin-top:2px">手で取り込む間に売り切れるのを防ぐため、<b>既定は5点</b>です。少なくすると候補は増えますが、欠品の危険も増えます。</div></div>
-      <div class="note2" style="margin-top:0">1点しかない商品は売れる前に消えやすいので、既定では2点以上だけを候補にします。</div>
-      <div class="chk"><input type="checkbox" id="mwNewOnly" checked><label for="mwNewOnly" style="flex:1">新品だけを候補にする（新古・中古を除く）</label></div>
-      <!-- 無在庫の配送ポリシーは2つ（6.134）。MW の出荷日数で振り分ける。
-           短いほう（W2000）で間に合う行は短いほうで出し、間に合わない行だけ
-           長いほう（W2000-MW・6日）で出す。どちらも超える行は書き出さない。 -->
-      <details class="exp" data-exp="cfgShipMw"><summary>無在庫（MW）の配送ポリシーの説明</summary>
-      <div class="note2" style="margin:8px 0 2px"><b>無在庫（MW）の配送ポリシー</b>
-        ：行ごとに <b>MW の出荷日数＋2日</b>で振り分けます。
-        <b>短いほうで間に合う行は短いほう</b>、間に合わない行は<b>長いほう</b>、
-        どちらも超える行は<b>書き出しません</b>（出荷に間に合わないため）。
-        <b>短いほうのハンドリングを入れるまでは、すべて長いほうで出します</b>（安全側）。</div>
-      </details>
-      <div class="rowv"><label>短いほうのポリシー名</label><input type="text" id="csvShipProfileMw" value="W2000"><div class="note2" style="margin-top:2px">在庫がすぐ出る行に使います（eBay 側の名前をそのまま）。</div></div>
-      <div class="row"><label>短いほうのハンドリング</label><input type="number" id="csvShipDaysMw" value="0" step="1" min="0" max="30" inputmode="numeric"><span class="unit">日</span><div class="note2" style="margin-top:2px">eBay 側のポリシーに設定した日数を入れてください。<b>0 か空のままなら、すべて長いほうで出します</b>（安全側）。</div></div>
-      <div class="rowv"><label>長いほうのポリシー名</label><input type="text" id="csvShipProfileMw2" value="W2000-MW"><div class="note2" style="margin-top:2px">出荷に日数がかかる行に使います。空なら短いほうだけで振り分けます。</div></div>
-      <div class="row"><label>長いほうのハンドリング</label><input type="number" id="csvShipDaysMw2" value="6" step="1" min="1" max="30" inputmode="numeric"><span class="unit">日</span></div>
-      <div class="note2" id="csvShipMwNote" style="margin:2px 0 0"></div>
-      <div class="row"><label>相場より安く出す割合</label><input type="number" id="mwUnder" value="97" step="1" min="50" max="100" inputmode="numeric"><span class="unit">%</span></div>
-      <div class="note2" style="margin:0 0 2px">eBay の最安値（送料込みの総額）のこの割合で出します。それでも目標利益を割るときは<b>目標利益の売値</b>にします。相場が無い行は目標利益の売値です。</div>
-      <!-- 8.96（カジの依頼）後回し（相場の115%超）でも、相場の値段で出して利益が
-           残る候補を「相場に合わせれば出せる」（mktok）にする。 -->
-      <div class="row"><label for="mwMktOkMin">相場に合わせて出すときの利益の下限</label><input type="number" id="mwMktOkMin" value="700" step="50" min="0" inputmode="numeric"><span class="unit">円</span></div>
-      <div class="row"><label for="mwMktMaxDays">この日数より古い相場は使わない</label><input type="number" id="mwMktMaxDays" value="14" step="1" min="1" max="90" inputmode="numeric"><span class="unit">日</span></div>
-      <div class="note2" style="margin:0 0 2px">後回し（相場の115%超）の候補のうち、<b>eBay の最安値（送料込みの総額）から米国向けの請求送料を引いた値段</b>で出しても利益がこの下限以上になる商品を「<b>相場に合わせれば出せる</b>」にします。出品リストに入れると、売値は自動で「相場で出す」になります（行の「目標利益に戻す」で戻せます）。相場がこの日数より古い商品・最低売値を下回る商品は後回しのままです。</div>
-      <div class="rowv"><label>備考の注意する言葉</label><input type="text" id="mwNoteNg" value="ダメージ,引き上げ,箱潰れ,訳あり,難あり,ジャンク,外箱不良,パッケージ不良"><div class="note2" style="margin-top:2px">この言葉が備考に入っている行は「<b>状態に注意</b>」の印を付け、<b>既定では候補から外します</b>。カンマで並べます。</div></div>
-      <div class="chk"><input type="checkbox" id="mwNoteAll"><label for="mwNoteAll" style="flex:1">状態に注意の行も候補に含める</label></div>
+      <!-- 8.187（カジの依頼）MW 無在庫の設定は eBay タブ（無在庫）へ移した（値はそのまま・置き場所だけ）。 -->
+      <div class="note2" id="cfgMwMoved" style="margin:4px 0">MW 無在庫の設定（Amazon の値段を仕入れ値の候補にする・対象の機種・出荷の上限・在庫の下限・新品だけ・配送ポリシー・相場より安く出す割合・相場に合わせて出すときの下限・備考の言葉・小さい写真の拡大・種類ごとの既定カテゴリ）は <a href="#" onclick="switchTab('W');return false">eBay タブ → 無在庫</a>へ移しました。</div>
       <div class="chk"><input type="checkbox" id="csvShowNew"><label for="csvShowNew" style="flex:1">無在庫（新品・カタログ画像）を表示する</label></div>
       <div class="note2" style="margin-top:0">ふだんは使わないので隠しています。オンにすると出品CSVタブに「無在庫（新品・カタログ画像）で出す」の欄（①〜④とスコープの確認）が出ます。しくみは消していないので、いつでも戻せます。</div>
       <!-- 8.174 スマホから eBay に直接出品（既定 切）。pj-sync も読む（ADV_SUBCHK で送る）。 -->
@@ -3233,12 +3309,7 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" id="dpBgEngNote" style="margin-top:0"></div>
       <div class="note2" style="margin-top:0">「Photoroom（有料）」にすると、写真を pj-sync 経由で Photoroom の背景除去 API に送り、背景を透明にした写真を同じ白い正方形（1600px）にそろえます。<b>API キーはスマホに置かず、pj-sync の秘密の値（PHOTOROOM_API_KEY）に置きます</b>。キーが登録されていないときは「端末で」に戻します。「メイン（1枚目）だけ」を入にすると1枚目だけ Photoroom で、2枚目からは端末で加工します（切のときは全部 Photoroom）。「明るさと白の補正だけ」は Photoroom を使いません。今月使った枚数（日本時間）をここと加工の欄に出します。</div>
       <div class="note2" style="margin-top:0">入にすると「スマホで出品」に「📸 写真を撮る（背景を白に）」が出ます。撮った写真ごとに、スマホの中で背景を切り抜いて白にし（外へは送りません）、商品の周りに少し余白を残した正方形（1600px）にそろえます。加工前と加工後を並べて、1枚ずつ「加工後を使う／元の写真を使う」を選べます。元の写真も画像サーバーに残します（中古品の状態の確認用）。切のあいだは今までどおりです。</div>
-      <!-- 8.179 MW の小さい写真（長辺 300〜499px）を長辺 1000px に拡大して使う（既定 切・pj-sync も読む）。 -->
-      <div class="chk"><input type="checkbox" id="mwPicUpOn"><label for="mwPicUpOn" style="flex:1"><b>MWの小さい写真を拡大して使う</b>（既定 切）</label></div>
-      <div class="note2" style="margin-top:0">入にすると、MW の写真を取り込むとき、長辺が 300〜499px の写真を長辺 1000px に拡大して使います（300px 未満は今までどおり外します）。拡大した写真を使った行には「拡大」の印が付き、出品リストの絞り込みで探せます。切のあいだは今までどおりです。</div>
-      <!-- 8.179 その種類の商品（MW の機種＋言葉）の既定カテゴリ。カテゴリ候補から選んだときに足せる。 -->
-      <div class="rowv"><label for="mwCatRules">MW の種類ごとの既定カテゴリ</label><textarea id="mwCatRules" rows="3" placeholder="NS|microSD|96991" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px"></textarea><div class="note2" style="margin-top:2px">1行に「<b>MW の機種|商品名に入っている言葉|カテゴリ番号</b>」（機種が空ならどの機種でも）。MW 無在庫を出品リストに入れるとき、上から順に当てはまった行のカテゴリを使います（pj-sync に登録してあるカテゴリだけ）。出品リストのカテゴリ候補から選ぶときに足せます。空なら今までどおりです。</div></div>
-      <div class="note2" style="margin-top:0">入にすると出品CSVタブに「スマホで出品」の欄が出ます（管理者だけ）。JAN を撮って、仕入れ値と写真を入れ、確かめてから eBay に API で出品します。せどりすとの取り込みと CSV はそのまま使えます。</div>
+      <div class="note2" style="margin-top:0">入にすると eBay タブ（有在庫）に「スマホで出品」が出ます（管理者だけ）。JAN を撮って、仕入れ値と写真を入れ、確かめてから eBay に API で出品します。せどりすとの取り込みと CSV はそのまま使えます。</div>
       </div>
     </details>
   </section>
@@ -5545,19 +5616,24 @@ var PARSE_API='https://pj-price.gamegamesan.workers.dev'; // デプロイ済みW
 
 /* eBayタブのボタンは、最後に見ていた側（値付け／出品文）で開く。
    出品文を書いている途中にほかのタブへ寄っても、戻ったときに続けられる。 */
-$('tabA').onclick=function(){switchTab(EB_SUB);};
+/* 8.187 eBay タブは「有在庫｜無在庫」。最後に開いた方（有在庫なら、その中の最後に開いた側）で開く。 */
+$('tabA').onclick=function(){switchTab(EB_TOP==='W'?'W':ebSubOf());};
 $('tabC').onclick=function(){switchTab('C');};
 $('tabD').onclick=function(){switchTab('D');};
 $('tabE').onclick=function(){switchTab('E');};
 $('tabF').onclick=function(){switchTab(BUY_SUB);};
 $('buySubAmz').onclick=function(){switchTab('F');};
-$('buySubMw').onclick=function(){switchTab('M');};
+$('buySubMw').onclick=function(){switchTab('W');};   // 8.187 無在庫（eBay）は eBay タブ → 無在庫へ移した
 $('tabG').onclick=function(){switchTab('G');};
 /* eBayタブの中の切り替え。'A'＝値付け／'B'＝出品文。
    外から switchTab('B') を呼べばこれまでどおり出品文側が開く
    （出品CSVタブの行の「出品文を作る」がこれを使う）。 */
 $('ebSubPrice').onclick=function(){switchTab('A');};
 $('ebSubList').onclick=function(){switchTab('B');};
+/* 8.187 有在庫の中の「スマホで出品」（'P'）と、上の切り替え（有在庫｜無在庫＝'W'）。 */
+$('ebSubDirect').onclick=function(){switchTab('P');};
+$('ebTopStock').onclick=function(){switchTab(ebSubOf());};
+$('ebTopMw').onclick=function(){switchTab('W');};
 /* ================= 各タブに出す「いまの値」の1行 =================
    設定そのものは⚙設定画面にしか置かない。各タブはいまの値を読むだけ。 */
 function cfgLineRender(){
@@ -5710,7 +5786,15 @@ document.addEventListener('click',function(e){
 $('cfgBack').onclick=function(){ switchTab(CUR_BACK); };
 $('cfgBack2').onclick=function(){ switchTab(CUR_BACK); };
 var CUR_BACK='D';         // ⚙設定を開く前に見ていたタブ
-var EB_SUB='A';          // eBayタブの中でいま出している側
+var EB_SUB='A';          // eBayタブ（有在庫）の中でいま出している側（'P'＝スマホで出品・'A'＝値付け・'B'＝出品文）
+/* 8.187 eBay タブの上の切り替え：'S'＝有在庫／'W'＝無在庫（MW）。最後に開いた方を端末に覚える。 */
+var EB_TOP_KEY='pj:ebtop:v1';
+var EB_TOP=(function(){ try{ var v=String(lsGet(EB_TOP_KEY)||''); return v==='W'?'W':'S'; }catch(e){ return 'S'; } })();
+function ebTopSave(v){ EB_TOP=(v==='W')?'W':'S'; try{ lsSet(EB_TOP_KEY,EB_TOP); }catch(e){} }
+/* 有在庫の中の最後に開いた側も覚える（'P'／'A'／'B'）。スマホで出品が使えない端末（⚙が切・作業者）では値付けで開く。 */
+var EB_SUB_KEY='pj:ebsub:v1';
+try{ (function(){ var v=String(lsGet(EB_SUB_KEY)||''); if(v==='P'||v==='A'||v==='B')EB_SUB=v; })(); }catch(e){}
+function ebSubOf(){ if(EB_SUB==='P'&&!(typeof dpOn==='function'&&dpOn()))return 'A'; return EB_SUB; }
 /* 仕入れタブの中でいま出している側（6.150）。
    'F'＝刈取（Amazon FBA）／'M'＝無在庫（eBay）。 */
 var BUY_SUB='F';
@@ -5722,7 +5806,7 @@ function uiTabsApply(){
   // 設定画面でも、隠したタブの設定は出さない
   var sp=$('cfgBoxSp'); if(sp)sp.style.display=hs?'none':'';
   var eb=$('ebayOnly'); if(eb)eb.style.display=he?'none':'';
-  if((hs&&CUR_TAB==='C')||(he&&(CUR_TAB==='A'||CUR_TAB==='B')))switchTab('D');
+  if((hs&&CUR_TAB==='C')||(he&&(CUR_TAB==='A'||CUR_TAB==='B'||CUR_TAB==='P')))switchTab('D');
 }
 var CUR_TAB='D';
 /* ================= タブの目次（6.150）=================
@@ -5732,7 +5816,8 @@ var CUR_TAB='D';
    ・畳んである欄（details）は開いてから飛ぶ
    ・作業者の端末で隠してある欄（display:none）は目次にも出さない */
 var TOC_MAP={ tocCsv:'tabCsv', tocSync:'tabSync', tocAmz:'tabAmz',
-              tocBuyMw:'tabBuyMw', tocListing:'tabListing', cfgToc:'tabCfg' };
+              tocBuyMw:'tabBuyMw', tocListing:'tabListing', cfgToc:'tabCfg',
+              tocEbMw:'tabEbMw' };       // 8.187 eBay タブ → 無在庫（候補一覧・手動追加・設定をまとめた）
 function tocRender(navId){
   var nav=$(navId); if(!nav)return;
   var root=$(TOC_MAP[navId]); if(!root)return;
@@ -6308,13 +6393,17 @@ document.addEventListener('change',function(e){
   if(u)cfgTouchHit(u.getAttribute('data-cfgu'));
 },true);
 function switchTab(t){
-  if(t==='A'||t==='B')EB_SUB=t;
-  /* 6.150：仕入れタブは「刈取（F）」「無在庫（M）」のサブタブ。 */
-  if(t==='F'||t==='M')BUY_SUB=t;
+  /* 8.187 仕入れタブの「無在庫（eBay）」（'M'）は eBay タブ → 無在庫（'W'）へ移した。前の呼び方でも開けるようにする。 */
+  if(t==='M')t='W';
+  if(t==='A'||t==='B'||t==='P'){ EB_SUB=t; try{ lsSet(EB_SUB_KEY,t); }catch(e){} ebTopSave('S'); }
+  if(t==='W')ebTopSave('W');
+  /* 6.150：仕入れタブは「刈取（F）」だけになった（8.187）。 */
+  if(t==='F')BUY_SUB=t;
   if(t!=='G')CUR_BACK=t;          // ⚙設定から戻る先
   CUR_TAB=t;
-  var eb=(t==='A'||t==='B');          // eBayタブ（値付け・出品文のどちらか）
-  var bu=(t==='F'||t==='M');          // 仕入れタブ（刈取・無在庫のどちらか）
+  var eb=(t==='A'||t==='B'||t==='P'||t==='W');   // eBayタブ（有在庫：スマホで出品・値付け・出品文／無在庫）
+  var ebS=(eb&&t!=='W');              // 8.187 有在庫の側
+  var bu=(t==='F');                   // 仕入れタブ（刈取。無在庫は 8.187 で eBay タブへ）
   $('tabA').setAttribute('aria-pressed',eb);
   $('tabC').setAttribute('aria-pressed',t==='C');
   $('tabG').setAttribute('aria-pressed',t==='G');
@@ -6324,19 +6413,27 @@ function switchTab(t){
   $('tabD').setAttribute('aria-pressed',t==='D');
   $('tabE').setAttribute('aria-pressed',t==='E');
   $('tabF').setAttribute('aria-pressed',bu);        // 仕入れ（6.150）
-  $('ebSubBar').style.display=eb?'flex':'none';
-  $('buySubBar').style.display=bu?'flex':'none';
-  $('buySubAmz').setAttribute('aria-pressed',bu&&BUY_SUB==='F');
-  $('buySubMw').setAttribute('aria-pressed',bu&&BUY_SUB==='M');
-  $('ebSubPrice').setAttribute('aria-pressed',eb&&EB_SUB==='A');
-  $('ebSubList').setAttribute('aria-pressed',eb&&EB_SUB==='B');
-  $('tabPricing').style.display=(eb&&EB_SUB==='A')?'block':'none';
-  $('tabListing').style.display=(eb&&EB_SUB==='B')?'block':'none';
+  /* 8.187 eBay タブ：上に「有在庫｜無在庫」、有在庫の中に「スマホで出品｜値付け｜出品文」。 */
+  $('ebTopBar').style.display=eb?'flex':'none';
+  $('ebTopStock').setAttribute('aria-pressed',ebS);
+  $('ebTopMw').setAttribute('aria-pressed',t==='W');
+  $('ebSubBar').style.display=ebS?'flex':'none';
+  /* 仕入れタブの中の切り替えは、刈取だけになったので出さない（無在庫は eBay タブへ・元の場所に1行）。 */
+  $('buySubBar').style.display='none';
+  $('buySubAmz').setAttribute('aria-pressed',bu);
+  $('buySubMw').setAttribute('aria-pressed','false');
+  $('ebSubDirect').setAttribute('aria-pressed',ebS&&EB_SUB==='P');
+  $('ebSubPrice').setAttribute('aria-pressed',ebS&&EB_SUB==='A');
+  $('ebSubList').setAttribute('aria-pressed',ebS&&EB_SUB==='B');
+  $('tabDirect').style.display=(t==='P')?'block':'none';
+  $('tabEbMw').style.display=(t==='W')?'block':'none';
+  $('tabPricing').style.display=(ebS&&EB_SUB==='A')?'block':'none';
+  $('tabListing').style.display=(ebS&&EB_SUB==='B')?'block':'none';
   $('tabShopee').style.display=t==='C'?'block':'none';
   $('tabCsv').style.display=t==='D'?'block':'none';
   $('tabSync').style.display=t==='E'?'block':'none';
-  $('tabAmz').style.display=(bu&&BUY_SUB==='F')?'block':'none';
-  $('tabBuyMw').style.display=(bu&&BUY_SUB==='M')?'block':'none';
+  $('tabAmz').style.display=bu?'block':'none';
+  $('tabBuyMw').style.display=(t==='W')?'block':'none';     // 8.187 eBay タブ → 無在庫の中
   /* 販売連携タブを開いたら、MW の取り込みの古さを見に行く（6.97）。
      1分に1回までにして、タブを往復しても鳴らし続けない。 */
   if(t==='E'&&typeof mwStaleLoad==='function'
@@ -6347,7 +6444,7 @@ function switchTab(t){
   var sb=$('syncBar'); if(sb&&t!=='E')sb.style.display='none';
   /* 出品CSVタブと販売連携タブでは計算機の「商品」欄を使わない
      （どちらも行ごとの値で計算する）。タブより上が長いと一覧が見づらいので隠す。 */
-  $('itemBox').style.display=(t==='D'||t==='E'||bu||t==='G')?'none':'block';
+  $('itemBox').style.display=(t==='D'||t==='E'||bu||t==='G'||t==='P'||t==='W')?'none':'block';
   /* 設定は⚙設定画面に集めた。eBay専用の項目は、eBayタブを隠しているときだけ隠す。 */
   $('ebayOnly').style.display=$('uiHideEbay').checked?'none':'block';
   $('ebayNote').style.display=$('uiHideEbay').checked?'none':'block';
@@ -6355,8 +6452,16 @@ function switchTab(t){
   if(t==='B')buildListing();
   if(t==='C'){ buildShopee(); fetchSpFx(); }
   if(t==='D')csvRender();
-  /* 8.181 スマホで出品したオークションの結果（落札／終了・未落札）を取る（5分に1回まで・対象が無ければ何もしない）。 */
-  if(t==='D')try{ dpAucSync(false); }catch(e){}
+  /* 8.181 スマホで出品したオークションの結果（落札／終了・未落札）を取る（5分に1回まで・対象が無ければ何もしない）。
+     8.187 出品リストを見る出品CSVタブと、スマホで出品（eBay タブ → 有在庫）のどちらでも。 */
+  if(t==='D'||t==='P')try{ dpAucSync(false); }catch(e){}
+  if(t==='P')try{ dpShow(); }catch(e){}
+  /* 8.187 無在庫（MW）：今日の自動出品の状況を描き直す・候補一覧を持っていれば描き直す。 */
+  if(t==='W'){
+    try{ ebMwTodayRender(); }catch(e){}
+    if(typeof mwListRender==='function'&&typeof mwRows!=='undefined'&&mwRows.length)try{ mwListRender(); }catch(e){}
+    if(typeof mwStaleLoad==='function'&&(Date.now()-(switchTab._mw||0))>60000){ switchTab._mw=Date.now(); mwStaleLoad(); }
+  }
   if(t==='E')syncRender();
   /* 仕入れタブ（6.116／6.150）。一覧を描き直し、取り込みの古さも見に行く。 */
   if(bu){
@@ -6366,9 +6471,6 @@ function switchTab(t){
     if(BUY_SUB==='F'&&typeof mwAmzAuto==='function'){
       try{ mwAmzAuto(); }catch(e){}
     }
-    /* 無在庫（eBay）の候補一覧は、持っている行から描き直す。 */
-    if(BUY_SUB==='M'&&typeof mwListRender==='function'
-       &&typeof mwRows!=='undefined'&&mwRows.length)mwListRender();
     if(typeof mwStaleLoad==='function'
        &&(Date.now()-(switchTab._mw||0))>60000){
       switchTab._mw=Date.now(); mwStaleLoad();
@@ -6383,7 +6485,7 @@ function switchTab(t){
   }
   /* タブの目次（6.150）。開いたタブのぶんだけ作り直す。 */
   try{
-    tocRender({ D:'tocCsv', E:'tocSync', F:'tocAmz', M:'tocBuyMw',
+    tocRender({ D:'tocCsv', E:'tocSync', F:'tocAmz', W:'tocEbMw',
                 B:'tocListing', G:'cfgToc' }[t]||'');
   }catch(e){}
   /* 最後に開いていたタブを覚える（6.118）。⚙は覚えない
@@ -6393,7 +6495,7 @@ function switchTab(t){
 }
 /* ---- 最後に開いていたタブ（6.118）---- */
 var TAB_KEY='pj:tab:v1';
-var TAB_OK={ D:1, E:1, A:1, B:1, C:1, F:1, M:1 };
+var TAB_OK={ D:1, E:1, A:1, B:1, C:1, F:1, M:1, P:1, W:1 };   // 8.187 P＝スマホで出品・W＝無在庫（M は W として開く）
 function tabSave(t){
   try{ lsSet(TAB_KEY,String(t)); }catch(e){}
 }
@@ -9098,10 +9200,14 @@ function csvTrashPrune(){
   return before-csvTrash.length;
 }
 // 消す行をゴミ箱へ移す。渡した行は csvList から外しておくこと。
-function csvTrashPut(rows){
+function csvTrashPut(rows,why){
   var at=new Date().toISOString();
+  /* 8.187 外した理由も控える（今日の自動出品の状況に出す）。 */
+  var w=String(why||'').trim().slice(0,120);
   rows.forEach(function(x){
-    csvTrash.unshift({ at:at, pos:(x.pos===undefined?csvList.length:x.pos), r:x.r });
+    var t={ at:at, pos:(x.pos===undefined?csvList.length:x.pos), r:x.r };
+    if(w)t.why=w;
+    csvTrash.unshift(t);
   });
   csvTrashPrune(); csvTrashSave();
 }
@@ -9199,7 +9305,7 @@ function csvDeleteRows(rows,label,force){
     put.push({ pos:i, r:r }); ids.push(r.id);
   });
   put.slice().reverse().forEach(function(x){ csvList.splice(csvList.indexOf(x.r),1); });
-  csvTrashPut(put);
+  csvTrashPut(put,label);
   csvSaveList();
   csvUndoShow(ids,(label||((ids.length)+'件を削除しました（ゴミ箱に入れました）'))
     +(held?('　ItemID 待ちの '+held+'件は残しました'):''));
@@ -10053,7 +10159,8 @@ function dpSave(){
   try{ lsSet(DP_KEY,JSON.stringify({ jan:dp.jan, look:dp.look, rowId:dp.rowId, pics:dp.pics,
     name:$('dpName').value, cost:$('dpCost').value, cond:$('dpCond').value, qty:$('dpQty').value,
     cat:$('dpCat').value, gram:$('dpGram').value, date:$('dpDate').value,
-    ten:$('dpTen').value, title:dp.title||null, lookedJan:dp.lookedJan||'' })); }catch(e){}
+    ten:$('dpTen').value, title:dp.title||null, lookedJan:dp.lookedJan||'',
+    catNote:dp.catNote||null, catManualJan:dp.catManualJan||'' })); }catch(e){}
 }
 function dpLoad(){
   var o=null; try{ o=JSON.parse(lsGet(DP_KEY)||'null'); }catch(e){ o=null; }
@@ -10066,6 +10173,7 @@ function dpLoad(){
   $('dpDate').value=String(o.date||'');
   $('dpTen').value=String(o.ten||''); dp.title=(o.title&&typeof o.title==='object')?o.title:null;
   dp.lookedJan=String(o.lookedJan||'');
+  dp.catNote=(o.catNote&&typeof o.catNote==='object')?o.catNote:null; dp.catManualJan=String(o.catManualJan||'');
   dpTenShow();
   dpCatOpts(String(o.cat||''));
 }
@@ -10074,13 +10182,15 @@ function dpShow(){
   var box=$('dpBox'); if(!box||!dp)return;
   var on=dpOn();
   box.style.display=on?'':'none';
+  /* 8.187 eBay タブ → 有在庫 →「スマホで出品」：使えないときは理由を1行（⚙が切・作業者の端末）。 */
+  if($('dpOffNote'))$('dpOffNote').style.display=on?'none':'';
   if(!on){ try{ if(dpCam&&dpCam.on)dpCamStop(); }catch(e){} try{ dpShotStop(); }catch(e){} return; }
   try{ dpBgShow(); }catch(e){}
   if(!dpLoaded){ dpLoaded=true; dpCatOpts(''); dpLoad(); try{ dpSrvCheck(); }catch(e){}
     /* 8.180 前の版で作った行は、行の英題を上の欄に写す。 */
     try{ var r0=dpRow(); if(!$('dpTen').value&&r0&&r0.titleEn){ $('dpTen').value=r0.titleEn; dpTenShow(); } }catch(e){} }
   if(!$('dpDate').value)$('dpDate').value=jstToday();
-  dpJanShow(); dpLookShow(); dpPicRender(); dpEditRender();
+  dpJanShow(); dpLookShow(); dpCatNoteShow(); dpPicRender(); dpEditRender();
 }
 /* カテゴリの選択肢（出品リストの行と同じもの）。 */
 function dpCatOpts(keep){
@@ -10094,6 +10204,79 @@ function dpCatOpts(keep){
   sel.innerHTML=h;
   if(cur)sel.value=cur;
   if(!sel.value)sel.value='139973';
+}
+/* ===== 8.187（カジの報告）カテゴリの初期値を Amazon の商品の分類から選ぶ =====
+   ねんどろいど（B0H68HLR6J）が、前の品のゲームのカテゴリ（139973）のまま出そうになり「Platform なし」が出た。
+   ・/direct/look の cls（売り場・ブラウズ分類・商品タイプ）と商品名から種類を決めて、カテゴリの初期値にする
+       ゲームソフト → 139973／フィギュア → 261055 か 261068（出品リストの振り分け csvCatFromLine と同じ決まり）
+       プラモデル・コントローラー・ヘッドセット・ケース類 → そのカテゴリを登録してあれば使う
+   ・決まらないとき（分類が取れない・当てはまるカテゴリが無い）は変えずに「確かめてください」と出す（ゲームを初期値にしない）
+   ・手でカテゴリを選び直した品（同じ JAN）は、引き直しても変えない
+   返り：{ cat, kind, why } か { cat:'', why }（決まらない） */
+var DP_CAT_KIND={ model:{ ids:['262324'], ja:'プラモデル' }, ctrl:{ ids:['117042'], ja:'コントローラー' },
+  head:{ ids:['171821'], ja:'ヘッドセット' }, case:{ ids:['171831'], ja:'ケース・カバー類' } };
+function dpHasCat(id){ var sel=$('dpCat'); if(!sel)return false; for(var i=0;i<sel.options.length;i++)if(sel.options[i].value===String(id))return true; return false; }
+function dpClsText(c){
+  c=c||{};
+  var a=[String(c.groupName||'').trim(),String(c.browse||'').trim()].filter(Boolean), t=a.join(' ＞ ');
+  if(c.ptype)t+=(t?'（':'')+String(c.ptype)+(t?'）':'');
+  return t;
+}
+function dpCatGuess(L,name){
+  var c=(L&&L.cls)||{}, nm=String(name||'');
+  var g=String(c.group||''), b=String(c.browse||''), pt=String(c.ptype||'').toUpperCase(), all=b+' '+String(c.groupName||'')+' '+nm;
+  var game=/video_games/.test(g)||/^VIDEO_GAME/.test(pt)||/ゲーム/.test(String(c.groupName||'')+' '+b);
+  var kind='';
+  if(/MODEL_KIT|PLASTIC_MODEL/.test(pt)||/プラモデル/.test(all))kind='model';
+  else if(/FIGURE|DOLL/.test(pt)||/フィギュア|ドール|ねんどろいど|figma|figuarts|フィギュアーツ/i.test(all))kind='fig';
+  else if(game){
+    if(/CONTROLLER|GAMEPAD/.test(pt)||/コントローラ|ジョイコン|プロコン/.test(b+' '+nm))kind='ctrl';
+    else if(/HEADPHONE|HEADSET/.test(pt)||/ヘッドセット|ヘッドホン|イヤホン/.test(b+' '+nm))kind='head';
+    else if(/ケース|カバー|フィルム|ポーチ|保護/.test(b+' '+nm)&&!/ソフト/.test(b))kind='case';
+    else if(/CONSOLE|HARDWARE/.test(pt)||/本体/.test(b))kind='hard';
+    else kind='game';
+  }
+  var src=dpClsText(c), why=function(t){ return 'Amazon の分類'+(src?('「'+src+'」'):'')+'から'+t; };
+  if(kind==='game')return { cat:'139973', kind:kind, why:why('ゲームソフト（139973）にしました') };
+  if(kind==='fig'){
+    var cat=csvCatFromLine({ titleJa:nm, specs:{ itemType:'figure', line:'', scale:csvScaleFrom(nm), brand:'' } })||'261055';
+    return { cat:cat, kind:kind, why:why('フィギュア（'+cat+'）にしました') };
+  }
+  var K=DP_CAT_KIND[kind];
+  if(K){
+    var id=K.ids.filter(dpHasCat)[0];
+    if(id)return { cat:id, kind:kind, why:why(K.ja+'（'+id+'）にしました') };
+    return { cat:'', kind:kind, why:why(K.ja+'と見ましたが、そのカテゴリが登録されていません。カテゴリを選んでください') };
+  }
+  if(kind==='hard')return { cat:'', kind:kind, why:why('ゲーム機の本体と見ました。カテゴリを確かめてください') };
+  return { cat:'', kind:'', why:(src?why('カテゴリを決められませんでした'):'Amazon の分類が取れませんでした')+'。カテゴリを確かめてください' };
+}
+/* 引いたときにカテゴリの初期値を当てる（手で選び直した品は変えない）。 */
+function dpCatAuto(L,jan){
+  var g=dpCatGuess(L,$('dpName').value), sel=$('dpCat');
+  dp.catNote={ jan:jan, why:g.why, bad:!g.cat, cat:g.cat };
+  if(g.cat&&dp.catManualJan!==jan&&sel&&sel.value!==g.cat){ sel.value=g.cat; dp.catNote.set=true; }
+  dpCatNoteShow();
+}
+function dpCatNoteShow(){
+  var el=$('dpCatNote'); if(!el)return;
+  var n=dp.catNote;
+  if(!n||n.jan!==dp.jan){ el.innerHTML=''; return; }
+  var cur=String(($('dpCat')||{}).value||'');
+  var t=esc(n.why);
+  if(n.cat&&cur!==n.cat)t+='（いまは手で選んだ '+esc(cur)+'）';
+  el.innerHTML=(n.bad?'⚠ ':'')+t; el.style.color=n.bad?'var(--bad)':'';
+}
+/* フィギュアの Brand：Amazon のブランド（「グッドスマイルカンパニー(GOOD SMILE COMPANY)」）の英語の部分。英語が無ければ空（推して入れない）。 */
+function dpAmzBrand(L){
+  var c=(L&&L.cls)||{}, s=String(c.brand||c.manufacturer||'').trim();
+  if(!s)return '';
+  var m=/[（(]\s*([A-Za-z0-9][A-Za-z0-9 .&'\-]*[A-Za-z0-9.])\s*[)）]/.exec(s);
+  var en=m?m[1]:(/^[\x20-\x7e]+$/.test(s)?s:'');
+  if(!en)return '';
+  /* 全部大文字なら語ごとに頭だけ大文字（「GOOD SMILE COMPANY」→「Good Smile Company」・3文字以下の略号はそのまま）。 */
+  if(en===en.toUpperCase()&&/[A-Z]{4,}/.test(en))en=en.split(' ').map(function(w){ return (w.length<=3)?w:(w.charAt(0)+w.slice(1).toLowerCase()); }).join(' ');
+  return en.slice(0,65);
 }
 /* EAN-8 のチェックデジット。 */
 function dpEan8Ok(code){
@@ -10153,11 +10336,11 @@ function dpJanSet(code){
 function dpClearItem(){
   try{ dpBgClear(); }catch(e){}       // 8.182 前の品の加工待ちの写真も消す
   if($('dpPicAsk')){ $('dpPicAsk').style.display='none'; dpPicAskFiles=null; }   // 8.186 前の品で選んだ写真の「どうしますか」も閉じる
-  dp.rowId=''; dp.pics=[]; dp.title=null; dp.lookedJan='';
+  dp.rowId=''; dp.pics=[]; dp.title=null; dp.lookedJan=''; dp.catNote=null; dp.catManualJan='';
   ['dpName','dpCost','dpGram','dpTen'].forEach(function(id){ if($(id))$(id).value=''; });
   if($('dpQty'))$('dpQty').value='1';
   if($('dpCond'))$('dpCond').value='N';
-  ['dpConfirm','dpResult','dpMakeNote','dpPicNote','dpLook'].forEach(function(id){ if($(id))$(id).innerHTML=''; });
+  ['dpConfirm','dpResult','dpMakeNote','dpPicNote','dpLook','dpCatNote'].forEach(function(id){ if($(id))$(id).innerHTML=''; });
   dpTenShow(); dpPicRender(); dpEditRender();
 }
 /* ---- 8.180 英語タイトル（eBay）----
@@ -10362,6 +10545,7 @@ function dpLookGo(){
       if(!String($('dpName').value||'').trim()||dp.lookedJan!==d)$('dpName').value=String(L.name||'');
       if((!String($('dpGram').value||'').trim()||dp.lookedJan!==d)&&+L.gram>0)$('dpGram').value=String(Math.round(+L.gram));
       dpJanNote('見つかりました。仕入れ値と写真を入れてください。');
+      dpCatAuto(L,d);                             // 8.187 カテゴリの初期値（Amazon の分類から）
     }else dpJanNote('Amazon で見つかりませんでした。<b>商品名（日本語）を手で入れて「英語タイトルを作る」</b>を押してください。',1);
     dp.lookedJan=d;
     dpLookShow(); dpSave();
@@ -10375,25 +10559,27 @@ function dpPicRender(){
   var box=$('dpPicBox'); if(!box)return;
   $('dpPicCount').textContent=String(dp.pics.length);
   if(!dp.pics.length){ box.innerHTML=''; return; }
-  var btn='style="min-width:34px;min-height:34px;padding:2px 6px;font-size:15px"';
-  box.innerHTML='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">'
+  /* 8.187 1列に3枚。タップで大きく見る。下に小さい ← × →（1枚目がメイン）。 */
+  box.innerHTML='<div class="pgrid">'
     +dp.pics.map(function(p,i){
       var lg=Math.max(+p.w||0,+p.h||0), small=lg>0&&lg<CSV_PIC_MIN;
-      return '<div data-dppic="'+i+'" style="width:104px;border:1px solid var(--line);border-radius:4px;padding:3px;text-align:center'
-        +(i===0?';outline:2px solid var(--good)':'')+'">'
-        +'<img src="'+esc(String(p.url||''))+'" alt="" style="width:96px;height:96px;object-fit:cover;display:block;margin:0 auto">'
-        +'<div class="note2" style="margin:2px 0;font-size:11px">'
+      return '<div class="pcell'+(i===0?' main':'')+'" data-dppic="'+i+'">'
+        +'<img class="pth" src="'+esc(String(p.url||''))+'" alt="'+(i+1)+'枚目（タップで大きく）" data-dppiczoom="'+i+'">'
+        +'<div class="pcap">'
         +(i===0?'<b style="color:var(--good)">1 メイン</b>':String(i+1))
-        +(small?'<br><b style="color:var(--bad)">長辺 '+lg+'px</b>':'')
+        +(small?' <b style="color:var(--bad)">長辺 '+lg+'px</b>':'')
         /* 8.182 背景を白にした写真・明るさ補正の写真・元の写真へのリンク。 */
-        +((p.bg==='cut'||p.bg==='box')?'<br><span style="color:#2f6fb0">背景を白'+(p.bg==='box'?'（箱）':'')+'</span>':(p.bg==='light'?'<br><span style="color:#2f6fb0">明るさ補正</span>':''))
+        +((p.bg==='cut'||p.bg==='box')?' <span style="color:#2f6fb0">背景を白'+(p.bg==='box'?'（箱）':'')+'</span>':(p.bg==='light'?' <span style="color:#2f6fb0">明るさ補正</span>':''))
         +((p.orig&&p.orig.url&&p.orig.url!==p.url)?(' <a href="'+esc(String(p.orig.url))+'" target="_blank" rel="noopener">元</a>'):'')+'</div>'
-        +'<div style="display:flex;gap:2px;justify-content:center">'
-        +'<button class="btn" '+btn+' aria-label="前へ"'+(i===0?' disabled':'')+' onclick="dpPicMove('+i+',-1);return false">←</button>'
-        +'<button class="btn" '+btn+' aria-label="消す" onclick="dpPicDel('+i+');return false">×</button>'
-        +'<button class="btn" '+btn+' aria-label="うしろへ"'+(i===dp.pics.length-1?' disabled':'')+' onclick="dpPicMove('+i+',1);return false">→</button>'
+        +'<div class="pbtns">'
+        +'<button class="btn" aria-label="'+(i+1)+'枚目を前へ"'+(i===0?' disabled':'')+' onclick="dpPicMove('+i+',-1);return false">←</button>'
+        +'<button class="btn" aria-label="'+(i+1)+'枚目を消す" onclick="dpPicDel('+i+');return false">×</button>'
+        +'<button class="btn" aria-label="'+(i+1)+'枚目をうしろへ"'+(i===dp.pics.length-1?' disabled':'')+' onclick="dpPicMove('+i+',1);return false">→</button>'
         +'</div></div>';
     }).join('')+'</div>';
+  [].slice.call(box.querySelectorAll('[data-dppiczoom]')).forEach(function(im){
+    im.onclick=function(){ dpPicZoomOpen(+this.getAttribute('data-dppiczoom')); return false; };
+  });
 }
 function dpPicMove(i,d){
   var j=i+d;
@@ -10574,6 +10760,8 @@ function dpBuildRow(){
     if(base.titleEn!==ten){ base.titleEn=ten; base.descHtml=''; }
     base.titleManual=true;
   }else{ base.titleManual=false; base.titleEn=''; base.descHtml=''; }   // 欄を空にした＝作り直す
+  /* 8.187 フィギュアなどで Brand が空なら、Amazon のブランドの英語の部分を入れる（英語が無ければ空のまま）。 */
+  if(fig&&!String(sp.brand||'').trim()){ var ab=dpAmzBrand(L); if(ab){ sp.brand=ab; sp.brandAmz=true; } }
   /* 8.183 Item specifics を作り直す（Platform は Amazon の機種から・手で直した値は残す）。 */
   dpSpecRebuild(base,titleChanged&&!!ten);
   base.wManual=false; base.weight=csvWeightFor(base);
@@ -10718,6 +10906,37 @@ function dpCols(r){
   else { o['BestOfferEnabled']=''; o['MinimumBestOfferPrice']=''; }
   return o;
 }
+/* ===== 8.187（カジの依頼）見込みの利益（円）と利益率 =====
+   出品リストの帯・eBay タブと同じ式（csvProfitAt → shared/pricing.js の zoneProfit・基準の地帯）で、
+     売値（$）−（eBay 手数料・広告費の⚙）− 送料（送料の重さ・地帯から）− 仕入れ値。為替も同じ（⚙ fx）
+   利益率は 利益 ÷（売値 × 為替）。赤字は赤い字。固定価格は「売値のとき／最低売値のとき」、
+   オークションは「売値のとき／最低売値のとき／開始価格で落札したとき」。確認画面にも同じものを出す。 */
+function dpProfitAt(r,usd){
+  if(!r||!(+usd>0))return null;
+  var y=csvProfitAt(csvCostOf(r),r.weight,+usd,csvFlatOf(r));
+  if(y===null||y===undefined||!isFinite(y))return null;
+  var fx=+$('fx').value||0;
+  return { yen:Math.round(y), rate:(fx>0)?(y/(+usd*fx)*100):null, usd:+usd };
+}
+function dpProfitList(r,o){
+  o=o||dpCols(r);
+  var B=dpBase(r,o), out=[['売値のとき',B.price],['最低売値のとき',B.fl]];
+  if(r.dpFmt==='auction')out.push(['開始価格で落札したとき',dpAucOf(r,B).start]);
+  return out.map(function(x){ return { label:x[0], p:dpProfitAt(r,x[1]) }; });
+}
+function dpProfitHtml(r,o){
+  var L=dpProfitList(r,o);
+  /* 1行に1つ（スマホの幅で折り返して読みにくくならないように）。 */
+  return '<div id="dpProfit" style="margin:2px 0 6px;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:#fbfaf6;font-size:13.5px;line-height:1.55;color:var(--ink)"><b style="font-size:12.5px;color:var(--ink-2)">見込みの利益</b>'
+    +L.map(function(x){
+      if(!x.p)return '<span data-dpprof="'+esc(x.label)+'" style="display:block">'+esc(x.label)+' —</span>';
+      var bad=x.p.yen<0;
+      return '<span data-dpprof="'+esc(x.label)+'" data-yen="'+x.p.yen+'"'+(bad?' class="dpProfBad" style="display:block;color:var(--bad);font-weight:bold"':' style="display:block"')+'>'
+        +esc(x.label)+'<span style="font-size:11.5px;color:var(--mute)">（$'+x.p.usd.toFixed(2)+'）</span> <b>¥'+x.p.yen.toLocaleString()+'</b>'
+        +(x.p.rate!==null?('（'+x.p.rate.toFixed(1)+'%）'):'')+(bad?' 赤字':'')+'</span>';
+    }).join('')
+    +'<span style="display:block;font-size:11px;color:var(--mute)">eBay タブ・出品リストと同じ式（手数料・広告費は⚙・送料は送料の重さ '+(+r.weight||0)+'g から・為替 '+(+$('fx').value||0)+'円）</span></div>';
+}
 function dpEditRender(){
   var el=$('dpEdit'), r=dpRow();
   $('dpVerify').style.display='none';
@@ -10737,12 +10956,14 @@ function dpEditRender(){
   if(!auc){
     h+=dpUsdRow('dpPrice','売値',price.toFixed(2),dis,'');
     h+=dpUsdRow('dpFloor','最低売値<span style="display:block;font-size:11px;color:var(--mute)">（オファーの自動拒否）</span>',(+fl).toFixed(2),dis,'');
+    h+=dpProfitHtml(r,o);                         // 8.187 見込みの利益（売値・最低売値）
     h+='<div class="note2" style="margin-top:0">推奨売値 $'+(+r.price||0).toFixed(2)+'・送料の重さ '+(+r.weight||0)+'g・仕入れ値 ¥'+(+r.cost||0).toLocaleString()+'</div>';
   }else{
     var B=dpBase(r), A=dpAucOf(r,B);
     h+=dpUsdRow('dpAucStart','開始価格',A.start.toFixed(2),dis,'');
     h+=dpUsdRow('dpBin','即決価格<span style="display:block;font-size:11px;color:var(--mute)">（Buy It Now・任意）</span>',A.bin>0?A.bin.toFixed(2):'',dis,'なし');
     h+='<div class="note2" style="margin-top:0">即決価格は開始価格の30%増し（<b>$'+A.min.toFixed(2)+'</b>）以上（eBay の決まり）。空にすると付けません。</div>';
+    h+=dpProfitHtml(r,o);                         // 8.187 見込みの利益（売値・最低売値・開始価格で落札）
     h+='<div class="row"><label for="dpDays">期間</label><select id="dpDays"'+dis+'>'
       +DP_AUC_DAYS.map(function(n){ return '<option value="'+n+'"'+(n===A.days?' selected':'')+'>'+n+'日</option>'; }).join('')+'</select></div>';
     h+='<div class="note2" style="margin-top:0">数量は <b>1</b>（オークションは1点だけ出品します'+((+r.qty>1)?('・入力の数量 '+(+r.qty)+' → 1'):'')+'）。'
@@ -10877,6 +11098,7 @@ function dpConfirmRender(){
     +'<div>日本語名：'+esc(String(r.titleJa||''))+'</div>'
     +'<div>英語タイトル：<b>'+esc(String(o['*Title']||''))+'</b></div>'
     +dpConfirmPrice(o,v)
+    +dpProfitHtml(r,o).replace('id="dpProfit"','id="dpProfitConf"')     // 8.187 確認画面にも見込みの利益
     +'<div>送り方 '+esc(String(o.ShippingProfileName||''))+'・カテゴリ '+esc(csvCatName(String(o['*Category'])))
     +'・状態 '+esc(CSV_COND_NAME[+o['*ConditionID']]||String(o['*ConditionID']))+'</div>'
     +'<div>手数料の見込み（出品手数料）$'+(+v.fee_total||0).toFixed(2)+(fees?('（'+fees+'）'):'')
@@ -11183,6 +11405,8 @@ $('dpPicAskNo').onclick=function(){ dpPicAskDone('no'); };
    手で直した英語タイトルはどちらでも触らない。 */
 $('dpCond').addEventListener('change',function(){ dpTitleRebuild(); });
 $('dpCat').addEventListener('change',function(){
+  dp.catManualJan=dp.jan;                         // 8.187 手で選び直した品は、引き直しても変えない
+  try{ dpCatNoteShow(); }catch(e){}
   if(dp.title&&!dp.title.manual&&String($('dpName').value||'').trim())dpTitleGo(true);
 });
 $('dpMake').onclick=dpMakeGo;
@@ -12044,42 +12268,125 @@ function dpBgQueue(files){
   if(dpShot.on){ if(files.length<=list.length)dpBgNote(dpBg.items.length+'枚 撮りました。撮り終えたら「閉じて加工」を押してください。'); return Promise.resolve(); }
   return dpBgRun();
 }
+/* ===== 8.187（カジの依頼）写真を1列に3枚・タップで大きく見る =====
+   加工の一覧（加工前・加工後を選ぶところ）と ③ 写真の並びを、iPhone の幅で3枚並ぶ小さめの表示にする。
+   各写真の下に小さいボタン（加工の一覧：「加工後／元」の切り替えと ×・③：← × →）。
+   写真をタップすると大きく見られる（加工の一覧は 加工前・加工後を並べ、やり方・縁の拡大・お知らせもそこで）。 */
+function pjLightOpen(html,onBind){
+  var d=$('pjLight');
+  if(!d){
+    d=document.createElement('div'); d.id='pjLight'; d.setAttribute('role','dialog'); d.setAttribute('aria-modal','true');
+    d.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;background:rgba(0,0,0,.82);overflow:auto;-webkit-overflow-scrolling:touch;padding:calc(10px + env(safe-area-inset-top)) 10px 24px;box-sizing:border-box;display:none';
+    document.body.appendChild(d);
+    d.addEventListener('click',function(e){ if(e.target===d||(e.target.getAttribute&&e.target.getAttribute('data-lclose')))pjLightClose(); });
+  }
+  d.innerHTML='<div style="max-width:560px;margin:0 auto;background:var(--card);border-radius:8px;padding:8px">'
+    +'<div style="display:flex;justify-content:flex-end"><button class="btn" data-lclose="1" aria-label="閉じる" style="min-width:44px;min-height:40px;padding:4px 12px">× 閉じる</button></div>'
+    +html+'</div>';
+  d.style.display='block';
+  try{ document.body.style.overflow='hidden'; }catch(e){}
+  if(onBind)onBind(d);
+}
+function pjLightClose(){
+  var d=$('pjLight'); if(!d)return;
+  d.style.display='none'; d.innerHTML=''; d.removeAttribute('data-item');
+  try{ document.body.style.overflow=''; }catch(e){}
+}
+/* 加工の一覧の1枚を大きく見る（加工前・加工後・やり方・縁の拡大・お知らせ）。 */
+function dpBgZoomOpen(i){
+  var it=dpBg.items[i]; if(!it)return;
+  var pickOut=(it.pick==='out'&&it.st==='done');
+  var cap=({ light:'明るさと白の補正', box:'箱もの・背景を白', cut:'背景を白' }[it.mode]||'背景を白')+((it.st==='done'&&it.eng==='pr')?'・Photoroom':'');
+  var st={ wait:'待っています', run:'加工しています…' };
+  var right=it.st==='done'?('<img src="'+esc(it.outURL)+'" alt="" style="width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border:1px solid var(--line)">')
+    :('<div style="width:100%;aspect-ratio:1;display:flex;align-items:center;justify-content:center;border:1px dashed var(--line);font-size:12px;text-align:center;padding:4px;box-sizing:border-box">'
+      +(it.st==='fail'?('<span style="color:var(--bad)">⚠ 加工できませんでした<br>'+esc(it.err)+'<br>元の写真を使います</span>'):esc(st[it.st]||''))+'</div>');
+  var h='<div class="note2" style="margin:0 0 4px"><b>'+(i+1)+'枚目</b>'+(i===0&&!dp.pics.length?'（メインになる写真）':'')+'</div>'
+    +'<div style="display:flex;gap:6px">'
+    +'<div style="flex:1;min-width:0;text-align:center"><img src="'+esc(it.srcURL)+'" alt="" style="width:100%;aspect-ratio:1;object-fit:contain;background:#eee;border:1px solid var(--line)'+(pickOut?'':';outline:3px solid var(--good)')+'"><div class="note2" style="margin:2px 0">加工前（元の写真）</div></div>'
+    +'<div style="flex:1;min-width:0;text-align:center"><div style="'+(pickOut?'outline:3px solid var(--good)':'')+'">'+right+'</div><div class="note2" style="margin:2px 0">加工後（'+cap+'）'
+    +(it.st==='done'?('・'+(it.ms/1000).toFixed(1)+'秒'):'')+'</div></div></div>'
+    +dpBgWarnHtml(it)
+    +'<div style="display:flex;gap:4px;margin-top:6px">'
+    +'<button class="btn'+(pickOut?' primary':'')+'" data-dpbgpick="out" data-i="'+i+'" style="flex:1;padding:9px 2px;font-size:13px"'+(it.st==='done'?'':' disabled')+' aria-pressed="'+pickOut+'">加工後を使う</button>'
+    +'<button class="btn'+(pickOut?'':' primary')+'" data-dpbgpick="orig" data-i="'+i+'" style="flex:1;padding:9px 2px;font-size:13px" aria-pressed="'+(!pickOut)+'">元の写真を使う</button></div>'
+    +'<div style="display:flex;gap:6px;margin-top:6px;align-items:center"><span class="note2" style="margin:0;white-space:nowrap;flex:0 0 auto">やり方</span>'
+    +'<select data-dpbgmode="'+i+'" style="flex:1 1 auto;min-width:0;width:100%;box-sizing:border-box"'+(it.st==='run'?' disabled':'')+'>'
+    +['box','cut','light'].map(function(k){ return '<option value="'+k+'"'+(it.mode===k?' selected':'')+'>'+DP_BG_MODES[k]+'</option>'; }).join('')+'</select></div>'
+    +((it.st==='done'&&it.zoom&&it.zoom.length)?('<details class="exp" open style="margin-top:6px"><summary style="font-size:12.5px">縁を拡大して見比べる</summary>'
+      +it.zoom.map(function(z){ return '<div style="display:flex;gap:4px;margin-top:4px;align-items:center"><span class="note2" style="margin:0;flex:0 0 3.6em;font-size:11px">'+esc(z.n)+'</span>'
+        +'<img src="'+esc(z.src)+'" alt="" style="flex:1;min-width:0;width:50%;aspect-ratio:1;border:1px solid var(--line)">'
+        +'<img src="'+esc(z.out)+'" alt="" style="flex:1;min-width:0;width:50%;aspect-ratio:1;border:1px solid var(--line)"></div>'; }).join('')
+      +'<div class="note2" style="margin:2px 0 0;font-size:11px">左：加工前・右：加工後（同じ所を拡大）</div></details>'):'');
+  pjLightOpen(h,function(d){
+    d.setAttribute('data-item',it.id);
+    dpBgBind(d,true);
+  });
+}
+/* 1枚のお知らせ（崩れていそう・Photoroom で加工できなかった・失敗）。 */
+function dpBgWarnHtml(it){
+  return (it.prWhy?('<div class="note2" style="margin-top:4px;font-size:12px;color:var(--bad)">⚠ Photoroom で加工できなかったので、端末で加工しました（'+esc(it.prWhy)+'）</div>'):'')
+    +(it.warn&&it.warn.length?('<div class="warn" style="margin-top:4px;font-size:12px">⚠ 切り抜きが崩れているかもしれません：'+it.warn.map(esc).join('・')
+      +'<br><b>元の写真か「明るさと白の補正だけ」をおすすめします</b>（元の写真を選んであります）</div>'):'');
+}
+/* 一覧と大きく見る画面のボタン（同じ動き）。inLight：大きく見る画面（押したら中身を描き直す）。 */
+function dpBgBind(root,inLight){
+  var again=function(){ dpBgRender(); };          // 大きく見ている画面も dpBgRender が描き直す
+  [].slice.call(root.querySelectorAll('[data-dpbgpick]')).forEach(function(b){
+    b.onclick=function(){ var it=dpBg.items[+this.getAttribute('data-i')]; if(!it)return false;
+      if(this.getAttribute('data-dpbgpick')==='out'&&it.st!=='done')return false;
+      it.pick=this.getAttribute('data-dpbgpick'); dpBgSaveIt(it); again(); return false; };
+  });
+  [].slice.call(root.querySelectorAll('[data-dpbgdel]')).forEach(function(b){
+    b.onclick=function(){ var it=dpBg.items[+this.getAttribute('data-dpbgdel')]; if(it)dpBgRemove(it.id); if(inLight)pjLightClose(); return false; };
+  });
+  [].slice.call(root.querySelectorAll('[data-dpbgmode]')).forEach(function(sel){
+    sel.onchange=function(){ var it=dpBg.items[+this.getAttribute('data-dpbgmode')]; if(!it||it.st==='run')return;
+      it.mode=DP_BG_MODES[this.value]?this.value:'cut'; it.st='wait'; dpBgSaveIt(it); again(); dpBgRun(); };
+  });
+  [].slice.call(root.querySelectorAll('[data-dpbgzoom]')).forEach(function(im){
+    im.onclick=function(){ dpBgZoomOpen(+this.getAttribute('data-dpbgzoom')); return false; };
+  });
+}
+/* ③ 出品の写真を大きく見る。 */
+function dpPicZoomOpen(i){
+  var p=dp.pics[i]; if(!p)return;
+  var lg=Math.max(+p.w||0,+p.h||0);
+  pjLightOpen('<div class="note2" style="margin:0 0 4px"><b>'+(i===0?'1 メイン':String(i+1)+'枚目')+'</b>'+(lg?('・'+(+p.w||0)+'×'+(+p.h||0)+'px'):'')
+    +((p.bg==='cut'||p.bg==='box')?'・背景を白'+(p.bg==='box'?'（箱）':''):(p.bg==='light'?'・明るさ補正':''))+'</div>'
+    +'<img src="'+esc(String(p.url||''))+'" alt="" style="width:100%;object-fit:contain;background:#fff;border:1px solid var(--line)">'
+    +((p.orig&&p.orig.url&&p.orig.url!==p.url)?('<div class="note2" style="margin:6px 0 2px">元の写真（加工前・出品には使いません）</div>'
+      +'<img src="'+esc(String(p.orig.url))+'" alt="" style="width:100%;object-fit:contain;background:#eee;border:1px solid var(--line)">'):''));
+}
 function dpBgRender(){
   var box=$('dpBgBox'); if(!box)return;
   dpShotStripRender();
   /* 8.185 撮っているあいだは、撮影の枠の下の小さな一覧だけ（大きな一覧は閉じてから）。 */
-  if(!dpBg.items.length||dpShot.on){ box.innerHTML=''; return; }
-  var st={ wait:'待っています', run:'加工しています…', done:'', fail:'' };
-  var h=dpBg.items.map(function(it,i){
-    var cap=({ light:'明るさと白の補正', box:'箱もの・背景を白', cut:'背景を白' }[it.mode]||'背景を白')+((it.st==='done'&&it.eng==='pr')?'・Photoroom':'');
-    var right=it.st==='done'?('<img src="'+esc(it.outURL)+'" alt="" style="width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border:1px solid var(--line)">')
-      :('<div style="width:100%;aspect-ratio:1;display:flex;align-items:center;justify-content:center;border:1px dashed var(--line);font-size:12px;text-align:center;padding:4px;box-sizing:border-box">'
-        +(it.st==='fail'?('<span style="color:var(--bad)">⚠ 加工できませんでした<br>'+esc(it.err)+'<br>元の写真を使います</span>'):esc(st[it.st]||''))+'</div>');
+  if(!dpBg.items.length||dpShot.on){ box.innerHTML=''; var L0=$('pjLight'); if(L0&&L0.getAttribute('data-item'))pjLightClose(); return; }
+  /* 8.187 1列に3枚。写真をタップすると大きく見る（加工前・加工後・やり方・縁の拡大）。下に「加工後／元」と ×。 */
+  var st={ wait:'待っています', run:'加工中…', done:'', fail:'' };
+  var h='<div class="pgrid">'+dpBg.items.map(function(it,i){
     var pickOut=(it.pick==='out'&&it.st==='done');
-    return '<div data-dpbg="'+i+'" style="border:1px solid var(--line);border-radius:6px;padding:6px;margin-top:6px">'
-      +'<div style="display:flex;gap:6px">'
-      +'<div style="flex:1;text-align:center"><img src="'+esc(it.srcURL)+'" alt="" style="width:100%;aspect-ratio:1;object-fit:contain;background:#eee;border:1px solid var(--line)'+(pickOut?'':';outline:3px solid var(--good)')+'"><div class="note2" style="margin:2px 0">加工前（元の写真）</div></div>'
-      +'<div style="flex:1;text-align:center"><div style="'+(pickOut?'outline:3px solid var(--good)':'')+'">'+right+'</div><div class="note2" style="margin:2px 0">加工後（'+cap+'）'
-      +(it.st==='done'?('・'+(it.ms/1000).toFixed(1)+'秒'):'')+'</div></div></div>'
-      /* 8.186 Photoroom で加工できず、端末で加工したとき。 */
-      +(it.prWhy?('<div class="note2" style="margin-top:4px;font-size:12px;color:var(--bad)">⚠ Photoroom で加工できなかったので、端末で加工しました（'+esc(it.prWhy)+'）</div>'):'')
-      +(it.warn&&it.warn.length?('<div class="warn" style="margin-top:4px;font-size:12px">⚠ 切り抜きが崩れているかもしれません：'+it.warn.map(esc).join('・')
-        +'<br><b>元の写真か「明るさと白の補正だけ」をおすすめします</b>（元の写真を選んであります）</div>'):'')
-      +'<div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">'
-      +'<button class="btn'+(pickOut?' primary':'')+'" data-dpbgpick="out" data-i="'+i+'" style="flex:1;padding:8px 2px;font-size:13px"'+(it.st==='done'?'':' disabled')+' aria-pressed="'+pickOut+'">加工後を使う</button>'
-      +'<button class="btn'+(pickOut?'':' primary')+'" data-dpbgpick="orig" data-i="'+i+'" style="flex:1;padding:8px 2px;font-size:13px" aria-pressed="'+(!pickOut)+'">元の写真を使う</button>'
-      +'<button class="btn" data-dpbgdel="'+i+'" style="flex:0 0 auto;padding:8px 10px" aria-label="この写真を使わない">×</button></div>'
-      +'<div style="display:flex;gap:6px;margin-top:4px;align-items:center"><span class="note2" style="margin:0;white-space:nowrap;flex:0 0 auto">やり方</span>'
-      +'<select data-dpbgmode="'+i+'" style="flex:1 1 auto;min-width:0;width:100%;box-sizing:border-box"'+(it.st==='run'?' disabled':'')+'>'
-      +['box','cut','light'].map(function(k){ return '<option value="'+k+'"'+(it.mode===k?' selected':'')+'>'+DP_BG_MODES[k]+'</option>'; }).join('')+'</select></div>'
-      /* 8.184 縁の拡大（左上・右下の角を、加工前と加工後で）。 */
-      +((it.st==='done'&&it.zoom&&it.zoom.length)?('<details class="exp" style="margin-top:4px"><summary style="font-size:12.5px">縁を拡大して見比べる</summary>'
-        +it.zoom.map(function(z){ return '<div style="display:flex;gap:4px;margin-top:4px;align-items:center"><span class="note2" style="margin:0;flex:0 0 3.6em;font-size:11px">'+esc(z.n)+'</span>'
-          +'<img src="'+esc(z.src)+'" alt="" style="flex:1;min-width:0;width:50%;aspect-ratio:1;border:1px solid var(--line)">'
-          +'<img src="'+esc(z.out)+'" alt="" style="flex:1;min-width:0;width:50%;aspect-ratio:1;border:1px solid var(--line)"></div>'; }).join('')
-        +'<div class="note2" style="margin:2px 0 0;font-size:11px">左：加工前・右：加工後（同じ所を拡大）</div></details>'):'')
-      +'</div>';
+    var src=pickOut?it.outURL:it.srcURL;
+    var cap=it.st==='done'?((pickOut?'加工後':'元の写真')+(it.eng==='pr'?'・Photoroom':'')+'・'+(it.ms/1000).toFixed(1)+'秒')
+      :(it.st==='fail'?'加工できず（元）':st[it.st]);
+    var warn=(it.warn&&it.warn.length)||it.prWhy||it.st==='fail';
+    return '<div class="pcell" data-dpbg="'+i+'">'
+      +'<img class="pth" src="'+esc(src)+'" alt="'+(i+1)+'枚目（タップで大きく）" data-dpbgzoom="'+i+'"'+(it.st==='run'||it.st==='wait'?' style="opacity:.55"':'')+'>'
+      +'<div class="pcap">'+(i+1)+'. '+esc(cap)+(warn?' <b style="color:var(--bad)">⚠</b>':'')+'</div>'
+      +'<div class="pbtns">'
+      +'<button class="btn'+(pickOut?' on':'')+'" data-dpbgpick="out" data-i="'+i+'"'+(it.st==='done'?'':' disabled')+' aria-pressed="'+pickOut+'" aria-label="'+(i+1)+'枚目は加工後を使う">加工後</button>'
+      +'<button class="btn'+(pickOut?'':' on')+'" data-dpbgpick="orig" data-i="'+i+'" aria-pressed="'+(!pickOut)+'" aria-label="'+(i+1)+'枚目は元の写真を使う">元</button>'
+      +'<button class="btn" data-dpbgdel="'+i+'" aria-label="'+(i+1)+'枚目を使わない" style="flex:0 0 30px">×</button>'
+      +'</div></div>';
+  }).join('')+'</div>';
+  /* お知らせ（崩れていそう・Photoroom で加工できなかった・失敗）は一覧の下にまとめて出す（どの写真か分かるように）。 */
+  var notes=dpBg.items.map(function(it,i){
+    var w=dpBgWarnHtml(it)+(it.st==='fail'?('<div class="note2" style="margin-top:4px;font-size:12px;color:var(--bad)">⚠ 加工できませんでした（'+esc(it.err)+'）。元の写真を使います</div>'):'');
+    return w?('<div style="margin-top:4px"><b style="font-size:12px">'+(i+1)+'枚目</b>'+w+'</div>'):'';
   }).join('');
+  if(notes)h+='<div style="margin-top:4px">'+notes+'</div>';
+  h+='<div class="note2" style="margin:4px 0 0;font-size:11.5px">写真をタップすると大きく見られます（加工前と加工後・やり方・縁の拡大）。</div>';
   var ready=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }).length;
   var doneN=dpBg.items.filter(function(x){ return x.st==='done'; }).length;
   /* 8.185 全部 加工後を使う（加工できた写真だけ）。 */
@@ -12087,22 +12394,17 @@ function dpBgRender(){
   h+='<button class="btn primary" id="dpBgUp" style="width:100%;padding:11px 4px;margin-top:8px"'+((ready&&!dpBg.up&&!dpBg.busy)?'':' disabled')+'>選んだ写真を上げる（'+ready+'枚）</button>'
     +'<div class="note2" style="margin-top:2px">元の写真も画像サーバーに残します（中古品の状態の確認用・出品には使いません）。</div>';
   box.innerHTML=h;
-  [].slice.call(box.querySelectorAll('[data-dpbgpick]')).forEach(function(b){
-    b.onclick=function(){ var it=dpBg.items[+this.getAttribute('data-i')]; if(!it)return false;
-      if(this.getAttribute('data-dpbgpick')==='out'&&it.st!=='done')return false;
-      it.pick=this.getAttribute('data-dpbgpick'); dpBgSaveIt(it); dpBgRender(); return false; };
-  });
-  [].slice.call(box.querySelectorAll('[data-dpbgdel]')).forEach(function(b){
-    b.onclick=function(){ var it=dpBg.items[+this.getAttribute('data-dpbgdel')]; if(it)dpBgRemove(it.id); return false; };
-  });
-  [].slice.call(box.querySelectorAll('[data-dpbgmode]')).forEach(function(sel){
-    sel.onchange=function(){ var it=dpBg.items[+this.getAttribute('data-dpbgmode')]; if(!it||it.st==='run')return;
-      it.mode=DP_BG_MODES[this.value]?this.value:'cut'; it.st='wait'; dpBgSaveIt(it); dpBgRender(); dpBgRun(); };
-  });
+  dpBgBind(box,false);
   if($('dpBgUp'))$('dpBgUp').onclick=function(){ dpBgUpload(); return false; };
   if($('dpBgAllOut'))$('dpBgAllOut').onclick=function(){
     dpBg.items.forEach(function(x){ if(x.st==='done'){ x.pick='out'; dpBgSaveIt(x); } });
     dpBgRender(); return false; };
+  /* 大きく見ている写真（加工の一覧の1枚）も描き直す（加工が終わった・選び直した）。消えた写真なら閉じる。 */
+  var L=$('pjLight');
+  if(L&&L.style.display==='block'&&L.getAttribute('data-item')){
+    var j=-1; dpBg.items.forEach(function(x,k){ if(x.id===L.getAttribute('data-item'))j=k; });
+    if(j>=0)dpBgZoomOpen(j); else pjLightClose();
+  }
 }
 /* 元の写真を残す（長辺 2400px まで・JPEG）。 */
 function dpBgOrigUp(blob){
@@ -12323,6 +12625,92 @@ function mwManDel(jan){
 if($('mwManAdd'))$('mwManAdd').onclick=function(){ mwManAddGo(); return false; };
 if($('mwManReload'))$('mwManReload').onclick=function(){ mwManLoad(); return false; };
 if($('mwManBox'))$('mwManBox').addEventListener('toggle',function(){ if(this.open)mwManLoad(); });
+/* ===== 8.187（カジの依頼）今日の自動出品の状況（MW 無在庫・eBay タブ → 無在庫）=====
+   定期タスク「eBay無在庫 15件出品」は作業用の PC の Chrome でこの画面を動かす（候補 → 写真 → 出品リスト → 書き出し → File Exchange）。
+   ・eBay に出た件数（今日・日本時間）… pj-sync の出品中（販売連携の「状況を取り込む」と同じもの）の W-<JAN> のうち、
+     出品の開始（ebay_start）が今日のもの。どの端末でも同じ
+   ・書き出した行・外した行（理由）・アップロードで弾かれた行・ItemID 待ち … この端末の出品リストと控え。
+     定期タスクが動く PC の画面で見ると、その回の様子が分かる（外した理由は 8.187 からゴミ箱に控える）
+   ・残っている候補（候補一覧を取り込んであれば）… 出品候補／相場なし（利益 ¥700 以上）／後回し／未調査
+   読むだけ（何も書かない）。 */
+function ebMwIsW(r){ try{ return /^W-\d{8,13}$/.test(String(csvCustomLabel(r)||'')); }catch(e){ return false; } }
+function ebMwTodayData(){
+  var today=jstToday(), d={ today:today };
+  /* eBay に出た（pj-sync）。 */
+  var items=(syncData&&syncData.items)||[];
+  d.syncAt=syncData&&syncData.at||'';
+  d.live=items.filter(function(x){ return /^W-/.test(String(x.ebay_sku||''))&&String(x.ebay_item_id||'').trim(); });
+  d.started=d.live.filter(function(x){ return x.ebay_start&&jstDay(x.ebay_start)===today; })
+    .sort(function(a,b){ return String(b.ebay_start).localeCompare(String(a.ebay_start)); });
+  /* この端末の控え。 */
+  d.exp=csvLog.filter(function(L){ return /^W-/.test(String(L.sku||''))&&String(L.at||'')===today; });
+  d.expId=d.exp.filter(function(L){ return String(L.itemId||'').trim(); }).length;
+  var why={};
+  d.trash=csvTrash.filter(function(t){ return t&&t.r&&t.at&&jstDay(t.at)===today&&ebMwIsW(t.r); });
+  d.trash.forEach(function(t){ var k=String(t.why||'').trim()||'（理由の控えなし）'; why[k]=(why[k]||0)+1; });
+  d.why=Object.keys(why).map(function(k){ return { why:k, n:why[k] }; }).sort(function(a,b){ return b.n-a.n; });
+  d.err=csvList.filter(function(r){ return ebMwIsW(r)&&String(r.uploadErr||'').trim(); });
+  d.wait=csvList.filter(function(r){ return ebMwIsW(r)&&r.expAt&&!String(r.itemId||'').trim()&&!String(r.uploadErr||'').trim(); });
+  /* 残っている候補（候補一覧を取り込んであれば）。定期タスクと同じ見方（出品リストにある JAN は除く）。 */
+  d.cand=null;
+  try{
+    if(typeof mwRows!=='undefined'&&mwRows&&mwRows.length&&typeof mwMktJudge==='function'){
+      var inList={}; csvList.forEach(function(r){ if(r.jan)inList[String(r.jan)]=1; });
+      var c={ ok:0, nomkt:0, nomkt700:0, high:0, none:0, err:0, all:0 };
+      mwRows.forEach(function(r){
+        if(inList[String(r.jan||'')])return;
+        var rec=mwRec(r); if(!rec)return;
+        var k=(mwMktJudge(r,rec)||{}).k||''; c.all++;
+        if(c[k]!==undefined)c[k]++;
+        if(k==='nomkt'&&(+rec.profit||0)>=700)c.nomkt700++;
+      });
+      d.cand=c;
+    }
+  }catch(e){ d.cand=null; }
+  return d;
+}
+function ebMwTodayRender(){
+  var el=$('ebMwToday'); if(!el)return;
+  var d=ebMwTodayData(), h='';
+  var li=function(t){ return '<li style="margin:1px 0">'+t+'</li>'; };
+  h+='<div style="font-size:15px;margin-bottom:4px"><b>'+esc(d.today)+'（日本時間）</b></div>';
+  if(!syncData){
+    h+='<div class="note2" style="margin:0 0 4px">eBay の出品中をまだ取り込んでいません（下の「取り込み直す」）。</div>';
+  }else{
+    h+='<div style="margin:2px 0">今日 eBay に出た MW 無在庫：<b style="font-size:17px">'+d.started.length+'件</b>'
+      +'<span class="note2" style="margin:0 0 0 6px">（出品中の W- '+d.live.length+'件・'+esc(jstText(d.syncAt))+' に取り込み）</span></div>';
+    if(d.started.length)h+='<details class="exp"><summary style="font-size:12.5px">今日出た品（'+d.started.length+'件）</summary><ul style="margin:4px 0;padding-left:18px;font-size:12.5px">'
+      +d.started.slice(0,30).map(function(x){ return li(esc(String(x.title||x.ebay_sku||'').slice(0,60))+' <span class="note2" style="margin:0">$'+(+x.ebay_price||0).toFixed(2)+'・'+esc(jstText(x.ebay_start))+'</span>'); }).join('')
+      +(d.started.length>30?li('ほか '+(d.started.length-30)+'件'):'')+'</ul></details>';
+  }
+  h+='<div style="margin:6px 0 2px"><b>この端末の出品リスト</b>（定期タスクが動く作業用の PC で見ると、その回の様子が分かります）</div>';
+  h+='<ul style="margin:2px 0;padding-left:18px;font-size:13px">'
+    +li('今日書き出した W-：<b>'+d.exp.length+'件</b>（ItemID が付いた '+d.expId+'件）')
+    +li('ItemID 待ち：<b>'+d.wait.length+'件</b>')
+    +li('アップロードで弾かれた：<b'+(d.err.length?' style="color:var(--bad)"':'')+'>'+d.err.length+'件</b>')
+    +li('出品リストから外した（今日）：<b>'+d.trash.length+'件</b>')
+    +'</ul>';
+  if(d.why.length)h+='<div style="margin:4px 0 2px;font-size:13px"><b>外した理由</b></div><ul style="margin:2px 0;padding-left:18px;font-size:12.5px">'
+    +d.why.map(function(w){ return li(esc(w.why)+'：'+w.n+'件'); }).join('')+'</ul>';
+  if(d.err.length)h+='<div style="margin:4px 0 2px;font-size:13px;color:var(--bad)"><b>弾かれた理由</b></div><ul style="margin:2px 0;padding-left:18px;font-size:12.5px">'
+    +d.err.slice(0,20).map(function(r){ return li(esc(String(r.titleJa||r.titleEn||r.jan||'').slice(0,40))+'：<span style="color:var(--bad)">'+esc(String(r.uploadErr||'').slice(0,160))+'</span>'); }).join('')
+    +(d.err.length>20?li('ほか '+(d.err.length-20)+'件'):'')+'</ul>';
+  if(d.cand)h+='<div style="margin:6px 0 2px;font-size:13px"><b>残っている候補</b>（取り込んだ候補一覧から・出品リストにある JAN は除く）</div>'
+    +'<div style="font-size:12.5px">出品候補 <b>'+d.cand.ok+'</b>・相場なし '+d.cand.nomkt+'（うち利益 ¥700 以上 <b>'+d.cand.nomkt700+'</b>）・後回し '+d.cand.high+'・未調査 '+d.cand.none+(d.cand.err?('・調べられなかった '+d.cand.err):'')+'</div>';
+  else h+='<div class="note2" style="margin:6px 0 0">残っている候補の数は、下の「候補一覧を取り込む」のあとに出ます。</div>';
+  el.innerHTML=h;
+}
+if($('ebMwTodayLoad'))$('ebMwTodayLoad').onclick=function(){
+  var b=this; b.disabled=true; $('ebMwTodayNote').textContent='取り込んでいます…';
+  try{
+    syncLoadRun(function(e){
+      b.disabled=false;
+      $('ebMwTodayNote').textContent=e?('⚠ 取り込めませんでした（'+String((e&&e.message)||e)+'）'):'取り込みました。';
+      ebMwTodayRender();
+    },true);
+  }catch(e){ b.disabled=false; $('ebMwTodayNote').textContent='⚠ '+String(e.message||e); }
+  return false;
+};
 
 /* ---- 出品リストの表示 ---- */
 function csvIssues(r){
@@ -33456,7 +33844,7 @@ function roleApply(){
   try{ mwDgTypeRender(); }catch(e){}
   try{ staffHideInit(); }catch(e){}     // 6.150：eBay タブを既定で隠す
   /* 隠した欄は目次からも消す（いま出しているタブのぶん）。 */
-  try{ tocRender({ D:'tocCsv', E:'tocSync', F:'tocAmz', M:'tocBuyMw',
+  try{ tocRender({ D:'tocCsv', E:'tocSync', F:'tocAmz', W:'tocEbMw',
                    B:'tocListing', G:'cfgToc' }[CUR_TAB]||''); }catch(e){}
 }
 /* ---- 作業者の端末の既定（6.150）----
@@ -33476,7 +33864,7 @@ function staffHideInit(){
     try{ csvSaveCfg(); }catch(e){}
     try{ uiTabsApply(); }catch(e){}
     /* eBay タブを見ていたら出品CSVに移す（隠したタブに残らないように）。 */
-    if(CUR_TAB==='A'||CUR_TAB==='B')switchTab('D');
+    if(CUR_TAB==='A'||CUR_TAB==='B'||CUR_TAB==='P')switchTab('D');
   }
 }
 /* キーを聞きに行く（起動時と、キーの欄を変えたとき）。 */
@@ -37659,7 +38047,8 @@ switchTab(tabLoad());
 /* ---- 知らせのリンクから開く（6.151）----
    Discord の知らせに付けるリンク（…/#tab=F&view=buy）から、
    そのタブ・その一覧を開く。写真の #mwpic=… とは別に見る。
-   tab … D 出品CSV／E 販売連携／A・B eBay／F 刈取／M 無在庫／G ⚙
+   tab … D 出品CSV／E 販売連携／A・B・P eBay（有在庫）／W eBay（無在庫）／F 刈取／G ⚙
+         （M＝前の「仕入れ → 無在庫」は 8.187 から eBay タブ → 無在庫として開く）
    view … buy（仕入れる一覧） */
 function tabHash(){
   var h=String(location.hash||'');
@@ -37699,7 +38088,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v438';   // sw.js の const V と必ず同じ値にする
+var APP_V='v439';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

@@ -145,7 +145,8 @@ ok(await p.evaluate(()=>{
 console.log('\n=== ⚙のほかの数字の欄も同じか ===');
 /* ⚙の代表的な数字の欄。1文字ずつ打って、外れず全部入ることを見る。 */
 const FIELDS=[['linkRate','連動率','25'],['baseProfit','下限利益','12000'],
-  ['mwStockMin','MW在庫の下限','10'],['autoAdRate','広告料率','8'],
+  /* 8.187 MW 無在庫の設定（mwStockMin など）は eBay タブ → 無在庫へ移した。⚙に残る刈取の在庫の下限で見る。 */
+  ['amzStockMin','刈取の在庫の下限','10'],['autoAdRate','広告料率','8'],
   ['mwAmzFbaHobby','FBA手数料（ホビー）','580'],['syncLimit','取り込み上限','2000'],
   ['csvMarkStep','値下げの最低額','3'],['mwShipFee','MWの送料','176'],
   ['amzFeeRate','Amazon手数料','15'],['fx','為替','158']];

@@ -50,7 +50,7 @@ await p.evaluate(({ JOJO, ARE, NONE })=>{
     if(/sync\.example/.test(url))return res({ ok:true });
     return real(u,i);
   };
-  switchTab('D'); syncRole='admin'; roleApply();
+  switchTab('P'); syncRole='admin'; roleApply();   // 8.187 スマホで出品は eBay タブ → 有在庫
   $('ebayDirectOn').checked=true; $('ebayDirectOn').dispatchEvent(new Event('change'));
 },{ JOJO, ARE, NONE });
 await p.waitForTimeout(100);

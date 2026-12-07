@@ -79,7 +79,7 @@ await p.evaluate(()=>{
     return await new Promise((r)=>cv.toBlob(r,'image/jpeg',0.92)); };
   window.__pix=async(blob,pts)=>{ const bm=await createImageBitmap(blob); const cv=document.createElement('canvas'); cv.width=bm.width; cv.height=bm.height;
     const g=cv.getContext('2d'); g.drawImage(bm,0,0); return { w:bm.width, h:bm.height, px:pts.map(([x,y])=>Array.from(g.getImageData(Math.round(x*(bm.width-1)),Math.round(y*(bm.height-1)),1,1).data).slice(0,3)) }; };
-  switchTab('D'); syncRole='admin'; roleApply();
+  switchTab('P'); syncRole='admin'; roleApply();   // 8.187 スマホで出品は eBay タブ → 有在庫
   $('ebayDirectOn').checked=true; $('ebayDirectOn').dispatchEvent(new Event('change'));
 });
 await p.waitForTimeout(150);
@@ -144,7 +144,7 @@ console.log('=== ③ 画面の中のカメラで続けて撮る（撮ってい�
   await wait(()=>!dpShot.on,3000);
   const s2=await p.evaluate(()=>({ on:dpShot.on, stopped:window.__stopped||0 }));
   ok(!s2.on&&s2.stopped>=2,'★タブを変えたらカメラを止める');
-  await p.evaluate(()=>{ switchTab('D'); dpBgClear(); });
+  await p.evaluate(()=>{ switchTab('P'); dpBgClear(); });
 }
 
 console.log('=== ④ 背景を白に（ゲームは箱もの）・余白つきの正方形 1600px・周りの物は外す・2回目で細かく ===');
@@ -155,7 +155,9 @@ console.log('=== ④ 背景を白に（ゲームは箱もの）・余白つき�
   const t=await p.evaluate(async()=>{ const it=dpBg.items[0];
     const px=await window.__pix(it.out,[[0,0],[0.5,0.5],[0.02,0.98],[0.5,0.03],[0.04,0.5],[0.96,0.5]]);
     return { px, warn:it.warn, pick:it.pick, ms:it.ms, dims:window.__dims, created:window.__created, opt:window.__sessOpt, mode:it.mode, runs:window.__runs-window.__runs0,
-      two:it.judge&&it.judge.two, hull:it.judge&&it.judge.hull, zoom:(it.zoom||[]).map((z)=>z.n), zsel:$('dpBgBox').querySelectorAll('details img').length, zsum:($('dpBgBox').querySelector('details summary')||{}).textContent,
+      two:it.judge&&it.judge.two, hull:it.judge&&it.judge.hull, zoom:(it.zoom||[]).map((z)=>z.n),
+      /* 8.187 縁の拡大は、写真をタップして大きく見る画面の中。 */
+      zsel:(dpBgZoomOpen(0),$('pjLight').querySelectorAll('details img').length), zsum:(($('pjLight').querySelector('details summary')||{}).textContent||'')+(pjLightClose(),''),
       threads:ort.env.wasm.numThreads, wasmBin:ort.env.wasm.wasmBinary&&ort.env.wasm.wasmBinary.byteLength, paths:ort.env.wasm.wasmPaths, net:window.__net.slice(), cname:window.__cacheName }; });
   console.log('   '+JSON.stringify({ px:t.px, ms:t.ms }));
   ok(t.dims==='1x3x320x320'&&t.opt.executionProviders.join()==='wasm'&&t.threads===1,'モデルの入力は 320×320・WebAssembly（1スレッド）で端末の中で動かす');
@@ -171,18 +173,27 @@ console.log('=== ④ 背景を白に（ゲームは箱もの）・余白つき�
   ok(t.zoom.join()==='左上の角,右下の角'&&t.zsel===4&&/縁を拡大して見比べる/.test(t.zsum),'★★縁の拡大（左上・右下の角を、加工前と加工後で並べる）');
 }
 
-console.log('=== ⑤ 加工前と加工後を並べる・選ぶ ===');
+console.log('=== ⑤ 加工前と加工後を並べる・選ぶ（8.187：一覧は1列に3枚・タップで大きく見る）===');
 {
-  const t=await p.evaluate(()=>{ const b=$('dpBgBox'); return { imgs:b.querySelectorAll('img').length, txt:b.textContent,
-    out:b.querySelector('[data-dpbgpick="out"]').getAttribute('aria-pressed'), orig:b.querySelector('[data-dpbgpick="orig"]').getAttribute('aria-pressed'),
-    mode:b.querySelector('[data-dpbgmode]').value, opts:[].slice.call(b.querySelector('[data-dpbgmode]').options).map((o)=>o.textContent).join('／'), up:$('dpBgUp').textContent }; });
-  ok(t.imgs>=2&&/加工前（元の写真）/.test(t.txt)&&/加工後（箱もの・背景を白）/.test(t.txt)&&/\d+\.\d秒/.test(t.txt),'★★★加工前と加工後を並べる（処理の時間も）');
-  ok(t.out==='true'&&t.orig==='false','★★1枚ずつ「加工後を使う／元の写真を使う」');
+  /* 一覧：小さい写真（加工後）と、下に「加工後／元」と ×。 */
+  const g=await p.evaluate(()=>{ const b=$('dpBgBox'), c=b.querySelector('[data-dpbg="0"]'); return { grid:!!b.querySelector('.pgrid'), cap:c.textContent, btn:[].slice.call(c.querySelectorAll('button')).map((x)=>x.textContent).join('|'),
+    out:c.querySelector('[data-dpbgpick="out"]').getAttribute('aria-pressed'), orig:c.querySelector('[data-dpbgpick="orig"]').getAttribute('aria-pressed'), txt:b.textContent, up:$('dpBgUp').textContent }; });
+  ok(g.grid&&/1\. 加工後・\d+\.\d秒/.test(g.cap)&&g.btn==='加工後|元|×','★★★一覧は小さい写真（1列に3枚）・下に小さいボタン「加工後／元」と ×（処理の時間も）');
+  ok(g.out==='true'&&g.orig==='false','★★1枚ずつ「加工後／元の写真」');
+  ok(/選んだ写真を上げる（1枚）/.test(g.up)&&/元の写真も画像サーバーに残します/.test(g.txt),'「選んだ写真を上げる」・元の写真も残すと書く');
+  /* タップすると大きく見る：加工前と加工後・やり方。 */
+  await p.click('[data-dpbgzoom="0"]');
+  const t=await p.evaluate(()=>{ const b=$('pjLight'); return { shown:b.style.display, imgs:b.querySelectorAll('img').length, txt:b.textContent,
+    mode:b.querySelector('[data-dpbgmode]').value, opts:[].slice.call(b.querySelector('[data-dpbgmode]').options).map((o)=>o.textContent).join('／') }; });
+  ok(t.shown==='block'&&t.imgs>=2&&/加工前（元の写真）/.test(t.txt)&&/加工後（箱もの・背景を白）/.test(t.txt)&&/\d+\.\d秒/.test(t.txt),'★★★タップすると加工前と加工後を大きく並べる（処理の時間も）');
   ok(t.opts==='箱もの（四角に整える）／背景を白（切り抜き）／明るさと白の補正だけ（切り抜きなし）'&&t.mode==='box','★やり方：箱もの（四角に整える）／背景を白（切り抜き）／明るさと白の補正だけ（切り抜きなし）');
-  ok(/選んだ写真を上げる（1枚）/.test(t.up)&&/元の写真も画像サーバーに残します/.test(t.txt),'「選んだ写真を上げる」・元の写真も残すと書く');
-  const en=await p.evaluate(()=>({ dis:$('dpBgUp').disabled, sel:(()=>{ const r=$('dpBgBox').querySelector('[data-dpbgmode]').getBoundingClientRect(), b=$('dpBgBox').getBoundingClientRect(); return r.right<=b.right+1; })() }));
+  const en=await p.evaluate(()=>({ dis:$('dpBgUp').disabled, sel:(()=>{ const L=$('pjLight').firstElementChild, r=L.querySelector('[data-dpbgmode]').getBoundingClientRect(), b=L.getBoundingClientRect(); return r.right<=b.right+1; })() }));
   ok(!en.dis,'★加工が終わったら「選んだ写真を上げる」を押せる');
   ok(en.sel,'「やり方」の欄が枠からはみ出さない');
+  await p.click('#pjLight [data-dpbgpick="orig"]');
+  ok((await p.evaluate(()=>dpBg.items[0].pick+'|'+$('dpBgBox').querySelector('[data-dpbgpick="orig"]').getAttribute('aria-pressed')))==='orig|true','大きく見る画面でも選べる（一覧にもすぐ出る）');
+  await p.click('#pjLight [data-lclose]');
+  await p.click('[data-dpbgpick="out"]');
   await p.click('[data-dpbgpick="orig"]');
   ok((await p.evaluate(()=>dpBg.items[0].pick))==='orig','元の写真を選べる');
   await p.click('[data-dpbgpick="out"]');
@@ -196,9 +207,10 @@ console.log('=== ⑥ 明るさと白の補正だけ（切り抜きなし）===')
   const r0=await p.evaluate(()=>window.__runs);
   await p.evaluate(async()=>{ dpBgClear(); await dpBgQueue([await window.__photo(2000,1500,{ bg:'#a8a090' })]); });
   await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='done'&&!dpBg.busy);
-  await p.selectOption('[data-dpbgmode="0"]','light');
+  await p.click('[data-dpbgzoom="0"]');            // 8.187 やり方は大きく見る画面で選ぶ
+  await p.selectOption('#pjLight [data-dpbgmode="0"]','light');
   await wait(()=>dpBg.items[0].mode==='light'&&dpBg.items[0].st==='done'&&!dpBg.busy);
-  const t=await p.evaluate(async()=>{ const it=dpBg.items[0]; return { runs:window.__runs, px:await window.__pix(it.out,[[0.5,0.15],[0.06,0.8],[0.5,0.5],[0.5,0.02]]), cap:$('dpBgBox').textContent }; });
+  const t=await p.evaluate(async()=>{ const it=dpBg.items[0]; return { runs:window.__runs, px:await window.__pix(it.out,[[0.5,0.15],[0.06,0.8],[0.5,0.5],[0.5,0.02]]), cap:$('pjLight').textContent+(pjLightClose(),'') }; });
   console.log('   '+JSON.stringify(t.px));
   ok(t.runs===r0+2,'★切り抜きなし（モデルは使わない。最初の箱ものの2回だけ）');
   ok(t.px.w===1600&&t.px.h===1600&&t.px.px[3].every((v)=>v>=250),'正方形 1600px（足りない所は白）');
@@ -229,9 +241,11 @@ console.log('=== ⑦ 崩れていそうなとき・失敗したとき（フィ�
   await wait(()=>dpBg.items[0]&&dpBg.items[0].st==='fail'&&!dpBg.busy);
   const f=await p.evaluate(()=>({ st:dpBg.items[0].st, err:dpBg.items[0].err, pick:dpBg.items[0].pick, txt:$('dpBgBox').textContent, dis:$('dpBgBox').querySelector('[data-dpbgpick="out"]').disabled }));
   ok(f.st==='fail'&&/商品を見つけられませんでした/.test(f.err)&&f.pick==='orig'&&/元の写真を使います/.test(f.txt)&&f.dis,'★★★切り抜きに失敗したら元の写真に戻る（加工後は選べない）');
-  await p.selectOption('[data-dpbgmode="0"]','light');
+  await p.click('[data-dpbgzoom="0"]');
+  await p.selectOption('#pjLight [data-dpbgmode="0"]','light');
   await wait(()=>dpBg.items[0].st==='done'&&!dpBg.busy);
   ok((await p.evaluate(()=>dpBg.items[0].pick))==='out','失敗しても「明るさと白の補正だけ」に切り替えられる');
+  await p.evaluate(()=>pjLightClose());
   await p.evaluate(()=>{ window.__mask=null; $('dpCat').value='139973'; });
 }
 

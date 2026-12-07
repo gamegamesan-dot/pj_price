@@ -15696,11 +15696,16 @@ function directJanOk(v) { return /^(\d{8}|\d{13})$/.test(String(v || "")); }
    pj-title の spPlatformKey と同じ順（属性 → ブラウズ分類 → 商品名）で文字のまま返し、機種の表（PLATFORMS）は画面の1か所で当てる。
    返り：[{ src:'attr'|'browse'|'name', text }]（取れなければ空） */
 const DIRECT_PLAT_ATTRS = ["platform", "hardware_platform", "video_game_platform", "compatible_devices"];
-async function directPlatTexts(env, run, asin, name) {
+/* 8.187（カジの報告）ねんどろいど（B0H68HLR6J）がゲームのカテゴリのまま「Platform なし」になった。
+   同じ1回の呼び出しで Amazon の商品の分類も返し、画面がカテゴリの初期値を選ぶ（cls に入れる・読むだけ）：
+     group／groupName … 商品ページの売り場（video_games_display_on_website／toy_display_on_website など）
+     browse／browseId … ブラウズ分類の名前と番号・ptype … 商品タイプ（productTypes：TOY_FIGURE など）
+     brand／manufacturer … ブランド・メーカー（フィギュアの Item specifics の Brand に使う） */
+async function directPlatTexts(env, run, asin, name, cls) {
   const out = [];
   try {
     const q = new URLSearchParams({ identifiers: asin, identifiersType: "ASIN", marketplaceIds: MP_FE,
-      includedData: "attributes,summaries" });
+      includedData: "attributes,summaries,productTypes" });
     const r = await spCall(env, run, "/catalog/2022-04-01/items?" + q.toString(), { label: "searchCatalogItems" });
     const it = (r.ok && r.data && (r.data.items || [])[0]) || null;
     if (it) {
@@ -15711,6 +15716,15 @@ async function directPlatTexts(env, run, asin, name) {
       for (const sm of (it.summaries || [])) {
         if (sm.browseClassification && sm.browseClassification.displayName)
           out.push({ src: "browse", text: String(sm.browseClassification.displayName).slice(0, 80) });
+      }
+      if (cls) {
+        const sm = (it.summaries || [])[0] || {}, bc = sm.browseClassification || {}, pt = (it.productTypes || [])[0] || {};
+        const t = (v, n) => String(v == null ? "" : v).slice(0, n || 80);
+        cls.group = t(sm.websiteDisplayGroup); cls.groupName = t(sm.websiteDisplayGroupName);
+        cls.browse = t(bc.displayName); cls.browseId = t(bc.classificationId, 20);
+        cls.ptype = t(pt.productType, 60);
+        cls.brand = t(sm.brand || ((at.brand || [])[0] || {}).value);
+        cls.manufacturer = t(sm.manufacturer || ((at.manufacturer || [])[0] || {}).value);
       }
     }
   } catch (e) { run.notes.push("機種の手がかり：" + String((e && e.message) || e).slice(0, 80)); }
@@ -15737,7 +15751,10 @@ async function directLook(env, url) {
       res.long_cm = Number(g.long_cm) || 0; res.wid_cm = Number(g.wid_cm) || 0; res.hei_cm = Number(g.hei_cm) || 0;
       res.rank = Number(g.rank) || 0; res.rank_cat = String(g.rank_cat || "");
       /* 8.183 機種の手がかり（Item specifics の Platform は英題ではなくこちらから入れる）。 */
-      res.plat_texts = await directPlatTexts(env, run, g.asin, res.name);
+      /* 8.187 Amazon の商品の分類（カテゴリの初期値・フィギュアの Brand に使う）。同じ呼び出しで取る。 */
+      const cls = {};
+      res.plat_texts = await directPlatTexts(env, run, g.asin, res.name, cls);
+      res.cls = cls;
       try {
         const low = await amazonLowest(env, run, lowestReqs([{ asin: g.asin, cond: "new" }, { asin: g.asin, cond: "used" }]));
         const pick = (k) => { const v = low[g.asin + "|" + k]; return v ? { low: Number(v.low) || 0, n: Number(v.lowN) || 0 } : null; };

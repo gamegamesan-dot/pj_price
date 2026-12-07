@@ -28,19 +28,21 @@ const buy=await p.evaluate(()=>{
     amz:getComputedStyle($('tabAmz')).display,
     mw:getComputedStyle($('tabBuyMw')).display,
     pressed:$('buySubAmz').getAttribute('aria-pressed') };
-  $('buySubMw').click();
+  /* 8.187 仕入れタブの「無在庫（eBay）」は eBay タブ → 無在庫へ移した（元の場所に1行）。 */
+  a.note=$('buyMwMoved').textContent;
+  $('buyMwMoved').querySelector('a').click();
   const b={ amz:getComputedStyle($('tabAmz')).display,
     mw:getComputedStyle($('tabBuyMw')).display,
-    pressed:$('buySubMw').getAttribute('aria-pressed'),
-    tabF:$('tabF').getAttribute('aria-pressed') };
+    cur:CUR_TAB, tabA:$('tabA').getAttribute('aria-pressed'), top:$('ebTopMw').getAttribute('aria-pressed') };
+  switchTab('A');                 // 8.187 eBay タブは有在庫（値付け）に戻しておく
   switchTab('D');                 // 元（出品CSV）に戻す
   return { a:a, b:b };
 });
 console.log('   仕入れ: '+JSON.stringify(buy));
-ok(buy.a.bar!=='none'&&buy.a.amz!=='none'&&buy.a.mw==='none'
-   &&buy.a.pressed==='true','★★仕入れタブは「刈取」から始まる');
-ok(buy.b.mw!=='none'&&buy.b.amz==='none'&&buy.b.pressed==='true'
-   &&buy.b.tabF==='true','★★「無在庫（eBay）」に切り替わる（タブの印は仕入れのまま）');
+ok(buy.a.bar==='none'&&buy.a.amz!=='none'&&buy.a.mw==='none'
+   &&buy.a.pressed==='true','★★仕入れタブは「刈取」だけ（中の切り替えは出さない・8.187）');
+ok(/無在庫（eBay）は eBay タブ → 無在庫へ移しました/.test(buy.a.note)&&buy.b.mw!=='none'&&buy.b.amz==='none'&&buy.b.cur==='W'
+   &&buy.b.tabA==='true'&&buy.b.top==='true','★★「無在庫（eBay）」は eBay タブ → 無在庫へ移した（1行から開ける・8.187）');
 ok((await p.evaluate(()=>getComputedStyle($('tabC')).display))==='none',
    '★★Shopee のボタンは出さない（中身は残す）');
 ok(bar[0].indexOf(':true')>0&&bar.slice(1).every(x=>x.indexOf(':false')>0),
@@ -66,6 +68,8 @@ ok(!(await p.evaluate(()=>!!document.getElementById('tabB'))),
 
 console.log('\n=== eBayタブ：値付けと出品文を切り替える ===');
 await p.click('#tabA'); await p.waitForTimeout(200);
+/* 8.187 eBay タブの上は「有在庫｜無在庫」。有在庫の中で値付け・出品文を切り替える。 */
+ok((await p.evaluate(()=>$('ebTopBar').style.display+'|'+$('ebTopStock').getAttribute('aria-pressed')))==='flex|true','★8.187 eBay タブの上に「有在庫｜無在庫」（有在庫が選ばれている）');
 v=await vis();
 console.log('   eBayを開く: '+JSON.stringify(v));
 ok(v.price!=='none'&&v.list==='none','★eBayタブは「値付け」から始まる');

@@ -56,7 +56,7 @@ await p.evaluate(()=>{
   Object.defineProperty(HTMLMediaElement.prototype,'readyState',{ configurable:true, get(){ return 4; } });
   DP_CAM_TICK_MS=30;
   $('ebayDirectOn').checked=true;
-  switchTab('D'); syncRole='admin'; roleApply(); dpShow();
+  switchTab('P'); syncRole='admin'; roleApply();   // 8.187 スマホで出品は eBay タブ → 有在庫 dpShow();
 });
 await p.waitForTimeout(150);
 
@@ -116,7 +116,7 @@ console.log('=== ③ ライト・閉じる・10秒の案内・画面を離れた
   await p.waitForTimeout(150);
   t=await p.evaluate(()=>({ stops:window.__stops, on:dpCam.on }));
   ok(t.stops>=1&&!t.on,'★★ほかのタブに移ったらカメラを止める');
-  await p.evaluate(()=>{ switchTab('D'); window.__stops=0; $('dpJanCam').click(); });
+  await p.evaluate(()=>{ switchTab('P'); window.__stops=0; $('dpJanCam').click(); });
   await p.waitForTimeout(100);
   await p.evaluate(()=>{ Object.defineProperty(document,'hidden',{ configurable:true, get(){ return true; } }); document.dispatchEvent(new Event('visibilitychange')); });
   t=await p.evaluate(()=>({ stops:window.__stops, on:dpCam.on }));

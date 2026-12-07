@@ -30,7 +30,7 @@ const state=async()=>await p.evaluate((VIS)=>{
     note:$('cfgViewNote').textContent,
     bands:[...pane.querySelectorAll('.cfgband')].filter(v).map((b)=>b.getAttribute('data-toc')),
     toc:[...document.querySelectorAll('#cfgToc button')].map((b)=>b.textContent),
-    A:['mwKishu','mwStockMin','mwShipMax','memLinkCust','memLinkBtn','subAutoOn','subLimWLight','autoRkDrop','syncPxMax','memOn','mwCsvAuto','gdIdxWeek'].map((id)=>id+':'+(vis(id)?1:0)).join(' '),
+    A:['amzKishu','amzStockMin','amzShipMax','memLinkCust','memLinkBtn','subAutoOn','subLimWLight','autoRkDrop','syncPxMax','memOn','mwCsvAuto','gdIdxWeek'].map((id)=>id+':'+(vis(id)?1:0)).join(' '),
     B:['fx','fee','duty','baseProfit','csvShipProfile','shipKinds','shipWayUs','shipEmsUsd','syncLimit','memRefRate','csvPerPage'].map((id)=>id+':'+(vis(id)?1:0)).join(' '),
     ls:localStorage.getItem('pj:cfgview:v1'), grp:localStorage.getItem('pj:cfggrp:v1') };
 },VIS);
@@ -71,6 +71,7 @@ v=await p.evaluate(()=>{
   return { dup:Object.keys(dup).filter((k)=>dup[k]>1), miss:need.filter((id)=>!document.getElementById(id)) };
 });
 ok(v.dup.length===0&&v.miss.length===0,'★★★同じ id が2つ無い・予定の作業が触る id が残っている（'+JSON.stringify(v)+'）');
+/* 8.187 MW 無在庫の設定（mwKishu など）は eBay タブ → 無在庫へ移したので、⚙のふだんの欄の見本は刈取の欄（amzKishu など）で見る。 */
 /* 固定の欄の値を変えて保存 → 切り替えても、開き直しても残る（保存の鍵は今までどおり pj:csvcfg:v1）。 */
 await openAll();
 await p.fill('#syncLimit','2500'); await p.dispatchEvent('#syncLimit','change');
@@ -115,28 +116,28 @@ ok(v.n===0&&v.pin===null,'★ふだんは印（ピン）を出さない');
 await p.click('#cfgPinEdit'); await p.waitForTimeout(150);
 v=await p.evaluate(()=>{ const bs=[...document.querySelectorAll('#tabCfg .cfgpin[data-cfgpin]')];
   const of=(k)=>bs.filter((b)=>b.getAttribute('data-cfgpin')===k).map((b)=>b.textContent).join();
-  return { n:bs.length, units:document.querySelectorAll('#tabCfg [data-cfgu]').length, fx:of('fx'), kishu:of('mwKishu'),
+  return { n:bs.length, units:document.querySelectorAll('#tabCfg [data-cfgu]').length, fx:of('fx'), kishu:of('amzKishu'),
            on:$('cfgPinEdit').getAttribute('aria-pressed') }; });
 console.log('   '+JSON.stringify(v));
 ok(v.on==='true'&&v.n===v.units,'★★「出し入れする」を押すと、欄ごとに印が出る（'+v.n+'）');
 ok(v.fx==='ふだんへ出す'&&v.kishu==='固定へ戻す','★★固定の欄は「ふだんへ出す」、ふだんの欄は「固定へ戻す」');
 await p.click('#tabCfg .cfgpin[data-cfgpin="fx"]'); await p.waitForTimeout(120);
-await p.click('#tabCfg .cfgpin[data-cfgpin="mwKishu"]'); await p.waitForTimeout(120);
+await p.click('#tabCfg .cfgpin[data-cfgpin="amzKishu"]'); await p.waitForTimeout(120);
 v=await p.evaluate(()=>({ pin:localStorage.getItem('pj:cfgpin:v1'), fxVal:$('fx').value,
   fx:document.querySelector('#tabCfg .cfgpin[data-cfgpin="fx"]').textContent, cfg:Object.keys(JSON.parse(localStorage.getItem('pj:csvcfg:v1')||'{}')).filter((k)=>/cfgpin|cfgview/.test(k)).length }));
 console.log('   控え: '+v.pin);
-ok(v.pin==='{"fx":"a","mwKishu":"b"}'&&v.fx==='固定へ戻す','★★押すと入れ替わり、この端末に控える（pj:cfgpin:v1）');
+ok(v.pin==='{"fx":"a","amzKishu":"b"}'&&v.fx==='固定へ戻す','★★押すと入れ替わり、この端末に控える（pj:cfgpin:v1）');
 ok(v.cfg===0,'★設定の保存（pj-sync に送るもの）には混ぜない');
 await p.click('#cfgPinEdit'); await p.waitForTimeout(100);
 await p.click('#cfgViewBar [data-cfgview="a"]'); await p.waitForTimeout(150);
-v=await p.evaluate((VIS)=>{ const vis=eval(VIS); return { fx:vis('fx'), kishu:vis('mwKishu'), fee:vis('fee'), n:document.querySelectorAll('#tabCfg .cfgpin[data-cfgpin]').length }; },VIS);
+v=await p.evaluate((VIS)=>{ const vis=eval(VIS); return { fx:vis('fx'), kishu:vis('amzKishu'), fee:vis('fee'), n:document.querySelectorAll('#tabCfg .cfgpin[data-cfgpin]').length }; },VIS);
 ok(v.fx&&!v.kishu&&!v.fee&&v.n===0,'★★★ふだん使うに、出した欄（為替）が出て、戻した欄（機種）は出ない');
 await p.reload(); await p.waitForTimeout(400);
 await p.evaluate(()=>{ switchTab('G'); });
-v=await p.evaluate((VIS)=>{ const vis=eval(VIS); return { view:$('tabCfg').getAttribute('data-cfgview'), fx:vis('fx'), kishu:vis('mwKishu') }; },VIS);
+v=await p.evaluate((VIS)=>{ const vis=eval(VIS); return { view:$('tabCfg').getAttribute('data-cfgview'), fx:vis('fx'), kishu:vis('amzKishu') }; },VIS);
 ok(v.view==='a'&&v.fx&&!v.kishu,'★★開き直しても、出し入れはそのまま');
 /* もとに戻すと、控えからも消える（最初の仕分けと同じなら控えない）。 */
-v=await p.evaluate(()=>{ cfgPinPut('fx','b'); cfgPinPut('mwKishu','a'); return localStorage.getItem('pj:cfgpin:v1'); });
+v=await p.evaluate(()=>{ cfgPinPut('fx','b'); cfgPinPut('amzKishu','a'); return localStorage.getItem('pj:cfgpin:v1'); });
 ok(v==='{}','★もとの場所に戻すと、控えも消える');
 
 console.log('\n=== これから控える（変えた日）と、入れ替えの提案 ===');
@@ -159,7 +160,7 @@ const dayOf=(n)=>new Date(Date.now()+9*3600000-n*86400000).toISOString().slice(0
 await p.evaluate((d)=>{
   localStorage.setItem('pj:cfgtouch:v1',JSON.stringify({ since:d.since, no:{},
     by:{ fee:{ n:3, d:[d.d10,d.d2] }, duty:{ n:1, d:[d.d1] }, baseProfit:{ n:2, d:[d.d50,d.d40] },
-         mwKishu:{ n:4, d:[d.d3] } } }));
+         amzKishu:{ n:4, d:[d.d3] } } }));
   localStorage.setItem('pj:cfgview:v1','a');
 },{ since:dayOf(20), d10:dayOf(10), d2:dayOf(2), d1:dayOf(1), d50:dayOf(50), d40:dayOf(40), d3:dayOf(3) });
 await p.reload(); await p.waitForTimeout(400);
@@ -192,13 +193,13 @@ v=await sug();
 ok(v.go.join()==='duty>a','★開き直しても「出さない」は覚えている');
 /* 90日 使っていない「ふだん使う」の欄 → 「固定へ戻す」の提案（一度に3つまで）。 */
 await p.evaluate((d)=>{
-  localStorage.setItem('pj:cfgtouch:v1',JSON.stringify({ since:d.since, no:{}, by:{ mwKishu:{ n:4, d:[d.d3] } } }));
+  localStorage.setItem('pj:cfgtouch:v1',JSON.stringify({ since:d.since, no:{}, by:{ amzKishu:{ n:4, d:[d.d3] } } }));
 },{ since:dayOf(120), d3:dayOf(3) });
 await p.reload(); await p.waitForTimeout(400);
 await p.evaluate(()=>{ switchTab('G'); });
 v=await sug();
 console.log('   '+JSON.stringify(v.rows.slice(0,3)));
-ok(v.go.length===3&&v.go.every((x)=>/>b$/.test(x))&&v.go.indexOf('mwKishu>b')<0&&/90日 使っていません/.test(v.rows[0]),
+ok(v.go.length===3&&v.go.every((x)=>/>b$/.test(x))&&v.go.indexOf('amzKishu>b')<0&&/90日 使っていません/.test(v.rows[0]),
    '★★90日 使っていない「ふだん使う」の欄は「固定へ戻す」を提案（3つまで・最近使った欄は出ない）');
 v=await p.evaluate((VIS)=>{ const vis=eval(VIS); const k=document.querySelector('#cfgTouchBox [data-cfgsug]').getAttribute('data-cfgsug');
   const u=document.querySelector('#tabCfg [data-cfgu="'+k+'"]'); return { k:k, vis:!!(u.offsetWidth||u.offsetHeight), a:u.__a }; },VIS);
@@ -217,7 +218,7 @@ v=await p.evaluate((VIS)=>{ const vis=eval(VIS);
   const hit={ kinds:vis('shipKinds'), open:$('cfgShipBox').open, view:$('tabCfg').getAttribute('data-cfgview'), note:$('cfgViewNote').textContent,
               pressed:document.querySelector('#cfgViewBar [aria-pressed="true"]').getAttribute('data-cfgview'), fx:vis('fx') };
   cfgFindClr();
-  const after={ kinds:vis('shipKinds'), view:$('tabCfg').getAttribute('data-cfgview'), kishu:vis('mwKishu'), ls:localStorage.getItem('pj:cfgview:v1'),
+  const after={ kinds:vis('shipKinds'), view:$('tabCfg').getAttribute('data-cfgview'), kishu:vis('amzKishu'), ls:localStorage.getItem('pj:cfgview:v1'),
                 grp:localStorage.getItem('pj:cfggrp:v1') };
   return { before, hit, after }; },VIS);
 console.log('   '+JSON.stringify(v));

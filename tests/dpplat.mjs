@@ -5,7 +5,7 @@
      文字のまま plat_texts に返す（機種の表は画面の1か所で当てる）
    ・読むだけ（Amazon への書き込みはしない）。引けなくても商品名だけは返す */
 import { harness, loadWorker, makeEnv, asJson } from './lib.mjs';
-const T=harness('Worker：スマホで出品の Amazon の機種の手がかり（8.183）');
+const T=harness('Worker：スマホで出品の Amazon の機種の手がかり・商品の分類（8.183・8.187）');
 const ok=T.ok;
 const { worker, T:W }=await loadWorker('dpplat');
 let calls=[], fail=false;
@@ -19,7 +19,9 @@ globalThis.fetch=async(u,i)=>{
       if(fail)return new Response('{"errors":[{"code":"QuotaExceeded"}]}',{ status:429 });
       return new Response(JSON.stringify({ items:[{ asin:ASIN,
         attributes:{ platform:[{ value:'PlayStation 3', marketplace_id:'A1VC38T7YXB528' }], item_name:[{ value:NAME }] },
-        summaries:[{ itemName:NAME, browseClassification:{ displayName:'ゲームソフト', classificationId:'637394' } }] }] }),{ status:200 });
+        summaries:[{ itemName:NAME, browseClassification:{ displayName:'ゲームソフト', classificationId:'637394' },
+          websiteDisplayGroup:'video_games_display_on_website', websiteDisplayGroupName:'ゲーム', brand:'バンダイナムコエンターテインメント' }],
+        productTypes:[{ marketplaceId:'A1VC38T7YXB528', productType:'VIDEO_GAME' }] }] }),{ status:200 });
     }
     return new Response(JSON.stringify({ items:[{ asin:ASIN, identifiers:[{ identifiers:[{ identifierType:'EAN', identifier:JAN }] }],
       summaries:[{ itemName:NAME }], salesRanks:[{ classificationRanks:[{ title:'ゲーム', rank:21000 }] }] }] }),{ status:200 });
@@ -41,7 +43,9 @@ console.log('=== ① 機種の手がかり ===');
   ok(r.plat_texts[0].src==='attr'&&r.plat_texts[0].key==='platform'&&r.plat_texts[0].text==='PlayStation 3','★★★Amazon の属性（platform）の機種を返す');
   ok(r.plat_texts.some((x)=>x.src==='browse'&&x.text==='ゲームソフト')&&r.plat_texts[r.plat_texts.length-1].src==='name'&&/PS3/.test(r.plat_texts[r.plat_texts.length-1].text),'ブラウズ分類と商品名も（属性 → 分類 → 商品名の順）');
   const asinCalls=calls.filter((c)=>/identifiersType=ASIN/.test(c.url));
-  ok(asinCalls.length===1&&asinCalls[0].method==='GET'&&/includedData=attributes%2Csummaries/.test(asinCalls[0].url),'★ASIN で1回だけ引く（読むだけ・attributes と summaries）');
+  ok(asinCalls.length===1&&asinCalls[0].method==='GET'&&/includedData=attributes%2Csummaries%2CproductTypes/.test(asinCalls[0].url),'★ASIN で1回だけ引く（読むだけ・attributes と summaries と productTypes）');
+  /* 8.187 同じ呼び出しで Amazon の商品の分類も返す（カテゴリの初期値に使う）。 */
+  ok(r.cls&&r.cls.group==='video_games_display_on_website'&&r.cls.browse==='ゲームソフト'&&r.cls.ptype==='VIDEO_GAME'&&r.cls.brand==='バンダイナムコエンターテインメント','★8.187 Amazon の商品の分類（売り場・ブラウズ分類・商品タイプ・ブランド）も返す');
   ok(calls.every((c)=>c.method==='GET'||/o2\/token|itemOffers/.test(c.url)),'Amazon へは読むだけ');
 }
 console.log('=== ② 引けないとき ===');

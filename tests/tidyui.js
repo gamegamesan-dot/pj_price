@@ -161,7 +161,8 @@ ok(v.keys.indexOf('cfgRankCap')>=0&&v.keys.indexOf('cfgDgType')>=0,
 console.log('\n=== 各タブの上に目次 ===');
 v=await p.evaluate(()=>{
   const out={};
-  [['D','tocCsv'],['E','tocSync'],['F','tocAmz'],['M','tocBuyMw'],
+  /* 8.187 MW の無在庫は eBay タブ → 無在庫（目次は tocEbMw）。 */
+  [['D','tocCsv'],['E','tocSync'],['F','tocAmz'],['W','tocEbMw'],
    ['B','tocListing'],['G','cfgToc']].forEach(([t,n])=>{
     switchTab(t);
     out[t]=Array.prototype.map.call(document.querySelectorAll('#'+n+' button'),
@@ -170,7 +171,7 @@ v=await p.evaluate(()=>{
   return out;
 });
 console.log('   '+JSON.stringify(v));
-ok(v.D.length>=4&&v.E.length>=5&&v.F.length>=4&&v.M.length>=3&&v.G.length===6,
+ok(v.D.length>=4&&v.E.length>=5&&v.F.length>=4&&v.W.length>=3&&v.G.length===6,
    '★★どのタブにも目次が出る');
 ok(v.G.join('|')==='会員|1. 値付け|2. 自動|3. 仕入れ|4. 出品の既定値|5. ほぼ触らない',
    '★★⚙は「会員」＋5つのまとまり（8.124）');

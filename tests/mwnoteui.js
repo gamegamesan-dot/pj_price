@@ -126,7 +126,8 @@ v=await p.evaluate(()=>{
   return { a:a, m:m, b:b, tab:CUR_TAB, hash:location.hash };
 });
 console.log('   '+JSON.stringify(v));
-ok(v.a===true&&v.m==='M','★★★#tab=M で仕入れ（無在庫）が開く');
+/* 8.187 仕入れの「無在庫（eBay）」は eBay タブ → 無在庫（W）へ移した。前の知らせのリンク #tab=M でもそこが開く。 */
+ok(v.a===true&&v.m==='W','★★★#tab=M（前の知らせのリンク）で eBay タブ → 無在庫が開く');
 ok(v.b===true&&v.tab==='F','★★★#tab=F&view=buy で仕入れ（刈取）が開く');
 ok(v.hash===''||v.hash==='#','★開いたらアドレスから消す（毎回飛ばない）');
 await T.done();

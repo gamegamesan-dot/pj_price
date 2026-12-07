@@ -68,7 +68,7 @@ await p.evaluate(()=>{
     const g=cv.getContext('2d'); g.drawImage(bm,0,0); return { w:bm.width, h:bm.height, px:pts.map(([x,y])=>Array.from(g.getImageData(Math.round(x*(bm.width-1)),Math.round(y*(bm.height-1)),1,1).data).slice(0,3)) }; };
   window.__pick=async(n)=>{ const fs=[]; for(let k=0;k<n;k++)fs.push(new File([await window.__photo(1600,1200)],'IMG_10'+k+'.JPG',{ type:'image/jpeg' }));
     const dt=new DataTransfer(); fs.forEach((f)=>dt.items.add(f)); $('dpPicFile').files=dt.files; $('dpPicFile').dispatchEvent(new Event('change')); };
-  switchTab('D'); syncRole='admin'; roleApply();
+  switchTab('P'); syncRole='admin'; roleApply();   // 8.187 スマホで出品は eBay タブ → 有在庫
   $('ebayDirectOn').checked=true; $('ebayDirectOn').dispatchEvent(new Event('change'));
 });
 await p.waitForTimeout(150);
@@ -120,7 +120,7 @@ console.log('=== ③ Photoroom（全部の写真）・今月の枚数 ===');
   ok(a.pr.length===3&&a.engs==='pr,pr,pr'&&a.st==='done,done,done','★★★⚙が切（既定）なら3枚とも Photoroom で加工');
   ok(a.pr.every((x)=>x.method==='POST'&&x.type==='image/jpeg'&&x.btype==='image/jpeg'&&x.key==='k'&&Math.max(x.w,x.h)<=2400)&&a.pr[0].hdrs==='content-type,X-PJ-Key','★★送るのは pj-sync（写真の JPEG と pj-sync のキーだけ）。Photoroom のキーは画面に無い');
   ok(a.net.indexOf('model')<0&&a.runs===0,'★Photoroom のときは端末のモデルを読まない・動かさない');
-  ok(/箱もの・背景を白・Photoroom/.test(a.cap),'加工後の写真に「Photoroom」と出す');
+  ok(/加工後・Photoroom/.test(a.cap),'加工後の写真に「Photoroom」と出す（8.187 一覧は小さい写真の下に）');
   ok(/8枚/.test(a.area)&&/8枚/.test(a.say),'★★★使った枚数がふえる（5 → 8枚）');
   ok(a.zoom===2,'縁の拡大（加工前と加工後）も出す');
   const px=await p.evaluate(async()=>window.__pix(dpBg.items[0].out,[[0.02,0.02],[0.5,0.5],[0.98,0.98]]));
