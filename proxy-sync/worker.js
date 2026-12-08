@@ -30671,6 +30671,8 @@ export default {
         try { await jobMwManualKick(env); } catch (e) { /* 止めない */ }
         /* 8.175 Actions の「JAN の配信の判定を見る」の印があれば（無ければ何もしない・読むだけ）。 */
         try { await jobSubWhyKick(env); } catch (e) { /* 止めない */ }
+        /* 8.203 発売日（rel_ymd）をまだ読んでいない行を埋める（無ければすぐ終わる・列が無ければ何もしない）。 */
+        try { await mwRelFill(env); } catch (e) { /* 止めない */ }
         /* 8.133 カジが付けたモニターのロールを見つけて始める（⚙が切なら何もしない）。見回りより先に。 */
         try { await jobMonRoleWatch(env, {}); } catch (e) { /* 止めない */ }
         /* 8.125 モニターの見回り（終わる人のロールを外す・知らせ）。対象がいなければ何もしない。 */

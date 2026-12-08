@@ -12231,7 +12231,7 @@ Discord に出ている2つのメッセージの書き換えは、デプロイ�
    - ⚙「予約品を外す：発売日が今日から [2] 日後以降」（mwPreDays・0〜60。空欄や範囲外は 2）。pj-sync にも送る（ADV_AMZCOND）
 3. 列：mw_stock.rel_ymd（migrate-0093）。読んだ発売日 YYYY-MM-DD／'TBD'／''
    - 在庫CSVの取り込みで、新しい行・中身が変わった行に書く（列が無ければ書かない＝取り込みは止めない）
-   - まだ NULL の行（migrate-0093 の前からある行）は、候補を読む口（mwPreOpt）が1回 3,000行まで埋める
+   - まだ NULL の行（migrate-0093 の前からある行）は、15分ごとの回と候補を読む口（mwPreOpt）が1回 3,000行まで埋める
 4. 通す口（mwWhere の pre_cut）
    - GET /mw/list（続きのページ lite も）。返り値に pre_cut（境目の日）・pre_n（予約品で外した件数）・pre_days
    - GET /mw/count・POST /mw/market（予約品は相場も調べない）
