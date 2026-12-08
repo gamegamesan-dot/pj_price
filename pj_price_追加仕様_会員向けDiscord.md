@@ -12096,3 +12096,20 @@ JAN から次の順で取る。**前の段で取れなかった項目だけ**次
 | `tests/startmode.mjs` | 8 | GET /settings：値が無ければ cost を入れて保存（時刻は変えない・履歴）／設定が無いときは何もしない／amz にしたら上書きしない／作業者は書き替えられない |
 
 デプロイ：画面 v448 と pj-sync（管理者だけの項目に足す）。配送設定・配信の中身・会員の見え方は変わらない。
+
+## 8.197 日本版でない W- の出品の Region Code を直す（v446 の続き・カジの依頼）
+
+v446（8.194）で数えた「出品済みの W- のうち日本版でない品」17件（英語版・アジア版 2・ほかの海外の版 15）について、eBay 上の Item specifics を確かめて直す。
+
+- 判定は画面（csvLangOf）・診断（d1-diag の langOf）と同じ言葉の表（MW の商品名・備考・JAN）。日本版の出品は読まない・触らない
+- GetItem（IncludeItemSpecifics）で Region Code と、版に関わる項目（Language など・名前に language／region／version を含む項目）を読む
+- Region Code が NTSC-J の出品だけ直す：北米版・US版 → NTSC-U/C (US/Canada)、欧州版・EU版 → PAL、それ以外（英語版・アジア版・海外版・JAN が日本でない）→ **Region Code を外す**（その版の地域が分からないので推測で入れない）
+- Revise（ReviseFixedPriceItem）は Item specifics だけを送る。Trading API は Item specifics を丸ごと置き換えるので、読んだ項目をすべてそのまま送り直し、Region Code だけを直す（外す）。**英題・売値・数量・配送設定は送らない＝変えない**
+- 頼み方：ワークフローの入力が上限（25本）なので、`cat_find` に「**region look**」（下見・eBay を変えない）／「**region fix**」（直す）を入れて流す（dry_run 切で印を置き、15分ごとの回が1回だけ拾う。1回40件まで）。もう一度流すと結果がログに出る（ItemID・JAN の下4桁・今の値・直す値・件数。商品名は出さない）。商品名つきの一覧は社内用の Discord（cat_find の段に DISCORD_WEBHOOK_URL を足した）
+- 結果は sync_state の `region.fix.last`
+
+| 試験 | 件数 | 見ること |
+| --- | --- | --- |
+| `tests/regionfix.mjs` | 14 | 日本版でない品だけ読む／北米版・EU版だけ値を入れ、ほかは外す／下見は eBay を変えない／NTSC-J の出品だけ Revise・ほかの Item specifics はそのまま送り直す（値が複数・記号も）・英題・売値・数量・配送設定は送らない／ログに商品名を出さない・Discord には商品名つき／cat_find の「region look」 |
+
+デプロイ：pj-sync だけ（画面は変わらない）。配送設定・配信の中身・会員の見え方は変わらない。

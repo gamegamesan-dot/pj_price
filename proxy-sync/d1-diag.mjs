@@ -1147,6 +1147,37 @@ export const Q_MKT = {
   dup: "SELECT COUNT(*) AS n FROM (SELECT jan FROM mw_stock WHERE gone_at IS NULL AND pick = 1 GROUP BY jan HAVING COUNT(*) > 1)",
 };
 
+/* ===== 8.197 日本版でない W- の Region Code（region look／region fix の結果）=====
+   公開のログは ItemID・JAN の下4桁・値だけ。商品名つきの一覧は社内用の Discord。 */
+export const Q_REGION = "SELECT v, updated_at FROM sync_state WHERE k='region.fix.last'";
+const REGION_ACT = { ok: "直さない", plan: "直す予定（下見）", done: "直した", fail: "失敗" };
+export function regionText(v) {
+  let o = {};
+  try { o = JSON.parse(String(v || "{}")) || {}; } catch (e) { return ["（読めませんでした）"]; }
+  const n = o.n || {};
+  const out = ["見た時刻 " + clean(o.at, 30) + "（" + (o.dry ? "下見・eBay は変えていない" : "直した回") + "）" + (o.err ? ("　エラー " + clean(o.err, 120)) : ""),
+    "日本版でない W- の出品 " + (n.all || 0) + "件：Region Code が NTSC-J で直す予定 " + (n.plan || 0) + "・直した " + (n.done || 0)
+      + "・直さない " + (n.ok || 0) + "・失敗 " + (n.fail || 0) + (o.more ? ("（ほか " + o.more + "件は次の回）") : "")];
+  for (const x of o.rows || [])
+    out.push("  " + clean(x.id, 14) + "　JAN …" + clean(x.jan4, 4) + "　" + (x.lang === "en" ? "英語版・アジア版" : "海外の版")
+      + "　Region Code「" + clean(x.rc || "なし", 40) + "」→「" + clean((x.act === "plan" || x.act === "done") ? (x.to || "外す") : (x.rc || "なし"), 40) + "」"
+      + "　" + (REGION_ACT[x.act] || x.act) + (x.act === "fail" ? ("（" + clean(x.why, 120) + "）") : "")
+      + (x.other ? ("　［" + clean(x.other, 100) + "］") : ""));
+  return out;
+}
+/* 社内用の Discord に送る文（商品名つき）。 */
+export function regionDiscordMsgs(v) {
+  let o = {};
+  try { o = JSON.parse(String(v || "{}")) || {}; } catch (e) { return []; }
+  const lines = ["**日本版でない W- の Region Code**（" + (o.dry ? "下見" : "直した回") + "・" + String(o.at || "").slice(0, 16) + "）"];
+  for (const x of o.rows || [])
+    lines.push(String(x.id) + "｜" + String(x.name || x.title || "").slice(0, 60) + "｜" + (x.rc || "なし") + " → "
+      + ((x.act === "plan" || x.act === "done") ? (x.to || "外す") : (x.rc || "なし")) + "｜" + (REGION_ACT[x.act] || x.act));
+  const msgs = []; let cur = "";
+  for (const l of lines) { if ((cur + "\n" + l).length > 1900) { msgs.push(cur); cur = l; } else cur = cur ? (cur + "\n" + l) : l; }
+  if (cur) msgs.push(cur);
+  return msgs;
+}
 export const Q_CAT_FIND = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('cat.find.kick','cat.find.last')";
 export function catFindText(v) {
   let o = {};
@@ -1331,6 +1362,23 @@ async function main() {
       if (wait) console.log("（前に頼んだぶんを、まだ調べていません：" + clean(wait.updated_at, 30) + "）");
       if (!last) console.log("（まだ調べていません）");
       else for (const line of catFindText(last.v)) console.log(line);
+    }
+    /* 8.197 日本版でない W- の Region Code（region look／region fix の結果）。 */
+    const rgq = q(Q_REGION);
+    const rg = rgq.ok ? (rgq.rows || [])[0] : null;
+    if (rg) {
+      console.log("\n--- 8.197 日本版でない W- の Region Code ---");
+      for (const line of regionText(rg.v)) console.log(line);
+      const hook = process.env.DISCORD_WEBHOOK_URL || "";
+      if (hook && /region/i.test(String(process.env.CAT_FIND || ""))) {
+        let sent = 0; const msgs = regionDiscordMsgs(rg.v);
+        for (const body of msgs) {
+          const r = spawnSync("curl", ["-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", hook],
+            { input: JSON.stringify({ content: body, allowed_mentions: { parse: [] } }), encoding: "utf8" });
+          if (r.status === 0) sent++;
+        }
+        console.log("商品名つきの一覧を社内用の Discord に送りました：" + sent + "/" + msgs.length + "通");
+      }
     }
     const sql = catFindKickSql(process.env.CAT_FIND || at("--cat-find"), new Date().toISOString());
     if (sql && process.env.CAT_KICK !== "false") {

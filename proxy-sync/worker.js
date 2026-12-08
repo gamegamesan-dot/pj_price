@@ -13607,6 +13607,149 @@ async function jobShipPolicyKick(env) {
   try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(SHIP_POL_KICK).run(); } catch (e) {}
   return await shipPolSet(env, holdIdsOf(k), /^dry:/.test(k));
 }
+/* ===== 8.197（カジの依頼）日本版でない W- の出品の Region Code =====
+   v446（8.194）で数えた「出品済みの W- のうち日本版でない品」（英語版・アジア版・ほかの海外の版）について、
+   eBay の Item specifics を GetItem（IncludeItemSpecifics）で読み、Region Code が NTSC-J になっている出品を直す。
+   ・判定は画面（csvLangOf）・診断（d1-diag の langOf）と同じ言葉の表：MW の商品名・備考と JAN
+   ・直す値：北米版・US版 → NTSC-U/C (US/Canada)、欧州版・EU版 → PAL、それ以外（英語版・アジア版・海外版・JAN が日本でない）
+     → **Region Code を外す**（その版の地域が分からないので推測で入れない）
+   ・Revise（ReviseFixedPriceItem）は Item specifics だけを送る。Trading API は Item specifics を丸ごと置き換えるので、
+     読んだ項目をすべてそのまま送り、Region Code だけを直す（外す）。英題・売値・数量・配送設定は送らない＝変えない
+   ・Actions の cat_find に「region look」（下見）／「region fix」（直す）を入れて流す（15分ごとの回が1回だけ拾う）。
+     結果は sync_state の region.fix.last。公開のログは ItemID・JAN の下4桁・値だけ（商品名は社内用の Discord） */
+const REGION_LAST = "region.fix.last", REGION_MAX = 40;
+const REGION_LANG_EN = /英語版|英語パッケージ|アジア版|北米版|ＵＳ版|US版|English\s*(?:ver|version|edition|版)|\bEnglish\b|\bAsia(?:n)?\s*(?:ver|version|edition)/i;
+const REGION_LANG_FOREIGN = /中国語版|中文版|繁体字|簡体字|韓国版|韓国語版|海外版|輸入版|欧州版|EU版|\bimport\b/i;
+function regionLangOf(name, note, jan) {
+  const t = String(name || "") + " " + String(note || "");
+  if (REGION_LANG_EN.test(t)) return "en";
+  if (REGION_LANG_FOREIGN.test(t)) return "foreign";
+  const j = String(jan || "").replace(/\D/g, "");
+  if (j.length === 13 && !/^(45|49)/.test(j)) return "foreign";
+  return "";
+}
+/* その版に合う Region Code（分からなければ空＝外す）。 */
+function regionTargetOf(name, note) {
+  const t = String(name || "") + " " + String(note || "");
+  if (/北米版|US版|ＵＳ版|\bNorth America/i.test(t)) return "NTSC-U/C (US/Canada)";
+  if (/欧州版|EU版|ヨーロッパ版|\bPAL\b/i.test(t)) return "PAL";
+  return "";
+}
+const unXml = (v) => String(v == null ? "" : v).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+  .replace(/&apos;/g, "'").replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+/* GetItem の Item specifics（[{ name, values:[…] }]）。 */
+function regionSpecsOf(xml) {
+  const out = [], box = xmlTag(xml, "ItemSpecifics");
+  const re = /<NameValueList>([\s\S]*?)<\/NameValueList>/g;
+  let m;
+  while ((m = re.exec(box))) {
+    const name = unXml(xmlTag(m[1], "Name")).trim();
+    const vals = [], rv = /<Value>([\s\S]*?)<\/Value>/g;
+    let v;
+    while ((v = rv.exec(m[1]))) vals.push(unXml(v[1]));
+    if (name) out.push({ name, values: vals });
+  }
+  return out;
+}
+async function regionGet(env, run, token, itemId) {
+  const resp = await net(run, EBAY_API + "/ws/api.dll", {
+    method: "POST",
+    headers: { "X-EBAY-API-CALL-NAME": "GetItem", "X-EBAY-API-COMPATIBILITY-LEVEL": "1193", "X-EBAY-API-SITEID": "0",
+               "X-EBAY-API-IAF-TOKEN": token, "content-type": "text/xml" },
+    body: '<?xml version="1.0" encoding="utf-8"?><GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+      + "<ItemID>" + esc(itemId) + "</ItemID><DetailLevel>ReturnAll</DetailLevel>"
+      + "<IncludeItemSpecifics>true</IncludeItemSpecifics></GetItemRequest>",
+  });
+  const xml = await resp.text();
+  const ack = xmlTag(xml, "Ack");
+  if (!resp.ok || /^Failure$/i.test(ack))
+    return { ok: false, why: [xmlTag(xml, "ErrorCode"), xmlTag(xml, "ShortMessage")].filter(Boolean).join(" / ").slice(0, 200) || ("HTTP " + resp.status) };
+  return { ok: true, title: unXml(xmlTag(xml, "Title")).trim(), status: xmlTag(xmlTag(xml, "SellingStatus"), "ListingStatus"),
+           cat: String(xmlTag(xmlTag(xml, "PrimaryCategory"), "CategoryID") || "").replace(/\D/g, ""), specs: regionSpecsOf(xml) };
+}
+function regionReviseBody(itemId, specs) {
+  return '<?xml version="1.0" encoding="utf-8"?><ReviseFixedPriceItemRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+    + "<Item><ItemID>" + esc(itemId) + "</ItemID><ItemSpecifics>"
+    + specs.map((x) => "<NameValueList><Name>" + esc(x.name) + "</Name>"
+        + x.values.map((v) => "<Value>" + esc(v) + "</Value>").join("") + "</NameValueList>").join("")
+    + "</ItemSpecifics></Item></ReviseFixedPriceItemRequest>";
+}
+async function regionRevise(env, run, token, itemId, specs) {
+  const resp = await net(run, EBAY_API + "/ws/api.dll", {
+    method: "POST", write: true,
+    headers: { "X-EBAY-API-CALL-NAME": "ReviseFixedPriceItem", "X-EBAY-API-COMPATIBILITY-LEVEL": "1193", "X-EBAY-API-SITEID": "0",
+               "X-EBAY-API-IAF-TOKEN": token, "content-type": "text/xml" },
+    body: regionReviseBody(itemId, specs),
+  });
+  const xml = await resp.text();
+  const ack = xmlTag(xml, "Ack");
+  const errs = [], re = /<Errors>([\s\S]*?)<\/Errors>/g;
+  let m;
+  while ((m = re.exec(xml))) errs.push({ sev: xmlTag(m[1], "SeverityCode"),
+    why: [xmlTag(m[1], "ErrorCode"), xmlTag(m[1], "ShortMessage")].filter(Boolean).join(" / ").slice(0, 200) });
+  const ok = resp.ok && /^(Success|Warning)$/i.test(ack);
+  return { ok, why: ok ? "" : ((errs.filter((x) => !/^Warning$/i.test(x.sev))[0] || errs[0] || {}).why || ("HTTP " + resp.status)),
+           warn: errs.filter((x) => /^Warning$/i.test(x.sev)).map((x) => x.why).slice(0, 2) };
+}
+const regionIsJ = (v) => /NTSC-J/i.test(String(v || ""));
+async function regionFix(env, dry) {
+  const out = { at: nowIso(), dry: !!dry, ok: false, n: { all: 0, done: 0, plan: 0, ok: 0, fail: 0 }, rows: [] };
+  const run = newRun("region-fix");
+  try {
+    const q = await env.DB.prepare(
+      `SELECT i.ebay_item_id AS id, i.ebay_sku AS sku,
+              (SELECT s.name FROM mw_stock s WHERE s.jan = substr(i.ebay_sku,3,13) ORDER BY s.pick DESC, s.gone_at IS NULL DESC LIMIT 1) AS name,
+              (SELECT s.note FROM mw_stock s WHERE s.jan = substr(i.ebay_sku,3,13) ORDER BY s.pick DESC, s.gone_at IS NULL DESC LIMIT 1) AS note
+         FROM items i WHERE i.ebay_sku LIKE 'W-%' AND COALESCE(i.ebay_item_id,'')<>''`).all();
+    const cand = [];
+    for (const r of (q && q.results) || []) {
+      const jan = String(r.sku || "").slice(2, 15);
+      const lg = regionLangOf(r.name, r.note, jan);
+      if (lg) cand.push({ id: String(r.id), jan, lang: lg, name: String(r.name || ""), note: String(r.note || "") });
+    }
+    out.n.all = cand.length;
+    let token = "";
+    try { token = await ebayToken(env, run); } catch (e) { token = ""; }
+    if (!token) { out.err = "eBay の鍵がありません"; return out; }
+    for (const c of cand.slice(0, REGION_MAX)) {
+      const x = { id: c.id, jan4: c.jan.slice(-4), lang: c.lang, name: c.name.slice(0, 80) };
+      let g = null;
+      try { g = await regionGet(env, run, token, c.id); } catch (e) { g = { ok: false, why: String((e && e.message) || e).slice(0, 120) }; }
+      if (!g.ok) { x.act = "fail"; x.why = "出品を読めませんでした（" + g.why + "）"; }
+      else {
+        x.title = g.title.slice(0, 80); x.status = g.status;
+        const rc = g.specs.filter((s) => /^region code$/i.test(s.name))[0];
+        x.rc = rc ? rc.values.join(" | ") : "";
+        /* 版に関わる項目（Language・Game Language など）も控える（読むだけ）。 */
+        x.other = g.specs.filter((s) => /language|region|version/i.test(s.name) && !/^region code$/i.test(s.name))
+          .map((s) => s.name + "=" + s.values.join(" | ")).join("・").slice(0, 160);
+        if (!rc || !regionIsJ(x.rc)) { x.act = "ok"; x.to = x.rc; x.why = rc ? "NTSC-J ではありません" : "Region Code はありません"; }
+        else {
+          const to = regionTargetOf(c.name, c.note);
+          x.to = to;
+          const specs = g.specs.filter((s) => !/^region code$/i.test(s.name));
+          if (to) specs.push({ name: rc.name, values: [to] });
+          if (dry) { x.act = "plan"; x.why = to ? ("「" + to + "」に直す予定（下見）") : "Region Code を外す予定（下見）"; }
+          else {
+            const r = await regionRevise(env, run, token, c.id, specs);
+            if (r.ok) { x.act = "done"; x.why = (to ? ("「" + to + "」に直しました") : "Region Code を外しました") + (r.warn.length ? ("（eBay の注意：" + r.warn.join(" ／ ") + "）") : ""); }
+            else { x.act = "fail"; x.why = "eBay が断りました：" + r.why; }
+          }
+        }
+      }
+      out.n[x.act] = (out.n[x.act] || 0) + 1;
+      out.rows.push(x);
+    }
+    if (cand.length > REGION_MAX) out.more = cand.length - REGION_MAX;
+    out.ok = true;
+  } catch (e) {
+    out.err = String((e && e.message) || e).slice(0, 200);
+  } finally {
+    try { await stateSet(env, REGION_LAST, JSON.stringify(out)).run(); } catch (e) {}
+    try { await saveRun(env, run); } catch (e) {}
+  }
+  return out;
+}
 /* ===== 8.127（カジの依頼）手で直した出品（自動で触らない）=====
    eBay の側で手で直した出品（数量0にした・値上げした）を、自動の処理が元に戻さないようにする。
    ItemID で控える（auto_hold）。控えた出品には、**数量を戻すこと・売値を変えること**をしない
@@ -19696,6 +19839,13 @@ async function jobCatFindKick(env) {
   for (const q of qs) {
     /* 8.193「jan 4988601009973」の形なら、その JAN のゲームの Item specifics を引いてみる（読むだけ・カタログのスコープの確かめ）。
        控えるのは JAN の下4桁・段ごとの返事の番号・取れた値と取った先だけ。 */
+    /* 8.197「region look」（下見）／「region fix」（直す）：日本版でない W- の Region Code。結果は region.fix.last。 */
+    const rg = /^region\s+(look|fix)$/i.exec(q);
+    if (rg) {
+      const r = await regionFix(env, rg[1].toLowerCase() !== "fix");
+      out.rows.push({ q: "region " + rg[1].toLowerCase(), ok: !!r.ok, err: String(r.err || "").slice(0, 120), region: { n: r.n, dry: r.dry, more: r.more || 0 } });
+      continue;
+    }
     const jm = /^jan\s*:?\s*(\d{8}|\d{13})$/i.exec(q);
     if (jm) {
       const run = newRun("gspec-check");
@@ -30564,7 +30714,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,
