@@ -1178,6 +1178,66 @@ export function regionDiscordMsgs(v) {
   if (cur) msgs.push(cur);
   return msgs;
 }
+/* ===== 8.203 いま eBay に出ている MW 無在庫（W-）のうち、予約品（発売日が今日＋⚙日数 以降・未定）（読むだけ）=====
+   発売日は mw_stock の release（空なら備考）を pj-sync と同じ読み方（mwRelYmd）で読む。
+   ログには ItemID・JAN の下4桁・発売日・数量だけ。商品名つきの一覧は社内用の Discord に送る。数量は変えない。 */
+const PRE_WJ = "(SELECT substr(ebay_sku,3) FROM items WHERE ebay_sku LIKE 'W-%' AND COALESCE(ebay_item_id,'')<>'')";
+export const Q_PRE = {
+  items: "SELECT ebay_item_id AS id, ebay_sku AS sku, ebay_qty AS qty, title FROM items "
+    + "WHERE COALESCE(ebay_item_id,'')<>'' AND ebay_sku LIKE 'W-%'",
+  mw: "SELECT jan, pick, gone_at, name, release, note FROM mw_stock WHERE jan IN " + PRE_WJ,
+  settings: "SELECT v FROM sync_state WHERE k = 'ui.settings'",
+};
+export function preList(W, st, items, mw, nowMs) {
+  const cut = W.mwPreCutOf(st || {}, nowMs || Date.now());
+  const days = W.mwPreDaysOf(st || {});
+  const by = {};
+  for (const r of mw || []) {
+    const j = String(r.jan || ""); const o = by[j];
+    /* 選んだ仕入れ元（pick=1）で生きている行を先に。無ければほかの行（同じ JAN の発売日）。 */
+    const score = (x) => (Number(x.pick) === 1 ? 2 : 0) + (x.gone_at ? 0 : 1);
+    if (!o || score(r) > score(o)) by[j] = r;
+  }
+  const out = { cut: cut, days: days, all: 0, live: 0, rows: [], zero: [] };
+  for (const it of items || []) {
+    const m = /^W-(\d{13})$/.exec(String(it.sku || "").trim());
+    if (!m) continue;
+    out.all++;
+    const qty = Number(it.qty) || 0;
+    if (qty > 0) out.live++;
+    const s = by[m[1]];
+    if (!s) continue;
+    const rel = W.mwRelYmd(s.release, s.note);
+    if (!W.mwRelIsPre(rel, cut)) continue;
+    const row = { id: String(it.id || ""), jan: m[1], jan4: m[1].slice(-4), qty: qty, rel: rel,
+                  from: String(s.release || "").trim() ? "発売日" : "備考",
+                  name: String(s.name || ""), title: String(it.title || "") };
+    (qty > 0 ? out.rows : out.zero).push(row);
+  }
+  const k = (x) => (x.rel === "TBD" ? "9999" : x.rel) + x.id;
+  out.rows.sort((a, b) => (k(a) < k(b) ? -1 : 1));
+  out.zero.sort((a, b) => (k(a) < k(b) ? -1 : 1));
+  return out;
+}
+const preRel = (r) => (r === "TBD" ? "未定" : String(r || "").replace(/-/g, "/"));
+export function preText(o) {
+  const out = ["W- の出品 " + o.all + "件（数量1以上 " + o.live + "）。発売日が " + preRel(o.cut) + " 以降（今日＋" + o.days
+    + "日）または未定の品：数量1以上 " + o.rows.length + "件・数量0 " + o.zero.length + "件（数量は変えていません）"];
+  for (const x of o.rows)
+    out.push("  " + clean(x.id, 14) + "　JAN …" + clean(x.jan4, 4) + "　発売日 " + preRel(x.rel) + "（" + x.from + "から）　数量 " + x.qty);
+  if (o.zero.length) out.push("  （数量0：" + o.zero.map((x) => clean(x.id, 14) + " " + preRel(x.rel)).join("・") + "）");
+  return out;
+}
+export function preDiscordMsgs(o) {
+  const lines = ["**いま eBay に出ている MW 無在庫の予約品**（発売日が " + preRel(o.cut) + " 以降・未定／数量は変えていません）",
+    "数量1以上 " + o.rows.length + "件・数量0 " + o.zero.length + "件"];
+  for (const x of o.rows.concat(o.zero))
+    lines.push(x.id + "｜JAN " + x.jan + "｜発売日 " + preRel(x.rel) + "（" + x.from + "）｜数量 " + x.qty + "｜" + String(x.name || x.title).slice(0, 60));
+  const msgs = []; let cur = "";
+  for (const l of lines) { if ((cur + "\n" + l).length > 1900) { msgs.push(cur); cur = l; } else cur = cur ? (cur + "\n" + l) : l; }
+  if (cur) msgs.push(cur);
+  return msgs;
+}
 export const Q_CAT_FIND = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('cat.find.kick','cat.find.last')";
 export function catFindText(v) {
   let o = {};
@@ -1407,6 +1467,29 @@ async function main() {
     const r = runJson(how, db, local, Q_LANG);
     if (!r.ok) console.log("読めませんでした：" + clean(r.err, 200));
     else for (const line of langText(langSummary(r.rows))) console.log(line);
+  }
+  if (args.includes("--mw-pre")) {
+    console.log("\n=== 8.203 いま eBay に出ている MW 無在庫の予約品（読むだけ・数量は変えない）===");
+    const it = runJson(how, db, local, Q_PRE.items), mw = runJson(how, db, local, Q_PRE.mw);
+    if (!it.ok || !mw.ok) console.log("読めませんでした：" + clean((it.ok ? mw : it).err, 200));
+    else {
+      let st = {};
+      const sr = runJson(how, db, local, Q_PRE.settings);
+      try { st = ((JSON.parse(((sr.rows || [])[0] || {}).v || "{}")) || {}).settings || {}; } catch (e) { st = {}; }
+      const W = (await import("./worker.js")).__test;
+      const o = preList(W, st, it.rows, mw.rows, Date.now());
+      for (const line of preText(o)) console.log(line);
+      const hook = process.env.DISCORD_WEBHOOK_URL || "";
+      if (hook && (o.rows.length || o.zero.length)) {
+        let sent = 0; const msgs = preDiscordMsgs(o);
+        for (const body of msgs) {
+          const r = spawnSync("curl", ["-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", hook],
+            { input: JSON.stringify({ content: body, allowed_mentions: { parse: [] } }), encoding: "utf8" });
+          if (r.status === 0) sent++;
+        }
+        console.log("商品名つきの一覧を社内用の Discord に送りました：" + sent + "/" + msgs.length + "通");
+      }
+    }
   }
   if (args.includes("--mw-mkt")) {
     console.log("\n=== 8.194 MW 候補の相場の控え（未調査が減らない件・読むだけ）===");

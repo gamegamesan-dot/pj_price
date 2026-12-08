@@ -3113,6 +3113,9 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="chk"><input type="checkbox" id="mwDropHourly"><label for="mwDropHourly" style="flex:1"><b>毎時の回でも、MW の在庫があり利益も出る行は数量1に戻す</b>（既定 切。切なら今までどおり日次（JST 3時台）だけ）</label></div>
         <!-- 8.195（カジの決定 2026-12-08）相場で止めずに出す。pj-sync も同じ値を読む（毎日の見直しで相場の115%を使わない）。 -->
         <div class="chk"><input type="checkbox" id="mwNoGate" checked><label for="mwNoGate" style="flex:1"><b>相場を見ずに出す</b>（既定オン。後回し（相場の115%超）・相場が未調査・調べられなかった行も出品リストに入れ、pj-sync の毎日の見直しでも相場の上限を使いません。売値は目標利益の売値（相場の97%のほうが高いときだけ上げる）。オフで今までどおり115%で止める）</label></div>
+        <!-- 8.203（カジの報告）予約品（発売日がまだ先の品）を候補から外す。pj-sync も同じ値を読む。 -->
+        <div class="row cfgprice"><label for="mwPreDays">予約品を外す：発売日が今日から</label><input type="number" id="mwPreDays" value="2" step="1" min="0" max="60" inputmode="numeric"><span class="unit">日後以降</span></div>
+        <div class="note2" style="margin:0 0 4px">MW の「発売日」（空なら備考の「2026/12/10/(木)発売」など）が、今日（日本時間）＋この日数以降の品と「未定」の品は、無在庫の候補・出品リスト・pj-sync の毎日の見直し（数量1に戻す）から外します。既定 2（今日が 12/9 なら 12/11 以降を外し、12/10 は残す）。空欄・「発売中」は今までどおり候補に残します。</div>
         <div class="note2" style="margin:0 0 4px">数量0の W- の出品で、MW に在庫があり、いまの売値のままで利益が出て相場の115%以内のものだけを、毎時の回で数量1に戻します（売値は変えません）。数量0にする・値上げ・売値を直して戻すのは今までどおり日次だけです。</div>
         <div class="chk"><input type="checkbox" id="mwNtDrop" checked><label for="mwNtDrop" style="flex:1">eBay 無在庫が売り切れたら知らせる（数量0にしました）</label></div>
         <div class="chk"><input type="checkbox" id="mwNtBuy" checked><label for="mwNtBuy" style="flex:1">仕入れる印の商品が売り切れたら知らせる（注文前）</label></div>
@@ -4412,6 +4415,8 @@ var ADV_AMZCOND=['amzKishu','amzShipMax','amzStockMin','mwAutoPerHour',
                  /* 7.141（【2】）一度に消えた回のしきい値。
                     **Worker が取り込みで読む**設定なので必ず D1 に送る。 */
                  'mwWipePct','mwWipeMin',
+                 /* 8.203 予約品を外す日数（pj-sync が候補・毎日の見直しで読む）。 */
+                 'mwPreDays',
                  /* 在庫CSVの自動取り込み（6.160／7.120・【P】）。
                     **Worker が毎時読んで動く設定**なので必ず D1 に送る。
                     取得先の URL もここ（コードに直書きしない）。 */
@@ -9070,6 +9075,8 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'mwSaleNote','mwNtThread',
                  /* 7.141（【2】）一度に消えた回のしきい値。 */
                  'mwWipePct','mwWipeMin',
+                 /* 8.203 予約品を外す日数（pj-sync が候補・毎日の見直しで読む）。 */
+                 'mwPreDays',
                  'mwNtDrop','mwNtBuy','mwNtNew','mwAmzCost','mwZeroOnImport','mwDropHourly','mwNoGate',
                  'csvShipProfileMw','csvShipDaysMw',
                  'csvShipProfileMw2','csvShipDaysMw2',
@@ -20529,8 +20536,53 @@ function mwListRow(r,pics,n){
 /* 8.195（カジの決定 2026-12-08）⚙「相場を見ずに出す」（既定オン）。定期出品の予定タスクがこの関数で方式を見分ける。 */
 function mwNoGateOn(){ var el=$('mwNoGate'); return el?!!el.checked:true; }
 window.mwNoGateOn=mwNoGateOn;
+/* 8.203（カジの報告）予約品（発売日がまだ先の品）は出品リストに入れない。pj-sync の mwRelYmd と同じ読み方：
+   release（無ければ備考の「2026/12/10/(木)発売」など）を日付として読み、日の無い「2026年12月」は月末・「未定」は 'TBD'、
+   読めない書き方（発売中・空欄）は ''（残す）。今日（日本時間）＋⚙ mwPreDays 日（既定 2）以降と 'TBD' を外す。 */
+function mwRelYmdJs(release,note){
+  function z(v){ return String(v==null?'':v).replace(/[０-９]/g,function(c){ return String.fromCharCode(c.charCodeAt(0)-0xFEE0); })
+    .replace(/[／]/g,'/').replace(/[－ー―]/g,'-').trim(); }
+  function ymd(y,m,d){
+    y=+y; m=+m;
+    if(!(y>=2000&&y<=2099&&m>=1&&m<=12))return '';
+    var last=new Date(Date.UTC(y,m,0)).getUTCDate();
+    var dd=(d===undefined||d===null||d==='')?last:+d;
+    if(!(dd>=1&&dd<=last))return '';
+    return y+'-'+String(m).padStart(2,'0')+'-'+String(dd).padStart(2,'0');
+  }
+  var r=z(release), m;
+  if(r){
+    if(/未定/.test(r))return 'TBD';
+    m=/(20\d{2})\s*[\/\-.年]\s*(\d{1,2})\s*(?:[\/\-.月]\s*(\d{1,2})\s*日?|月)?/.exec(r);
+    return m?ymd(m[1],m[2],m[3]):'';
+  }
+  var n=z(note);
+  if(!n)return '';
+  if(/発売日?\s*未定/.test(n))return 'TBD';
+  m=/(20\d{2})\s*[\/\-.年]\s*(\d{1,2})\s*[\/\-.月]\s*(\d{1,2})\s*日?[^\n]{0,12}?発売/.exec(n);
+  return m?ymd(m[1],m[2],m[3]):'';
+}
+function mwPreDaysJs(){
+  var el=$('mwPreDays'), v=el?String(el.value).trim():'';
+  var n=+v;
+  return (v!==''&&isFinite(n)&&n>=0&&n<=60)?Math.floor(n):2;
+}
+function mwPreCutJs(nowMs){
+  return new Date((nowMs||Date.now())+9*3600000+mwPreDaysJs()*86400000).toISOString().slice(0,10);
+}
+/* 予約品なら表示用の発売日（'2026/12/10'・'未定'）、そうでなければ ''。 */
+function mwPreOf(r,nowMs){
+  if(!r)return '';
+  var rel=(r.rel_ymd!=null&&r.rel_ymd!==undefined)?String(r.rel_ymd):mwRelYmdJs(r.release,r.note);
+  if(rel==='TBD')return '未定';
+  if(rel&&rel>=mwPreCutJs(nowMs))return rel.replace(/-/g,'/');
+  return '';
+}
+window.mwPreOf=mwPreOf;
 function mwPushWhy(r){
   if(!r)return '行がありません';
+  var pre=mwPreOf(r);
+  if(pre)return '予約品（発売日 '+pre+'）：発売日まで'+mwPreDaysJs()+'日以上あるあいだは出しません';
   if(!((+r.pics_ok||0)>0))return '写真なし（先に写真を取り込んでください）';
   if(mwMisBad(r))return '商品違いの疑い（MW と Amazon の商品名・値段を見比べてください）';
   var rec=mwRec(r);
@@ -39170,7 +39222,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v453';   // sw.js の const V と必ず同じ値にする
+var APP_V='v454';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

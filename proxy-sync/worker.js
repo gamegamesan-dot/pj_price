@@ -8256,6 +8256,8 @@ async function mwStockPut(env, body) {
            back_at=CASE WHEN mw_stock.gone_at IS NOT NULL THEN excluded.seen_at
                         ELSE mw_stock.back_at END`
       : "";
+    /* 8.203 発売日（rel_ymd）も、変わった行・新しい行で読み直す（列が無ければ書かない）。 */
+    const hasRel = await colOk(env, "mw_stock", "rel_ymd");
     /* 7.126（【T】）在庫の動きを記録する（表があるときだけ）。 */
     const moveOk = await mwMoveOk(env);
     /* 7.134：基準の数の列（migrate-0052）。無くても記録は続ける。 */
@@ -8290,11 +8292,12 @@ async function mwStockPut(env, body) {
         continue;
       }
       if (old) { res.changed++; if (old.gone_at) res.back++; } else res.added++;
+      const relV = hasRel ? [mwRelYmd(r.release, r.note)] : [];
       stmts.push(env.DB.prepare(
         `INSERT INTO mw_stock (jan,sha,idx,kishu,name,list_price,release,cond,
            wholesale,stock,note,ship_text,ship_days,row_hash,seen_at,gone_at,
-           created_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,NULL,?15)
+           created_at${hasRel ? ",rel_ymd" : ""})
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,NULL,?15${hasRel ? ",?16" : ""})
          ON CONFLICT(jan,sha,idx) DO UPDATE SET
            kishu=excluded.kishu, name=excluded.name,
            list_price=excluded.list_price, release=excluded.release,
@@ -8305,10 +8308,10 @@ async function mwStockPut(env, body) {
               これまでは数（mw_runs.back）しか残らず、あとから
               「どれが戻ったのか」を引けなかった。 */
            row_hash=excluded.row_hash, seen_at=excluded.seen_at,
-           gone_at=NULL${backSet}`)
+           gone_at=NULL${backSet}${hasRel ? ", rel_ymd=excluded.rel_ymd" : ""}`)
         .bind(r.jan, r.sha, r.idx, r.kishu, r.name, r.list_price, r.release,
               r.cond, r.wholesale, r.stock, r.note, r.ship_text, r.ship_days,
-              r.row_hash, at));
+              r.row_hash, at, ...relV));
     }
     for (let i = 0; i < sameIds.length; i += MW_SEEN_IDS) {
       const ids = sameIds.slice(i, i + MW_SEEN_IDS);
@@ -10609,6 +10612,21 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty, opt) {
     if (qty > 0) { o.act = "zero"; o.kind = "stock0"; o.why = "MWの在庫が0"; }
     return o;
   }
+  /* 8.203 予約品（発売日が「今日＋⚙ mwPreDays 日」以降・未定）は、数量0の出品を戻さない。
+     出ている出品（数量1以上）の数量はまだ変えない（カジの指示）ので、印（o.pre）だけ付ける。 */
+  const preCut = String(((opt || {}).preCut) || "");
+  if (preCut) {
+    const rel = (mw.rel_ymd !== undefined && mw.rel_ymd !== null) ? String(mw.rel_ymd) : mwRelYmd(mw.release, mw.note);
+    if (mwRelIsPre(rel, preCut)) {
+      o.pre = rel;
+      if (qty <= 0) {
+        o.kind = "pre";
+        o.why = "予約品（発売日 " + (rel === "TBD" ? "未定" : rel.replace(/-/g, "/")) + "）：発売日まで"
+          + mwPreDaysOf(st) + "日以上あるあいだは戻しません";
+        return o;
+      }
+    }
+  }
   /* 7.112：**MW と Amazon の安いほう**を仕入れ値にする。
      どちらを基準にしたかは o.cost_src／o.cost_text に入れて画面と知らせに出す。 */
   const cc = mwDropCost(S, mw, amz, st);
@@ -10776,6 +10794,10 @@ async function jobMwDrop(env, opt) {
       if (j && jans.indexOf(j) < 0) jans.push(j);
     }
     const mwBy = {}, mkBy = {}, azBy = {};
+    /* 8.203 予約品の判定に使う発売日（列が無ければ判定しない）。 */
+    const preCut = await mwPreOpt(env, ps.st);
+    res.pre_cut = preCut; res.pre = 0;
+    const relCol = preCut ? ", rel_ymd" : "";
     const sameCol = (await mwSameOk(env))
       ? ", (SELECT ms.asin FROM mw_same ms WHERE ms.jan = mw_amz.jan) AS same_asin" : "";
     const step = d1Step(1);
@@ -10783,7 +10805,7 @@ async function jobMwDrop(env, opt) {
       const part = jans.slice(i, i + step);
       const marks = part.map(() => "?").join(",");
       const a = await env.DB.prepare(
-        `SELECT jan, sha, name, wholesale, stock, ship_days, gone_at, list_price
+        `SELECT jan, sha, name, wholesale, stock, ship_days, gone_at, list_price${relCol}
            FROM mw_stock WHERE pick=1 AND sha <> '${MW_MANUAL_SHA}' AND jan IN (${marks})`).bind(...part).all();
       for (const x of (a && a.results) || []) mwBy[x.jan] = x;
       const b = await env.DB.prepare(
@@ -10811,7 +10833,8 @@ async function jobMwDrop(env, opt) {
     for (const r of rows) {
       const j = mwJanOfSku(r.ebay_sku);
       if (!j) { res.skipped++; continue; }
-      const pl = mwDropPlan(S, r, mwBy[j], mkBy[j], over, azBy[j], ps.st, null, { last: lastBy[j] || "" });
+      const pl = mwDropPlan(S, r, mwBy[j], mkBy[j], over, azBy[j], ps.st, null, { last: lastBy[j] || "", preCut: preCut });
+      if (pl.kind === "pre") res.pre++;
       if (!pl.act) {
         if (pl.why) res.plan.push({ jan: j, why: pl.why,
           cost_src: pl.cost_src || "", cost_text: pl.cost_text || "" });
@@ -10837,6 +10860,7 @@ async function jobMwDrop(env, opt) {
                   asin: r.asin, cond: r.cond,
                   sha: (mwBy[j] && mwBy[j].sha) || "", row: r });
     }
+    if (res.pre) run.notes.push("予約品で戻さない：" + res.pre + "品（発売日 " + preCut + " 以降・未定）");
     /* 8.127 アメリカの関税が高い種類（⚙ dutyKinds）。数量を戻す・売値を変える行だけ、eBay のカテゴリを確かめる。
        ・カテゴリは1回調べたら控える（ship_cat）。確認の回は控えだけを見る（eBay を呼ばない）
        ・実行の回でカテゴリが分からなかった行は、数量を戻さない（次の回に回す）。値上げは止めない */
@@ -10859,7 +10883,7 @@ async function jobMwDrop(env, opt) {
         const rule = DUTYRULE.ofCat(dRules, cat);
         if (!rule) return true;
         const pl2 = mwDropPlan(S, x.row, mwBy[x.jan], mkBy[x.jan], over, azBy[x.jan], ps.st,
-          { rule: rule, prof: String(x.row.prof || "") }, { last: lastBy[x.jan] || "" });
+          { rule: rule, prof: String(x.row.prof || "") }, { last: lastBy[x.jan] || "", preCut: preCut });
         if (!pl2.act) {
           res.duty++;
           res.plan.push({ jan: x.jan, why: pl2.why || ("関税の高い種類（カテゴリ " + rule.cat + "）：変えるものはありません"), duty: true });
@@ -26966,8 +26990,75 @@ function mwWhere(opt) {
       bind.push("%" + g.replace(/[\\%_]/g, "\\$&") + "%");
     }
   }
+  /* 8.203 発売日がまだ先の品（予約品）を外す。o.pre_cut（YYYY-MM-DD・今日＋⚙の日数）以降の発売日と「未定」を外す。
+     空欄・「発売中」・読めない書き方は今までどおり残す。rel_ymd は取り込みのときに mwRelYmd で作る（mwRelFill で埋め直す）。 */
+  if (o.pre_cut && /^\d{4}-\d{2}-\d{2}$/.test(String(o.pre_cut))) {
+    where.push("(COALESCE(rel_ymd,'')='' OR (rel_ymd<>'TBD' AND rel_ymd < ?))");
+    bind.push(String(o.pre_cut));
+  }
   return { w: where.join(" AND "), bind, kishu, newOnly, shipMax, stockMin,
-           ngWords, noteAll };
+           ngWords, noteAll, preCut: String(o.pre_cut || "") };
+}
+/* ===== 8.203（カジの報告）MW 無在庫の候補から予約品（発売日がまだ先の品）を外す =====
+   発売日 2026/12/10 の予約品が eBay で売れてしまった。MW の在庫CSV の「発売日」（mw_stock.release）は書き方がまちまち
+   （2026/12/10・2026-12-10・2026年12月10日・2026年12月・未定・発売中・空欄）なので、日付として読めた行で判定する。
+   ・日の無い「2026年12月」はその月の末日・「未定」は 'TBD'（外す）・空欄・「発売中」・読めない書き方は ''（残す）
+   ・release が空のときは、備考（note）に「2026/12/10/(木)発売新作」のように発売日が書いてあればそれで判定する（「発売日未定」は 'TBD'）
+   ・外すのは「今日（日本時間）＋⚙ mwPreDays 日（既定 2）」以降。今日 12/9・2日なら 12/11 以降を外し、12/10 は残す */
+const MW_PRE_DAYS_DEFAULT = 2;
+function mwRelYmd(release, note) {
+  const z = (v) => String(v == null ? "" : v).replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/[／]/g, "/").replace(/[－ー―]/g, "-").trim();
+  const ymd = (y, m, d) => {
+    y = Number(y); m = Number(m);
+    if (!(y >= 2000 && y <= 2099 && m >= 1 && m <= 12)) return "";
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    let dd = (d === undefined || d === null || d === "") ? last : Number(d);
+    if (!(dd >= 1 && dd <= last)) return "";
+    return y + "-" + String(m).padStart(2, "0") + "-" + String(dd).padStart(2, "0");
+  };
+  const r = z(release);
+  if (r) {
+    if (/未定/.test(r)) return "TBD";
+    const m = /(20\d{2})\s*[\/\-.年]\s*(\d{1,2})\s*(?:[\/\-.月]\s*(\d{1,2})\s*日?|月)?/.exec(r);
+    if (m) return ymd(m[1], m[2], m[3]);
+    return "";                                    // 発売中・読めない書き方は残す
+  }
+  const n = z(note);
+  if (!n) return "";
+  if (/発売日?\s*未定/.test(n)) return "TBD";
+  const mn = /(20\d{2})\s*[\/\-.年]\s*(\d{1,2})\s*[\/\-.月]\s*(\d{1,2})\s*日?[^\n]{0,12}?発売/.exec(n);
+  if (mn) return ymd(mn[1], mn[2], mn[3]);
+  return "";
+}
+function mwPreDaysOf(st) {
+  const v = Number((st || {}).mwPreDays);
+  return (isFinite(v) && v >= 0 && v <= 60 && String((st || {}).mwPreDays) !== "") ? Math.floor(v) : MW_PRE_DAYS_DEFAULT;
+}
+/* 今日（日本時間）＋日数 の日付（この日以降の発売日を外す）。 */
+function mwPreCutOf(st, nowMs) {
+  const t = (nowMs || Date.now()) + 9 * 3600000 + mwPreDaysOf(st) * 86400000;
+  return new Date(t).toISOString().slice(0, 10);
+}
+const mwRelIsPre = (rel, cut) => rel === "TBD" || (!!rel && !!cut && rel >= cut);
+/* rel_ymd がまだ無い行を埋める（1回 MW_REL_FILL 行まで）。列が無い（migrate-0093 の前）なら何もしない。 */
+const MW_REL_FILL = 3000;
+async function mwRelFill(env, limit) {
+  if (!(await colOk(env, "mw_stock", "rel_ymd"))) return 0;
+  const q = await env.DB.prepare(`SELECT id, release, note FROM mw_stock WHERE rel_ymd IS NULL LIMIT ?1`)
+    .bind(Math.max(1, Math.min(MW_REL_FILL, Number(limit) || MW_REL_FILL))).all();
+  const rows = (q && q.results) || [];
+  const stmts = rows.map((r) => env.DB.prepare(`UPDATE mw_stock SET rel_ymd=?2 WHERE id=?1`).bind(r.id, mwRelYmd(r.release, r.note)));
+  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  return rows.length;
+}
+/* 候補を読む口が使う条件（列があり、⚙を読めたとき）。 */
+async function mwPreOpt(env, st) {
+  if (!(await colOk(env, "mw_stock", "rel_ymd"))) return "";
+  try { await mwRelFill(env); } catch (e) { /* 埋められなくても止めない */ }
+  let s0 = st;
+  if (!s0) { try { s0 = (await settingsGet(env)).settings || {}; } catch (e) { s0 = {}; } }
+  return mwPreCutOf(s0);
 }
 
 /* ---- 候補の件数を数えるだけの口（GET /mw/count・7.100）----
@@ -26986,7 +27077,7 @@ async function mwCountRun(env, url) {
   const p = url.searchParams;
   const o = { kishu: p.get("kishu"), new_only: p.get("new_only"),
               ship_max: p.get("ship_max"), stock_min: p.get("stock_min"),
-              note_ng: p.get("note_ng"), note_all: p.get("note_all") };
+              note_ng: p.get("note_ng"), note_all: p.get("note_all"), pre_cut: await mwPreOpt(env) };   // 8.203
   const q = mwWhere(o);
   const one = async (sql, bind) => {
     const r = await env.DB.prepare(sql).bind(...(bind || [])).first();
@@ -27112,7 +27203,7 @@ async function mwMarketRun(env, body) {
     const o = body || {};
     const limit = Math.max(1, Math.min(MW_MKT_HARD, mwNum(o.limit) || MW_MKT_MAX));
     res.limit = limit;
-    const q = mwWhere(o);
+    const q = mwWhere(Object.assign({}, o, { pre_cut: await mwPreOpt(env) }));   // 8.203 予約品は相場も調べない
     const okOld = new Date(Date.now() - MW_MKT_TTL_D * 86400000).toISOString();
     const errOld = new Date(Date.now() - MW_MKT_ERR_TTL_H * 3600000).toISOString();
     /* 代表の JAN のうち、控えが無い／古いものだけ。
@@ -27204,9 +27295,10 @@ async function mwMarketRun(env, body) {
 
 async function mwList(env, url) {
   const p = url.searchParams;
+  const preCut = await mwPreOpt(env);              // 8.203 予約品を外す
   const q0 = mwWhere({ kishu: p.get("kishu"), new_only: p.get("new_only"),
                        ship_max: p.get("ship_max"), stock_min: p.get("stock_min"),
-                       note_ng: p.get("note_ng"), note_all: p.get("note_all") });
+                       note_ng: p.get("note_ng"), note_all: p.get("note_all"), pre_cut: preCut });
   const limit = Math.max(1, Math.min(MW_LIST_MAX, mwNum(p.get("limit")) || 200));
   /* 8.84（カジの依頼）500件より先の候補も読めるようにする。
      ・offset … 何件目から返すか（0 が先頭。今までの呼び方は 0 のまま）
@@ -27216,7 +27308,7 @@ async function mwList(env, url) {
      抜け・重なりが出るので、JAN と行の番号で順番を固定する。 */
   const offset = Math.max(0, mwNum(p.get("offset")) || 0);
   const lite = p.get("lite") === "1";
-  const w = q0.w.replace(/\b(gone_at|pick|kishu|cond|ship_days|stock|note)\b/g, "s.$1");
+  const w = q0.w.replace(/\b(gone_at|pick|kishu|cond|ship_days|stock|note|rel_ymd)\b/g, "s.$1");
   const bind = q0.bind;
   /* 7.126（【T】）在庫の動きの目安も返す（表が無ければ空）。 */
   const mvq = await mwStatSql(env, "s");
@@ -27294,6 +27386,23 @@ async function mwList(env, url) {
             next_at: cnext,
             next_jst: cnext ? jstText(cnext) : "", auto_off: coff || "" };
   } catch (e) { csv = null; }
+  /* 8.203 予約品で外した件数（ほかの条件は同じ）と、⚙の日数。 */
+  let preN = 0, preDays = MW_PRE_DAYS_DEFAULT;
+  if (preCut) {
+    try {
+      let stP = {};
+      try { stP = (await settingsGet(env)).settings || {}; } catch (e) { stP = {}; }
+      preDays = mwPreDaysOf(stP);
+      const q1 = mwWhere({ kishu: p.get("kishu"), new_only: p.get("new_only"),
+                           ship_max: p.get("ship_max"), stock_min: p.get("stock_min"),
+                           note_ng: p.get("note_ng"), note_all: p.get("note_all") });
+      const w1 = q1.w.replace(/\b(gone_at|pick|kishu|cond|ship_days|stock|note|rel_ymd)\b/g, "s.$1");
+      const r1 = await env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM mw_stock s WHERE ${w1} AND (s.rel_ymd='TBD' OR s.rel_ymd >= ?)`)
+        .bind(...q1.bind, preCut).first();
+      preN = Number((r1 && r1.n) || 0);
+    } catch (e) { preN = 0; }
+  }
   return { ok: true, n: Number((n && n.n) || 0), rows: (q && q.results) || [],
            stale_h: MW_STALE_H,
            mkt: { seen: Number((mk && mk.seen) || 0), hit: Number((mk && mk.hit) || 0),
@@ -27303,7 +27412,7 @@ async function mwList(env, url) {
            alive: Number((all && all.n) || 0),
            picked: Number((pick && pick.n) || 0),
            last: last ? Object.assign({}, last, { at_jst: jstText(last.at) }) : null,
-           csv: csv,
+           csv: csv, pre_cut: preCut, pre_n: preN, pre_days: preDays,
            limit: limit, offset: offset };
 }
 /* ===== MW の商品画像（6.1 の①・7.63）=====
@@ -30716,7 +30825,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

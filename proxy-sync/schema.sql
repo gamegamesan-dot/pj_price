@@ -459,6 +459,7 @@ CREATE TABLE IF NOT EXISTS mw_stock (
   seen_at    TEXT NOT NULL,                    -- 最後に CSV にあった時刻
   gone_at    TEXT,                             -- 欠品（CSV から消えた）時刻
   back_at    TEXT,                             -- 欠品から戻った時刻（7.121）
+  rel_ymd    TEXT,                             -- 8.203 読んだ発売日 YYYY-MM-DD／TBD（未定）／''（読めない）
   created_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mw_key  ON mw_stock(jan, sha, idx);
