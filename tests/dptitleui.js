@@ -136,7 +136,8 @@ console.log('=== ④ 作る → 確認（日本語名と英語タイトルの両
   ok(r.ja==='ジョジョの奇妙な冒険 オールスターバトル(通常版) - PS3'&&/^D-B00BHAF688-N-/.test(r.sku),'行は新しい品（SKU は D-<ASIN>-N-…）');
   ok(!!r.plat&&/JoJo/.test(r.gn||''),'英題の API の結果（機種・ゲーム名）を行に移す（Item specifics 用）');
   /* 8.190 確認の画面はやめた：出品待ちのカードの詳細に日本語名と英題。確かめに送る中身は詳細の「eBay で確かめる」で見る。 */
-  await p.evaluate(()=>{ $('dpVerify').click(); $('dpQueue').querySelector('[data-dpqopen]').click(); $('dpQDVerify').click(); });
+  /* 8.202 入れたら入力は空になるので、待ちの品を開き直して（「直す」と同じ）続ける。 */
+  await p.evaluate(()=>{ const id=dpRow().id; $('dpVerify').click(); dpOpenRow(id); $('dpQueue').querySelector('[data-dpqopen]').click(); $('dpQDVerify').click(); });
   await settle();
   const c=await p.evaluate(()=>({ html:$('dpQD').textContent, add:window.__add.length, v:window.__verify.length, body:window.__verify[window.__verify.length-1] }));
   ok(/日本語名：ジョジョの奇妙な冒険 オールスターバトル\(通常版\) - PS3/.test(c.html)&&/英題.*JoJo's Bizarre Adventure All Star Battle/.test(c.html),'★★★出品待ちの詳細に日本語名と英題');

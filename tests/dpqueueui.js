@@ -117,16 +117,18 @@ console.log('=== ③ まとめて出品 ===');
 }
 console.log('=== ④ 下書きが古い・外す ===');
 {
-  await p.evaluate(()=>{ window.__mk('4580590204058',[window.__pic('z')]); $('dpVerify').click(); const r=dpRow(); r.dpDraft='D4580590204058OLD00000000000000'; csvSaveList(); window.__aexp['4580590204058']=1; });
+  /* 8.202 入れたら入力は空になるので、行は id で引く。 */
+  await p.evaluate(()=>{ window.__zid=window.__mk('4580590204058',[window.__pic('z')]); $('dpVerify').click(); const r=csvRowById(window.__zid); r.dpDraft='D4580590204058OLD00000000000000'; csvSaveList(); window.__aexp['4580590204058']=1; });
   const v0=await p.evaluate(()=>window.__verify.length);
   await p.evaluate(()=>dpBatchGo());
-  const a=await p.evaluate((v0)=>({ ver:window.__verify.length-v0, item:dpRow().itemId, q:dpQueueRows().length }),v0);
+  const a=await p.evaluate((v0)=>({ ver:window.__verify.length-v0, item:csvRowById(window.__zid).itemId, q:dpQueueRows().length }),v0);
   ok(a.ver===1&&!!a.item&&a.q===0,'★下書きが古い（expired）ときは確かめ直して出品する');
   await p.evaluate(()=>{ window.__mk('4580590204065',[window.__pic('y')]); $('dpVerify').click(); });
   await p.click('#dpQueue [data-dpqopen]');
   await p.click('#dpQDOff');
   const b=await p.evaluate(()=>({ q:dpQueueRows().length, row:!!csvList.filter((r)=>r.jan==='4580590204065')[0], v:$('dpVerify').style.display }));
-  ok(b.q===0&&b.row&&b.v==='','「待ちから外す」（カードの詳細から）で待ちから外す（行は出品リストに残る・もう一度入れられる）');
+  ok(b.q===0&&b.row,'「待ちから外す」（カードの詳細から）で待ちから外す（行は出品リストに残る）');
+  ok(await p.evaluate(()=>{ const r=csvList.filter((x)=>x.jan==='4580590204065')[0]; return dpOpenRow(r.id)&&$('dpVerify').style.display===''; }),'開き直すと、もう一度入れられる');
   await p.evaluate(()=>pjLightClose());
 }
 await T.done();

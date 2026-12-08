@@ -11299,9 +11299,16 @@ function dpQueueAdd(force){
   dpQueuePut(r);
   out.innerHTML='';
   var n=dpQueueRows().length;
-  $('dpResult').innerHTML='<div id="dpQAddOk" style="border:2px solid var(--good);border-radius:6px;padding:8px;margin-top:8px">✓ 出品待ちに入れました（いま <b>'+n+'件</b>・まだ出品していません）'
-    +'<div class="note2">「新しい品を始める」で次の品へ。中身は「⑤ 出品待ち」のカードをタップすると見られます。まとめて出品も ⑤ から。</div></div>';
   dpQueueRender(); dpEditRender();
+  /* 8.202（カジの依頼）入れられたら、続けて入力を空にする（新しい品を始める）。△ を見て「このまま出品待ちに入れる」を押したときも同じ。
+     dpReset は dpResult を消すので、空にしてから知らせを出し直す。画面は ① JAN の所まで戻す。
+     （写真を上げている途中などで空にできなかったときは、今までどおりの案内） */
+  try{ dpReset(); }catch(e){}
+  var cleared=!dp.rowId;
+  $('dpResult').innerHTML='<div id="dpQAddOk" style="border:2px solid var(--good);border-radius:6px;padding:8px;margin-top:8px">✓ 出品待ちに入れました（いま <b>'+n+'件</b>・まだ出品していません）'
+    +'<div class="note2">'+(cleared?'入力を空にしました。次の品の JAN を読んでください。'
+      :'「新しい品を始める」で次の品へ。')+'中身は「⑤ 出品待ち」のカードをタップすると見られます。まとめて出品も ⑤ から。</div></div>';
+  if(cleared){ try{ $('dpJanRow').scrollIntoView({ block:'center' }); }catch(e){} }
   return true;
 }
 function dpErrList(list,warn){
@@ -11728,6 +11735,10 @@ function dpBatchGo(){
       +'<div class="note2">仕入れ値・仕入日・JAN・数量は pj に残しました。行は出品リストに残るので、値段や数量の直しはこれまでどおりできます。</div></div>';
     dpQueueRender(); dpEditRender();
     try{ csvRender(); }catch(e){}
+    /* 8.202 できなかった品が0件で、入力欄に開いている品が今回出品できた品なら、入力を空にする。
+       できなかった品がある・入力欄に別の品（作りかけ）を開いているときは空にしない。⑤ のお知らせと出品済みの一覧は残る。 */
+    var cur=dp.rowId;
+    if(!ngN&&cur&&list.some(function(x){ return x.id===cur&&String(x.itemId||'').trim(); })){ try{ dpReset(); }catch(e){} }
   });
 }
 function dpReset(){
@@ -39159,7 +39170,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v452';   // sw.js の const V と必ず同じ値にする
+var APP_V='v453';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

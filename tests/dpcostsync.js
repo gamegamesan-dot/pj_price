@@ -99,10 +99,13 @@ console.log('=== ④ 確かめ済みの下書きは無効にする ===');
   ok(t.draft===null&&t.ver===null&&t.cost===2100,'★下書きを無効にする（dpChanged）');
 }
 
+let qid='';
 console.log('=== ⑤ 出品待ちの品は、直した中身で出品される ===');
 {
+  qid=await p.evaluate(()=>dpRow().id);
   await p.click('#dpVerify'); await p.waitForTimeout(150);
-  ok(await p.evaluate(()=>dpRow().dpQueued===true),'出品待ちに入れた');
+  /* 8.202 入れたら入力は空になるので、「直す」と同じく開き直して仕入れ値を直す。 */
+  ok(await p.evaluate((id)=>csvRowById(id).dpQueued===true&&!dp.rowId&&dpOpenRow(id)&&dpRow().dpQueued===true,qid),'出品待ちに入れた（入力は空になる）→ 開き直す');
   await set('dpCost','6000');
   const want=await p.evaluate(()=>({ price:+dpRow().price, cost:dpRow().cost }));
   await p.click('#dpQAll'); await p.waitForTimeout(100);
@@ -116,8 +119,11 @@ console.log('=== ⑤ 出品待ちの品は、直した中身で出品される =
 
 console.log('=== ⑥ 出品済みの行は変えない ===');
 {
-  const t=await p.evaluate(()=>{ const r=dpRow(); r.itemId=r.itemId||'256799990001'; const c0=r.cost, p0=r.price;
-    $('dpCost').value='9999'; $('dpCost').dispatchEvent(new Event('change')); return { same:r.cost===c0&&r.price===p0 }; });
+  /* 8.202 出品できて失敗が0件なら入力は空になる。出品済みの行を入力欄に置いて確かめる。 */
+  await p.waitForFunction(()=>!dpQ.busy,null,{ timeout:10000 });
+  ok(await p.evaluate(()=>!dp.rowId),'出品できたら入力は空（8.202）');
+  const t=await p.evaluate((id)=>{ dp.rowId=id; const r=dpRow(); r.itemId=r.itemId||'256799990001'; const c0=r.cost, p0=r.price;
+    $('dpCost').value='9999'; $('dpCost').dispatchEvent(new Event('change')); return { same:r.cost===c0&&r.price===p0 }; },qid);
   ok(t.same,'出品済みの行は仕入れ値を変えても触らない');
 }
 await T.done();

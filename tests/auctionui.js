@@ -111,7 +111,8 @@ console.log('=== ③ 即決価格が eBay の決まりに合わないとき ==='
 
 console.log('=== ④ 出品待ちのカードの詳細（形式・開始価格・即決価格・期間・終わる日時）===');
 {
-  await p.evaluate(()=>{ $('dpVerify').click(); $('dpQueue').querySelector('[data-dpqopen]').click(); });
+  /* 8.202 入れたら入力は空になるので、待ちの品を開き直して（「直す」と同じ）続ける。 */
+  await p.evaluate(()=>{ const id=dpRow().id; $('dpVerify').click(); dpOpenRow(id); $('dpQueue').querySelector('[data-dpqopen]').click(); });
   const v0=await p.evaluate(()=>window.__verify.length);
   await p.evaluate(()=>{ $('dpQDVerify').click(); });             // 任意の「eBay で確かめる」（出品はしない）
   await p.waitForTimeout(200);

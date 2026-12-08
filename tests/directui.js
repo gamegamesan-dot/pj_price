@@ -142,15 +142,18 @@ console.log('=== ④ 行を作る（英題・値段）===');
 
 console.log('=== ⑤ 出品待ちに入れる（8.190 確認は挟まない）→ カードの詳細 ===');
 {
-  await p.evaluate(()=>{ $('dpVerify').click(); });
-  const q=await p.evaluate(()=>({ res:$('dpResult').textContent, n:dpQueueRows().length, conf:$('dpConfirm').innerHTML, add:window.__add.length, ver:window.__verify.length, v:$('dpVerify').style.display }));
+  await p.evaluate(()=>{ window.__qid=dpRow().id; $('dpVerify').click(); });
+  const q=await p.evaluate(()=>({ row:dp.rowId, jan:$('dpJan').value, res:$('dpResult').textContent, n:dpQueueRows().length, conf:$('dpConfirm').innerHTML, add:window.__add.length, ver:window.__verify.length, v:$('dpVerify').style.display }));
   ok(/出品待ちに入れました/.test(q.res)&&q.n===1&&q.conf===''&&q.add===0&&q.ver===0&&q.v==='none','★★「出品待ちに入れる」：確認を挟まず待ちに1件（まだ eBay に送らない）');
   ok(!(await p.evaluate(()=>!!$('dpAddBtn'))),'★★★1品ずつの「出品する」は無い');
+  ok(q.row===''&&q.jan===''&&/入力を空にしました。次の品の JAN を読んでください/.test(q.res),'★★8.202 入れたら入力を空にする（知らせは出したまま）');
   await p.evaluate(()=>{ $('dpQueue').querySelector('[data-dpqopen]').click(); });
   const t=await p.evaluate(()=>({ d:$('dpQD').textContent, imgs:$('dpQD').querySelectorAll('[data-dpqpic]').length }));
   ok(t.imgs===2&&/Used Nintendo Switch Test Game Japan/.test(t.d)&&/\$48\.50/.test(t.d),'★詳細：写真・英題・売値');
   ok(/送り方/.test(t.d)&&/カテゴリ ゲーム/.test(t.d)&&/出品手数料の見込み/.test(t.d)&&/売れたときの手数料/.test(t.d),'送り方・カテゴリ・手数料の見込み（売れたときの手数料とは別と書く）');
   await p.evaluate(()=>pjLightClose());
+  /* 8.202 入力欄に開いている品を出品したときに空にするのを確かめるため、待ちの品を開き直す。 */
+  ok(await p.evaluate(()=>dpOpenRow(window.__qid)&&dp.rowId===window.__qid),'待ちの品を「直す」で開き直せる');
 }
 
 console.log('=== ⑥ まとめて出品（確かめ直して1回だけ）===');
@@ -160,18 +163,19 @@ console.log('=== ⑥ まとめて出品（確かめ直して1回だけ）===');
   const mid=await p.evaluate(()=>({ dis:$('dpQAll')&&$('dpQAll').disabled, txt:($('dpQAll')||{}).textContent }));
   ok(mid.dis&&/まとめて出品しています/.test(mid.txt),'押したらボタンを止める');
   await p.waitForTimeout(500);
-  const t=await p.evaluate(()=>{ const r=dpRow(); return { n:window.__add.length, d:window.__add[0], res:$('dpQueue').innerHTML, item:r.itemId,
-    cl:csvCustomLabel(r), verify:$('dpVerify').style.display, dis:!!($('dpTitle')||{}).disabled, q:dpQueueRows().length, vn:window.__verify.length }; });
+  const t=await p.evaluate(()=>{ const r=csvRowById(window.__qid); return { n:window.__add.length, d:window.__add[0], res:$('dpQueue').innerHTML, item:r.itemId,
+    cl:csvCustomLabel(r), verify:$('dpVerify').style.display, open:dp.rowId, jan:$('dpJan').value, q:dpQueueRows().length, vn:window.__verify.length }; });
   ok(t.n===1&&t.d.draft==='0123456789ABCDEF0123456789ABCDEF'&&t.vn===1,'★★★何度押しても /direct/add は1回だけ（まとめて出品のときに確かめた下書きの番号を送る）');
   const b=await p.evaluate(()=>window.__verify[0]);
   ok(b&&/^D-B0DIRECT01-U-/.test(b.sku)&&b.cols.CustomLabel===b.sku&&b.cost_yen===2980&&b.cond==='used'&&b.jan==='4902370550467','確かめに送る：SKU・列・仕入れ値・状態・JAN');
   ok(b.pics.length===2&&b.pics[0].slice(-5)==='b.jpg'&&/^\d{4}-\d{2}-\d{2}$/.test(b.bought_on),'写真は並べた順（1枚目がメイン）・仕入日');
   ok(/出品した <b>1件<\/b>/.test(t.res)&&/256789012345/.test(t.res)&&/href="https:\/\/www\.ebay\.com\/itm\/256789012345"/.test(t.res),'ItemID と eBay のリンクを出す');
   ok(t.item==='256789012345'&&/^D-/.test(t.cl)&&t.q===0,'行に ItemID を入れる（今までの Revise にそのまま乗る）・待ちから外れる');
-  ok(t.verify==='none'&&t.dis,'出品した行は直せない（直しは出品リスト・販売連携から）');
+  ok(t.verify==='none'&&t.open===''&&t.jan==='','★★8.202 できなかった品が0件で、開いていた品を出品できたら入力を空にする');
   const re=await p.evaluate(()=>{ dpBatchGo(); return window.__add.length; });
   ok(re===1,'出品したあとに押しても送らない');
-  const again=await p.evaluate(()=>{ const b=dpBuildRow(); return typeof b==='string'?b:''; });
+  const again=await p.evaluate(()=>{ const r=csvRowById(window.__qid); dp.rowId=r.id; dp.jan=r.jan; $('dpName').value='x'; $('dpCost').value='1000'; $('dpQty').value='1'; dpCatOpts(String(r.cat)); $('dpCat').value=String(r.cat);
+    const b=dpBuildRow(); return typeof b==='string'?b:''; });
   ok(/もう出品しました/.test(again),'同じ品で作り直そうとすると「もう出品しました」');
 }
 
@@ -190,7 +194,7 @@ console.log('=== うまくいかないとき（日本語・入力は残す）===
   ok(/^D-4902370550467-N-\d{10}$/.test(m.sku),'ASIN が無い品は D-<JAN>-N-…');
   ok(/英題を手で入れてください/.test(m.note),'英題を作れないときは手で入れる案内');
   await p.evaluate(()=>{ const r=dpRow(); r.titleEn='Test Figure Japan'; r.titleManual=true; r.specs.origin='Japan'; r.descHtml=csvDescFor(r); csvSaveList(); dpEditRender();
-    window.__vmode='ng'; $('dpVerify').click(); dpBatchGo(); });
+    window.__vmode='ng'; const id=r.id; $('dpVerify').click(); dpOpenRow(id); dpBatchGo(); });
   await p.waitForTimeout(300);
   const v=await p.evaluate(()=>({ c:$('dpQueue').textContent, err:dpRow().dpBatchErr, q:dpQueueRows().length, name:$('dpName').value, cost:$('dpCost').value }));
   ok(/Item specifics/.test(v.err)&&/Item specifics/.test(v.c)&&v.q===1,'確かめが通らなければ日本語の理由（待ちに残す）');

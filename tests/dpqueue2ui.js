@@ -65,9 +65,9 @@ const ids={};
   ok(b0.lbl==='出品待ちに入れる'&&b0.v==='','★★ボタンは「出品待ちに入れる」');
   await p.click('#dpVerify');
   const a=await p.evaluate(()=>({ q:dpQueueRows().length, ver:window.__verify.length, conf:$('dpConfirm').innerHTML, res:$('dpResult').textContent, v:$('dpVerify').style.display,
-    note:($('dpQueuedNote')||{}).textContent||'' }));
+    row:dp.rowId, jan:$('dpJan').value, name:$('dpName').value }));
   ok(a.q===1&&a.ver===0&&a.conf===''&&/出品待ちに入れました（いま 1件/.test(a.res),'★★★確認を挟まずにそのまま出品待ちに入る（eBay の確かめ＝Verify は呼ばない・確認の画面は出ない）');
-  ok(a.v==='none'&&/出品待ち/.test(a.note),'入れた品のボタンは消え、「出品待ちに入っています」と出す');
+  ok(a.v==='none'&&a.row===''&&a.jan===''&&a.name===''&&/入力を空にしました/.test(a.res),'8.202 入れたら入力を空にする（ボタンは消え、知らせは出したまま）');
   ids.C=await p.evaluate(({C})=>window.__mk(C,{ look:{ ok:true, found:true, asin:'B0TESTC003', name:'テストの品 C', gram:200 }, pics:['c1','c2'], fmt:'auction' }),{ C });
   await p.click('#dpVerify');
   ids.B=await p.evaluate(({B})=>window.__mk(B,{ pics:['b1'] }),{ B });
