@@ -1198,7 +1198,10 @@ export function preList(W, st, items, mw, nowMs) {
     const score = (x) => (Number(x.pick) === 1 ? 2 : 0) + (x.gone_at ? 0 : 1);
     if (!o || score(r) > score(o)) by[j] = r;
   }
-  const out = { cut: cut, days: days, all: 0, live: 0, rows: [], zero: [] };
+  const out = { cut: cut, days: days, all: 0, live: 0, rows: [], zero: [],
+                /* 確かめ用：出ている（数量1以上）W- の発売日の区分ごとの件数。 */
+                by: { nomw: 0, blank: 0, unread: 0, past: 0, soon: 0, pre: 0, tbd: 0 }, soon: [], unread: {} };
+  const today = new Date((nowMs || Date.now()) + 9 * 3600000).toISOString().slice(0, 10);
   for (const it of items || []) {
     const m = /^W-(\d{13})$/.exec(String(it.sku || "").trim());
     if (!m) continue;
@@ -1206,8 +1209,16 @@ export function preList(W, st, items, mw, nowMs) {
     const qty = Number(it.qty) || 0;
     if (qty > 0) out.live++;
     const s = by[m[1]];
-    if (!s) continue;
+    if (!s) { if (qty > 0) out.by.nomw++; continue; }
     const rel = W.mwRelYmd(s.release, s.note);
+    if (qty > 0) {
+      const raw = String(s.release || "").trim() || String(s.note || "").trim();
+      const k = rel === "TBD" ? "tbd" : !rel ? (raw ? "unread" : "blank") : rel < today ? "past" : rel < cut ? "soon" : "pre";
+      out.by[k]++;
+      /* 読めなかった発売日の書き方（release だけ。備考は出さない）。 */
+      if (k === "unread" && String(s.release || "").trim()) { const t = String(s.release).trim().slice(0, 16); out.unread[t] = (out.unread[t] || 0) + 1; }
+      if (k === "soon") out.soon.push({ id: String(it.id || ""), jan4: m[1].slice(-4), rel: rel });
+    }
     if (!W.mwRelIsPre(rel, cut)) continue;
     const row = { id: String(it.id || ""), jan: m[1], jan4: m[1].slice(-4), qty: qty, rel: rel,
                   from: String(s.release || "").trim() ? "発売日" : "備考",
@@ -1223,6 +1234,12 @@ const preRel = (r) => (r === "TBD" ? "未定" : String(r || "").replace(/-/g, "/
 export function preText(o) {
   const out = ["W- の出品 " + o.all + "件（数量1以上 " + o.live + "）。発売日が " + preRel(o.cut) + " 以降（今日＋" + o.days
     + "日）または未定の品：数量1以上 " + o.rows.length + "件・数量0 " + o.zero.length + "件（数量は変えていません）"];
+  if (o.by) out.push("（確かめ）数量1以上の W- の発売日：発売済み " + o.by.past + "・今日〜" + o.days + "日以内（残す） " + o.by.soon
+    + "・予約品 " + o.by.pre + "・未定 " + o.by.tbd + "・空欄 " + o.by.blank + "・日付として読めない（発売中など） " + o.by.unread
+    + "・MW の行が無い " + o.by.nomw);
+  const ur = Object.entries(o.unread || {}).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  if (ur.length) out.push("  読めなかった発売日の書き方：" + ur.map(([t, n]) => "「" + clean(t, 16) + "」" + n).join("・"));
+  for (const x of o.soon || []) out.push("  （今日〜" + o.days + "日以内に発売・残す）" + clean(x.id, 14) + "　JAN …" + clean(x.jan4, 4) + "　発売日 " + preRel(x.rel));
   for (const x of o.rows)
     out.push("  " + clean(x.id, 14) + "　JAN …" + clean(x.jan4, 4) + "　発売日 " + preRel(x.rel) + "（" + x.from + "から）　数量 " + x.qty);
   if (o.zero.length) out.push("  （数量0：" + o.zero.map((x) => clean(x.id, 14) + " " + preRel(x.rel)).join("・") + "）");

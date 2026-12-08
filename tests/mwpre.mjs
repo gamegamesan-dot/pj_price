@@ -211,6 +211,7 @@ console.log('=== ⑨ 診断：いま出ている W- の予約品の一覧（読�
   const t=D.preText(o).join('\n');
   console.log(t.split('\n').map((l)=>'   '+l).join('\n'));
   ok(/18303　JAN …0004　発売日 /.test(t)&&/数量 1/.test(t)&&/備考から/.test(t),'★★ログは ItemID・JAN の下4桁・発売日・数量');
+  ok(o.by.pre===2&&o.by.past===1&&o.by.soon===0&&/（確かめ）数量1以上の W- の発売日：発売済み 1・今日〜2日以内（残す） 0・予約品 2/.test(t),'★確かめ用に、出ている W- の発売日の区分ごとの件数');
   ok(!/秘密|Secret|49000000000/.test(t),'★★★ログに商品名・英題・JAN 全桁を出さない');
   const m=D.preDiscordMsgs(o).join('\n');
   ok(/秘密の商品名04/.test(m)&&/数量は変えていません/.test(m),'社内用の Discord には商品名つき');
