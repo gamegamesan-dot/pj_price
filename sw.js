@@ -1,5 +1,5 @@
 // バージョンを変えるとキャッシュが更新されます
-const V = 'pj-pricing-v449';
+const V = 'pj-pricing-v450';
 const ASSETS = [
   './',
   './index.html',

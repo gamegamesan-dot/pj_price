@@ -551,10 +551,14 @@ body.staff #syncOnHandFix{display:none !important}
             <video id="dpShotVideo" playsinline muted autoplay style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;display:block"></video>
             <div style="position:absolute;left:6px;top:6px;right:6px;bottom:6px;border:2px solid rgba(255,255,255,.8);border-radius:3px;pointer-events:none"></div>
             <div id="dpShotCount" style="position:absolute;right:12px;top:12px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;padding:2px 8px;border-radius:10px;pointer-events:none">0枚</div>
+            <!-- 8.199 タップした所にピントを合わせる印（端末が対応しているときだけ）。 -->
+            <div id="dpShotFocus" style="display:none;position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;border:2px solid #ffd54a;border-radius:50%;pointer-events:none"></div>
           </div>
           <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
             <button class="btn primary" id="dpShotTake" style="flex:3;padding:14px 4px;font-size:16px">● 撮る</button>
             <button class="btn" id="dpShotClose" style="flex:2;padding:14px 4px;white-space:nowrap">閉じて加工</button>
+            <!-- 8.199 ライト（torch が使える端末だけ）。押すたびに点ける・消す。 -->
+            <button class="btn" id="dpShotTorch" style="display:none;flex:1;padding:14px 4px;white-space:nowrap" aria-pressed="false">ライト</button>
           </div>
           <!-- 8.185 撮った写真を小さく並べる（× で消せる）。 -->
           <div id="dpShotStrip" style="display:flex;gap:6px;overflow-x:auto;margin-top:6px;padding-bottom:2px"></div>
@@ -3327,6 +3331,8 @@ body.staff #syncOnHandFix{display:none !important}
       <!-- 8.174 スマホから eBay に直接出品（既定 切）。pj-sync も読む（ADV_SUBCHK で送る）。 -->
       <div class="chk"><input type="checkbox" id="ebayDirectOn"><label for="ebayDirectOn" style="flex:1"><b>スマホから eBay に直接出品</b>（せどりすとを通さない・既定 切）</label></div>
       <!-- 8.182 スマホで出品の写真の背景を白にする（既定 切・画面だけで動く）。 -->
+      <!-- 8.199 撮影の画面のカメラ：くっきり優先（短い露出・目安 1/250 秒）。この端末だけの設定（既定 切）。 -->
+      <div class="chk"><input type="checkbox" id="dpShotSharp"><label for="dpShotSharp" style="flex:1"><b>撮影のカメラ：くっきり優先</b>（ブレにくい短い露出時間・目安 1/250 秒。露出時間を変えられる端末だけ・この端末だけの設定・既定 切。暗いと写真が暗くなります）</label></div>
       <div class="chk"><input type="checkbox" id="dpBgWhiteOn"><label for="dpBgWhiteOn" style="flex:1"><b>背景を白にする</b>（スマホで出品の写真・既定 切）</label></div>
       <!-- 8.186 背景加工の方法（既定 端末で）と、Photoroom はメイン（1枚目）だけ（既定 切）。 -->
       <div class="rowv"><label for="dpBgEngine">背景加工の方法</label><select id="dpBgEngine"><option value="device" selected>端末で（無料）</option><option value="photoroom">Photoroom（有料）</option></select></div>
@@ -12991,7 +12997,8 @@ function dpBgUpload(){
 }
 /* ---- 撮る（画面の中のカメラ・続けて何枚も）---- */
 var dpShot={ on:false, stream:null, n:0, gone:0, all:[] };
-function dpShotNote(t,bad){ var el=$('dpShotNote'); if(!el)return; el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
+/* 8.199 この端末で変えられる設定の1行（dpShot.capLine）は、注意書きを書き替えても後ろに残す。 */
+function dpShotNote(t,bad){ var el=$('dpShotNote'); if(!el)return; el.innerHTML=(t||'')+((dpShot.on&&dpShot.capLine)?('<br><span id="dpShotCaps">'+dpShot.capLine+'</span>'):''); el.style.color=bad?'var(--bad)':''; }
 /* 8.184（カジの報告）閉じても黒い枠とカメラの緑の点が残っていた。
    取ったストリームをぜんぶ控えておき、track をぜんぶ stop・映像を外して・枠を畳む。
    撮りためた写真があれば、畳んで画面が描き直されてから加工を始める。 */
@@ -13003,9 +13010,79 @@ function dpShotStop(){
   ss.forEach(function(st){ try{ if(st&&st.getTracks)st.getTracks().forEach(function(t){ try{ t.stop(); }catch(e){} }); }catch(e){} });
   if(v){ try{ v.pause(); }catch(e){} try{ v.srcObject=null; }catch(e){} try{ v.removeAttribute('src'); v.load(); }catch(e){} }
   dpShot.stream=null; dpShot.all=[]; dpShot.on=false;
+  dpShot.caps=null; dpShot.capLine=''; dpShot.torch=false; dpShot.exp=0;   // 8.199
+  if($('dpShotTorch')){ $('dpShotTorch').style.display='none'; $('dpShotTorch').textContent='ライト'; }
   if($('dpShotBox'))$('dpShotBox').style.display='none';
   if(was)dpBgRender();
   if(was&&dpBg.items.some(function(x){ return x.st==='wait'; }))setTimeout(function(){ dpBgRun(); },120);
+}
+/* ===== 8.199（カジの依頼）撮影の画面のカメラの設定 =====
+   カメラを開いたら track.getCapabilities() を読み、この端末で変えられる設定を注意書きに1行で出す。
+   ・くっきり優先（⚙ dpShotSharp・この端末だけ・既定 切）：exposureMode（manual）と exposureTime があれば、短い露出（目安 1/250 秒＝4ms。
+     exposureTime の単位は 100µs なので 40。端末の範囲に合わせる）にする
+   ・focusMode と pointsOfInterest があれば、映像をタップした所にピントを合わせる
+   ・torch があれば「ライト」ボタン（押すたびに点ける・消す）
+   ・どれも無い端末（iPhone の Safari など）では何もしない */
+var DP_SHOT_SHARP_KEY='pj:dpShotSharp', DP_SHOT_EXP=40;          // 1/250 秒（exposureTime は 100µs 単位）
+var DP_SHOT_CAP_JA=[['zoom','ズーム'],['torch','ライト'],['whiteBalanceMode','ホワイトバランス'],['exposureMode','露出'],['exposureTime','露出時間'],
+  ['exposureCompensation','明るさの補正'],['iso','ISO'],['focusMode','ピント'],['focusDistance','ピントの距離'],['pointsOfInterest','タップでピント']];
+function dpShotSharpOn(){ var el=$('dpShotSharp'); return !!(el&&el.checked); }
+function dpShotTrack(){ var st=dpShot.stream; var t=st&&st.getVideoTracks?st.getVideoTracks()[0]:null; return t||null; }
+function dpShotCapsOf(t){
+  var c=null; try{ c=(t&&typeof t.getCapabilities==='function')?t.getCapabilities():null; }catch(e){ c=null; }
+  if(!c)return null;
+  /* pointsOfInterest は getCapabilities に出ない端末があるので、ブラウザが対応している項目（getSupportedConstraints）も見る。 */
+  var sup={}; try{ sup=navigator.mediaDevices.getSupportedConstraints()||{}; }catch(e){ sup={}; }
+  var o={ caps:c, names:[] };
+  o.torch=!!c.torch;
+  o.exp=!!(c.exposureMode&&[].concat(c.exposureMode).indexOf('manual')>=0&&c.exposureTime&&(+c.exposureTime.max>0));
+  o.focus=!!(c.focusMode&&[].concat(c.focusMode).length&&(('pointsOfInterest' in c)||sup.pointsOfInterest));
+  DP_SHOT_CAP_JA.forEach(function(x){
+    if(x[0]==='pointsOfInterest'){ if(o.focus)o.names.push(x[1]); return; }
+    if(c[x[0]]!==undefined&&c[x[0]]!==null&&!(Array.isArray(c[x[0]])&&!c[x[0]].length))o.names.push(x[1]);
+  });
+  return o;
+}
+function dpShotCapLine(o){ return (o&&o.names.length)?('この端末で変えられる設定：'+o.names.join('・')):''; }
+function dpShotApply(t,adv){
+  try{ return Promise.resolve(t.applyConstraints({ advanced:[adv] })); }catch(e){ return Promise.reject(e); }
+}
+/* 開いたときに呼ぶ。返り：Promise（注意書きに足す文）。 */
+function dpShotCapsInit(){
+  var t=dpShotTrack(), o=dpShotCapsOf(t);
+  dpShot.caps=o; dpShot.torch=false;
+  var tb=$('dpShotTorch');
+  if(tb){ tb.style.display=(o&&o.torch)?'':'none'; tb.textContent='ライト'; tb.setAttribute('aria-pressed','false'); }
+  if(!o||!o.names.length)return Promise.resolve('');
+  var line=dpShotCapLine(o);
+  if(!(o.exp&&dpShotSharpOn()))return Promise.resolve(line);
+  var et=o.caps.exposureTime, v=Math.min(Math.max(DP_SHOT_EXP,+et.min||0),+et.max);
+  return dpShotApply(t,{ exposureMode:'manual', exposureTime:v }).then(function(){
+    dpShot.exp=v;
+    return line+'<br>くっきり優先：露出時間 1/'+Math.round(10000/v)+' 秒にしました（⚙で切れます）';
+  },function(e){ return line+'<br>くっきり優先にできませんでした（'+esc(String((e&&e.message)||e).slice(0,60))+'）'; });
+}
+function dpShotTorchToggle(){
+  var t=dpShotTrack(), o=dpShot.caps;
+  if(!t||!o||!o.torch)return Promise.resolve(false);
+  var on=!dpShot.torch;
+  return dpShotApply(t,{ torch:on }).then(function(){
+    dpShot.torch=on;
+    var b=$('dpShotTorch'); if(b){ b.textContent=on?'ライト 消す':'ライト'; b.setAttribute('aria-pressed',on?'true':'false'); }
+    return on;
+  },function(){ return dpShot.torch; });
+}
+/* 映像をタップした所（枠の中の位置 → 映像の 0〜1）にピントを合わせる。 */
+function dpShotFocusAt(ex,ey){
+  var t=dpShotTrack(), o=dpShot.caps, v=$('dpShotVideo');
+  if(!t||!o||!o.focus||!v||!v.videoWidth)return Promise.resolve(null);
+  var r=dpShotView(v), ew=v.clientWidth||v.videoWidth, eh=v.clientHeight||v.videoHeight;
+  var px=Math.max(0,Math.min(1,(r.x+ex/ew*r.w)/v.videoWidth)), py=Math.max(0,Math.min(1,(r.y+ey/eh*r.h)/v.videoHeight));
+  var modes=[].concat(o.caps.focusMode||[]);
+  var mode=modes.indexOf('single-shot')>=0?'single-shot':(modes.indexOf('continuous')>=0?'continuous':modes[0]);
+  var f=$('dpShotFocus');
+  if(f){ f.style.left=ex+'px'; f.style.top=ey+'px'; f.style.display=''; setTimeout(function(){ f.style.display='none'; },900); }
+  return dpShotApply(t,{ focusMode:mode, pointsOfInterest:[{ x:px, y:py }] }).then(function(){ return { x:px, y:py, mode:mode }; },function(){ return null; });
 }
 function dpShotStart(){
   if(dpShot.on||!dpBgOn())return;          // ⚙「背景を白にする」が切なら起動しない
@@ -13023,6 +13100,10 @@ function dpShotStart(){
       var v=$('dpShotVideo');
       v.setAttribute('playsinline',''); v.muted=true; v.srcObject=stream;
       try{ var pp=v.play(); if(pp&&pp['catch'])pp['catch'](function(){}); }catch(e){}
+      /* 8.199 この端末で変えられる設定を読む（くっきり優先・タップでピント・ライト）。 */
+      dpShot.capLine='';
+      var capP=dpShotCapsInit()['catch'](function(){ return ''; });
+      capP.then(function(l){ if(!l||!dpShot.on)return; dpShot.capLine=l; var el=$('dpShotNote'); if(el&&!$('dpShotCaps'))el.innerHTML+='<br><span id="dpShotCaps">'+l+'</span>'; });
       dpShotNote('白い線の内側が撮れる範囲です。商品を真ん中に、<b>周りに背景が少し入るように</b>入れて「● 撮る」（続けて何枚も撮れます）。撮り終えたら「閉じて加工」で白くします。');
       setTimeout(function(){
         if(!dpShot.on)return;
@@ -13070,6 +13151,23 @@ $('dpShotBtn').onclick=function(){ dpShotStart(); return false; };
 $('dpShotTake').onclick=function(){ dpShotTake(); return false; };
 $('dpShotClose').onclick=function(){ dpShotStop(); return false; };
 $('dpShotNative').onclick=function(){ $('dpShotFile').click(); return false; };
+/* 8.199 ライト・タップでピント・くっきり優先（この端末だけ）。 */
+$('dpShotTorch').onclick=function(){ dpShotTorchToggle(); return false; };
+$('dpShotVideo').addEventListener('click',function(e){
+  if(!dpShot.on||!dpShot.caps||!dpShot.caps.focus)return;
+  var b=this.getBoundingClientRect();
+  dpShotFocusAt(e.clientX-b.left,e.clientY-b.top);
+});
+try{ $('dpShotSharp').checked=(localStorage.getItem(DP_SHOT_SHARP_KEY)==='1'); }catch(e){}
+$('dpShotSharp').addEventListener('change',function(){
+  try{ localStorage.setItem(DP_SHOT_SHARP_KEY,this.checked?'1':'0'); }catch(e){}
+  /* 撮っている最中なら、その場で入れ替える（切なら自動の露出に戻す）。 */
+  var t=dpShotTrack(), o=dpShot.caps;
+  if(!dpShot.on||!t||!o||!o.exp)return;
+  if(this.checked){ dpShotCapsInit(); return; }
+  if([].concat(o.caps.exposureMode).indexOf('continuous')>=0)dpShotApply(t,{ exposureMode:'continuous' })['catch'](function(){});
+  dpShot.exp=0;
+});
 $('dpShotFile').addEventListener('change',function(){
   var files=[].slice.call(this.files||[]); this.value='';
   if(files.length)dpBgQueue(files);
@@ -38997,7 +39095,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v449';   // sw.js の const V と必ず同じ値にする
+var APP_V='v450';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
