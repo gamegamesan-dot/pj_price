@@ -8293,11 +8293,13 @@ async function mwStockPut(env, body) {
       }
       if (old) { res.changed++; if (old.gone_at) res.back++; } else res.added++;
       const relV = hasRel ? [mwRelYmd(r.release, r.note)] : [];
+      /* 印（?16）と列の名前は SQL の外で先に作る（文の中に ? を書かない決まり・7.118）。 */
+      const relCol = hasRel ? ",rel_ymd" : "", relMark = hasRel ? ",?16" : "", relUpd = hasRel ? ", rel_ymd=excluded.rel_ymd" : "";
       stmts.push(env.DB.prepare(
         `INSERT INTO mw_stock (jan,sha,idx,kishu,name,list_price,release,cond,
            wholesale,stock,note,ship_text,ship_days,row_hash,seen_at,gone_at,
-           created_at${hasRel ? ",rel_ymd" : ""})
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,NULL,?15${hasRel ? ",?16" : ""})
+           created_at${relCol})
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,NULL,?15${relMark})
          ON CONFLICT(jan,sha,idx) DO UPDATE SET
            kishu=excluded.kishu, name=excluded.name,
            list_price=excluded.list_price, release=excluded.release,
@@ -8308,7 +8310,7 @@ async function mwStockPut(env, body) {
               これまでは数（mw_runs.back）しか残らず、あとから
               「どれが戻ったのか」を引けなかった。 */
            row_hash=excluded.row_hash, seen_at=excluded.seen_at,
-           gone_at=NULL${backSet}${hasRel ? ", rel_ymd=excluded.rel_ymd" : ""}`)
+           gone_at=NULL${backSet}${relUpd}`)
         .bind(r.jan, r.sha, r.idx, r.kishu, r.name, r.list_price, r.release,
               r.cond, r.wholesale, r.stock, r.note, r.ship_text, r.ship_days,
               r.row_hash, at, ...relV));
