@@ -11173,6 +11173,7 @@ function dpEditRender(){
     h+=dpUsdRow('dpPrice','売値',price.toFixed(2),dis,'');
     h+=dpUsdRow('dpFloor','最低売値<span style="display:block;font-size:11px;color:var(--mute)">（オファーの自動拒否）</span>',(+fl).toFixed(2),dis,'');
     h+=dpProfitHtml(r,o);                         // 8.187 見込みの利益（売値・最低売値）
+    h+=dpManualHtml(r,done);                      // 8.201 手で入れた売値のまま・計算し直す
     h+='<div class="note2" style="margin-top:0">推奨売値 $'+(+r.price||0).toFixed(2)+'・送料の重さ '+(+r.weight||0)+'g・仕入れ値 ¥'+(+r.cost||0).toLocaleString()+'</div>';
   }else{
     var B=dpBase(r), A=dpAucOf(r,B);
@@ -11180,6 +11181,7 @@ function dpEditRender(){
     h+=dpUsdRow('dpBin','即決価格<span style="display:block;font-size:11px;color:var(--mute)">（Buy It Now・任意）</span>',A.bin>0?A.bin.toFixed(2):'',dis,'なし');
     h+='<div class="note2" style="margin-top:0">即決価格は開始価格の30%増し（<b>$'+A.min.toFixed(2)+'</b>）以上（eBay の決まり）。空にすると付けません。</div>';
     h+=dpProfitHtml(r,o);                         // 8.187 見込みの利益（売値・最低売値・開始価格で落札）
+    h+=dpManualHtml(r,done);                      // 8.201 手で入れた開始価格のまま・計算し直す
     h+='<div class="row"><label for="dpDays">期間</label><select id="dpDays"'+dis+'>'
       +DP_AUC_DAYS.map(function(n){ return '<option value="'+n+'"'+(n===A.days?' selected':'')+'>'+n+'日</option>'; }).join('')+'</select></div>';
     h+='<div class="note2" style="margin-top:0">数量は <b>1</b>（オークションは1点だけ出品します'+((+r.qty>1)?('・入力の数量 '+(+r.qty)+' → 1'):'')+'）。'
@@ -11243,6 +11245,7 @@ function dpEditRender(){
     dpChanged(); csvSaveList(); dpEditRender();
   });
   if($('dpDays'))$('dpDays').addEventListener('change',function(){ r.dpDays=+this.value||7; dpChanged(); csvSaveList(); dpEditRender(); });
+  if($('dpPriceReset'))$('dpPriceReset').onclick=function(){ dpPriceReset(); return false; };   // 8.201
   if($('dpOrigin'))$('dpOrigin').addEventListener('change',function(){
     var sp=r.specs=r.specs||{}; sp.origin=String(this.value||'').trim(); sp.originManual=true;
     try{ r.descHtml=csvDescFor(r); }catch(e){}
@@ -11308,6 +11311,16 @@ function dpErrList(list,warn){
   }).join('');
 }
 /* 8.183 ドルの入力欄の行。入力欄と「$」をひとまとまりにして、狭い画面でも「$」だけが下の行に落ちないようにする。 */
+/* 8.201 売値・最低売値（オークションは開始価格）を手で入れているときの知らせと「仕入れ値から計算し直す」。 */
+function dpManualHtml(r,done){
+  if(done)return '';
+  var auc=(r.dpFmt==='auction'), man=auc?(+r.dpAucStart>0):(+r.dpPrice>0||+r.dpFloor>0);
+  if(!man)return '';
+  var what=auc?'開始価格':((+r.dpPrice>0&&+r.dpFloor>0)?'売値と最低売値':(+r.dpPrice>0?'売値':'最低売値'));
+  return '<div class="note2" id="dpManualNote" style="margin:2px 0 4px;color:#8a4f00">'+what+'は手で入れた値のままです'
+    +'（仕入れ値から計算すると 売値 $'+(+r.price||0).toFixed(2)+'・最低売値 $'+(+r.floor||0).toFixed(2)+'）'
+    +'<button class="btn" id="dpPriceReset" style="display:block;width:100%;margin-top:4px;padding:8px 4px">仕入れ値から計算し直す</button></div>';
+}
 function dpUsdRow(id,label,val,dis,ph){
   return '<div class="row"><label for="'+id+'">'+label+'</label>'
     +'<span style="display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;margin-left:auto;white-space:nowrap">'
@@ -11948,6 +11961,34 @@ $('dpPicAskNo').onclick=function(){ dpPicAskDone('no'); };
 ['dpName','dpCost','dpCond','dpQty','dpCat','dpGram','dpDate'].forEach(function(id){
   $(id).addEventListener('change',function(){ dpChanged(); dpSave(); });
 });
+/* ===== 8.201（カジの報告）仕入れ値を変えても売値が変わらない =====
+   仕入れ値（dpCost）は change で dpChanged・dpSave しか動かず、行の r.cost は「英題・出品文・値段を作る」を押し直すまで古いままだった。
+   まだ出品していない行があるときは、値段にかかわる欄（仕入れ値・重さ・数量）を変えたらその場で行に入れ、
+   csvRecalc してから売値・最低売値・利益を描き直す（dpEditRender）。英題・出品文は作り直さない。
+   手で入れた売値・最低売値（r.dpPrice／r.dpFloor）は残す（「仕入れ値から計算し直す」で消せる）。
+   出品待ちの品も同じ行なので、直した中身で出品される。返り：行を直したら true */
+function dpPriceSync(){
+  var r=dpRow(); if(!r||String(r.itemId||'').trim())return false;
+  var cost=Math.floor(+$('dpCost').value||0), qty=Math.floor(+$('dpQty').value||0);
+  var gram=Math.max(0,Math.floor(+$('dpGram').value||0)), ch=false;
+  if(cost>0&&cost!==(+r.cost||0)){ r.cost=cost; ch=true; }
+  if(qty>=1&&qty<=99&&qty!==(+r.qty||0)){ r.qty=qty; ch=true; }
+  if(gram!==(+r.wRaw||0)){ r.wRaw=gram; r.wManual=false; r.weight=csvWeightFor(r); ch=true; }
+  if(!ch)return false;
+  csvRecalc(r); csvSaveList();
+  dpEditRender();
+  try{ csvRender(); }catch(e){}
+  return true;
+}
+['dpCost','dpQty','dpGram'].forEach(function(id){ $(id).addEventListener('change',dpPriceSync); });
+/* 手で入れた売値・最低売値（オークションの開始価格も）を消して、仕入れ値から計算し直す。 */
+function dpPriceReset(){
+  var r=dpRow(); if(!r||String(r.itemId||'').trim())return false;
+  r.dpPrice=0; r.dpFloor=0; r.dpAucStart=0;
+  dpChanged(); csvSaveList(); dpEditRender();
+  try{ csvRender(); }catch(e){}
+  return true;
+}
 /* 8.180 状態を変えたら英語タイトルを作り直す（Used の有無）。カテゴリを変えたら作り方が変わるので API から作り直す。
    手で直した英語タイトルはどちらでも触らない。 */
 $('dpCond').addEventListener('change',function(){ dpTitleRebuild(); });
@@ -39118,7 +39159,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v451';   // sw.js の const V と必ず同じ値にする
+var APP_V='v452';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
