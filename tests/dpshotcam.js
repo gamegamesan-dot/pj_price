@@ -98,5 +98,15 @@ console.log('=== ⑤ どれも無い端末（iPhone の Safari など）では�
   await p.evaluate(()=>dpShotStop());
   ok(await p.evaluate(()=>$('dpShotTorch').style.display==='none'&&!dpShot.caps),'閉じたら元に戻す');
 }
+
+console.log('=== ⑥ ⚙「くっきり優先」は開き直しても残る（この端末の控え）===');
+{
+  await p.evaluate(()=>{ $('dpShotSharp').checked=true; $('dpShotSharp').dispatchEvent(new Event('change')); });
+  await p.reload(); await p.waitForTimeout(400);
+  ok(await p.evaluate(()=>$('dpShotSharp').checked===true),'★★入にして開き直しても入のまま');
+  await p.evaluate(()=>{ $('dpShotSharp').checked=false; $('dpShotSharp').dispatchEvent(new Event('change')); });
+  await p.reload(); await p.waitForTimeout(400);
+  ok(await p.evaluate(()=>$('dpShotSharp').checked===false),'切にして開き直すと切（既定）');
+}
 await T.done();
 })();

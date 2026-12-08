@@ -255,6 +255,9 @@ console.log('\n=== ⑨ ⚙のほかの欄も残る（4）===');
          'holdIn','holdNote',
          /* 8.150 DM用の合言葉のメモと、DM に貼る文（その回だけ。合言葉は pj-sync にも残さない）。 */
          'monPassMemo','monPassText',
+         /* 8.199 撮影のカメラ「くっきり優先」。カメラは端末ごとに違うので、この端末だけに控える
+            （pj:dpShotSharp・pj-sync には送らない。控えて戻ることは tests/dpshotcam.js で確かめる）。 */
+         'dpShotSharp',
          /* 8.60 ⚙を探す検索欄（その回だけ・控える意味がない）。 */
          'cfgFind',
          /* 8.65 eBayカテゴリを足すときの入れ物（その回だけ）。

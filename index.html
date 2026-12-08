@@ -13181,9 +13181,9 @@ $('dpShotVideo').addEventListener('click',function(e){
   var b=this.getBoundingClientRect();
   dpShotFocusAt(e.clientX-b.left,e.clientY-b.top);
 });
-try{ $('dpShotSharp').checked=(localStorage.getItem(DP_SHOT_SHARP_KEY)==='1'); }catch(e){}
+try{ $('dpShotSharp').checked=(lsGet(DP_SHOT_SHARP_KEY)==='1'); }catch(e){}
 $('dpShotSharp').addEventListener('change',function(){
-  try{ localStorage.setItem(DP_SHOT_SHARP_KEY,this.checked?'1':'0'); }catch(e){}
+  try{ lsSet(DP_SHOT_SHARP_KEY,this.checked?'1':'0'); }catch(e){}
   /* 撮っている最中なら、その場で入れ替える（切なら自動の露出に戻す）。 */
   var t=dpShotTrack(), o=dpShot.caps;
   if(!dpShot.on||!t||!o||!o.exp)return;
