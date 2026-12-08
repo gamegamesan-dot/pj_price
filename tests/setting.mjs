@@ -70,8 +70,14 @@ for(const [b,label] of [
   console.log('   '+label+': '+x.status+' '+JSON.stringify(x.body));
   ok(x.status===400&&x.body.ok===false,'★'+label+'ときは断る（400）');
 }
+/* 8.198 8,000 字を超える設定でも通る（上限 64,000 字）。 */
+const mid=await j(await worker.fetch(post('/settings',{at:t3,settings:{memo8198:'x'.repeat(9000)},user:true}),env));
+ok(mid.status===200&&mid.body.ok===true&&mid.body.stored===true,'★★★8,000 字を超える設定でも保存できる（8.198）');
+const mid2=await j(await worker.fetch(post('/settings',{at:t3,settings:{},user:true}),env));
+ok(mid2.status===200&&mid2.body.ok===true,'★★8,000 字を超えたあとも、空の差分を送って通る');
+await j(await worker.fetch(post('/settings',{at:t3,settings:{memo8198:null},user:true}),env));
 const big=await j(await worker.fetch(post('/settings',
-  {at:t3,settings:{junk:'x'.repeat(9000)}}),env));
+  {at:t3,settings:{junk:'x'.repeat(70000)}}),env));
 console.log('   大きすぎる: '+JSON.stringify(big.body));
 ok(big.status===400&&big.body.error==='too_large','★大きすぎる設定は断る');
 const broken=await j(await worker.fetch(post('/settings','{壊れた'),env));

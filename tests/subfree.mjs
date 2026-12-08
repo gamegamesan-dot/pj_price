@@ -95,7 +95,7 @@ let env;
   ok(!/"name":"JAN"/.test(txt)&&!/4902370551/.test(txt),'★★★JAN を出さない（会員用の商品の住所が JAN から分かるため）');
   ok(!/omakase-ship\.myshopify\.com|\/products\/sub-|購入する\]\(/.test(txt)&&embeds.every((e)=>!e.url),'★★★購入リンク・見出しのリンクを出さない');
   ok(embeds.every((e)=>(e.fields||[]).some((f)=>f.name==='購入'&&f.value==='モニター会員は全てのリストを閲覧いただけます。有料会員になるとご購入いただけます。')),'★★購入の欄は「モニター会員は全てのリストを閲覧いただけます。有料会員になるとご購入いただけます。」（8.162）');
-  ok(/今日の商品/.test(body.content)&&/無料でご覧いただける10点/.test(body.content)&&/モニター希望/.test(body.content)&&/3日間・お一人1回/.test(body.content)
+  ok(/今日の商品/.test(body.content)&&/無料でご覧いただける10点/.test(body.content)&&/X（@omakase_bottsun）の DM で「リスト希望」とお送りください/.test(body.content)&&!/モニター希望/.test(body.content)&&/3日間・お一人1回/.test(body.content)
      &&/有料プランの会員/.test(body.content)&&/\nhttps:\/\/example\.com\/pages\/omakase-search$/.test(body.content),'★★★1通目に案内（全件を見るには DM・買うには有料プラン・申し込みページ）');
   /* 8.134（カジの依頼）購入できる数は「残り◯点」だけ・送料は「会員便 ¥200〜¥1,200」の1行だけ。 */
   const fv=(e,n)=>((e.fields||[]).filter((f)=>f.name===n)[0]||{}).value||'';

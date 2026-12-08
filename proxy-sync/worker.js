@@ -1783,7 +1783,9 @@ function stateSet(env, k, v) {
    **古い時刻の書き込みは退ける**（別の端末であとから変えた値を守るため）。
    退けたときは、いま入っている設定を返して端末側に合わせてもらう。 */
 const SETTINGS_KEY = "ui.settings";
-const SETTINGS_MAX = 8000;              // 設定だけなので十分な上限（文字数）
+/* 8.198（至急）8,000 字では足りなくなった（12/8 11:17 JST に csvStartMode を書き足して 8,022 字になり、以後 POST /settings が
+   すべて too_large で退けられた）。64,000 字に上げる。 */
+const SETTINGS_MAX = 64000;             // 設定だけなので十分な上限（文字数）
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z?$/;
 async function settingsGet(env) {
   const s = await stateGet(env, SETTINGS_KEY);
@@ -21924,12 +21926,12 @@ async function monList(env) {
 }
 /* ボタンのメッセージを出す（2回目からは同じメッセージを書き換える。消さない）。 */
 /* 8.173（カジの決定）モニターの受け付けは X の DM だけ（Discord のお問い合わせからは受けない・受け入れの判断ができないため）。 */
-const MON_PASS_HOW = "X（@omakase_bottsun）の DM でお申し込みください（アカウントの状況などにより、お受けできない場合があります）。";
+const MON_PASS_HOW = "X（@omakase_bottsun）の DM で「リスト希望」とお送りください（アカウントの状況などにより、お受けできない場合があります）。";
 function monMsgBody(cfg) {
   return { content: "**モニター（" + cfg.hours + "時間・無料）**\n"
       + (cfg.passOn
         /* 8.172（カジの依頼）申し込みの入口を先に書く（X の DM か、Discord の「お問い合わせ」のチケット）。 */
-        ? (MON_PASS_HOW + "お送りした合言葉を「合言葉でモニターを始める」に入れると、" + cfg.hours + "時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\n")
+        ? (MON_PASS_HOW + "折り返しお送りする合言葉を「合言葉でモニターを始める」に入れると、" + cfg.hours + "時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\n")
         : ("ボタンを押すと、" + cfg.hours + "時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\n"))
       + "・お一人1回だけです\n"
       + "・モニターの方は、ライトプランの最初の1か月を半額で始められます\n"
@@ -22247,7 +22249,7 @@ async function monEndNow(env, body) {
 const SUB_FREE_KEY = "sub.free", SUB_FREE_LAST = "sub.free.last", SUB_FREE_HIST_DAYS = 10;
 const SUB_FREE_NOTE = "**今日の商品**（無料でご覧いただける{n}点・{date}）\n"
   + "会員用の商品の一部を、毎朝入れ替えてお見せしています。\n"
-  + "・**全部の商品を見るには**：運営に DM で「モニター希望」とお送りください（3日間・お一人1回）\n"
+  + "・**全部の商品を見るには**：X（@omakase_bottsun）の DM で「リスト希望」とお送りください（3日間・お一人1回）\n"
   + "・**購入するには**：有料プランの会員になってください{join}";
 async function subFreeCfg(env) {
   let st = {};

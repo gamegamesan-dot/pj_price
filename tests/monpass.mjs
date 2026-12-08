@@ -258,7 +258,7 @@ console.log('=== ⑥ 8.172 申し込みの入口の文・投稿済みのメッ�
   const cfgP=await W.monSettings(env);
   const b=W.monMsgBody(cfgP);
   console.log(String(b.content).split('\n').map((l)=>'   '+l).join('\n'));
-  ok(new RegExp('^\\*\\*モニター（'+cfgP.hours+'時間・無料）\\*\\*\\nX（@omakase_bottsun）の DM でお申し込みください（アカウントの状況などにより、お受けできない場合があります）。お送りした合言葉を「合言葉でモニターを始める」に入れると、'+cfgP.hours+'時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\\n').test(b.content),
+  ok(new RegExp('^\\*\\*モニター（'+cfgP.hours+'時間・無料）\\*\\*\\nX（@omakase_bottsun）の DM で「リスト希望」とお送りください（アカウントの状況などにより、お受けできない場合があります）。折り返しお送りする合言葉を「合言葉でモニターを始める」に入れると、'+cfgP.hours+'時間のあいだ、会員向けの商品リストを見られます（購入はできません）。\\n').test(b.content),
      '★★★合言葉が入のときの文：申し込みの入口（X の DM だけ・お受けできない場合がある）を先に書く（後ろは今のまま）');
   ok(!/お問い合わせ/.test(b.content),'★★★8.173 Discord の「お問い合わせ」からの申し込みは案内しない');
   ok(!/X の DM でお送りした合言葉/.test(b.content)&&/・お一人1回だけです/.test(b.content)&&/・残りの時間と半額のコードは「モニターの状態を見る」でいつでも確かめられます/.test(b.content),'★★ほかの行は変えない');

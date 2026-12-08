@@ -4824,6 +4824,11 @@ function advPushDiff(){
     .then(function(r){ return r.json(); })
     .then(function(d){
       if(!d||d.ok!==true){
+        /* 8.198 設定が上限の文字数を超えて保存できないとき（キーの問題ではない）。 */
+        if(d&&d.error==='too_large'){
+          advNote('⚠ pj-sync が受け取りませんでした：pj-sync に保存されている設定が上限の文字数を超えていて、保存できません'
+            +'（この端末だけに保存しました）。キーの問題ではありません。pj-sync の上限を上げる直しが要ります。',1);
+          return; }
         advNote('⚠ pj-sync が受け取りませんでした（この端末だけに保存しました）。'
           +'⚙のキーが管理者用かどうかを確かめてください。',1);
         return; }
@@ -38992,7 +38997,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v448';   // sw.js の const V と必ず同じ値にする
+var APP_V='v449';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
