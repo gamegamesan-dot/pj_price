@@ -12896,6 +12896,23 @@ function dpBgBind(root,inLight){
   [].slice.call(root.querySelectorAll('[data-dpbgzoom]')).forEach(function(im){
     im.onclick=function(){ dpBgZoomOpen(+this.getAttribute('data-dpbgzoom')); return false; };
   });
+  [].slice.call(root.querySelectorAll('[data-dpbgmv]')).forEach(function(b){
+    b.onclick=function(){ dpBgMove(+this.getAttribute('data-i'),+this.getAttribute('data-dpbgmv')); return false; };
+  });
+}
+/* ===== 8.200（カジの依頼）加工の一覧でも写真の順番を入れ替える =====
+   隣の写真と入れ替える（i 枚目を d=-1 で前へ・+1 でうしろへ）。上げている途中・加工の途中（dpBg.up・dpBg.busy）は入れ替えない。
+   ・「選んだ写真を上げる」は一覧の順に出品の写真へ足すので、ここで変えた順がそのまま出品の写真の順になる
+   ・順番は端末の控え（pj:bgq:ids）にも残す（開き直しても同じ順）
+   ・大きく見ている写真（pjLight）は dpBgRender が同じ写真を新しい「何枚目」で描き直す
+   返り：入れ替えたら true */
+function dpBgMove(i,d){
+  var j=i+d;
+  if(dpBg.up||dpBg.busy||!(d===1||d===-1)||i<0||j<0||i>=dpBg.items.length||j>=dpBg.items.length)return false;
+  var t=dpBg.items[i]; dpBg.items[i]=dpBg.items[j]; dpBg.items[j]=t;
+  dpBgSaveIds();
+  dpBgRender();
+  return true;
 }
 /* ③ 出品の写真を大きく見る。 */
 function dpPicZoomOpen(i){
@@ -12914,6 +12931,7 @@ function dpBgRender(){
   if(!dpBg.items.length||dpShot.on){ box.innerHTML=''; var L0=$('pjLight'); if(L0&&L0.getAttribute('data-item'))pjLightClose(); return; }
   /* 8.187 1列に3枚。写真をタップすると大きく見る（加工前・加工後・やり方・縁の拡大）。下に「加工後／元」と ×。 */
   var st={ wait:'待っています', run:'加工中…', done:'', fail:'' };
+  var mvOff=!!(dpBg.up||dpBg.busy);
   var h='<div class="pgrid">'+dpBg.items.map(function(it,i){
     var pickOut=(it.pick==='out'&&it.st==='done');
     var src=pickOut?it.outURL:it.srcURL;
@@ -12927,6 +12945,11 @@ function dpBgRender(){
       +'<button class="btn'+(pickOut?' on':'')+'" data-dpbgpick="out" data-i="'+i+'"'+(it.st==='done'?'':' disabled')+' aria-pressed="'+pickOut+'" aria-label="'+(i+1)+'枚目は加工後を使う">加工後</button>'
       +'<button class="btn'+(pickOut?'':' on')+'" data-dpbgpick="orig" data-i="'+i+'" aria-pressed="'+(!pickOut)+'" aria-label="'+(i+1)+'枚目は元の写真を使う">元</button>'
       +'<button class="btn" data-dpbgdel="'+i+'" aria-label="'+(i+1)+'枚目を使わない" style="flex:0 0 30px">×</button>'
+      +'</div>'
+      /* 8.200 2段目：← →（隣の写真と入れ替える）。1枚目の ← と最後の → ・上げている途中・加工の途中は押せない。 */
+      +'<div class="pbtns" style="margin-top:2px">'
+      +'<button class="btn" data-dpbgmv="-1" data-i="'+i+'" aria-label="加工の一覧の'+(i+1)+'枚目を前へ"'+((i===0||mvOff)?' disabled':'')+'>←</button>'
+      +'<button class="btn" data-dpbgmv="1" data-i="'+i+'" aria-label="加工の一覧の'+(i+1)+'枚目をうしろへ"'+((i===dpBg.items.length-1||mvOff)?' disabled':'')+'>→</button>'
       +'</div></div>';
   }).join('')+'</div>';
   /* お知らせ（崩れていそう・Photoroom で加工できなかった・失敗）は一覧の下にまとめて出す（どの写真か分かるように）。 */
@@ -39095,7 +39118,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v450';   // sw.js の const V と必ず同じ値にする
+var APP_V='v451';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

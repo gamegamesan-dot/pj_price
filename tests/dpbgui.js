@@ -178,7 +178,7 @@ console.log('=== ⑤ 加工前と加工後を並べる・選ぶ（8.187：一覧
   /* 一覧：小さい写真（加工後）と、下に「加工後／元」と ×。 */
   const g=await p.evaluate(()=>{ const b=$('dpBgBox'), c=b.querySelector('[data-dpbg="0"]'); return { grid:!!b.querySelector('.pgrid'), cap:c.textContent, btn:[].slice.call(c.querySelectorAll('button')).map((x)=>x.textContent).join('|'),
     out:c.querySelector('[data-dpbgpick="out"]').getAttribute('aria-pressed'), orig:c.querySelector('[data-dpbgpick="orig"]').getAttribute('aria-pressed'), txt:b.textContent, up:$('dpBgUp').textContent }; });
-  ok(g.grid&&/1\. 加工後・\d+\.\d秒/.test(g.cap)&&g.btn==='加工後|元|×','★★★一覧は小さい写真（1列に3枚）・下に小さいボタン「加工後／元」と ×（処理の時間も）');
+  ok(g.grid&&/1\. 加工後・\d+\.\d秒/.test(g.cap)&&g.btn==='加工後|元|×|←|→','★★★一覧は小さい写真（1列に3枚）・下に小さいボタン「加工後／元」と ×（処理の時間も）。8.200 その下に ← →');
   ok(g.out==='true'&&g.orig==='false','★★1枚ずつ「加工後／元の写真」');
   ok(/選んだ写真を上げる（1枚）/.test(g.up)&&/元の写真も画像サーバーに残します/.test(g.txt),'「選んだ写真を上げる」・元の写真も残すと書く');
   /* タップすると大きく見る：加工前と加工後・やり方。 */
