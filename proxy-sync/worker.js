@@ -19874,6 +19874,27 @@ async function jobCatFindKick(env) {
       out.rows.push({ q: "region " + rg[1].toLowerCase(), ok: !!r.ok, err: String(r.err || "").slice(0, 120), region: { n: r.n, dry: r.dry, more: r.more || 0 } });
       continue;
     }
+    /* 8.204「free look」（下見）／「free retext」（8.162 の書き換え・通知は鳴らない）：#お試しリスト-10件 を今の品のまま今のカードの形に。
+       結果は sub.free.retext.last（件数・1枚目のカードの文・list_n）。カードの文には JAN・リンクは入っていない（無料の決まり）。 */
+    const fr = /^free\s+(look|retext)$/i.exec(q);
+    if (fr) {
+      const go = fr[1].toLowerCase() === "retext";
+      const pv = await jobSubFreeRetext(env, { dry: true });
+      const r = go && pv.ok ? await jobSubFreeRetext(env, {}) : pv;
+      let ln = null;
+      try { const fc = await subFreeCfg(env); ln = await subListN(env, fc.cfg, await subRows(env, fc.cfg)); } catch (e) { ln = null; }
+      const m0 = (pv.preview || [])[0] || {};
+      const e0 = (m0.embeds || [])[0] || null;
+      const keep = { at: nowIso(), go: go, ok: !!r.ok, error: String(r.error || ""), detail: String(r.detail || "").slice(0, 200),
+        day: r.day, n: r.n, neg: r.neg || 0, neg_names: (pv.neg_items || []).map((x) => x.name), msgs: pv.msgs || 0,
+        edited: r.edited || 0, blank: r.blank || 0, fail: r.fail || 0, head: String(m0.content || "").slice(0, 1800),
+        card1: e0 ? { title: String(e0.title || ""), description: String(e0.description || ""), url: e0.url || "" } : null,
+        list_n: ln ? ln.n : null, list_cards: ln ? ln.cards : null, list_chs: ln ? ln.chs : null };
+      try { await stateSet(env, "sub.free.retext.last", JSON.stringify(keep)).run(); } catch (e) {}
+      out.rows.push({ q: "free " + fr[1].toLowerCase(), ok: !!r.ok, err: String(r.detail || r.error || "").slice(0, 120),
+        free: { n: r.n, neg: r.neg || 0, edited: r.edited || 0, blank: r.blank || 0, fail: r.fail || 0, list_n: keep.list_n } });
+      continue;
+    }
     const jm = /^jan\s*:?\s*(\d{8}|\d{13})$/i.exec(q);
     if (jm) {
       const run = newRun("gspec-check");
@@ -22342,15 +22363,43 @@ function subFreeHead(fc, n, day) {
     .replace(/\{join\}/g, join)
     .replace(/\{url\}/g, fc.url ? ("\n" + fc.url) : "").slice(0, 1800);
 }
+/* ===== 8.204（カジの依頼）無料の人に見せるカードは、その品が出ているジャンルのチャンネル（#ゲーム など）のカードと同じ出し方 =====
+   12/9 に見比べると、無料のカードだけ「機種：accessory」（記号のまま）・手残りの目安／総合の札／売れ行き／値動き／ライバル／
+   赤字にならない売値が出ない・送料が「会員便 ¥200〜¥1,200」の幅だった（プランを 'light' 固定・ジャンルと売れ行きを渡していなかった）。
+   品ごとに、行き先のジャンルのチャンネル（全件のジャンル別のプラン）を引き、subCardOf と同じもの（planKey・genreJa・sellQ3・
+   compact・slim・送料の書き方 planShipText・guide・bold）を渡す。
+   無料の決まり（8.132）はそのまま：JAN・見出しの Amazon リンク・購入リンクは出さない（free:true）。🛒 の行は今の文。
+   購入できる数は「残り◯点」だけ（8.134・お一人◯点までは出さない＝maxQty 0）。 */
+function subFreePlanOf(cfg, x) {
+  const plans = (cfg && cfg.plans) || [];
+  /* ジャンルのチャンネル（チャンネルID の入っているジャンル・空のジャンルは #リスト-全件 'all'）。 */
+  for (const p of plans) if (p.genre && p.ch && SUBPLAN.genreTo(x || {}, p) === p.genre) return p;
+  return plans.filter((p) => SUBPLAN.isAll(p.key))[0] || plans.filter((p) => p.key === "light")[0] || { key: "light", q: 0 };
+}
 /* 無料の人に見せるカードの作り方（毎日の回と 8.162 の書き換えで同じにする）。 */
-function subFreeCardOpt(fc) {
+function subFreeCardOpt(fc, x) {
+  const cfg = fc.cfg || {};
+  const p = subFreePlanOf(cfg, x);
   return {
-    domain: fc.cfg.domain, maxQty: 0, free: true,
-    shipFixed: SHOPCSV.planShipRange(fc.cfg.tiers), gameG: fc.cfg.gameG, addG: fc.cfg.addG,
-    thinKishu: fc.cfg.thinKishu, tiers: fc.cfg.tiers, boxOn: fc.cfg.boxOn, slim: true, guess: fc.cfg.shipGuess,
-    guide: fc.cfg.guide, planKey: "light",
+    domain: cfg.domain, maxQty: 0, free: true,
+    shipFixed: SHOPCSV.planShipText(p.key, cfg.tiers), gameG: cfg.gameG, addG: cfg.addG,
+    thinKishu: cfg.thinKishu, tiers: cfg.tiers, boxOn: cfg.boxOn, slim: !!cfg.cardSlim, guess: cfg.shipGuess,
+    guide: cfg.guide, planKey: p.key,
+    compact: !!cfg.cardSlim, genreJa: subGenreJa(x || {}, p),
     /* 8.160 強弱のあるカード（⚙・既定は切）。 */
-    bold: !!fc.cfg.cardBold, rateHi: fc.cfg.cardRateHi };
+    bold: !!cfg.cardBold, rateHi: cfg.cardRateHi,
+    sellQ3: subSellQ3(x || {}, cfg) };
+}
+/* 8.204 ジャンルのチャンネルのカードと同じ手残りにする（会員がこちらに払う送料・8.52）。 */
+function subFreeRow(x, cfg) {
+  const y = Object.assign({}, x);
+  y.buy_ship = ((cfg || {}).netBuyShip === false) ? 0
+    : Math.max(0, Math.round(Number(subShipInfo(y, cfg || {}).yen1) || 0));
+  return y;
+}
+function subFreeCard(fc, x) {
+  const y = subFreeRow(x, fc.cfg);
+  return SUBCARD.card(y, subFreeCardOpt(fc, y));
 }
 /* ===== 8.162（カジの依頼）いま出ている無料のカードを、品はそのままで今の文に書き換える =====
    POST /sub/free/retext { dry } … 控え（sync_state 'sub.free'）の最後の日の品（同じ並び）でカードを作り直し、
@@ -22377,23 +22426,32 @@ async function jobSubFreeRetext(env, opt) {
     for (const r of rows) by[String(r.jan)] = r;
     const miss = keys.filter((k) => !by[k]);
     if (miss.length) { res.error = "missing"; res.detail = "控えの品のうち " + miss.length + "点が会員用の商品に見つかりません（品が変わるので書き換えません）"; return res; }
-    /* 8.169 粗利の目安がマイナスになった品は「いまは仕入れ対象外です」のカードにする（次の日の入れ替えでは選ばれない）。 */
-    const list = keys.map((k) => { const r = by[k]; return Object.assign({}, r, { left: Math.max(0, (Number(r.qty) || 0) - (Number(r.sold) || 0)),
-      neg_out: subNegOut(r, fc.cfg) }); });
-    const cards = list.map((x) => SUBCARD.card(x, subFreeCardOpt(fc)));
-    const msgs = SUBCARD.split(cards, subFreeHead(fc, cards.length, res.day));
+    /* 8.169 → 8.204（カジの依頼）粗利の目安がマイナスになった品は「いまは仕入れ対象外です」のカードにせず、外して詰める
+       （見出しの {n} も合わせる）。お試しの10点は「見て、買えそうな品」だけを見せる。外した品も控え（hist）からは消さない。 */
+    const all = keys.map((k) => { const r = by[k]; return Object.assign({}, r, { left: Math.max(0, (Number(r.qty) || 0) - (Number(r.sold) || 0)) }); });
+    const list = all.filter((x) => !subNegOut(x, fc.cfg));
+    res.neg = all.length - list.length;
+    res.neg_items = all.filter((x) => subNegOut(x, fc.cfg)).map((x) => ({ jan: x.jan, name: String(x.name || "").slice(0, 60) }));
+    const cards = list.map((x) => subFreeCard(fc, x));
+    const head = subFreeHead(fc, cards.length, res.day);
+    const msgs = cards.length ? SUBCARD.split(cards, head)
+      : [{ content: head + "\n（今日お見せできる商品はありません）", embeds: [] }];
     res.n = cards.length;
     res.items = list.map((x) => ({ jan: x.jan, name: String(x.name || "").slice(0, 60), price: Number(x.price) || 0, left: x.left }));
     if (msgs.length > ids.length) { res.error = "more_msgs"; res.detail = "文が長くなってメッセージが " + msgs.length + "通要ります（いまは " + ids.length + "通・新しく送ると通知が鳴るので書き換えません）"; return res; }
-    if (o.dry) { res.ok = true; res.msgs = msgs.length; return res; }
-    for (let i = 0; i < msgs.length; i++) {
-      const body = Object.assign({ allowed_mentions: { parse: [] } }, msgs[i]);
+    res.msgs = msgs.length;
+    if (o.dry) { res.ok = true; res.preview = msgs; return res; }
+    for (let i = 0; i < ids.length; i++) {
+      /* 詰めて余ったメッセージは「使っていません」に書き換える（消さない・増やさない・毎日の回と同じ）。 */
+      const body = (i < msgs.length)
+        ? Object.assign({ allowed_mentions: { parse: [] } }, msgs[i])
+        : { content: "（このメッセージは使っていません）", embeds: [], allowed_mentions: { parse: [] } };
       const r = await dcApi(env, run, "PATCH", "/channels/" + ch + "/messages/" + ids[i], body);
-      if (r.ok) res.edited++;
+      if (r.ok) { if (i < msgs.length) res.edited++; else res.blank = (Number(res.blank) || 0) + 1; }
       else { res.fail++; res.why = "Discord が " + (r.status || 0) + (r.code ? ("/" + r.code) : "") + " を返しました"; }
     }
     res.ok = !res.fail;
-    run.notes.push("無料のカードの書き換え：" + res.edited + "通・失敗 " + res.fail);
+    run.notes.push("無料のカードの書き換え：" + res.edited + "通・空にした " + (Number(res.blank) || 0) + "通・外した品（粗利マイナス）" + res.neg + "・失敗 " + res.fail);
   } catch (e) {
     run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200);
   } finally {
@@ -22413,7 +22471,7 @@ async function jobSubFree(env, opt) {
     const plan = await subFreePlan(env, fc, res.day);
     /* 8.134（カジの依頼）「購入できる数」は「残り◯点」だけ（お一人◯点までは出さない）、
        送料は「会員便 ¥200〜¥1,200」の1行だけ（重さごとの段は出さない）。 */
-    const cards = plan.rows.map((x) => SUBCARD.card(x, subFreeCardOpt(fc)));
+    const cards = plan.rows.map((x) => subFreeCard(fc, x));
     const head = subFreeHead(fc, cards.length, res.day);
     const msgs = cards.length ? SUBCARD.split(cards, head)
       : [{ content: head + "\n（今日お見せできる商品はありません）", embeds: [] }];
@@ -22489,17 +22547,54 @@ async function jobSubFreeTick(env, nowMs) {
   if (String(st.day || "") === day && String(st.ch || "") === fc.ch) return { ok: true, skip: "done" };
   return await jobSubFree(env, { day: day });
 }
+/* ===== 8.204（カジの依頼）X の毎日の投稿の「全リスト（本日◯件）」に使う数 =====
+   list_n … 今日、モニター（3日間の「リスト希望」の人）が会員用のリストのチャンネルで見られる商品の数。
+   数え方：全件のチャンネル（#リスト-全件 とジャンルのチャンネル＝全件のジャンル別のプランでチャンネルID のあるもの）に
+     いまカードが出ている品（sub_post の msg_id があり、受付終了 off_at でない）を JAN で1つに数え、そのうち
+       ・会員用の商品にあり、残り（上限 − 売れた数）が1点以上
+       ・MW の欠品・在庫0でない（subMwOut）
+       ・粗利の目安がマイナス（「いまは仕入れ対象外です」のカード）でない
+     品だけを数える（見られて、買える品）。list_cards は出ているカードの数（チャンネルごとに数える・参考）。 */
+async function subListN(env, cfg, rows) {
+  const chs = [];
+  for (const p of (cfg.plans || [])) {
+    const ch = String(p.ch || "").replace(/\D/g, "");
+    if (SUBPLAN.isAll(p.key) && ch && chs.indexOf(ch) < 0) chs.push(ch);
+  }
+  const by = {};
+  for (const r of rows || []) by[String(r.jan)] = r;
+  const ok = {};
+  let cards = 0;
+  for (const ch of chs) {
+    const posts = await subPosts(env, ch);
+    for (const j of Object.keys(posts)) {
+      const sp = posts[j] || {};
+      if (!String(sp.msg_id || "") || String(sp.off_at || "")) continue;
+      cards++;
+      const r = by[j];
+      if (!r) continue;
+      const left = Math.max(0, (Number(r.qty) || 0) - (Number(r.sold) || 0));
+      if (left <= 0 || subMwOut(r, cfg) || subNegOut(r, cfg)) continue;
+      ok[j] = 1;
+    }
+  }
+  return { n: Object.keys(ok).length, cards: cards, chs: chs.length };
+}
 /* ⚙「今日の10点を見る」（出さずに選ぶだけ・管理者だけ）。利益と販売価格を返す（商品名は短く）。 */
 async function subFreePeek(env) {
   const fc = await subFreeCfg(env);
   const day = subJst().day;
   const plan = await subFreePlan(env, fc, day);
+  /* 8.204 全リストの件数（X の毎日の投稿用）。数えられなくても 10点の返事は止めない。 */
+  let ln = null;
+  try { ln = await subListN(env, fc.cfg, await subRows(env, fc.cfg)); } catch (e) { ln = null; }
   const last = await (async () => { try { return JSON.parse(String(await stateGet(env, SUB_FREE_LAST) || "") || "null"); } catch (e) { return null; } })();
   return { ok: true, day: day, on: fc.on, ch: fc.ch, at: SUBFREE.hm(fc.at), base: fc.base, opt: fc.opt,
            cand: plan.cand, few: plan.few, neg: plan.neg, no_profit: plan.no_profit, total: plan.pick.total, top: plan.pick.top, low: plan.pick.low,
            band: plan.pick.band, recent: plan.pick.recent, from: plan.pick.from, to: plan.pick.to,
            rows: plan.rows.map((r) => ({ jan: r.jan, name: String(r.name || "").slice(0, 40), price: r.price, profit: r.profit, left: r.left })),
-           head: subFreeHead(fc, plan.rows.length, day), last: last, done_day: String(plan.state.day || "") };
+           head: subFreeHead(fc, plan.rows.length, day), last: last, done_day: String(plan.state.day || ""),
+           list_n: ln ? ln.n : null, list_cards: ln ? ln.cards : null, list_chs: ln ? ln.chs : null };
 }
 /* ===== 8.46（カジの依頼）会員チャンネルの「今週の一覧（目次）」=====
    カードが増えるとスクロールが大変なので、各プランのチャンネルに
@@ -30829,7 +30924,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

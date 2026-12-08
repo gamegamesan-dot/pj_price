@@ -1150,6 +1150,37 @@ export const Q_MKT = {
 /* ===== 8.197 日本版でない W- の Region Code（region look／region fix の結果）=====
    公開のログは ItemID・JAN の下4桁・値だけ。商品名つきの一覧は社内用の Discord。 */
 export const Q_REGION = "SELECT v, updated_at FROM sync_state WHERE k='region.fix.last'";
+/* ===== 8.204 #お試しリスト-10件 の書き換え（free look／free retext）の結果 =====
+   ログは件数・list_n・見出しの文・1枚目のカードの文（商品名は「（商品名）」に伏せる。JAN・リンクはもともと入っていない）。
+   商品名つきの1枚目と、外した品の名前は社内用の Discord に送る。 */
+export const Q_FREE_RT = "SELECT v, updated_at FROM sync_state WHERE k='sub.free.retext.last'";
+export function freeRtText(v) {
+  let o = {};
+  try { o = JSON.parse(String(v || "{}")) || {}; } catch (e) { return ["（読めませんでした）"]; }
+  const out = ["時刻 " + clean(o.at, 30) + "・" + (o.go ? "書き換えた回（PATCH・通知は鳴らない）" : "下見（Discord には送っていない）")
+    + "・" + (o.ok ? "成功" : ("できませんでした：" + clean(o.detail || o.error, 160)))];
+  out.push("見出しの日 " + clean(o.day, 10) + "・カード " + (Number(o.n) || 0) + "枚（粗利の目安がマイナスで外した品 " + (Number(o.neg) || 0) + "点）・メッセージ "
+    + (Number(o.msgs) || 0) + "通・書き換え " + (Number(o.edited) || 0) + "・空にした " + (Number(o.blank) || 0) + "・失敗 " + (Number(o.fail) || 0));
+  out.push("list_n（今日、モニターが全件のチャンネルで見られて買える品）：" + (o.list_n === null || o.list_n === undefined ? "数えられませんでした" : o.list_n)
+    + "（出ているカード " + (o.list_cards == null ? "?" : o.list_cards) + "枚・チャンネル " + (o.list_chs == null ? "?" : o.list_chs) + "本）");
+  if (o.card1) {
+    out.push("--- 1枚目のカード（商品名は伏せる）---");
+    out.push("見出し：（商品名）" + (o.card1.url ? "　※見出しにリンクがあります" : "（見出しのリンクなし）"));
+    for (const l of String(o.card1.description || "").split("\n")) out.push("  " + String(l).replace(/https?:\/\/\S+/g, "（URL）"));
+  }
+  return out;
+}
+export function freeRtDiscordMsgs(v) {
+  let o = {};
+  try { o = JSON.parse(String(v || "{}")) || {}; } catch (e) { return []; }
+  const lines = ["**#お試しリスト-10件 の書き換え**（" + (o.go ? "書き換えた回" : "下見") + "・" + String(o.at || "").slice(0, 16) + "）"];
+  if ((o.neg_names || []).length) lines.push("外した品（粗利の目安がマイナス）：" + o.neg_names.join("／"));
+  if (o.card1) lines.push("1枚目のカード：**" + String(o.card1.title || "") + "**\n" + String(o.card1.description || ""));
+  const msgs = []; let cur = "";
+  for (const l of lines) { if ((cur + "\n" + l).length > 1900) { msgs.push(cur); cur = l.slice(0, 1900); } else cur = cur ? (cur + "\n" + l) : l; }
+  if (cur) msgs.push(cur);
+  return msgs;
+}
 const REGION_ACT = { ok: "直さない", plan: "直す予定（下見）", done: "直した", fail: "失敗" };
 export function regionText(v) {
   let o = {};
@@ -1455,6 +1486,23 @@ async function main() {
           if (r.status === 0) sent++;
         }
         console.log("商品名つきの一覧を社内用の Discord に送りました：" + sent + "/" + msgs.length + "通");
+      }
+    }
+    /* 8.204 #お試しリスト-10件 の書き換え（free look／free retext）。 */
+    const frq = q(Q_FREE_RT);
+    const fr0 = frq.ok ? (frq.rows || [])[0] : null;
+    if (fr0) {
+      console.log("\n--- 8.204 #お試しリスト-10件 の書き換え ---");
+      for (const line of freeRtText(fr0.v)) console.log(line);
+      const hook = process.env.DISCORD_WEBHOOK_URL || "";
+      if (hook && /free/i.test(String(process.env.CAT_FIND || ""))) {
+        let sent = 0; const msgs = freeRtDiscordMsgs(fr0.v);
+        for (const body of msgs) {
+          const r = spawnSync("curl", ["-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", hook],
+            { input: JSON.stringify({ content: body, allowed_mentions: { parse: [] } }), encoding: "utf8" });
+          if (r.status === 0) sent++;
+        }
+        console.log("商品名つきの1枚目を社内用の Discord に送りました：" + sent + "/" + msgs.length + "通");
       }
     }
     const sql = catFindKickSql(process.env.CAT_FIND || at("--cat-find"), new Date().toISOString());

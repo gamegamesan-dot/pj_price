@@ -251,7 +251,7 @@ console.log('=== ⑨ 無料の10点 ===');
   pk=await api2('/sub/free');
   console.log('   '+JSON.stringify({ cand:pk.cand, neg:pk.neg, rows:(pk.rows||[]).map((x)=>x.jan.slice(-2)) }));
   ok(pk.neg===1&&pk.cand===3&&!(pk.rows||[]).some((x)=>x.jan===F(0)),'★★★無料の10点に、粗利の目安がマイナスの品は選ばない');
-  /* 今日もう出ている品がマイナスになったとき：そのカードも「いまは仕入れ対象外です」に。 */
+  /* 今日もう出ている品がマイナスになったとき：8.204 そのカードは外して詰める（見出しの点数も合わせる・PATCH だけ）。 */
   await e2.DB.prepare(`UPDATE mw_amz SET price=6000 WHERE jan=?1`).bind(F(0)).run();
   dc=[];
   await api2('/sub/free/run',{});
@@ -262,7 +262,11 @@ console.log('=== ⑨ 無料の10点 ===');
   const r=await W.jobSubNeg(e2,{});
   const fp=dc.filter((x)=>x.method==='PATCH'&&x.ch===FREE);
   const ft=fp.map((x)=>textOf(x)).join('\n');
-  ok(r.free===1&&fp.length>=1&&/いまは仕入れ対象外です/.test(ft)&&!dc.some((x)=>x.method==='POST'&&x.ch===FREE),'★★★いま出ている無料の10点も、当たる品のカードを書き換える（PATCH だけ）');
+  const hitName='無料の品'+String(hit).slice(-2);
+  const fh=fp.map((x)=>String(((x||{}).body||{}).content||'')).join('\n');
+  console.log('   '+JSON.stringify({ free:r.free, n:fp.length, has:ft.indexOf(hitName)>=0, head:(fh.match(/無料でご覧いただける\d+点/)||[''])[0] }));
+  ok(r.free===1&&fp.length>=1&&!/いまは仕入れ対象外です/.test(ft)&&ft.indexOf(hitName)<0&&fh.indexOf('無料でご覧いただける'+((shown.hist[shown.day]||[]).length-1)+'点')>=0&&!dc.some((x)=>x.method==='POST'&&x.ch===FREE),
+     '★★★8.204 いま出ている無料の10点で粗利がマイナスになった品は、外して詰める（「仕入れ対象外」のカードにしない・見出しの点数も1つ減る・PATCH だけ）');
   ok(!new RegExp(hit).test(ft),'★★無料のカードに JAN は出さない');
   dc=[];
   const r2=await W.jobSubNeg(e2,{});

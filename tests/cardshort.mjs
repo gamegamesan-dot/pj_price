@@ -4,7 +4,7 @@
      商品名（見出し）／JAN／ジャンル（機種の記号は出さない）／仕入れ価格／Amazon（カート・日時）／粗利の目安（%）／
      値動き／ライバル／赤字にならない売値（同じ額はまとめる）／手残りの目安／購入できる数／送料（1点の会員便の額だけ）／購入リンク
    ・前提の説明（粗利・赤字にならない売値・手残り）と会員便の重さ別の表は #はじめに の「カードの読み方」へ
-   ・オフなら今までの形。無料の人に見せるカードは今までの形
+   ・オフなら今までの形。8.204 無料の人に見せるカードも短いカード（JAN・見出しのリンク・購入リンクは出さない・🛒 は無料の案内）
    ・オンにしたら、出ているカードは次の配信で書き換え（通知なし）。予定の画面に枚数 */
 import { harness, loadWorker, makeEnv, asJson, get, post } from './lib.mjs';
 import SUBCARD from '../shared/subcard.js';
@@ -46,7 +46,12 @@ console.log('=== ① 短いカードの形（shared/subcard.js）===');
   ok(/^メルカリ・ヤフオク ¥[\d,]+$/.test(g)||/^メルカリ ¥[\d,]+／ヤフオク ¥[\d,]+$/.test(g),'★同じ額の売り方は1つにまとめる');
   const off=SUBCARD.card(X,Object.assign({},OPT,{ compact:false }));
   ok((off.fields||[]).some((f)=>f.name==='JAN'),'★★オフなら今までの形');
-  ok((SUBCARD.card(X,Object.assign({},OPT,{ free:true })).fields||[]).length>0,'★無料の人に見せるカードは今までの形');
+  {
+    const fe=SUBCARD.card(X,Object.assign({},OPT,{ free:true }));
+    ok(!(fe.fields||[]).length&&/^ジャンル：/m.test(fe.description)&&!/JAN|購入する\]/.test(fe.description)&&!fe.url
+       &&/🛒 モニター会員は全てのリストを閲覧いただけます。有料会員になるとご購入いただけます。$/.test(fe.description),
+       '★★8.204 無料の人に見せるカードも短いカード（JAN・見出しのリンク・購入リンクは出さない・最後は 🛒 の案内）');
+  }
   const sold=SUBCARD.card(Object.assign({},X,{ left:0 }),OPT);
   ok(/完売しました/.test(sold.description)&&!/購入する\]/.test(sold.description),'★完売のカード');
 }

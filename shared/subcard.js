@@ -240,7 +240,8 @@
      ・機種の記号（ACCE など）は出さない（会員には意味が分からないため）。ジャンルは opt.genreJa
      ・総合の札・売れ行きは「粗利の目安」のすぐ下に1行ずつ（カジの依頼・札が出ない品は行を出さない）
      ・1点ものは 状態・メモ も1行ずつ（写真は今までどおり）
-     ・無料の人に見せるカード（opt.free）は今までの形のまま（ここは通らない） */
+     ・8.204 無料の人に見せるカード（opt.free）もここを通る（ジャンルのチャンネルと同じ形）。JAN・見出しのリンク・購入リンクは出さず、
+       最後の行は「🛒 」＋無料の案内（8.132） */
   function mdShort(t) {   // 1行に収める（改行を空白に）
     return s(t).replace(/[\r\n]+/g, " ").trim();
   }
@@ -281,7 +282,7 @@
     var left = Math.max(0, Math.round(
       (x.left === undefined || x.left === null) ? num(x.qty) : num(x.left)));
     var L = [];
-    if (jan) L.push("JAN `" + jan + "`");
+    if (jan && !opt.free) L.push("JAN `" + jan + "`");
     if (s(opt.genreJa).trim()) L.push("ジャンル：" + s(opt.genreJa).trim());
     if (s(x.cond).trim())
       L.push("状態：" + mdShort(s(x.cond).trim() + (s(x.cond_note).trim() ? ("（" + s(x.cond_note).trim() + "）") : "")).slice(0, 200));
@@ -324,13 +325,15 @@
     L.push("送料：" + shipOne(x, opt));
     if (s(x.note).trim()) L.push("メモ：" + mdShort(x.note).slice(0, 300));
     var u = x.one_id ? oneUrl(opt.domain, x.one_id) : buyUrl(opt.domain, jan);
-    L.push(left ? (u ? ("[購入する](" + u + ")") : "**準備中**（本番はここに購入リンクが入ります）")
+    if (opt.free) L.push("🛒 " + mdShort(s(opt.freeBuy || FREE_BUY_DEF)).slice(0, 300));
+    else L.push(left ? (u ? ("[購入する](" + u + ")") : "**準備中**（本番はここに購入リンクが入ります）")
                 : "**完売しました**（次の配信をお待ちください）");
     var mark = s(opt.mark);
     var e = {
       title: ((mark ? (mark + "｜") : "") + nameJa(x.name) || jan).slice(0, 200),
       description: L.join("\n").slice(0, 4000),
-      url: (jan || x.asin) ? amzUrl(jan, x.asin) : undefined,
+      /* 8.132 無料の人に見せるカードは見出しのリンクを付けない（JAN が URL に入るため）。 */
+      url: (!opt.free && (jan || x.asin)) ? amzUrl(jan, x.asin) : undefined,
       color: left ? (num(opt.color) || COLOR) : SOLD_COLOR,
       fields: [],
       footer: opt.note ? { text: s(opt.note).slice(0, 2048) } : undefined
@@ -480,8 +483,8 @@
     if (x.neg_out && !x.one_id) return cardNeg(x, opt);
     /* 8.160 強弱のあるカード（⚙ subCardBold・既定は切）。無料の人に見せるカードも同じ形（JAN・購入リンクは出さない）。 */
     if (opt.bold) return cardBold(x, opt);
-    /* 8.141 短いカード（無料の人に見せるカードは今までの形）。 */
-    if (opt.compact && !opt.free) return cardShort(x, opt);
+    /* 8.141 短いカード。8.204 無料の人に見せるカードも同じ（ジャンルのチャンネルと同じ形・JAN と購入リンクは出さない）。 */
+    if (opt.compact) return cardShort(x, opt);
     var jan = s(x.jan);
     /* left（残り）が無ければ qty をそのまま残りとする（配信したて）。 */
     var left = Math.max(0, Math.round(

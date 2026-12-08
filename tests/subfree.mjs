@@ -101,7 +101,7 @@ let env;
   const fv=(e,n)=>((e.fields||[]).filter((f)=>f.name===n)[0]||{}).value||'';
   console.log('   購入できる数：'+fv(embeds[0],'購入できる数')+'／送料：'+fv(embeds[0],'送料'));
   ok(embeds.every((e)=>fv(e,'購入できる数')==='残り 2点'),'★★★8.134 無料のカードの「購入できる数」は「残り◯点」だけ（お一人◯点までは出さない）');
-  ok(embeds.every((e)=>/^会員便 ¥\d[\d,]*〜¥\d[\d,]*$/.test(fv(e,'送料'))),'★★★8.134 無料のカードの送料は「会員便 ¥◯〜¥◯」の1行だけ（重さごとの段は出さない）');
+  ok(embeds.every((e)=>fv(e,'送料')!==''&&!/^会員便 ¥\d[\d,]*〜¥\d[\d,]*$/.test(fv(e,'送料'))),'★★★8.204 無料のカードの送料は、その品のジャンルのチャンネルと同じ書き方（「会員便 ¥◯〜¥◯」の幅は出さない）');
   ok(!/@everyone|@here/.test(txt)&&JSON.stringify(body.allowed_mentions)==='{"parse":[]}','★@everyone は使わない・通知を鳴らさない');
   ok(!/卸値|wholesale|いろは|MW/.test(txt),'★★卸値・仕入れ元は出さない');
   const st=await stateOf(env);
