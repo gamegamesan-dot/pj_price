@@ -21,6 +21,8 @@
  * エンドポイント:
  *   POST /titles         … ゲーム。english_name だけを返す。最大20件
  *   POST /figure-titles  … フィギュア。5項目（brand/series/chara/variant/line）を返す
+ *   POST /photo-id       … 8.205 JAN の無いプライズ品。箱の写真から読めた内容（日本語の商品名・メーカーなど）と
+ *                           /figure-titles と同じ5項目、eBay の似た出品（searchByImage）を返す。決めるのは人
  *
  * 悪用対策:
  *   - CORS は pj_price の Pages オリジンに限定し、X-PJ-Key が一致しなければ401
@@ -37,6 +39,14 @@ const MAX_JA = 200;          // 日本語名の長さ上限（文字）
 const MAX_CANDIDATES = 5;    // 画面に返す候補の数
 const EBAY_LIMIT = 20;       // Browse API の取得件数
 const CACHE_TTL = 90 * 24 * 60 * 60;   // 生成結果は90日（仕様3.8）
+/* 8.205 写真から商品を特定する（POST /photo-id）。モデルは別の定数（まずは今と同じモデル）。 */
+const PHOTO_MODEL = MODEL;
+const PHOTO_MAX_IMAGES = 2;            // 箱の正面＋側面
+const PHOTO_MAX_B64 = 1500000;         // 1枚の base64 の長さの上限（長い辺 1024px の JPEG なら数百KB）
+const PHOTO_MAX_TOKENS = 1200;
+const PHOTO_EBAY_LIMIT = 10;           // 似た出品の上位10件
+const PHOTO_CACHE_TTL = 30 * 24 * 60 * 60;
+const PHOTO_CACHE_VER = "photo:v1:";
 
 const MP_NA = "ATVPDKIKX0DER";   // amazon.com
 const MP_FE = "A1VC38T7YXB528";  // amazon.co.jp
@@ -791,6 +801,40 @@ function figAspectRule(need) {
   ].join("\n");
 }
 
+/* AI の答え（JSON）→ 5項目＋補助の項目（表記をそろえる）。/figure-titles と 8.205 の /photo-id で同じにする。 */
+function figFieldsFrom(obj, extra) {
+  const ex = extra || {};
+  const fields = {};
+  for (const k of FIG_FIELDS) {
+    const raw = typeof obj[k] === "string" ? obj[k] : "";
+    fields[k] = fixDecorHyphen(stripExtras(cleanName(raw), { keepPlatform: true }).name);
+  }
+  // 短縮形が空なら元をそのまま使う
+  if (!fields.series_short) fields.series_short = fields.series;
+  if (!fields.chara_short) fields.chara_short = fields.chara;
+  fields.chara_alias = figAliasClean(fields.chara_alias, fields);
+  fields.variant = fixVersionWord(fields.variant);
+  // 「Ver.」だけ残った版は意味がないので空にする
+  if (/^Ver\.?$/i.test(fields.variant)) fields.variant = "";
+  const ty = String(obj.item_type || "").toLowerCase();
+  fields.item_type = ["figure", "model_kit", "prop_replica", "other"].includes(ty)
+    ? ty : "figure";
+  /* 8.75 プラモデルだと分かっている行は、AI の答えに関わらず model_kit にする。 */
+  if (ex.hint === "model_kit") fields.item_type = "model_kit";
+  /* プラモデルの項目に Figure と書いてきたら落とす（英題に Figure を出さない）。 */
+  if (fields.item_type === "model_kit") {
+    for (const k of ["item_name", "variant", "line"])
+      fields[k] = String(fields[k] || "").replace(/\bFigures?\b/gi, "")
+        .replace(/\s+/g, " ").trim();
+  }
+  /* フィギュアに商品名は付けない。
+     ただしキャラクター名も作品名も取れなかったときは、商品名が唯一の手がかりに
+     なるので残す（例「超合金 CHOGOKIN ROBO 50」→ Chogokin Robo 50）。 */
+  if (fields.item_type === "figure" && (fields.chara || fields.series))
+    fields.item_name = "";
+  return fields;
+}
+
 async function figAskClaude(env, jaTitle, jp, titles, log, need, extra) {
   const nd = need || [];
   const ex = extra || {};
@@ -834,34 +878,7 @@ async function figAskClaude(env, jaTitle, jp, titles, log, need, extra) {
     if (m) { try { obj = JSON.parse(m[0]); } catch (e2) {} }
   }
   if (!obj) return null;
-  const fields = {};
-  for (const k of FIG_FIELDS) {
-    const raw = typeof obj[k] === "string" ? obj[k] : "";
-    fields[k] = fixDecorHyphen(stripExtras(cleanName(raw), { keepPlatform: true }).name);
-  }
-  // 短縮形が空なら元をそのまま使う
-  if (!fields.series_short) fields.series_short = fields.series;
-  if (!fields.chara_short) fields.chara_short = fields.chara;
-  fields.chara_alias = figAliasClean(fields.chara_alias, fields);
-  fields.variant = fixVersionWord(fields.variant);
-  // 「Ver.」だけ残った版は意味がないので空にする
-  if (/^Ver\.?$/i.test(fields.variant)) fields.variant = "";
-  const ty = String(obj.item_type || "").toLowerCase();
-  fields.item_type = ["figure", "model_kit", "prop_replica", "other"].includes(ty)
-    ? ty : "figure";
-  /* 8.75 プラモデルだと分かっている行は、AI の答えに関わらず model_kit にする。 */
-  if (ex.hint === "model_kit") fields.item_type = "model_kit";
-  /* プラモデルの項目に Figure と書いてきたら落とす（英題に Figure を出さない）。 */
-  if (fields.item_type === "model_kit") {
-    for (const k of ["item_name", "variant", "line"])
-      fields[k] = String(fields[k] || "").replace(/\bFigures?\b/gi, "")
-        .replace(/\s+/g, " ").trim();
-  }
-  /* フィギュアに商品名は付けない。
-     ただしキャラクター名も作品名も取れなかったときは、商品名が唯一の手がかりに
-     なるので残す（例「超合金 CHOGOKIN ROBO 50」→ Chogokin Robo 50）。 */
-  if (fields.item_type === "figure" && (fields.chara || fields.series))
-    fields.item_name = "";
+  const fields = figFieldsFrom(obj, ex);
   /* 必須の Item specifics（8.65）。項目名のまま返す。取れなかった項目は
      入れない（pj_price 側が「不備」として書き出しを止める）。 */
   if (nd.length) {
@@ -1178,6 +1195,200 @@ async function handleItem(env, item, force) {
   return result;
 }
 
+/* =================== 8.205 写真から特定（POST /photo-id） ===================
+   JAN の無いプライズ品（箱にバーコードが無い・あっても店のシール）を、箱の写真から特定する手がかりを返す。
+   ・Claude（PHOTO_MODEL）に写真を読ませ、読めた内容と /figure-titles と同じ5項目を JSON で返す
+   ・同じ写真（1枚目）で eBay Browse API の searchByImage（EBAY_US）を呼び、似た出品の上位10件
+   ・どれに決めるかは画面で人が選ぶ（A賞／B賞・色違い・ver. 違いがあるので自動では決めない）
+   ・写真のハッシュ（SHA-256）で KV にキャッシュ（30日）。写真そのものは保存しない */
+const PHOTO_KINDS = ["figure", "plush", "acrylic", "keychain", "towel", "goods", "model_kit", "other"];
+const PHOTO_SYSTEM = [
+  "You identify a Japanese collectible from photos of its retail box (often an",
+  "arcade prize item with no barcode). Read only what is printed on the box.",
+  "",
+  "Output ONLY a JSON object with exactly these keys:",
+  '  "name_ja","maker","series_ja","chara_ja","kind","prize","size","texts",',
+  '  "brand","series","series_short","chara","chara_short","chara_alias","item_name",',
+  '  "variant","line","item_type","confidence"',
+  "",
+  "Japanese fields (copy from the box, in Japanese as printed):",
+  "- name_ja: the product name as a Japanese shop would list it (work, character,",
+  "  product line, figure name, version). Use only words printed on the box.",
+  "- maker: the manufacturer printed on the box (e.g. バンプレスト, タイトー, セガ, フリュー).",
+  "- series_ja: the work title. chara_ja: the character name.",
+  '- kind: one of "figure","plush","acrylic","keychain","towel","goods","model_kit","other".',
+  "- prize: true if the box says it is a prize item (プライズ, 非売品, アミューズメント専用景品,",
+  "  NOT FOR SALE, 景品) or it is a known prize line; otherwise false.",
+  '- size: the size printed on the box (e.g. "全高約18cm"), else "".',
+  "- texts: up to 20 short text fragments you can read on the box, as printed.",
+  "",
+  "English fields (for an eBay US title, same meaning as for a figure listing):",
+  "- brand: the manufacturer's official English name (Banpresto, Taito, SEGA, FuRyu,",
+  "  Bandai Spirits, Good Smile Company, Kotobukiya).",
+  "- series / chara: official English names when they exist, otherwise the official",
+  "  romanization. NEVER invent a name that is not supported by the box.",
+  "- series_short / chara_short / chara_alias / item_name: as for a figure listing",
+  '  (chara_alias only when certain, else "").',
+  '- variant: version, pose or colour difference. Write "Ver. X". Use "Prize A" ONLY',
+  "  when the box says the prize rank (A賞 etc.).",
+  "- line: the product line printed on the box (e.g. Q posket, GLITTER & GLAMOURS,",
+  "  Grandista, SPM, Noodle Stopper, Luminasta, POP UP PARADE).",
+  '- item_type: "figure" | "model_kit" | "prop_replica" | "other".',
+  '- confidence: "high" | "medium" | "low" -- how sure you are of the product.',
+  "",
+  "Rules:",
+  '- Fill a field only when it is printed or unambiguous. Otherwise use "" (or false).',
+  "- Do not put the scale or the size in the English fields.",
+  "- English fields use only ASCII letters, digits and ordinary punctuation.",
+  "- Do NOT output any text, code fences, or comments outside the JSON object.",
+].join("\n");
+async function sha256Hex(t) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(t || "")));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+/* 写真（base64 の JPEG）。data: の頭は外す。JPEG でない・大きすぎるものは受けない。 */
+function photoB64(v) {
+  let t = String(v == null ? "" : v).trim();
+  const m = /^data:image\/jpe?g;base64,(.*)$/i.exec(t);
+  if (m) t = m[1];
+  t = t.replace(/\s+/g, "");
+  if (!t || t.length > PHOTO_MAX_B64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(t)) return "";
+  if (t.slice(0, 4) !== "/9j/") return "";            // JPEG の頭（FF D8 FF）
+  return t;
+}
+async function photoAskClaude(env, imgs, log) {
+  const content = imgs.map((b) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: b } }));
+  content.push({ type: "text", text: imgs.length > 1
+    ? "Photo 1 is the front of the box; photo 2 is another side. Identify the product."
+    : "This is the front of the box. Identify the product." });
+  let resp;
+  try {
+    resp = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "x-api-key": env.ANTHROPIC_API_KEY,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: PHOTO_MODEL, max_tokens: PHOTO_MAX_TOKENS,
+        system: PHOTO_SYSTEM,
+        messages: [{ role: "user", content }],
+      }),
+    });
+  } catch (e) { log.push("claude_unreachable"); return null; }
+  log.push("claude -> " + resp.status);
+  if (!resp.ok) return null;
+  let data;
+  try { data = await resp.json(); } catch (e) { return null; }
+  if (data && data.stop_reason === "refusal") { log.push("claude refusal"); return null; }
+  let out = "";
+  for (const blk of (data.content || []))
+    if (blk.type === "text" && blk.text) { out = blk.text; break; }
+  let obj = null;
+  try { obj = JSON.parse(out); } catch (e) {
+    const m = out && out.match(/\{[\s\S]*\}/);
+    if (m) { try { obj = JSON.parse(m[0]); } catch (e2) {} }
+  }
+  return (obj && typeof obj === "object") ? obj : null;
+}
+/* 読めた内容（日本語）を整える。長さを切り、改行を落とす。 */
+function photoRead(obj) {
+  const t = (v, n) => String(v == null ? "" : v).replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+  const kind = String(obj.kind || "").toLowerCase();
+  return {
+    name_ja: t(obj.name_ja, 200), maker: t(obj.maker, 60), series_ja: t(obj.series_ja, 100),
+    chara_ja: t(obj.chara_ja, 100), kind: PHOTO_KINDS.includes(kind) ? kind : "other",
+    prize: obj.prize === true, size: t(obj.size, 60),
+    texts: (Array.isArray(obj.texts) ? obj.texts : []).map((x) => t(x, 80)).filter(Boolean).slice(0, 20),
+  };
+}
+/* eBay の似た出品（searchByImage・EBAY_US）。上位10件のタイトル・値段・カテゴリID・写真・URL。 */
+async function photoEbay(env, b64, log) {
+  let token;
+  try { token = await ebayToken(env); } catch (e) { log.push("ebay_token_error"); return { ok: false, items: [] }; }
+  let resp;
+  try {
+    resp = await fetch("https://api.ebay.com/buy/browse/v1/item_summary/search_by_image?limit=" + PHOTO_EBAY_LIMIT, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${token}`,
+        "X-EBAY-C-MARKETPLACE-ID": "EBAY_US",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ image: b64 }),
+    });
+  } catch (e) { log.push("ebay_unreachable"); return { ok: false, items: [] }; }
+  log.push("ebay search_by_image -> " + resp.status);
+  if (!resp.ok) return { ok: false, items: [], status: resp.status };
+  let d;
+  try { d = await resp.json(); } catch (e) { return { ok: false, items: [] }; }
+  const items = ((d && d.itemSummaries) || []).slice(0, PHOTO_EBAY_LIMIT).map((x) => {
+    const c = ((x && x.categories) || [])[0] || {};
+    const p = (x && x.price) || {};
+    return {
+      title: String((x && x.title) || "").slice(0, 120),
+      price: Number(p.value) || 0, currency: String(p.currency || ""),
+      cat_id: String(c.categoryId || ""), cat_name: String(c.categoryName || "").slice(0, 80),
+      image: String(((x && x.image) || {}).imageUrl || ""),
+      url: String((x && x.itemWebUrl) || ""),
+    };
+  });
+  return { ok: true, items };
+}
+/* 似た出品に多いカテゴリ（多い順）。 */
+function photoCats(items) {
+  const by = {};
+  for (const x of items || []) {
+    if (!/^\d{2,9}$/.test(x.cat_id)) continue;
+    const o = by[x.cat_id] || (by[x.cat_id] = { id: x.cat_id, name: x.cat_name, n: 0 });
+    o.n++;
+  }
+  return Object.values(by).sort((a, b) => b.n - a.n).slice(0, 5);
+}
+async function handlePhoto(env, body) {
+  const log = [];
+  const raw = Array.isArray(body && body.images) ? body.images : [];
+  if (!raw.length) return { status: 400, out: { error: "no_images", detail: "写真がありません" } };
+  if (raw.length > PHOTO_MAX_IMAGES) return { status: 400, out: { error: "too_many_images", max: PHOTO_MAX_IMAGES } };
+  const imgs = raw.map(photoB64);
+  if (imgs.some((x) => !x))
+    return { status: 400, out: { error: "bad_image", detail: "JPEG の写真（base64・長い辺 1024px ほど）を送ってください" } };
+  const ck = PHOTO_CACHE_VER + await sha256Hex(imgs.join("|"));
+  if (!(body && body.force)) {
+    let hit = null;
+    try { hit = JSON.parse(String(await env.TITLE_CACHE.get(ck) || "null")); } catch (e) { hit = null; }
+    if (hit && hit.read && hit.fields) return { status: 200, out: Object.assign({}, hit, { cached: true }) };
+  }
+  const [obj, eb] = await Promise.all([photoAskClaude(env, imgs, log), photoEbay(env, imgs[0], log)]);
+  const similar = eb.items || [];
+  if (!obj && !similar.length)
+    return { status: 200, out: { status: "error", read: photoRead({}), fields: emptyFields(), confidence: "low",
+      similar: [], cats: [], note: "写真から読み取れず、eBay にも似た出品がありませんでした", log } };
+  const read = photoRead(obj || {});
+  const f = obj ? figFieldsFrom(obj, read.kind === "model_kit" ? { hint: "model_kit" } : {}) : emptyFields();
+  /* /figure-titles と同じく、ブランドと商品ラインは表でもそろえる（AI の揺れを吸収）。 */
+  const src = [read.name_ja, read.maker, read.texts.join(" "), f.line, f.brand].join(" ");
+  const mk = read.maker ? figBrand(read.maker) : "";
+  if (mk) f.brand = mk;
+  const ln = figLine(src);
+  if (ln) { if (!f.line) f.line = ln.line; if (!f.brand) f.brand = ln.brand; }
+  const nb = figBrand(f.brand) || figBrand(src);
+  if (nb) f.brand = nb;
+  f.scale = scaleFrom(read.name_ja) || "";
+  f.origin = "";
+  const conf = obj && ["high", "medium", "low"].includes(obj.confidence) ? obj.confidence : "low";
+  const notes = [];
+  if (!obj) notes.push("写真から読み取れませんでした（似た出品だけ）");
+  if (!eb.ok) notes.push("eBay の似た出品を取れませんでした");
+  else if (!similar.length) notes.push("eBay に似た出品がありません");
+  const out = { status: obj ? "review" : "error", read, fields: f, confidence: conf, similar, cats: photoCats(similar),
+    note: notes.join("／") || "読めた内容と似た出品から選んでください" };
+  /* 読めたときだけ控える（写真そのものは控えない）。 */
+  if (obj && eb.ok) await env.TITLE_CACHE.put(ck, JSON.stringify(out), { expirationTtl: PHOTO_CACHE_TTL });
+  return { status: 200, out: Object.assign({}, out, { log }) };
+}
+
 // 同時実行数を CONCURRENCY までに抑えて、順序は入力どおりに保つ
 async function runPool(items, worker) {
   const out = new Array(items.length);
@@ -1215,10 +1426,19 @@ export default {
       return json({ error: "server_misconfigured", detail: "TITLE_CACHE" }, 500, origin);
 
     const isFig = (url.pathname === "/figure-titles");
-    if (request.method !== "POST" || (url.pathname !== "/titles" && !isFig))
+    const isPhoto = (url.pathname === "/photo-id");
+    if (request.method !== "POST" || (url.pathname !== "/titles" && !isFig && !isPhoto))
       return json({ error: "not_found" }, 404, origin);
     if (!env.ANTHROPIC_API_KEY)
       return json({ error: "server_misconfigured", detail: "ANTHROPIC_API_KEY" }, 500, origin);
+    /* 8.205 写真から特定（1回に1品・写真は2枚まで）。 */
+    if (isPhoto) {
+      let pb;
+      try { pb = await request.json(); }
+      catch (e) { return json({ error: "bad_request" }, 400, origin); }
+      const r = await handlePhoto(env, pb);
+      return json(r.out, r.status, origin);
+    }
 
     let body;
     try { body = await request.json(); }
@@ -1239,4 +1459,5 @@ export default {
    本番の動きには関与しない（fetch からは使わない）。 */
 export const __test = { platformsIn, platformKey, filterCandidates, keyRole, eqKey,
                         figNeedAspects, figAspectRule,
-                        figCodesIn, figCodeFill, figBrand, FIG_SYSTEM, figAliasClean, FIG_FIELDS };
+                        figCodesIn, figCodeFill, figBrand, FIG_SYSTEM, figAliasClean, FIG_FIELDS,
+                        figFieldsFrom, photoB64, photoRead, photoCats, PHOTO_MODEL, PHOTO_SYSTEM };

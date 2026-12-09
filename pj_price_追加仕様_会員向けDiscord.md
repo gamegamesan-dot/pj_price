@@ -12286,3 +12286,38 @@ Discord に出ている2つのメッセージの書き換えは、デプロイ�
 既存の試験（cardshort.mjs・negout.mjs・subfree.mjs）は、無料のカードの新しい形（短いカード・外して詰める・送料はジャンルのチャンネルと同じ書き方）に合わせた。
 
 デプロイ：pj-sync と画面 v455（shared/subcard.js が変わったため）。
+
+## 8.205 JAN の無いプライズ品を、箱の写真から特定して有在庫で出品する（v456・カジの依頼）
+
+1. 画面：eBay → 有在庫 → スマホで出品 の ① に「🖼 JAN なし（写真で探す）」
+   - 箱の正面（できれば側面も）を撮る／選ぶ（2枚まで）。長い辺 1024px の JPEG（品質 0.85）に縮めて送る
+   - 「この写真で探す」→ pj-title の POST /photo-id と、pj-sync の /ebay/cat/find（getCategorySuggestions・言葉は読めた英語の作品名・キャラ・商品ライン＋Figure）
+2. pj-title の POST /photo-id（キー・CORS は /figure-titles と同じ・新しい秘密の値は増やさない）
+   - 写真は2枚まで・JPEG（base64・data: の頭は外す）だけ・1枚 1,500,000字まで。1回に1品
+   - Claude（定数 PHOTO_MODEL・まずは今と同じ claude-haiku-4-5-20251001）に写真を読ませ、JSON で返させる：
+     日本語の商品名・メーカー・シリーズ・キャラ・種類・プライズか・箱にある大きさ・読めた文字（20まで）と、/figure-titles と同じ項目（brand／series／chara／variant／line ほか）
+   - 英語の項目は /figure-titles と同じ整え方（figFieldsFrom に切り出して両方で使う。Version B → Ver. B など）。ブランド・商品ラインも同じ表でそろえる
+   - 同じ写真（1枚目）で eBay Browse API の searchByImage（EBAY_US）。似た出品の上位10件（タイトル・値段・カテゴリID・写真・URL）と、多いカテゴリ（多い順）
+   - 写真のハッシュ（SHA-256）で KV にキャッシュ（30日・写真そのものは控えない）。片方が取れなかった結果は控えない。force で作り直す
+   - 片方が取れなくても、取れたほうは返す（読めない → status error と似た出品／eBay が取れない → 読めた内容だけ）
+3. 画面に、読めた内容（日本語の商品名と英語の5項目は直せる欄）と似た出品（写真・タイトル・値段・カテゴリ・eBay へのリンク）、カテゴリの候補（似た出品に多いもの＋eBay の候補）を並べる
+   - **自動では決めない**（A賞／B賞・色違い・ver. 違いがあるため）：出品もカテゴリも選ばれていない状態で出す。参考にする出品を選ぶと、そのカテゴリにそろう（選び直せる）
+   - カテゴリを選ぶまで決められない
+4. 「これで決める」で今の流れにつなぐ
+   - 商品名（日本語）・英題（今のフィギュアの組み立て figTitleFrom・選んで直した5項目から・80字以内）・カテゴリ・プライズ品の注意書き（bPrize）入
+   - 登録していないカテゴリは pj-sync に登録する（/ebay/cat/add・getItemAspectsForCategory で必須の項目を取る）
+   - 「英語タイトルを作る」も、写真で探した品は英題の API を使わず5項目から作り直す
+   - JAN を読んだ（引いた）ら「写真で探した品」はやめ、JAN ありの今の流れに戻る。「新しい品を始める」で写真と印も空に
+5. SKU と EAN／UPC
+   - SKU は D-NJ<14桁>-<N|U>-<日時10桁>。NJ＋日本時間の YYMMDDHHMMSS＋2桁（出品リストの SKU と重なれば作り直す）。作り直しても同じ番号
+   - pj-sync の DIRECT_SKU_RE が NJ＋14桁を受ける。注文・在庫の照合ではその番号を見かけの ASIN にする（JAN は無い）
+   - EAN・UPC は「Does not apply」（項目の無いカテゴリでもスマホの出品では付ける。カテゴリの項目の既定値も同じ）
+
+| 試験 | 件数 | 見ること |
+| --- | --- | --- |
+| `tests/photoid.mjs` | 32 | /photo-id：読めた内容・5項目（/figure-titles と同じ整え方）・似た出品・多いカテゴリ／Claude に写真2枚・写真用のモデルの定数／searchByImage（EBAY_US・上位10件）／ハッシュのキャッシュ／2枚まで・JPEG だけ・大きすぎ・キー・CORS／片方が取れないとき／pj-sync の SKU（D-NJ…）・確かめ・照合 |
+| `tests/photoidui.js` | 29 | 欄・写真を長い辺 1024px の JPEG にして送る・カテゴリ候補を聞く／読めた内容・似た出品を並べ、自動では決めない／選ぶ・直す →「これで決める」（JAN なし・商品名・英題・未登録カテゴリの登録・bPrize）／SKU D-NJ・EAN／UPC Does not apply／JAN を読めば今の流れ／新しい品を始めると空に |
+
+Claude と eBay への問い合わせはテストではすべて作り物（モック）。JAN ありの今の流れ（direct・dp・auction・gspec の試験）は変わらない。
+
+デプロイ：pj-title（/photo-id）・pj-sync（SKU の形）・画面 v456。

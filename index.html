@@ -492,6 +492,24 @@ body.staff #syncOnHandFix{display:none !important}
         <button class="btn" id="dpJanGo" aria-label="引く" title="引く" style="flex:0 0 auto;min-width:48px;padding:9px 10px;font-size:18px;line-height:1">🔍</button>
       </div>
       <input type="file" id="dpJanFile" accept="image/*" capture="environment" style="display:none">
+      <!-- 8.205（カジの依頼）JAN の無いプライズ品：箱の写真から探す。読めた内容と eBay の似た出品を並べ、人が選ぶ（自動では決めない）。 -->
+      <button class="btn" id="dpPhOpen" style="margin-top:6px;width:100%">🖼 JAN なし（写真で探す）</button>
+      <div id="dpPhBox" style="display:none;margin-top:6px;border:1px solid var(--line);border-radius:8px;padding:8px">
+        <div class="note2" style="margin-top:0">箱の<b>正面</b>を撮るか選んでください（できれば<b>側面</b>も）。読めた内容と eBay の似た出品を並べます。A賞／B賞・色違い・ver. 違いがあるので、<b>どれに決めるかは選んでください</b>（自動では決めません）。</div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn" id="dpPhFront" style="flex:1">📷 正面</button>
+          <button class="btn" id="dpPhSide" style="flex:1">📷 側面（任意）</button>
+        </div>
+        <input type="file" id="dpPhFileF" accept="image/*" style="display:none">
+        <input type="file" id="dpPhFileS" accept="image/*" style="display:none">
+        <div id="dpPhThumbs" style="display:flex;gap:6px;margin-top:6px"></div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button class="btn primary" id="dpPhGo" style="flex:1">この写真で探す</button>
+          <button class="btn" id="dpPhClose" style="flex:0 0 auto">閉じる</button>
+        </div>
+        <div class="note2" id="dpPhNote" style="margin-top:4px"></div>
+        <div id="dpPhRes"></div>
+      </div>
       <!-- 8.178 カメラを向けるだけで読む（映像はこの端末の中だけで読む・外へは送らない）。 -->
       <div id="dpCamBox" style="display:none;margin-top:8px">
         <div style="position:relative;width:100%;max-width:480px;margin:0 auto;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:4/3">
@@ -8423,8 +8441,9 @@ function csvAspectFallback(r,name){
   if(n==='model')return sp.model||'';
   if(n==='scale')return sp.scale||'';
   if(n==='mpn')return csvMpnOf(r);
-  if(n==='ean'||n==='gtin'||n==='ean/upc')return r.jan||'';
-  if(n==='upc')return '';                  // JAN は UPC ではない（推測で入れない）
+  /* 8.205 JAN の無い品（写真で探した品）は EAN／UPC とも「Does not apply」。 */
+  if(n==='ean'||n==='gtin'||n==='ean/upc')return r.jan||(r.noJan?CSV_MPN_NA:'');
+  if(n==='upc')return r.noJan?CSV_MPN_NA:'';   // JAN は UPC ではない（推測で入れない）
   if(n==='country/region of manufacture'||n==='country of origin')return sp.origin||'';
   if(n==='platform'||n==='compatible platform'||n==='compatible brand')return sp.platform||'';
   if(n==='california prop 65 warning')return '';
@@ -10246,7 +10265,7 @@ function dpSave(){
     name:$('dpName').value, cost:$('dpCost').value, cond:$('dpCond').value, qty:$('dpQty').value,
     cat:$('dpCat').value, gram:$('dpGram').value, date:$('dpDate').value,
     ten:$('dpTen').value, title:dp.title||null, lookedJan:dp.lookedJan||'', janIn:$('dpJan').value,
-    catNote:dp.catNote||null, catManualJan:dp.catManualJan||'' })); }catch(e){}
+    catNote:dp.catNote||null, catManualJan:dp.catManualJan||'', noJan:dp.noJan||null })); }catch(e){}
 }
 function dpLoad(){
   var o=null; try{ o=JSON.parse(lsGet(DP_KEY)||'null'); }catch(e){ o=null; }
@@ -10262,6 +10281,7 @@ function dpLoad(){
   $('dpTen').value=String(o.ten||''); dp.title=(o.title&&typeof o.title==='object')?o.title:null;
   dp.lookedJan=String(o.lookedJan||'');
   dp.catNote=(o.catNote&&typeof o.catNote==='object')?o.catNote:null; dp.catManualJan=String(o.catManualJan||'');
+  dp.noJan=(o.noJan&&typeof o.noJan==='object'&&DP_NJ_RE.test(String(o.noJan.key||''))&&!dp.jan)?o.noJan:null;   // 8.205
   dpTenShow();
   dpCatOpts(String(o.cat||''));
 }
@@ -10415,7 +10435,8 @@ function dpJanSet(code,scan){
   }
   /* 8.180 新しい JAN は、前の品の入力（商品名・英語タイトル・仕入れ値・写真・状態・数量・重さ）を初期値に戻す。
      前の品の行は出品リストに残す（この欄とのつながりだけ外す）。 */
-  if(d!==dp.jan){ dp.look=null; dp.draft=null; dp.ver=null; if(dp.jan)dpClearItem(); }
+  if(d!==dp.jan){ dp.look=null; dp.draft=null; dp.ver=null; if(dp.jan||dp.noJan)dpClearItem(); }
+  dp.noJan=null;                                  // 8.205 JAN を読んだら「写真で探した品」はやめる
   dp.jan=d; $('dpJan').value=scan?'':d;
   dpLookShow(); dpSave();
   return true;
@@ -10504,6 +10525,8 @@ var dpTitleBusy=false;
 function dpTitleGo(auto){
   if(dpTitleBusy)return Promise.resolve();
   var name=String($('dpName').value||'').trim();
+  /* 8.205 写真で探した品（JAN なし）は、選んだ5項目から作り直す（英題の API は JAN が無いと引けない）。 */
+  if(dpNjOn()){ dpPhTitle(dp.noJan.fields||{}); return Promise.resolve(); }
   if(!dpJanOk(dp.jan)){ if(!auto)$('dpTenSrc').textContent='先に JAN を入れて 🔍（引く）を押してください。'; return Promise.resolve(); }
   if(!name){ if(!auto)$('dpTenSrc').textContent='先に商品名（日本語）を入れてください。'; return Promise.resolve(); }
   if(!String($('csvTitleApi').value||'').trim()){ $('dpTenSrc').textContent='⚠ ⚙の「英語タイトル生成のURL」が空です。英語タイトルを手で入れてください。'; return Promise.resolve(); }
@@ -10532,6 +10555,8 @@ function dpTitleGo(auto){
 }
 function dpLookShow(){
   var el=$('dpLook'), L=dp.look;
+  /* 8.205 写真で探した品（JAN なし）。 */
+  if(dpNjOn()){ el.innerHTML='<b>JAN なし</b>（箱の写真で探した品・SKU の番号 '+esc(dp.noJan.key)+'）'; return; }
   /* 8.189 JAN は大きく出さず、ASIN の左（引けなかったときは「見つかりませんでした」の下）に同じ大きさで出す。 */
   var janT=dp.jan?('JAN '+esc(dp.jan)):'';
   if(!L){
@@ -10651,6 +10676,222 @@ function dpLookGo(code){
     /* 8.180 続けて英語タイトルを作る（手で直した題名があれば作り直さない）。 */
     if(L.found&&!(dp.title&&dp.title.manual&&dp.title.jan===d))dpTitleGo(true);
   })['catch'](function(e){ dpJanNote('⚠ 通信できませんでした（'+esc(e.message)+'）',1); });
+}
+/* ===== 8.205（カジの依頼）JAN の無いプライズ品を、箱の写真から探して有在庫で出品する =====
+   ①「🖼 JAN なし（写真で探す）」→ 箱の正面（できれば側面も）を撮る／選ぶ → 長い辺 1024px の JPEG にして pj-title の POST /photo-id
+     → 読めた内容（日本語の商品名・メーカー・シリーズ・キャラ・種類・プライズか・大きさ・読めた文字）と英題の5項目、eBay の似た出品の上位10件
+   ・どれに決めるかは人が選ぶ・直す（A賞／B賞・色違い・ver. 違いがあるので自動では決めない）
+   ・カテゴリは、似た出品に多いもの＋ getCategorySuggestions の候補（pj-sync /ebay/cat/find）から選ぶ。
+     登録していないカテゴリは pj-sync に登録する（/ebay/cat/add：getItemAspectsForCategory で必須の項目を取る）
+   ・「これで決める」で今の流れにつなぐ：商品名（日本語）・英題（今のフィギュアの組み立て figTitleFrom）・カテゴリ・プライズ品の注意書き（bPrize）入
+   ・SKU は D-NJ<14桁>-<N|U>-<日時>（JAN・ASIN の SKU とぶつからない番号）。EAN／UPC は「Does not apply」 */
+var DP_PH_LONG=1024, DP_PH_Q=0.85, DP_NJ_RE=/^NJ\d{14}$/;
+var dpPh={ imgs:[null,null], busy:false, res:null, sugs:[] };
+function dpNjOn(){ return !!(dp&&dp.noJan&&!dp.jan&&DP_NJ_RE.test(String(dp.noJan.key||''))); }
+/* 重ならない番号（NJ＋日本時間の YYMMDDHHMMSS＋2桁）。出品リストの SKU と重なれば作り直す。 */
+function dpNjKey(){
+  var d=new Date(Date.now()+9*3600000);
+  for(var i=0;i<50;i++){
+    var k='NJ'+pad2(d.getUTCFullYear()%100)+pad2(d.getUTCMonth()+1)+pad2(d.getUTCDate())+pad2(d.getUTCHours())
+      +pad2(d.getUTCMinutes())+pad2(d.getUTCSeconds())+pad2(Math.floor(Math.random()*100));
+    if(!csvList.some(function(r){ return String(r.sku||'').indexOf('D-'+k+'-')===0; }))return k;
+  }
+  return 'NJ'+String(Date.now()).slice(-14);
+}
+function dpPhNote(t,bad){ var el=$('dpPhNote'); if(!el)return; el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
+function dpPhClear(){
+  dpPh={ imgs:[null,null], busy:false, res:null, sugs:[] };
+  if($('dpPhBox'))$('dpPhBox').style.display='none';
+  if($('dpPhRes'))$('dpPhRes').innerHTML='';
+  dpPhNote(''); dpPhThumbs();
+}
+/* 写真 → 長い辺 DP_PH_LONG の JPEG（base64）。 */
+function dpPhShrink(file){
+  return new Promise(function(ok,ng){
+    var url=URL.createObjectURL(file), im=new Image();
+    im.onload=function(){
+      var w=im.naturalWidth||im.width, h=im.naturalHeight||im.height, k=Math.min(1,DP_PH_LONG/Math.max(w,h,1));
+      var c=document.createElement('canvas'); c.width=Math.max(1,Math.round(w*k)); c.height=Math.max(1,Math.round(h*k));
+      c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+      URL.revokeObjectURL(url);
+      var d=c.toDataURL('image/jpeg',DP_PH_Q);
+      ok({ url:d, b64:d.replace(/^data:image\/jpeg;base64,/,''), w:c.width, h:c.height });
+    };
+    im.onerror=function(){ URL.revokeObjectURL(url); ng(new Error('写真を読めませんでした')); };
+    im.src=url;
+  });
+}
+function dpPhThumbs(){
+  var el=$('dpPhThumbs'); if(!el)return;
+  el.innerHTML=dpPh.imgs.map(function(p,i){
+    return p?('<div style="flex:1;text-align:center"><img src="'+p.url+'" alt="'+(i?'側面':'正面')+'" style="max-width:100%;max-height:120px;border-radius:6px">'
+      +'<div class="note2" style="margin:0">'+(i?'側面':'正面')+'（'+p.w+'×'+p.h+'）</div></div>'):'';
+  }).join('');
+}
+function dpPhSet(i,file){
+  if(!file)return Promise.resolve();
+  return dpPhShrink(file).then(function(p){ dpPh.imgs[i]=p; dpPh.res=null; $('dpPhRes').innerHTML=''; dpPhThumbs(); dpPhNote(''); })
+    ['catch'](function(e){ dpPhNote('⚠ '+esc(e.message),1); });
+}
+/* 探す：pj-title の /photo-id（読めた内容・5項目・似た出品）→ pj-sync の /ebay/cat/find（カテゴリ候補）。 */
+function dpPhGo(){
+  if(dpPh.busy)return Promise.resolve();
+  if(!dpPh.imgs[0]){ dpPhNote('先に箱の正面を撮るか選んでください。',1); return Promise.resolve(); }
+  var api=String(($('csvTitleApi')||{}).value||'').trim().replace(/\/+$/,'');
+  if(!api){ dpPhNote('⚠ ⚙の「英語タイトル生成のURL」が空です。',1); return Promise.resolve(); }
+  dpPh.busy=true; $('dpPhGo').disabled=true;
+  dpPhNote('写真を読んで、eBay の似た出品を探しています…');
+  var imgs=dpPh.imgs.filter(Boolean).map(function(p){ return p.b64; });
+  return fetch(api+'/photo-id',{ method:'POST', headers:{'content-type':'application/json','X-PJ-Key':csvTitleKeyVal()},
+    body:JSON.stringify({ images:imgs }) })
+    .then(function(r){ return r.json()['catch'](function(){ return { error:'HTTP '+r.status }; }); })
+    .then(function(d){
+      if(!d||d.error){ throw new Error((d&&(d.detail||d.error))||'読めませんでした'); }
+      dpPh.res=d; dpPh.sugs=[];
+      return dpPhSug(d).then(function(){ dpPhRender(); });
+    }).then(function(){
+      dpPh.busy=false; $('dpPhGo').disabled=false;
+      dpPhNote(dpPh.res.note?esc(dpPh.res.note):'');
+    })['catch'](function(e){
+      dpPh.busy=false; $('dpPhGo').disabled=false;
+      dpPhNote('⚠ 探せませんでした（'+esc(e.message)+'）。商品名を手で入れて進めることもできます。',1);
+    });
+}
+/* getCategorySuggestions（pj-sync /ebay/cat/find）。言葉は読めた英語の5項目から。取れなくても止めない。 */
+function dpPhSug(d){
+  var f=(d&&d.fields)||{};
+  var q=[f.series,f.chara,f.line,(f.item_type==='model_kit'?'Model Kit':'Figure')].filter(function(x){ return String(x||'').trim(); }).join(' ');
+  if(!q||!syncUrl()||!syncApiKey())return Promise.resolve();
+  return fetch(syncUrl()+'/ebay/cat/find',{ method:'POST', headers:{'content-type':'application/json','X-PJ-Key':syncApiKey()},
+    body:JSON.stringify({ q:q }) })
+    .then(function(x){ return x.json(); })
+    .then(function(r){ if(r&&r.ok===true)dpPh.sugs=(r.rows||[]).filter(function(x){ return x&&x.code; }).slice(0,3)
+      .map(function(x){ return { code:String(x.code), name:String(x.name||''), path:String(x.path||'') }; }); })
+    ['catch'](function(){});
+}
+var DP_PH_KIND_JA={ figure:'フィギュア', plush:'ぬいぐるみ', acrylic:'アクリル', keychain:'キーホルダー', towel:'タオル', goods:'グッズ', model_kit:'プラモデル', other:'そのほか' };
+var DP_PH_F=[['brand','Brand（メーカー）'],['series','Series（作品）'],['chara','Character（キャラ）'],['variant','Variant（版・A賞／B賞・色）'],['line','Line（商品ライン）']];
+function dpPhRender(){
+  var d=dpPh.res, el=$('dpPhRes'); if(!el)return;
+  if(!d){ el.innerHTML=''; return; }
+  var R=d.read||{}, f=d.fields||{}, h='';
+  h+='<div class="cfgsub">読めた内容（直せます）</div>';
+  h+='<div class="rowv"><label for="dpPhName">商品名（日本語）</label><input type="text" id="dpPhName" value="'+esc(String(R.name_ja||''))+'"></div>';
+  h+='<div class="note2">メーカー '+esc(R.maker||'—')+'／シリーズ '+esc(R.series_ja||'—')+'／キャラ '+esc(R.chara_ja||'—')
+    +'／種類 '+esc(DP_PH_KIND_JA[R.kind]||'—')+'／プライズ '+(R.prize?'<b>はい</b>':'いいえ')+(R.size?('／大きさ '+esc(R.size)):'')
+    +(d.confidence?('／確からしさ '+esc({ high:'高い', medium:'中くらい', low:'低い' }[d.confidence]||d.confidence)):'')+'</div>';
+  if((R.texts||[]).length)h+='<div class="note2">箱の文字：'+R.texts.map(esc).join('・')+'</div>';
+  DP_PH_F.forEach(function(x){
+    h+='<div class="rowv"><label for="dpPhF_'+x[0]+'">'+x[1]+'</label><input type="text" id="dpPhF_'+x[0]+'" value="'+esc(String(f[x[0]]||''))+'"></div>';
+  });
+  var sim=d.similar||[];
+  h+='<div class="cfgsub">eBay の似た出品（'+sim.length+'件・参考にする出品を選んでください）</div>';
+  if(!sim.length)h+='<div class="note2">似た出品が見つかりませんでした。</div>';
+  h+=sim.map(function(x,i){
+    return '<label style="display:flex;gap:6px;align-items:flex-start;margin:4px 0">'
+      +'<input type="radio" name="dpPhPick" value="'+i+'" style="margin-top:4px">'
+      +(x.image?('<img src="'+esc(x.image)+'" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:4px;flex:0 0 auto">'):'')
+      +'<span style="flex:1;min-width:0"><span style="font-size:13px">'+esc(x.title)+'</span><br>'
+      +'<span class="note2" style="margin:0">'+(x.price>0?('$'+(+x.price).toFixed(2)+(x.currency&&x.currency!=='USD'?(' '+esc(x.currency)):'')):'')
+      +(x.cat_id?('・カテゴリ '+esc(x.cat_id)+(x.cat_name?(' '+esc(x.cat_name)):'')):'')
+      +(x.url?('・<a href="'+esc(x.url)+'" target="_blank" rel="noopener">eBay で見る</a>'):'')+'</span></span></label>';
+  }).join('');
+  /* カテゴリ：似た出品に多いもの＋ getCategorySuggestions の候補（同じ番号は1つ）。 */
+  var cats=[], seen={};
+  (d.cats||[]).forEach(function(c){ if(!seen[c.id]){ seen[c.id]=1; cats.push({ code:c.id, name:c.name||'', path:'', why:'似た出品 '+c.n+'件' }); } });
+  (dpPh.sugs||[]).forEach(function(c){ if(!seen[c.code]){ seen[c.code]=1; cats.push({ code:c.code, name:c.name, path:c.path, why:'eBay の候補' }); }
+    else cats.forEach(function(x){ if(x.code===c.code){ x.why+='・eBay の候補'; if(!x.path)x.path=c.path; if(!x.name)x.name=c.name; } }); });
+  dpPh.cats=cats;
+  h+='<div class="cfgsub">カテゴリ（選んでください）</div>';
+  if(!cats.length)h+='<div class="note2">候補がありません。決めたあと「カテゴリ」の欄で選んでください。</div>';
+  h+=cats.map(function(c,i){
+    return '<label style="display:flex;gap:6px;align-items:flex-start;margin:3px 0"><input type="radio" name="dpPhCat" value="'+i+'" style="margin-top:3px">'
+      +'<span>'+esc(c.code)+' '+esc(c.name||'')+(c.path?('<br><span class="note2" style="margin:0">'+esc(c.path)+'</span>'):'')
+      +'<br><span class="note2" style="margin:0">'+esc(c.why)+(ebCatKnown(c.code)||dpHasCat(c.code)?'・登録済み':'・決めたら pj-sync に登録して必須の項目を取ります')+'</span></span></label>';
+  }).join('');
+  h+='<button class="btn primary" id="dpPhUse" style="width:100%;margin-top:8px">これで決める</button>';
+  el.innerHTML=h;
+  [].slice.call(el.querySelectorAll('input[name="dpPhPick"]')).forEach(function(rb){
+    rb.onchange=function(){
+      /* 選んだ出品のカテゴリが候補にあれば、そのカテゴリにそろえる（あとで選び直せる）。 */
+      var x=(dpPh.res.similar||[])[+this.value]||{};
+      var k=-1; (dpPh.cats||[]).forEach(function(c,i){ if(c.code===x.cat_id)k=i; });
+      if(k>=0){ var cr=el.querySelector('input[name="dpPhCat"][value="'+k+'"]'); if(cr)cr.checked=true; }
+    };
+  });
+  $('dpPhUse').onclick=function(){ dpPhUse(); return false; };
+}
+/* 選んだ5項目（直した値）。作品名・キャラを直したら短縮形もそれに合わせる。 */
+function dpPhFields(){
+  var d=dpPh.res||{}, f0=d.fields||{}, f={};
+  Object.keys(f0).forEach(function(k){ f[k]=f0[k]; });
+  DP_PH_F.forEach(function(x){ var el=$('dpPhF_'+x[0]); if(el)f[x[0]]=String(el.value||'').trim(); });
+  if(f.series!==f0.series)f.series_short=f.series;
+  if(f.chara!==f0.chara){ f.chara_short=f.chara; f.chara_alias=''; }
+  if(!f.item_type)f.item_type='figure';
+  return f;
+}
+function dpPhUse(){
+  var name=String(($('dpPhName')||{}).value||'').trim();
+  if(!name){ dpPhNote('商品名（日本語）を入れてください。',1); return Promise.resolve(false); }
+  var ci=document.querySelector('input[name="dpPhCat"]:checked');
+  var c=ci?(dpPh.cats||[])[+ci.value]:null;
+  var cur=String(($('dpCat')||{}).value||'');
+  if(!c&&!(dpPh.cats||[]).length&&!cur){ dpPhNote('カテゴリを選んでください。',1); return Promise.resolve(false); }
+  if(!c&&(dpPh.cats||[]).length){ dpPhNote('カテゴリを選んでください（候補が合わなければ、いちばん近いものを選んで、あとで「カテゴリ」の欄で直せます）。',1); return Promise.resolve(false); }
+  var pi=document.querySelector('input[name="dpPhPick"]:checked');
+  var pick=pi?((dpPh.res.similar||[])[+pi.value]||null):null;
+  var f=dpPhFields();
+  var go=function(){ dpPhApply(name,c?c.code:cur,f,pick); return true; };
+  if(!c||dpHasCat(c.code)||ebCatKnown(c.code))return Promise.resolve(go());
+  if(!syncUrl()||!syncApiKey()){ dpPhNote('⚠ ⚙の pj-sync の URL とキーを入れてください（カテゴリの登録に使います）。',1); return Promise.resolve(false); }
+  dpPhNote('カテゴリ '+esc(c.code)+' を pj-sync に登録しています（必須の Item specifics を取っています）…');
+  return fetch(syncUrl()+'/ebay/cat/add',{ method:'POST', headers:{'content-type':'application/json','X-PJ-Key':syncApiKey()},
+    body:JSON.stringify({ code:c.code, name:c.name||'', path:c.path||'', ja:'', tpl:'261055' }) })
+    .then(function(x){ return x.json(); })
+    .then(function(d){
+      if(!d||d.ok!==true){ dpPhNote('⚠ カテゴリを登録できませんでした：'+esc(ebCatWhy(d)),1); return false; }
+      return ebCatPull(true).then(function(){ dpCatOpts(c.code); return go(); });
+    })['catch'](function(e){ dpPhNote('⚠ カテゴリを登録できませんでした：'+esc(ebCatWhy(null,e)),1); return false; });
+}
+/* 決めた中身を今の流れ（① 商品名・英語タイトル・カテゴリ）に入れる。 */
+function dpPhApply(name,cat,f,pick){
+  var again=dpNjOn();
+  if(!again){
+    if(dp.jan||dp.rowId)dpClearItem();             // 前の品（JAN の品）の入力はつながりを外す
+    dp.look=null; dp.draft=null; dp.ver=null; dp.lookedJan='';
+  }
+  dp.jan=''; $('dpJan').value='';
+  dp.noJan={ key:again?dp.noJan.key:dpNjKey(), fields:f, read:(dpPh.res||{}).read||null,
+    pick:pick?{ title:pick.title, price:pick.price, cat_id:pick.cat_id, url:pick.url }:null, at:new Date().toISOString() };
+  $('dpName').value=name;
+  if(cat){ dpCatOpts(cat); $('dpCat').value=cat; }
+  dp.catManualJan='';
+  dp.catNote={ jan:'', why:'箱の写真で探した品：選んだカテゴリ（'+(cat||'—')+'）', bad:!cat, cat:cat };
+  /* プライズ品の注意書きは入（JAN の無いプライズ品）。 */
+  if($('bPrize'))$('bPrize').checked=true;
+  dpPhTitle(f);
+  dpLookShow(); dpCatNoteShow();
+  dpJanNote('写真で探した品（JAN なし）にしました。仕入れ値と出品の写真を入れてください。');
+  $('dpPhBox').style.display='none';
+  dpSave();
+}
+/* 5項目から英題（今のフィギュアの組み立て）。 */
+function dpPhTitle(f){
+  var t=dpTmpRow();
+  t.jan=''; t.cat=String(($('dpCat')||{}).value||t.cat);
+  if(t.cat==='139973')t.cat='261055';             // ゲームのカテゴリのときもフィギュアの組み立てで作る
+  csvApplyFields(t,f||{});
+  t.titleEn=figTitleFrom(t.condId!==1000&&t.condId!==0,csvFigParts(t),false,{ isNew:false }).text;
+  var txt=dpTitleFinal(t);
+  if(!txt){ $('dpTenSrc').textContent='⚠ 英語タイトルを作れませんでした。手で入れてください。'; return ''; }
+  dp.title={ text:txt, srcText:'箱の写真で選んだ5項目から作成（要確認）', status:'review', manual:false,
+             specs:JSON.parse(JSON.stringify(t.specs||{})), jan:'' };
+  $('dpTen').value=txt;
+  var r=dpRow();
+  if(r&&!String(r.itemId||'').trim()){ r.titleEn=txt; r.titleManual=true; try{ r.descHtml=csvDescFor(r); }catch(e){} csvSaveList(); dpChanged(); dpEditRender(); }
+  dpTenShow(); dpSave();
+  return txt;
 }
 /* ---- 写真（1点ものの写真と同じ口：縮める → 横長は正方形 → pj-img に上げる）---- */
 function dpPicNote(t,bad){ var el=$('dpPicNote'); el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
@@ -10887,6 +11128,7 @@ function dpPlatSet(spec,amazon){
 /* 入力から行を作る（まだ出品していない行は作り直す）。返り：行か、理由の文字。 */
 function dpBuildRow(){
   var jan=dp.jan, L=dp.look||{};
+  var nj=dpNjOn();                                 // 8.205 写真で探した品（JAN なし）
   var asin=(L.found&&/^B[0-9A-Z]{9}$/.test(String(L.asin||'')))?String(L.asin):'';
   var name=String($('dpName').value||'').trim();
   var cost=Math.floor(+$('dpCost').value||0);
@@ -10894,7 +11136,7 @@ function dpBuildRow(){
   var code=$('dpCond').value||'N';
   var cat=String($('dpCat').value||'');
   var gram=Math.max(0,Math.floor(+$('dpGram').value||0));
-  if(!dpJanOk(jan))return 'JAN を読み取るか、手で入れて 🔍（引く）を押してください';
+  if(!nj&&!dpJanOk(jan))return 'JAN を読み取るか、手で入れて 🔍（引く）を押してください（JAN が無い品は「JAN なし（写真で探す）」）';
   if(!name)return '商品名を入れてください';
   if(!(cost>0))return '仕入れ値（税込）を入れてください';
   if(!(qty>=1&&qty<=99))return '数量は1〜99にしてください';
@@ -10903,7 +11145,8 @@ function dpBuildRow(){
   if(r&&String(r.itemId||'').trim())return 'この品はもう出品しました（ItemID '+r.itemId+'）。新しい品は「新しい品を始める」を押してください';
   var fig=(cat!=='139973');
   var condId=(fig?CSV_COND_FIG:CSV_COND)[code]||(code==='N'?1000:3000);
-  var key=asin||jan;
+  /* 8.205 JAN なしの品は、重ならない番号（NJ＋14桁）を SKU に使う（D-NJ…-N-日時）。 */
+  var key=nj?dp.noJan.key:(asin||jan);
   var keepSku=r&&String(r.sku||'').indexOf('D-'+key+'-'+(code==='N'?'N':'U')+'-')===0;
   var base=r||{ id:'d'+Date.now().toString(36), src:'direct', titleEn:'', descHtml:'',
     rows:1, dropship:false, gross:0, fba:false, zeroAct:'hold', preBuy:false, costTemp:false,
@@ -10920,6 +11163,8 @@ function dpBuildRow(){
   if(L&&(L.found||L.ok))base.dpLook={ ok:true, found:!!L.found, asin:String(L.asin||''), name:String(L.name||''), gram:+L.gram||0, rank:+L.rank||0,
     low:L.low||null, cls:L.cls||null, plat_texts:Array.isArray(L.plat_texts)?L.plat_texts.slice(0,8):[] };
   base.jan=jan; base.asin=asin; base.titleJa=name; base.cat=cat; base.catFixed=true; base.catDone=true;
+  base.noJan=nj;                                   // 8.205 EAN／UPC は「Does not apply」
+  if(nj&&dp.noJan.read)base.dpPhoto={ read:dp.noJan.read, pick:dp.noJan.pick||null };
   base.condId=condId; base.condErr=false; base.condSrc=code; base.qty=qty; base.cost=cost;
   base.wRaw=gram; base.rank=+L.rank||0; base.baseYen=dpAmzYen(code);
   base.boughtOn=String($('dpDate').value||'')||jstToday();
@@ -10977,6 +11222,13 @@ function dpMakeGo(){
     try{ csvRender(); }catch(e){}
   }
   if(String(r.titleEn||'').trim()){ finish('作り直しました（英題はそのまま）。'); return; }
+  /* 8.205 写真で探した品（JAN なし）は英題の API を使わず、選んだ5項目から作る。 */
+  if(r.noJan){
+    var tx=dpTitleClean(figTitleFrom(r.condId!==1000&&r.condId!==0,csvFigParts(r),false,{ isNew:false }).text);
+    if(tx){ r.titleEn=tx; $('dpTen').value=tx; dpTenShow(); dpSave(); }
+    finish(tx?'英題・出品文・値段を作りました（箱の写真で選んだ5項目から）。中身を確かめてください。'
+      :'<span style="color:var(--bad)">⚠ 英題を作れませんでした。英題を手で入れてください。</span>'); return;
+  }
   if(!String($('csvTitleApi').value||'').trim()){ finish('<span style="color:var(--bad)">⚠ ⚙の「英語タイトル生成のURL」が空です。英題を手で入れてください。</span>'); return; }
   dp.busy=true; $('dpMake').disabled=true;
   note.textContent='英題を作っています…';
@@ -11078,6 +11330,8 @@ function dpCols(r){
   delete o.PicURL;
   var ov=r.dpSpec||{};
   Object.keys(ov).forEach(function(k){ if(/^\*?C:/.test(k)&&o[k]!==undefined)o[k]=csvSpecFit(String(ov[k]||'')); });
+  /* 8.205 JAN の無い品（写真で探した品）：EAN・UPC は「Does not apply」（項目が無いカテゴリでも付ける）。 */
+  if(r.noJan)['EAN','UPC'].forEach(function(n){ if(!String(o['*C:'+n]||'').trim()&&!String(o['C:'+n]||'').trim())o['C:'+n]=CSV_MPN_NA; });
   /* 8.181 オークション：*Format=Auction・*Duration=日数・*StartPrice=開始価格・BuyItNowPrice=即決価格・数量1。
      ベストオファーと自動拒否額は使わない（送らない）。最低落札価格は付けない。配送ポリシー・Item specifics は固定価格と同じ。 */
   if(r.dpFmt==='auction'){
@@ -11618,6 +11872,9 @@ function dpOpenRow(id){
     var L=(r.dpLook&&typeof r.dpLook==='object')?r.dpLook
       :(r.asin?{ ok:true, found:true, asin:r.asin, name:String(r.titleJa||''), gram:+r.wRaw||0, rank:+r.rank||0 }:{ ok:true, found:false });
     dp.jan=String(r.jan||''); dp.look=L; dp.rowId=r.id; dp.draft=null; dp.ver=null;
+    /* 8.205 JAN なしの品は、SKU の番号を引き継ぐ。 */
+    var njm=r.noJan?/^D-(NJ\d{14})-/.exec(String(r.sku||'')):null;
+    dp.noJan=njm?{ key:njm[1], fields:null, read:(r.dpPhoto||{}).read||null, pick:(r.dpPhoto||{}).pick||null }:null;
     dp.pics=(r.pics||[]).map(function(p,i){
       var q={ url:p.url, key:p.key||'', w:+p.w||0, h:+p.h||0 }, og=(r.picsOrig||[])[i];
       if(og&&og.url){ q.orig={ url:og.url, key:og.key||'' }; if(og.bg)q.bg=og.bg; }
@@ -11755,6 +12012,7 @@ function dpReset(){
      &&!confirm('入力と写真を空にします。出品していない行は出品リストに残ります。よいですか？'))return;
   try{ dpBgClear(); }catch(e){}
   dp={ jan:'', look:null, rowId:'', pics:[], draft:null, ver:null, busy:false, picBusy:false };
+  try{ dpPhClear(); }catch(e){}                   // 8.205 写真で探す欄も空に
   ['dpJan','dpName','dpCost','dpGram','dpTen'].forEach(function(id){ $(id).value=''; });
   $('dpQty').value='1'; $('dpCond').value='N'; $('dpDate').value=jstToday();
   ['dpConfirm','dpResult','dpMakeNote','dpPicNote','dpLook'].forEach(function(id){ $(id).innerHTML=''; });
@@ -11936,6 +12194,14 @@ $('dpJanFile').addEventListener('change',function(){
   });
 });
 $('dpJanGo').onclick=function(){ dpLookGo(); return false; };
+/* 8.205 JAN なし（写真で探す）。 */
+$('dpPhOpen').onclick=function(){ var b=$('dpPhBox'); b.style.display=(b.style.display==='none')?'':'none'; return false; };
+$('dpPhClose').onclick=function(){ $('dpPhBox').style.display='none'; return false; };
+$('dpPhFront').onclick=function(){ $('dpPhFileF').click(); return false; };
+$('dpPhSide').onclick=function(){ $('dpPhFileS').click(); return false; };
+$('dpPhFileF').onchange=function(){ var f=(this.files||[])[0]; this.value=''; dpPhSet(0,f); };
+$('dpPhFileS').onchange=function(){ var f=(this.files||[])[0]; this.value=''; dpPhSet(1,f); };
+$('dpPhGo').onclick=function(){ dpPhGo(); return false; };
 /* 8.180 JAN が13桁そろったら（チェックデジットが合えば）「引く」を押さなくても引く。 */
 $('dpJan').addEventListener('input',function(){
   var d=String(this.value||'').replace(/\D/g,'');
@@ -39222,7 +39488,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v455';   // sw.js の const V と必ず同じ値にする
+var APP_V='v456';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

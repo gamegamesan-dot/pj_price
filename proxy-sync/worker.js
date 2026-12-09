@@ -547,9 +547,10 @@ function parseLabel(label) {
      ASIN が分からない商品は JAN から作る見かけの ASIN（J<JAN>）を使う（本物の ASIN・MW の W<JAN> とぶつからない）。 */
   const dl = DIRECT_SKU_RE.exec(s);
   if (dl) {
-    const key = dl[1], isA = /^B/.test(key);
-    return { ok: true, asin: isA ? key : ("J" + key), cond: dl[2] === "N" ? "new" : "used",
-             scope: "ebay", from: "direct", dropship: false, cart: false, directJan: isA ? "" : key };
+    const key = dl[1], isA = /^B/.test(key), nj = /^NJ/.test(key);
+    /* 8.205 JAN なし（NJ…）は、その番号をそのまま見かけの ASIN にする（J<JAN>・本物の ASIN とぶつからない・JAN は無い）。 */
+    return { ok: true, asin: isA ? key : (nj ? key : ("J" + key)), cond: dl[2] === "N" ? "new" : "used",
+             scope: "ebay", from: "direct", dropship: false, cart: false, directJan: (isA || nj) ? "" : key };
   }
   /* 7.113：MW 無在庫（W-<JAN>）。dropship=1 として取り込む。 */
   const w = /^W-(\d{13})$/.exec(s);
@@ -16222,7 +16223,8 @@ async function jobSubQtyRedo(env, opt) {
    ・出品できたら、仕入れの記録（skus：仕入日・原価・JAN）と価格の元データ（items：cost_yen・weight_g・ItemID）に残す。
      下書きの表（direct_list）にも 数量・原価・仕入日・JAN・ItemID を残す
    ・氏名・住所・メールは扱わない。送るのは画面が作った出品の中身だけ（項目は下の表の分だけ通す） */
-const DIRECT_SKU_RE = /^D-(B[0-9A-Z]{9}|\d{8}|\d{13})-(N|U)-(\d{10})$/;
+/* 8.205 JAN の無いプライズ品（箱の写真で探した品）は NJ＋14桁の番号（JAN・ASIN とぶつからない）。 */
+const DIRECT_SKU_RE = /^D-(B[0-9A-Z]{9}|\d{8}|\d{13}|NJ\d{14})-(N|U)-(\d{10})$/;
 const DIRECT_TTL_MS = 6 * 3600000;    // 確かめてから出品できるまでの時間
 const DIRECT_PICS_MAX = 12;
 const DIRECT_ADDING_MS = 120000;      // 出品の途中で止まった下書きを、やり直せるようにするまでの時間
@@ -16349,7 +16351,7 @@ function directCheck(b) {
   const g = (k) => String(c[k] == null ? "" : c[k]).trim();
   const why = [];
   const sku = String(d.sku || "").trim();
-  if (!DIRECT_SKU_RE.test(sku)) why.push("SKU の形が違います（D-<ASIN か JAN>-<N か U>-<日時10桁>）");
+  if (!DIRECT_SKU_RE.test(sku)) why.push("SKU の形が違います（D-<ASIN か JAN か NJ＋14桁>-<N か U>-<日時10桁>）");
   if (g("CustomLabel") && g("CustomLabel") !== sku) why.push("SKU と CustomLabel が合いません");
   const title = g("*Title");
   if (!title) why.push("英題がありません"); else if (title.length > 80) why.push("英題が80字を超えています（" + title.length + "字）");

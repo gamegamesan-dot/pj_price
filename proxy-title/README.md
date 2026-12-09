@@ -168,3 +168,9 @@ pj_price 側は既定で**10件ずつ**送る。有料プラン（1,000まで）
 英題の生成は作業者の仕事なので、どちらのキーでも同じように使える
 （違うキー・キー無しは今までどおり 401）。`STAFF_KEY` を登録していなければ、
 これまでと同じ（管理者のキーだけ）。登録・変更したら `npx wrangler deploy` が必要。
+
+## 8.205 POST /photo-id（JAN の無いプライズ品を箱の写真から特定）
+
+- 写真（長い辺 1024px ほどの JPEG・base64）を2枚まで受け、Claude（定数 `PHOTO_MODEL`）で読めた内容と英語の項目、eBay の searchByImage（EBAY_US）で似た出品の上位10件を返す
+- キー・CORS は /figure-titles と同じ。新しい秘密の値は無い（`ANTHROPIC_API_KEY`・`EBAY_CLIENT_ID`／`EBAY_CLIENT_SECRET` を使う）
+- 写真のハッシュで KV（TITLE_CACHE）に30日キャッシュ（写真そのものは控えない）
