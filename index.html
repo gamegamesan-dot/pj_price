@@ -1765,6 +1765,9 @@ body.staff #syncOnHandFix{display:none !important}
           <b>一度調べた JAN は7日間調べ直しません</b>。残りが出たら押し直してください。</div>
         <button class="btn" id="csvMwLoad" style="width:100%;margin-top:8px">候補一覧を取り込む</button>
         <button class="btn primary" id="csvMwPush" style="width:100%;margin-top:6px">写真が付いた出品候補を出品リストに入れる</button>
+        <!-- 8.210 ソフトでない周辺機器のカテゴリ（139973 にしない・eBay で探して決める）。 -->
+        <button class="btn" id="csvMwCatFix" style="width:100%;margin-top:6px">周辺機器のカテゴリを決め直す（ソフトでないのにゲームのカテゴリの行）</button>
+        <div class="note2" id="csvMwCatNote" style="margin-top:2px"></div>
         <div class="note2" id="csvMwPushNote" style="margin-top:2px">①の出品候補のうち、<b>写真が付いている行</b>だけを出品リスト（出品CSV）に入れます。入れたあとは、ふだんの流れ（英題生成 → 原産国・カテゴリ → 書き出し）で出せます。<b>無在庫の上限（⚙設定）を守ります。</b></div>
         <div class="note2" id="csvMwListNote" style="margin-top:2px"></div>
         <!-- 6.144：候補一覧は長いので、出品リストへ飛べるようにする -->
@@ -14087,6 +14090,8 @@ function csvIssues(r){
   else if(r.titleEn.length>80)a.push('英題80字超');
   if(!String(r.descHtml||'').trim())a.push('説明文なし');
   if(!r.catFixed&&r.src==='sedori'&&!r.catDone)a.push('カテゴリ未振分');
+  /* 8.210 カテゴリが空（MW の周辺機器で決まっていない）の行は書き出さない。 */
+  if(!String(r.cat||'').trim())a.push('カテゴリを確かめてください'+(r.catPickWhy?('（'+r.catPickWhy+'）'):''));
   if(r.cat==='139973'){ if(!r.specs.gameName)a.push('Game Name なし');
                         if(!r.specs.platform)a.push('Platform なし'); }
   if(r.price&&r.floor&&r.price<r.floor)a.push('売値が最低売値未満');
@@ -19861,6 +19866,16 @@ try{ subDraftLastRender(); }catch(e){}
 $('csvMwLoad').onclick=mwListRun;
 /* 引数なしで呼ぶ（クリックの Event が JAN として渡らないように・6.136）。 */
 $('csvMwPush').onclick=function(){ mwPushRun(); };
+/* 8.210 周辺機器のカテゴリを決め直す（いまの行で、ソフトでないのに 139973・カテゴリが空で待っている行）。 */
+$('csvMwCatFix').onclick=function(){
+  var rows=mwCatFixRows().concat(csvList.filter(function(r){ return r&&String(r.buySource||'')==='mw'&&!String(r.itemId||'').trim()&&!String(r.cat||'')&&r.catPick==='ng'; }));
+  var n=$('csvMwCatNote');
+  if(!rows.length){ n.textContent='決め直す行はありません（ソフトでないのにゲームのカテゴリの行・カテゴリが空の行）。'; return; }
+  rows.forEach(function(r){ r.catPickTried=false; });
+  mwCatPickRun(rows,n);
+};
+/* 8.210 読み込んだときに1回：残っている行（ソフトでないのに 139973・カテゴリが空で待っている行）を直す。 */
+setTimeout(function(){ try{ if(mwCatFixRows().length&&syncUrl()&&syncApiKey())mwCatPickRun(null,$('csvMwCatNote')); }catch(e){} },4000);
 $('syncMwPlan').onclick=function(){ mwDropAct(false); };
 $('syncMwGo').onclick=function(){ mwDropAct(true); };
 $('csvMwAmz').onclick=mwAmzRunGo;
@@ -21089,7 +21104,112 @@ function mwCatOf(r){
      ⚙に登録してあるときだけ使う（登録が無いと列を作れないため）。 */
   var c=MW_KISHU_CAT[String((r||{}).kishu||'').trim().toLowerCase()];
   if(c&&ebCatOf(c))return c;
-  return (mwAmzGenre(r)==='ゲーム')?'139973':'261055';
+  /* 8.210 ゲームの機種でも、ソフトでない品（周辺機器）は 139973 にしない。空にして、pj-sync の /direct/catpick で決める（mwCatPickRun）。 */
+  if(mwAmzGenre(r)==='ゲーム')return (mwSoftOf(r)==='soft')?'139973':'';
+  return '261055';
+}
+/* ===== 8.210（カジの報告・12/10）無在庫（MW）：ソフトでない周辺機器にゲームのカテゴリ（139973）が付く =====
+   MW の機種 NS2H（Switch 2 の周辺機器）で、Amazon の分類が「ゲーム」の品（画面保護フィルム・ケーブル・USB ハブスタンド・充電グリップ・
+   スティックカバー・スタンド・microSD・USB カメラ）に 139973（Video Games）が付き、ゲームとして書き出されていた。
+   ・ソフトかどうかを、商品名・Amazon の分類（大分類・小分類）・MW の機種（末尾が H＝周辺機器）で見分ける（mwSoftOf）
+   ・ソフトでない品は 139973 にせず、カテゴリを空にして「カテゴリを確かめてください」の不備（CSV に入れない）
+     → スマホで出品の自動のカテゴリ（8.206 の POST /direct/catpick：同じ JAN の eBay の出品に多いカテゴリ／eBay の候補の1位）で決める。
+       未登録なら /ebay/cat/add で登録し、どれを登録したかを出す。決まらなければ空のまま（不備）
+       （MW の行は Amazon の分類が粗いので、分類ごとの覚えた対応は使わない・控えない：品ごとに JAN で探す）
+   ・必須の項目：Brand は MW のメーカー（⚙「メーカーごとの原産国」の表の英語の名前・無ければメーカー名）、
+     Type はそのカテゴリの eBay の候補（GET /ebay/cat の vals）から商品名に合うもの。分からなければ空（不備で CSV に入れない）
+   ・出品リストに残っている無在庫の行で、ソフトでないのに 139973 の行も同じ決め方で直す（読み込んだときに1回・ボタンでも） */
+var MW_ACC_RE=/フィルム|保護|ガラス|ケーブル|ハブ|スタンド|グリップ|カバー|ケース|ポーチ|バッグ|収納|microSD|マイクロSD|SDカード|メモリーカード|メモリカード|カメラ|充電|チャージ|アダプタ|アダプター|ドック|コントローラ|ジョイコン|Joy-Con|プロコン|ヘッドセット|ヘッドホン|ヘッドフォン|イヤホン|マイク|バッテリ|ストラップ|キャップ|スキン|ステッカー|マウス|キーボード|USB|HDMI|LAN|周辺機器|アクセサリ|本体|ACアダプ|電源|クリーナー|ホルダー/i;
+var MW_SOFT_RE=/ソフト|ゲームソフト|ダウンロード版|パッケージ版/;
+function mwSoftOf(r){
+  r=r||{};
+  var nm=String(r.mw_name||r.name||r.titleJa||''), rc=String(r.rank_cat||r.mwRankCat||''), rs=String(r.rank_sub_cat||r.mwRankSub||'');
+  var k=String(r.kishu||r.mwKishu||'').trim();
+  if(MW_SOFT_RE.test(rs))return 'soft';                     // Amazon の小分類がソフト
+  if(MW_ACC_RE.test(nm)||MW_ACC_RE.test(rs)||(rc&&!/ゲーム/.test(rc)&&MW_ACC_RE.test(rc)))return 'acc';
+  if(/H$/i.test(k))return 'acc';                            // MW の機種の末尾 H（NS2H など）は周辺機器
+  return 'soft';
+}
+/* 周辺機器の Type：カテゴリの候補（vals.Type）から、商品名の言葉に合うもの。合わなければ ''（推測しない）。 */
+var MW_TYPE_KW=[[/フィルム|保護|ガラス|protector|film/i,/screen protector|protector|film/i],[/ケーブル|cable/i,/cable/i],[/ハブ|hub/i,/hub/i],
+  [/充電|チャージ|charg/i,/charg/i],[/グリップ|grip/i,/grip/i],[/スティック|thumb/i,/thumb|stick|grip|cap/i],[/カバー|キャップ|cover|cap/i,/cover|cap|skin/i],
+  [/スタンド|stand/i,/stand|holder/i],[/microSD|マイクロSD|SDカード|メモリーカード|メモリカード|memory/i,/memory card|sd card|card/i],
+  [/カメラ|camera/i,/camera/i],[/ケース|ポーチ|バッグ|case|pouch|bag/i,/case|pouch|bag/i],[/アダプタ|アダプター|adapter/i,/adapter/i],[/ドック|dock/i,/dock/i],
+  [/ヘッドセット|ヘッドホン|ヘッドフォン|イヤホン|headset|headphone/i,/headset|headphone|earphone/i]];
+function mwTypeOf(r,cat){
+  var vals=csvAspectVals(cat,'Type'); if(!vals.length)return '';
+  var t=String(r.titleJa||'')+' '+String(r.titleEn||''), hit='';
+  MW_TYPE_KW.some(function(x){
+    if(!x[0].test(t))return false;
+    vals.some(function(v){ if(x[1].test(v)){ hit=v; return true; } return false; });
+    return !!hit;
+  });
+  return hit;
+}
+/* Brand と Type を入れる（空のときだけ・手で入れた値は変えない）。 */
+function mwAccSpecFill(r){
+  if(!r||!r.cat||r.cat==='139973')return;
+  var sp=r.specs=r.specs||{};
+  if(!String(sp.brand||'').trim()){
+    try{ csvBrandFill(r); }catch(e){}
+    /* ⚙の表に英語の名前が無ければ、MW のメーカー名（ページ・商品名の【 】→ 在庫CSVの「社」＝メーカー名・8.70）。 */
+    var mk=String(r.mwMaker||'').trim()||String(r.mwSha||'').trim();
+    if(!String(sp.brand||'').trim()&&mk){ sp.brand=mk; sp.brandMaker=true; }
+  }
+  var need=csvCatNeed(r.cat);
+  if(need.indexOf('Brand')>=0&&!String(((sp.aspects||{}).Brand)||'').trim()&&String(sp.brand||'').trim())csvAspectSet(r,'Brand',sp.brand);
+  if(need.indexOf('Type')>=0&&!String(((sp.aspects||{}).Type)||'').trim()){ var ty=mwTypeOf(r,r.cat); if(ty)csvAspectSet(r,'Type',ty); }
+}
+/* カテゴリを決める行：カテゴリが空で待っている MW の行と、ソフトでないのに 139973 の MW の行（まだ出品していない）。 */
+function mwCatFixRows(){
+  return csvList.filter(function(r){
+    if(!r||String(r.buySource||'')!=='mw'||String(r.itemId||'').trim())return false;
+    if(!String(r.cat||'')&&r.catPick!=='ng')return true;
+    if(r.cat==='139973'&&!r.catPickTried&&mwSoftOf(r)==='acc')return true;
+    return false;
+  });
+}
+var mwCatBusy=false;
+/* 1件ずつ /direct/catpick（eBay は読むだけ）→ 未登録なら登録 → 行に入れる。返り：{ ok, ng, reg:[登録したカテゴリ] } */
+function mwCatPickRun(rows,noteEl){
+  rows=(rows||mwCatFixRows()).slice();
+  var res={ ok:0, ng:0, reg:[], n:rows.length };
+  if(!rows.length||mwCatBusy)return Promise.resolve(res);
+  var say=function(t){ if(noteEl)noteEl.innerHTML=t; };
+  if(!syncUrl()||!syncApiKey()){
+    rows.forEach(function(r){ if(r.cat==='139973'||!r.cat){ r.cat=''; r.catPick='wait'; r.catPickWhy='⚙の pj-sync の URL とキーがありません'; } });
+    csvSaveList(); return Promise.resolve(res);
+  }
+  mwCatBusy=true;
+  return rows.reduce(function(chain,r,k){
+    return chain.then(function(){
+      say('周辺機器のカテゴリを eBay で探しています… '+(k+1)+'／'+rows.length);
+      r.catPickTried=true;
+      return dpPost('/direct/catpick',{ jan:String(r.jan||''), cls:{}, q:String(r.titleEn||r.titleJa||'') }).then(function(d){
+        if(!d||d.ok!==true||!d.cat||!d.cat.code||d.cat.code==='139973'){
+          r.cat=''; r.catPick='ng';
+          r.catPickWhy=(d&&d.ok&&d.cat&&d.cat.code==='139973')?'eBay ではゲームソフトのカテゴリでした（ソフトでない品なので、カテゴリを選んでください）'
+            :('自動で決められませんでした：'+String((d&&(d.detail||d.error))||'原因不明'));
+          res.ng++; return;
+        }
+        return dpCatReg(d.cat).then(function(reg){
+          if(reg!==true&&reg!=='new'){ r.cat=''; r.catPick='ng'; r.catPickWhy='カテゴリ '+d.cat.code+' を登録できませんでした・'+reg; res.ng++; return; }
+          if(reg==='new')res.reg.push(dpCatLab(d.cat));
+          r.cat=String(d.cat.code); r.catPick='done'; r.catFixed=true;
+          r.catPickWhy=dpCatPickText(d,reg==='new');
+          mwAccSpecFill(r);
+          try{ csvRecalc(r); }catch(e){}
+          res.ok++;
+        });
+      })['catch'](function(e){ r.cat=''; r.catPick='ng'; r.catPickWhy='pj-sync に届きませんでした（'+String((e&&e.message)||e)+'）'; res.ng++; });
+    });
+  },Promise.resolve()).then(function(){
+    mwCatBusy=false; csvSaveList();
+    say('周辺機器のカテゴリ：決めた <b>'+res.ok+'件</b>'+(res.ng?('・<span style="color:var(--bad)">決められなかった '+res.ng+'件（カテゴリを確かめてください・CSV には入れません）</span>'):'')
+      +(res.reg.length?('<br>新しく登録したカテゴリ：'+res.reg.map(esc).join('／')):''));
+    try{ csvRender(); }catch(e){}
+    return res;
+  });
 }
 /* 8.77 MW の機種（NS・PS5 など）→ Item specifics の Platform。
    表は shared/mwfee.js（KISHU_PLAT）の1か所。決まらない機種は ''。 */
@@ -21142,6 +21262,9 @@ function mwListRow(r,pics,n){
     mwShipDays:+r.ship_days||0, mwShipText:String(r.ship_text||''),
     /* 6.193：海外向け Shopify のタグ（機種）に使う。 */
     mwKishu:String(r.kishu||''),
+    /* 8.210 Amazon の分類（ソフトかどうかの見分けに使う）。カテゴリが空＝周辺機器で、自動で決める（mwCatPickRun）。 */
+    mwRankCat:String(r.rank_cat||''), mwRankSub:String(r.rank_sub_cat||''),
+    catPick:cat?'':'wait', catPickWhy:cat?'':'ソフトでない周辺機器なので、カテゴリを eBay で探します',
     /* 8.194 MW の備考（英語版・アジア版などの版の言葉を見る。会員には出さない）。 */
     mwNote:String(r.note||'').slice(0,200),
     mwStock:+r.stock||0, mwWholesale:+r.wholesale||0,
@@ -21343,6 +21466,8 @@ function mwPushRun(one){
         +'<br>このあと出品CSVタブの<b>「英語タイトル生成」</b>→'
         +'<b>原産国・カテゴリの確認</b>→<b>「CSVを書き出す」</b>で出せます。';
       csvRender();
+      /* 8.210 ソフトでない周辺機器のカテゴリを決める（決まるまでは「カテゴリを確かめてください」で CSV に入れない）。 */
+      if(mwCatFixRows().length){ var cn=$('csvMwCatNote'); mwCatPickRun(null,cn); }
       return;
     }
     var r=todo[i++];
@@ -39866,7 +39991,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v460';   // sw.js の const V と必ず同じ値にする
+var APP_V='v461';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
