@@ -7977,6 +7977,7 @@ function ebCatPull(quiet){
         return { code:String(c.code||''), name:String(c.name||''),
                  ja:String(c.ja||''), path:String(c.path||''),
                  need:c.need||[], opt:c.opt||[],
+                 vals:(c.vals&&typeof c.vals==='object')?c.vals:{},     // 8.209 必須の項目の eBay の候補
                  tpl:String(c.tpl||''), seed:!!c.seed };
       });
       ebCatLsSave();
@@ -8456,9 +8457,29 @@ function csvAspectFallback(r,name){
 // 項目1つぶんの値（specs.aspects → 既にある値）
 function csvAspectVal(r,name){
   var sp=r.specs||{}, av=sp.aspects||{};
+  /* 8.209 スマホで出品の Item specifics の欄で入れた値（dpSpec）も見る（eBay に送る値 dpCols と同じものを確かめる）。
+     欄にキーがあれば、その値（空なら空）。 */
+  var ds=r.dpSpec;
+  if(ds){
+    var dk=('*C:'+name) in ds?('*C:'+name):(('C:'+name) in ds?('C:'+name):'');
+    if(dk)return String(ds[dk]||'').trim();
+  }
   var v=av[name];
   if(v!==undefined&&String(v).trim())return String(v).trim();
   return String(csvAspectFallback(r,name)||'').trim();
+}
+/* 8.209 Item specifics の値を入れる（出品CSVタブの「このカテゴリの必須の項目」とスマホで出品の欄で同じ値にする）。
+   specs.aspects と、スマホで出品の欄の値（dpSpec の *C:名前／C:名前）の両方に入れる。 */
+function csvAspectSet(r,name,val){
+  if(!r||!name)return;
+  var v=String(val||'').trim();
+  r.specs=r.specs||{}; r.specs.aspects=r.specs.aspects||{};
+  r.specs.aspects[name]=v;
+  if(r.dpSpec)['*C:'+name,'C:'+name].forEach(function(k){ if(k in r.dpSpec)r.dpSpec[k]=v; });
+}
+/* 8.209 必須の項目の eBay の候補（⚙のカテゴリの一覧 GET /ebay/cat の vals）。 */
+function csvAspectVals(cat,name){
+  try{ var c=ebCatOf(cat); var v=c&&c.vals&&c.vals[name]; return Array.isArray(v)?v:[]; }catch(e){ return []; }
 }
 /* 必須なのに空の項目。ここが空の行は書き出さない（eBay 側で弾かれるため）。 */
 function csvNeedMiss(r){
@@ -11595,20 +11616,33 @@ function dpEditRender(){
     +'<option value="slow"'+(r.fastShip?'':' selected')+'>通常（'+esc(csvShipSlow())+'）</option>'
     +'<option value="fast"'+(r.fastShip?' selected':'')+'>即発送（'+esc(csvShipFast())+'）</option></select></div>';
   var keys=Object.keys(o).filter(function(k){ return /^\*?C:/.test(k); });
+  /* 8.209 必須の項目を上に並べる（並びはそのまま）。必須が空のときは開いて出す。開いたら描き直しても開いたまま。 */
+  keys=keys.filter(function(k){ return k.charAt(0)==='*'; }).concat(keys.filter(function(k){ return k.charAt(0)!=='*'; }));
+  var needMiss=keys.some(function(k){ return k.charAt(0)==='*'&&!String(o[k]||'').trim(); });
   if(keys.length){
     var nAuto=keys.filter(function(k){ return !!gspecAutoOf(r,k.replace(/^\*?C:/,'')); }).length;
-    h+='<details class="exp" style="margin-top:6px"><summary>Item specifics（'+keys.length+'項目'+(nAuto?('・JAN から自動 '+nAuto):'')+'）</summary>';
+    var spOpen=!done&&(needMiss||dp.specOpen===r.id);
+    h+='<details class="exp" id="dpSpecBox" style="margin-top:6px"'+(spOpen?' open':'')+'><summary>Item specifics（'+keys.length+'項目'+(nAuto?('・JAN から自動 '+nAuto):'')+(needMiss?'・<b style="color:var(--bad)">必須が空</b>':'')+'）</summary>';
     keys.forEach(function(k,i){
       var need=k.charAt(0)==='*', nm=k.replace(/^\*?C:/,'');
       var pnote=(/^(Compatible )?Platform$/.test(nm)&&r.platSrc)?(' <span class="note2" style="margin:0;font-size:11px">（'+({ amazon_attr:'Amazon の商品情報から', amazon_browse:'Amazon の分類から', amazon_name:'Amazon の商品名から', manual:'手で選んだ値' }[r.platSrc]||'')+'）</span>'):'';
       pnote+=gspecTag(r,nm);                 // 8.193 JAN から自動で入れた値
+      /* 8.209 必須の項目は eBay の候補から選べる（手入力もできる）。 */
+      var cands=need?csvAspectVals(r.cat,nm):[];
       h+='<div class="rowv"><label for="dpSp'+i+'">'+esc(nm)+(need?' <b style="color:var(--bad)">必須</b>':'')+pnote+'</label>'
-        +'<input type="text" id="dpSp'+i+'" data-dpspec="'+esc(k)+'" maxlength="65" value="'+esc(String(o[k]||''))+'"'+dis+'></div>';
+        +'<input type="text" id="dpSp'+i+'" data-dpspec="'+esc(k)+'" data-dpspecnm="'+esc(nm)+'" maxlength="65" value="'+esc(String(o[k]||''))+'"'+(cands.length?(' list="dpSpL'+i+'"'):'')+dis+'>'
+        +(cands.length?('<datalist id="dpSpL'+i+'">'+cands.map(function(v){ return '<option value="'+esc(v)+'">'; }).join('')+'</datalist>'
+          +'<div class="note2" style="margin:2px 0 0;font-size:11px">eBay の候補：'+cands.slice(0,8).map(function(v){ return '<button type="button" class="btn" data-dpspecpick="'+esc(v)+'" data-dpspecfor="dpSp'+i+'" style="padding:2px 6px;margin:1px;font-size:11.5px;min-height:0">'+esc(v)+'</button>'; }).join('')
+          +(cands.length>8?('（ほか '+(cands.length-8)+'・欄をタップで一覧）'):'')+'</div>'):'')
+        +'</div>';
     });
     h+='</details>';
   }
   var IS=dpIssuesOf(r,o), iss=IS.iss, platBtns=IS.platBtns;
-  if(iss.length)h+='<div class="warn" style="margin-top:6px">⚠ '+iss.map(esc).join('<br>⚠ ')+platBtns+'</div>';
+  /* 8.209 「必須の項目「Type」が空」は押すとその欄へ（Item specifics を開いて入力できるように）。 */
+  var issHtml=function(x){ var m=/^必須の項目「(.+)」が空$/.exec(x);
+    return m?('<a href="#" data-dpneed="'+esc(m[1])+'" style="color:inherit;text-decoration:underline">'+esc(x)+'（押すと入れる欄へ）</a>'):esc(x); };
+  if(iss.length)h+='<div class="warn" style="margin-top:6px">⚠ '+iss.map(issHtml).join('<br>⚠ ')+platBtns+'</div>';
   else if(platBtns)h+='<div style="margin-top:6px">'+platBtns+'</div>';
   if(done&&auc)h+='<div class="note2" style="margin-top:6px">この品はオークションで出品しました（ItemID <b>'+esc(done)+'</b>・'+esc(dpAucBadgeText(r))+'）。'
     +'終わったら出品リストに「落札」か「終了・未落札」と出ます（再出品は手で）。</div>';
@@ -11652,14 +11686,37 @@ function dpEditRender(){
     dpChanged(); csvSaveList(); dpEditRender();
   });
   $('dpShip').addEventListener('change',function(){ r.fastShip=(this.value==='fast'); dpChanged(); csvSaveList(); });
+  /* 8.209 開いた・閉じたを覚える（描き直しても開いたまま）。 */
+  if($('dpSpecBox'))$('dpSpecBox').addEventListener('toggle',function(){ dp.specOpen=this.open?r.id:''; });
+  [].slice.call(el.querySelectorAll('[data-dpneed]')).forEach(function(a){
+    a.onclick=function(){ dpSpecFocus(this.getAttribute('data-dpneed')); return false; };
+  });
+  [].slice.call(el.querySelectorAll('[data-dpspecpick]')).forEach(function(b){
+    b.onclick=function(){ var inp=$(this.getAttribute('data-dpspecfor')); if(!inp)return false;
+      inp.value=this.getAttribute('data-dpspecpick'); inp.dispatchEvent(new Event('change')); return false; };
+  });
   [].slice.call(el.querySelectorAll('[data-dpspec]')).forEach(function(inp){
     inp.addEventListener('change',function(){
-      var k=this.getAttribute('data-dpspec');
+      var k=this.getAttribute('data-dpspec'), nm=k.replace(/^\*?C:/,'');
       r.dpSpec=r.dpSpec||{}; r.dpSpec[k]=String(this.value||'').trim();
-      gspecManual(r,k.replace(/^\*?C:/,''),this.value);   // 8.193 Publisher などは行の値も直し、自動の印を外す
+      /* 8.209 登録したカテゴリの項目なら、出品CSVタブの「このカテゴリの必須の項目」（specs.aspects）にも同じ値を入れる。 */
+      var cc=csvCatOf(r.cat);
+      if(cc&&((cc.need||[]).indexOf(nm)>=0||(cc.opt||[]).indexOf(nm)>=0))csvAspectSet(r,nm,this.value);
+      gspecManual(r,nm,this.value);   // 8.193 Publisher などは行の値も直し、自動の印を外す
       dpChanged(); csvSaveList(); dpEditRender();
     });
   });
+}
+/* 8.209 Item specifics の欄を開いて、その項目へ動いて入力できるようにする。 */
+function dpSpecFocus(name){
+  var box=$('dpSpecBox'); if(!box)return false;
+  var r=dpRow(); if(r)dp.specOpen=r.id;
+  box.open=true;
+  var inp=[].slice.call(box.querySelectorAll('[data-dpspecnm]')).filter(function(x){ return x.getAttribute('data-dpspecnm')===name; })[0];
+  if(!inp)return false;
+  try{ inp.scrollIntoView({ block:'center' }); }catch(e){}
+  try{ inp.focus(); }catch(e){}
+  return true;
 }
 /* ===== 8.190（カジの依頼）1品ごとの確認をやめる =====
    ・「出品待ちに入れる」：eBay には送らず（Verify しない）、画面の中だけで確かめて、そのまま ⑤ 出品待ちに入れる
@@ -16219,10 +16276,9 @@ $('csvList').addEventListener('input',function(e){
   var ak=t.getAttribute('data-aspk');
   if(ak){
     var ra=csvRowById(t.getAttribute('data-aspid')); if(!ra)return;
-    ra.specs=ra.specs||{};
-    ra.specs.aspects=ra.specs.aspects||{};
-    ra.specs.aspects[ak]=t.value.trim();
+    csvAspectSet(ra,ak,t.value);           // 8.209 スマホで出品の欄の値もそろえる
     csvSaveList();
+    try{ if(dp&&dp.rowId===ra.id)dpEditRender(); }catch(e){}
     return;
   }
   var fk=t.getAttribute('data-figk');
@@ -39735,7 +39791,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v459';   // sw.js の const V と必ず同じ値にする
+var APP_V='v460';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
