@@ -14090,6 +14090,8 @@ function csvIssues(r){
   else if(r.titleEn.length>80)a.push('英題80字超');
   if(!String(r.descHtml||'').trim())a.push('説明文なし');
   if(!r.catFixed&&r.src==='sedori'&&!r.catDone)a.push('カテゴリ未振分');
+  /* 8.211 MW の社のコードが Brand・英題・出品文に入っていたら書き出さない。 */
+  var mwc=mwCodeIssue(r); if(mwc)a.push(mwc);
   /* 8.210 カテゴリが空（MW の周辺機器で決まっていない）の行は書き出さない。 */
   if(!String(r.cat||'').trim())a.push('カテゴリを確かめてください'+(r.catPickWhy?('（'+r.catPickWhy+'）'):''));
   if(r.cat==='139973'){ if(!r.specs.gameName)a.push('Game Name なし');
@@ -19870,12 +19872,15 @@ $('csvMwPush').onclick=function(){ mwPushRun(); };
 $('csvMwCatFix').onclick=function(){
   var rows=mwCatFixRows().concat(csvList.filter(function(r){ return r&&String(r.buySource||'')==='mw'&&!String(r.itemId||'').trim()&&!String(r.cat||'')&&r.catPick==='ng'; }));
   var n=$('csvMwCatNote');
-  if(!rows.length){ n.textContent='決め直す行はありません（ソフトでないのにゲームのカテゴリの行・カテゴリが空の行）。'; return; }
+  var sf=mwSpecFixRun();                           // 8.211 カテゴリが入っている行の Brand・Type
+  if(!rows.length){ n.textContent='決め直す行はありません（ソフトでないのにゲームのカテゴリの行・カテゴリが空の行）。'+(sf?('　Brand・Type を '+sf+'件に入れました。'):''); try{ csvRender(); }catch(e){} return; }
   rows.forEach(function(r){ r.catPickTried=false; });
   mwCatPickRun(rows,n);
 };
 /* 8.210 読み込んだときに1回：残っている行（ソフトでないのに 139973・カテゴリが空で待っている行）を直す。 */
-setTimeout(function(){ try{ if(mwCatFixRows().length&&syncUrl()&&syncApiKey())mwCatPickRun(null,$('csvMwCatNote')); }catch(e){} },4000);
+setTimeout(function(){
+  try{ mwSpecFixRun(); }catch(e){}                 // 8.211 記号の Brand を空に戻す・Brand・Type が空の行に入れる
+  try{ if(mwCatFixRows().length&&syncUrl()&&syncApiKey())mwCatPickRun(null,$('csvMwCatNote')); }catch(e){} },4000);
 $('syncMwPlan').onclick=function(){ mwDropAct(false); };
 $('syncMwGo').onclick=function(){ mwDropAct(true); };
 $('csvMwAmz').onclick=mwAmzRunGo;
@@ -21146,18 +21151,54 @@ function mwTypeOf(r,cat){
   });
   return hit;
 }
+/* ===== 8.211（カジの報告・12/11）Brand に MW の社のコード（N049・M200 など）が入った =====
+   8.210 で Brand の最後の手として r.mwSha（在庫CSVの「社」）を使っていたが、これはメーカー名ではなく MW の売主のコード
+   （N049・M200・MC02・Co114・ST00・Co52 など・8.74 の注のとおり）。eBay の Item specifics に MW のコードが出てしまう。
+   ・Brand に使うのは ⚙「メーカーごとの原産国」の英語の名前・MW の商品ページのメーカー名（mwMaker・商品名の【 】）だけ。社は使わない
+   ・英字と数字だけの記号（MW_CODE_RE）は、どこから来ても Brand に入れない。分からなければ空（不備）
+   ・すでに行に入っている記号の Brand は、読み込んだときに空に戻す（mwBrandCodeClean）
+   ・書き出しの前（csvIssues）にも、Brand の記号と、英題・出品文に行の社のコードが無いかを見て、あれば不備 */
+var MW_CODE_RE=/^[A-Za-z]{1,3}\d{2,4}$/;
+function mwBrandOk(v){ v=String(v||'').trim(); return !!v&&!MW_CODE_RE.test(v); }
+function mwBrandCodeClean(){
+  var n=0;
+  csvList.forEach(function(r){
+    if(!r||String(r.buySource||'')!=='mw'||String(r.itemId||'').trim())return;
+    var sp=r.specs||{};
+    if(String(sp.brand||'').trim()&&!mwBrandOk(sp.brand)){ sp.brand=''; sp.brandMaker=false; n++; }
+    if(sp.aspects&&String(sp.aspects.Brand||'').trim()&&!mwBrandOk(sp.aspects.Brand)){ sp.aspects.Brand=''; n++; }
+  });
+  if(n)csvSaveList();
+  return n;
+}
+/* 書き出しの前の確かめ：MW の社のコードが Brand・英題・出品文に入っていないか。返り：不備の文（無ければ ''）。 */
+function mwCodeIssue(r){
+  if(!r||String(r.buySource||'')!=='mw'||String(r.itemId||'').trim())return '';   // 出品済みの行は触らない（新しく書き出す行だけ）
+  var sp=r.specs||{}, b=[String(sp.brand||'').trim(),String(((sp.aspects||{}).Brand)||'').trim()].filter(Boolean);
+  if(b.some(function(v){ return !mwBrandOk(v); }))return 'Brand に MW のコードが入っています（メーカー名を入れるか空にしてください）';
+  var code=String(r.mwSha||'').trim();
+  if(code&&MW_CODE_RE.test(code)){
+    var re=new RegExp('(^|[^A-Za-z0-9])'+code.replace(/[^A-Za-z0-9]/g,'')+'([^A-Za-z0-9]|$)');
+    if(re.test(String(r.titleEn||'')))return '英題に MW のコードが入っています';
+    if(re.test(String(r.descHtml||'').replace(/<[^>]*>/g,' ')))return '出品文に MW のコードが入っています';
+  }
+  return '';
+}
 /* Brand と Type を入れる（空のときだけ・手で入れた値は変えない）。 */
 function mwAccSpecFill(r){
   if(!r||!r.cat||r.cat==='139973')return;
   var sp=r.specs=r.specs||{};
-  if(!String(sp.brand||'').trim()){
+  if(!mwBrandOk(sp.brand)){
+    sp.brand='';
     try{ csvBrandFill(r); }catch(e){}
-    /* ⚙の表に英語の名前が無ければ、MW のメーカー名（ページ・商品名の【 】→ 在庫CSVの「社」＝メーカー名・8.70）。 */
-    var mk=String(r.mwMaker||'').trim()||String(r.mwSha||'').trim();
-    if(!String(sp.brand||'').trim()&&mk){ sp.brand=mk; sp.brandMaker=true; }
+    if(!mwBrandOk(sp.brand))sp.brand='';
+    /* ⚙の表に英語の名前が無ければ、MW の商品ページのメーカー名（mwMaker・商品名の【 】）。在庫CSVの「社」（売主のコード）は使わない。 */
+    var mk=String(csvMakerOf(r)||'').trim();
+    if(!sp.brand&&mwBrandOk(mk)){ sp.brand=mk; sp.brandMaker=true; }
   }
   var need=csvCatNeed(r.cat);
-  if(need.indexOf('Brand')>=0&&!String(((sp.aspects||{}).Brand)||'').trim()&&String(sp.brand||'').trim())csvAspectSet(r,'Brand',sp.brand);
+  if(sp.aspects&&!mwBrandOk(sp.aspects.Brand))sp.aspects.Brand='';
+  if(need.indexOf('Brand')>=0&&!String(((sp.aspects||{}).Brand)||'').trim()&&mwBrandOk(sp.brand))csvAspectSet(r,'Brand',sp.brand);
   if(need.indexOf('Type')>=0&&!String(((sp.aspects||{}).Type)||'').trim()){ var ty=mwTypeOf(r,r.cat); if(ty)csvAspectSet(r,'Type',ty); }
 }
 /* カテゴリを決める行：カテゴリが空で待っている MW の行と、ソフトでないのに 139973 の MW の行（まだ出品していない）。 */
@@ -21168,6 +21209,27 @@ function mwCatFixRows(){
     if(r.cat==='139973'&&!r.catPickTried&&mwSoftOf(r)==='acc')return true;
     return false;
   });
+}
+/* 8.211 カテゴリは入っているが、必須の Brand・Type が空の MW の行（手でカテゴリを直した周辺機器など）。 */
+function mwSpecFixRows(){
+  return csvList.filter(function(r){
+    if(!r||String(r.buySource||'')!=='mw'||String(r.itemId||'').trim())return false;
+    var c=String(r.cat||''); if(!c||c==='139973')return false;
+    var need=csvCatNeed(c); if(!need.length)return false;
+    return ['Brand','Type'].some(function(n){ return need.indexOf(n)>=0&&!csvAspectVal(r,n); });
+  });
+}
+/* 8.211 読み込んだとき・「周辺機器のカテゴリを決め直す」：記号の Brand を空に戻し、Brand・Type が空の行に入れる。返り：入れた行の数。 */
+function mwSpecFixRun(){
+  mwBrandCodeClean();
+  var n=0;
+  mwSpecFixRows().forEach(function(r){
+    var before=JSON.stringify(((r.specs||{}).aspects)||{})+String((r.specs||{}).brand||'');
+    mwAccSpecFill(r);
+    if(JSON.stringify(((r.specs||{}).aspects)||{})+String((r.specs||{}).brand||'')!==before)n++;
+  });
+  if(n)csvSaveList();
+  return n;
 }
 var mwCatBusy=false;
 /* 1件ずつ /direct/catpick（eBay は読むだけ）→ 未登録なら登録 → 行に入れる。返り：{ ok, ng, reg:[登録したカテゴリ] } */
@@ -21186,6 +21248,11 @@ function mwCatPickRun(rows,noteEl){
       say('周辺機器のカテゴリを eBay で探しています… '+(k+1)+'／'+rows.length);
       r.catPickTried=true;
       return dpPost('/direct/catpick',{ jan:String(r.jan||''), cls:{}, q:String(r.titleEn||r.titleJa||'') }).then(function(d){
+        /* 8.211 答えが 139973（ソフトのカテゴリ）なら、eBay の候補（getCategorySuggestions）のうち 139973 以外のいちばん上を使う。 */
+        if(d&&d.ok===true&&d.cat&&d.cat.code==='139973'){
+          var alt=(d.sugg||[]).filter(function(x){ return x&&/^\d{2,9}$/.test(String(x.code||''))&&String(x.code)!=='139973'; })[0];
+          if(alt)d={ ok:true, how:'sugg_alt', cat:{ code:String(alt.code), name:String(alt.name||''), path:String(alt.path||'') }, others:[] };
+        }
         if(!d||d.ok!==true||!d.cat||!d.cat.code||d.cat.code==='139973'){
           r.cat=''; r.catPick='ng';
           r.catPickWhy=(d&&d.ok&&d.cat&&d.cat.code==='139973')?'eBay ではゲームソフトのカテゴリでした（ソフトでない品なので、カテゴリを選んでください）'
@@ -21196,7 +21263,8 @@ function mwCatPickRun(rows,noteEl){
           if(reg!==true&&reg!=='new'){ r.cat=''; r.catPick='ng'; r.catPickWhy='カテゴリ '+d.cat.code+' を登録できませんでした・'+reg; res.ng++; return; }
           if(reg==='new')res.reg.push(dpCatLab(d.cat));
           r.cat=String(d.cat.code); r.catPick='done'; r.catFixed=true;
-          r.catPickWhy=dpCatPickText(d,reg==='new');
+          r.catPickWhy=(d.how==='sugg_alt')?('eBay ではゲームソフトのカテゴリが多かったので、eBay の候補のうちゲームソフト以外のいちばん上『'+dpCatLab(d.cat)+'』にしました'+(reg==='new'?'（自動で登録）':''))
+            :dpCatPickText(d,reg==='new');
           mwAccSpecFill(r);
           try{ csvRecalc(r); }catch(e){}
           res.ok++;
@@ -39991,7 +40059,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v461';   // sw.js の const V と必ず同じ値にする
+var APP_V='v462';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

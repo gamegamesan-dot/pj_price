@@ -47,7 +47,8 @@ await p.evaluate(()=>{
 });
 await p.evaluate(()=>ebCatPull(true));
 /* MW の候補の行（mwListRow で出品リストの行にする）。 */
-const mk=(jan,kishu,name,o)=>Object.assign({ jan, kishu, name, mw_name:name, sha:'HORI', rank_cat:'ゲーム', rank_sub_cat:'' },o||{});
+/* 社（sha）は MW の売主のコード（Brand には使わない・8.211）。メーカー名は MW の商品ページから読んだ名前（mwMakerSet）。 */
+const mk=(jan,kishu,name,o)=>Object.assign({ jan, kishu, name, mw_name:name, sha:'N049', rank_cat:'ゲーム', rank_sub_cat:'' },o||{});
 const ROWS=[
   mk('4900000000101','NS2H','Nintendo Switch 2用 液晶保護フィルム 高透明'),
   mk('4900000000102','NS2H','Switch 2 USB Type-C ケーブル 1.5m'),
@@ -70,7 +71,7 @@ console.log('=== ① ソフトかどうかを見分ける ===');
 
 console.log('=== ② 出品リストに入れる → 自動でカテゴリを決めて登録・Brand・Type ===');
 {
-  await p.evaluate((ROWS)=>{ ROWS.forEach((r,i)=>csvList.push(mwListRow(r,[{ url:'https://img.example/i/'+r.jan+'.jpg', w:1000, h:1000 }],i))); csvSaveList(); },ROWS);
+  await p.evaluate((ROWS)=>{ ROWS.forEach((r)=>mwMakerSet(r.jan,'HORI')); ROWS.forEach((r,i)=>csvList.push(mwListRow(r,[{ url:'https://img.example/i/'+r.jan+'.jpg', w:1000, h:1000 }],i))); csvSaveList(); },ROWS);
   const pre=await p.evaluate(()=>csvList.map((r)=>({ cat:r.cat, iss:csvIssues(r).filter((x)=>/カテゴリ/.test(x)) })));
   ok(pre.slice(0,7).every((x)=>x.cat===''&&x.iss.length===1&&/カテゴリを確かめてください/.test(x.iss[0])),'★★決まるまではカテゴリが空・「カテゴリを確かめてください」の不備');
   await p.evaluate(()=>mwCatPickRun(null,$('csvMwCatNote')));
