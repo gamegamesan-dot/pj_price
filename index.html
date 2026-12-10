@@ -3361,6 +3361,10 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" id="dpBgEngNote" style="margin-top:0"></div>
       <div class="note2" style="margin-top:0">「Photoroom（有料）」にすると、写真を pj-sync 経由で Photoroom の背景除去 API に送り、背景を透明にした写真を同じ白い正方形（1600px）にそろえます。<b>API キーはスマホに置かず、pj-sync の秘密の値（PHOTOROOM_API_KEY）に置きます</b>。キーが登録されていないときは「端末で」に戻します。「メイン（1枚目）だけ」を入にすると1枚目だけ Photoroom で、2枚目からは端末で加工します（切のときは全部 Photoroom）。「明るさと白の補正だけ」は Photoroom を使いません。今月使った枚数（日本時間）をここと加工の欄に出します。</div>
       <div class="note2" style="margin-top:0">入にすると「スマホで出品」に「📸 写真を撮る（背景を白に）」が出ます。撮った写真ごとに、スマホの中で背景を切り抜いて白にし（外へは送りません）、商品の周りに少し余白を残した正方形（1600px）にそろえます。加工前と加工後を並べて、1枚ずつ「加工後を使う／元の写真を使う」を選べます。元の写真も画像サーバーに残します（中古品の状態の確認用）。切のあいだは今までどおりです。</div>
+      <!-- 8.206 カテゴリが決まらない品を自動で決めたときの、Amazon の分類 → eBay カテゴリの対応（pj-sync に控える）。 -->
+      <div class="rowv" style="margin-top:6px"><label>カテゴリの自動の対応</label><button type="button" class="btn sm" id="dpCatMapLoad">一覧を見る</button></div>
+      <div class="note2" id="dpCatMapList" style="margin-top:0"></div>
+      <div class="note2" style="margin-top:0">「スマホで出品」でカテゴリが決まらない品（ゲーム・フィギュアなどの決まりに当てはまらない品）は、eBay の同じ商品の出品に多いカテゴリ（無ければ eBay の候補の1位）を自動で選び、未登録なら登録します。決めたカテゴリは Amazon の分類（商品タイプ＋分類）ごとに pj-sync に控え、次から同じ分類の品は eBay を呼ばずにそれにします。手で選び直すと控えも直します。ここで一覧を見て消せます。</div>
       <div class="note2" style="margin-top:0">入にすると eBay タブ（有在庫）に「スマホで出品」が出ます（管理者だけ）。JAN を撮って、仕入れ値と写真を入れ、確かめてから eBay に API で出品します。せどりすとの取り込みと CSV はそのまま使えます。</div>
       </div>
     </details>
@@ -10281,6 +10285,7 @@ function dpLoad(){
   $('dpTen').value=String(o.ten||''); dp.title=(o.title&&typeof o.title==='object')?o.title:null;
   dp.lookedJan=String(o.lookedJan||'');
   dp.catNote=(o.catNote&&typeof o.catNote==='object')?o.catNote:null; dp.catManualJan=String(o.catManualJan||'');
+  if(dp.catNote&&dp.catNote.busy){ dp.catNote.busy=false; dp.catNote.bad=true; dp.catNote.none=true; dp.catNote.why='カテゴリを探している途中で閉じました。カテゴリを選んでください'; }   // 8.206
   dp.noJan=(o.noJan&&typeof o.noJan==='object'&&DP_NJ_RE.test(String(o.noJan.key||''))&&!dp.jan)?o.noJan:null;   // 8.205
   dpTenShow();
   dpCatOpts(String(o.cat||''));
@@ -10306,13 +10311,19 @@ function dpCatOpts(keep){
   var sel=$('dpCat'); if(!sel)return;
   var cur=keep||sel.value||'', h='';
   function add(v,t){ h+='<option value="'+esc(v)+'">'+esc(t)+'</option>'; }
+  /* 8.206 カテゴリが決まらない品（③）は空のまま止める（ゲームの 139973 を残さない）。 */
+  add('','（カテゴリを選んでください）');
   add('139973',CSV_CAT['139973']+'（139973）');
   add('261055',CSV_CAT['261055']+'（261055）');
   add('261068',CSV_CAT['261068']+'（261068）');
   try{ csvCustomCats().forEach(function(c){ add(c.id,c.name+'（'+c.id+'）'); }); }catch(e){}
   sel.innerHTML=h;
   if(cur)sel.value=cur;
-  if(!sel.value)sel.value='139973';
+  if(!sel.value&&!dpCatNone())sel.value='139973';
+}
+/* 8.206 いまの品のカテゴリを空にしてある（③・自動で探している）か。 */
+function dpCatNone(){
+  try{ var n=dp&&dp.catNote; return !!(n&&n.none&&n.jan===dp.jan); }catch(e){ return false; }
 }
 /* ===== 8.187（カジの報告）カテゴリの初期値を Amazon の商品の分類から選ぶ =====
    ねんどろいど（B0H68HLR6J）が、前の品のゲームのカテゴリ（139973）のまま出そうになり「Platform なし」が出た。
@@ -10360,12 +10371,131 @@ function dpCatGuess(L,name){
   if(kind==='hard')return { cat:'', kind:kind, why:why('ゲーム機の本体と見ました。カテゴリを確かめてください') };
   return { cat:'', kind:'', why:(src?why('カテゴリを決められませんでした'):'Amazon の分類が取れませんでした')+'。カテゴリを確かめてください' };
 }
-/* 引いたときにカテゴリの初期値を当てる（手で選び直した品は変えない）。 */
+/* 引いたときにカテゴリの初期値を当てる（手で選び直した品は変えない）。
+   8.206 決まらない（cat が空）ときは pj-sync の /direct/catpick で自動で決めて、未登録なら登録して選ぶ。返りは Promise。 */
 function dpCatAuto(L,jan){
   var g=dpCatGuess(L,$('dpName').value), sel=$('dpCat');
-  dp.catNote={ jan:jan, why:g.why, bad:!g.cat, cat:g.cat };
-  if(g.cat&&dp.catManualJan!==jan&&sel&&sel.value!==g.cat){ sel.value=g.cat; dp.catNote.set=true; }
+  var key=dpCatKey((L&&L.cls)||{});
+  dp.catNote={ jan:jan, why:g.why, bad:!g.cat, cat:g.cat, key:key, kind:g.kind||'', rule:!!g.cat };
+  if(g.cat||dp.catManualJan===jan){
+    if(g.cat&&dp.catManualJan!==jan&&sel&&sel.value!==g.cat){ sel.value=g.cat; dp.catNote.set=true; }
+    dpCatNoteShow(); return Promise.resolve(g);
+  }
+  return dpCatPick(L,jan,g);
+}
+/* 8.206 Amazon の分類の鍵（pj-sync の directCatKey と同じ：商品タイプ｜ブラウズの分類）。 */
+function dpCatKey(c){
+  c=c||{};
+  var pt=String(c.ptype||'').toUpperCase().replace(/[^A-Z0-9_]/g,'').slice(0,60);
+  var br=String(c.browse||'').replace(/[\r\n|]+/g,' ').replace(/\s+/g,' ').trim().slice(0,80);
+  return (pt||br)?(pt+'|'+br):'';
+}
+/* ===== 8.206（カジの依頼・12/10）カテゴリが決まらない品を、自動で決めて登録する =====
+   仮面ライダーギーツ モンスターレイズバックル（Amazon の分類「おもちゃ ＞ ベルト・なりきりアイテム（SPINNING_TOY_TOP）」）が
+   「カテゴリを確かめてください」のまま、前の品のカテゴリ（ゲーム 139973）が残っていた。
+   ・dpCatGuess で決まらない品だけ pj-sync の POST /direct/catpick を呼ぶ（決まる品＝ゲーム・フィギュアなどは今までどおり・呼ばない）
+       0) 覚えた対応（Amazon の分類 → eBay カテゴリ）があれば eBay を呼ばずにそれ
+       ① 同じ JAN の eBay の出品にいちばん多いカテゴリ ② 英題（無ければ商品名）の getCategorySuggestions の1位
+   ・選んだカテゴリが未登録なら、確かめずに /ebay/cat/add で登録（必須の Item specifics も取る）→ 選択肢に足して選ぶ
+   ・決まらない・pj-sync に届かない（③）ときは、カテゴリを空の「（カテゴリを選んでください）」にして「作る」と出品を止める
+   ・手で選び直したら、その分類の対応を pj-sync で直す（/direct/catmap/set）。⚙で一覧を見て消せる */
+function dpCatLab(c){ c=c||{}; return String(c.path||c.name||'').trim()+'（'+String(c.code||'')+'）'; }
+function dpCatPickText(r,reg){
+  var lab='『'+dpCatLab(r.cat)+'』';
+  var t;
+  if(r.how==='map')t='同じ Amazon の分類で前に決めたカテゴリ'+lab+'にしました'+(r.src==='manual'?'（手で選び直した対応）':'')+'（eBay は呼んでいません）';
+  else if(r.how==='sugg')t='eBay の候補の1位のカテゴリ'+lab+'にしました';
+  else t='eBay の同じ商品の出品 '+(+r.n||0)+' 件のうち '+(+r.m||0)+' 件のカテゴリ'+lab+'にしました'+(r.how==='both'?'（eBay の候補の1位とも同じ）':'');
+  return t+(reg?'（自動で登録）':'');
+}
+function dpCatOthersText(r){
+  var a=((r&&r.others)||[]).map(function(o){ return dpCatLab(o)+(+o.m>0?(' '+o.m+'件'):''); });
+  return a.length?('ほかの候補：'+a.join('／')):'';
+}
+/* 未登録のカテゴリを pj-sync に登録する（8.205 の写真で探すと同じ）。返り：true か理由の文字列。 */
+function dpCatReg(c){
+  if(!c||!c.code)return Promise.resolve('カテゴリがありません');
+  if(dpHasCat(c.code)||ebCatKnown(c.code))return Promise.resolve(true);
+  return dpPost('/ebay/cat/add',{ code:c.code, name:c.name||'', path:c.path||'', ja:'', tpl:'261055' })
+    .then(function(d){
+      if(!d||d.ok!==true)return ebCatWhy(d);
+      return ebCatPull(true).then(function(){ return 'new'; });
+    })['catch'](function(e){ return ebCatWhy(null,e); });
+}
+function dpCatPick(L,jan,g){
+  var sel=$('dpCat');
+  var n=dp.catNote;
+  /* 探しているあいだも、前の品のカテゴリ（ゲームなど）を残さない。 */
+  n.none=true; n.busy=true; n.why='カテゴリを eBay で探しています…'; n.bad=false;
+  if(sel)sel.value='';
   dpCatNoteShow();
+  function fail(why){
+    if(jan!==dp.jan||dp.catNote!==n)return g;
+    n.busy=false; n.none=true; n.bad=true; n.cat='';
+    n.why=g.why+(why?('（自動で探せませんでした：'+why+'）'):'');
+    if(sel&&dp.catManualJan!==jan)sel.value='';
+    dpCatNoteShow(); dpSave();
+    return g;
+  }
+  if(!syncUrl()||!syncApiKey())return Promise.resolve(fail('⚙の pj-sync の URL とキーがありません'));
+  var q=String(L&&L.name||$('dpName').value||'').trim();
+  try{ var ten=String($('dpTen').value||'').trim(); if(ten&&dp.title&&dp.title.jan===jan)q=ten; }catch(e){}
+  return dpPost('/direct/catpick',{ jan:jan, cls:(L&&L.cls)||{}, q:q })
+    .then(function(r){
+      if(jan!==dp.jan||dp.catNote!==n)return g;
+      if(!r||r.ok!==true||!r.cat||!r.cat.code)return fail(String((r&&(r.detail||r.error))||'原因不明'));
+      return dpCatReg(r.cat).then(function(reg){
+        if(jan!==dp.jan||dp.catNote!==n)return g;
+        if(reg!==true&&reg!=='new')return fail('カテゴリ '+r.cat.code+' を登録できませんでした・'+reg);
+        dpCatOpts(r.cat.code);
+        n.busy=false; n.none=false; n.bad=false; n.auto=true;
+        n.cat=String(r.cat.code); n.why=dpCatPickText(r,reg==='new'); n.sub=dpCatOthersText(r);
+        n.how=r.how; n.key=r.key||n.key;
+        if(sel&&dp.catManualJan!==jan){ sel.value=n.cat; n.set=true; }
+        dpCatNoteShow(); dpSave();
+        return { cat:n.cat, kind:'auto', why:n.why };
+      });
+    })['catch'](function(e){ return fail('pj-sync に届きませんでした'+(e&&e.message?('・'+e.message):'')); });
+}
+/* 手で選び直したら、その分類の対応を直す（次から同じ分類はそれで決まる）。 */
+function dpCatMapFix(){
+  var n=dp.catNote, sel=$('dpCat');
+  if(!n||n.jan!==dp.jan||!n.key||n.rule||!sel||!sel.value)return Promise.resolve(false);   // 今の決まりで決まる品は控えない
+  if(!syncUrl()||!syncApiKey())return Promise.resolve(false);
+  var code=String(sel.value), c=ebCatOf(code)||{};
+  var nm=String(c.name||CSV_CAT[code]||'').trim();
+  return dpPost('/direct/catmap/set',{ key:n.key, code:code, name:nm, path:String(c.path||'') })
+    .then(function(d){
+      if(dp.catNote!==n)return false;
+      n.mapNote=(d&&d.ok)?('この Amazon の分類は、次から '+code+' にします'):('⚠ 分類の対応を直せませんでした（'+String((d&&(d.detail||d.error))||'原因不明')+'）');
+      dpCatNoteShow(); dpSave();
+      return !!(d&&d.ok);
+    })['catch'](function(){ n.mapNote='⚠ 分類の対応を直せませんでした（pj-sync に届きません）'; dpCatNoteShow(); return false; });
+}
+/* ⚙ 覚えた対応の一覧（見る・消す）。 */
+function dpCatMapLoad(){
+  var el=$('dpCatMapList'); if(!el)return Promise.resolve();
+  if(!syncUrl()||!syncApiKey()){ el.textContent='⚙の pj-sync の URL とキーを入れてください。'; return Promise.resolve(); }
+  el.textContent='読んでいます…';
+  return dpGet('/direct/catmap').then(function(d){
+    if(!d||d.ok!==true){ el.textContent='⚠ 読めませんでした（'+String((d&&(d.detail||d.error))||'原因不明')+'）'; return; }
+    var rows=d.rows||[];
+    if(!rows.length){ el.textContent='覚えた対応はまだありません。'; return; }
+    var how={ map:'覚えた対応', gtin:'同じ商品の出品', both:'同じ商品の出品＋候補の1位', gtin_weak:'同じ商品の出品（少なめ）', sugg:'候補の1位', manual:'手で選び直した' };
+    el.innerHTML='<div style="margin-bottom:4px">'+rows.length+' 件</div>'+rows.map(function(r){
+      var k=String(r.key||''), pt=k.split('|')[0], br=k.split('|').slice(1).join('|');
+      return '<div class="dpCatMapRow" style="display:flex;gap:6px;align-items:center;border-top:1px solid var(--line);padding:4px 0">'
+        +'<div style="flex:1;min-width:0;word-break:break-all">'+esc(br||'—')+(pt?('（'+esc(pt)+'）'):'')+' → <b>'+esc(dpCatLab(r))+'</b>'
+        +'<br><span style="font-size:11px;color:var(--mute)">'+esc(how[r.src]||r.src||'')+(+r.n>0?('・'+r.m+'/'+r.n+'件'):'')+(r.at?('・'+esc(jstText(r.at))):'')+'</span></div>'
+        +'<button type="button" class="btn sm" data-dpcatmapdel="'+esc(k)+'">消す</button></div>';
+    }).join('');
+  })['catch'](function(e){ el.textContent='⚠ 読めませんでした（'+String((e&&e.message)||e)+'）'; });
+}
+function dpCatMapDel(key){
+  return dpPost('/direct/catmap/del',{ key:key }).then(function(d){
+    if(!d||d.ok!==true){ var el=$('dpCatMapList'); if(el)el.insertAdjacentHTML('afterbegin','<div style="color:var(--bad)">⚠ 消せませんでした（'+esc(String((d&&(d.detail||d.error))||'原因不明'))+'）</div>'); return false; }
+    return dpCatMapLoad().then(function(){ return true; });
+  });
 }
 function dpCatNoteShow(){
   var el=$('dpCatNote'); if(!el)return;
@@ -10373,7 +10503,9 @@ function dpCatNoteShow(){
   if(!n||n.jan!==dp.jan){ el.innerHTML=''; return; }
   var cur=String(($('dpCat')||{}).value||'');
   var t=esc(n.why);
-  if(n.cat&&cur!==n.cat)t+='（いまは手で選んだ '+esc(cur)+'）';
+  if(n.cat&&cur!==n.cat)t+='（いまは手で選んだ '+esc(cur||'なし')+'）';
+  if(n.sub)t+='<br><span style="font-size:12px;color:var(--mute)">'+esc(n.sub)+'</span>';      // 8.206 ほかの候補
+  if(n.mapNote)t+='<br><span style="font-size:12px">'+esc(n.mapNote)+'</span>';
   el.innerHTML=(n.bad?'⚠ ':'')+t; el.style.color=n.bad?'var(--bad)':'';
 }
 /* フィギュアの Brand：Amazon のブランド（「グッドスマイルカンパニー(GOOD SMILE COMPANY)」）の英語の部分。英語が無ければ空（推して入れない）。 */
@@ -10669,12 +10801,13 @@ function dpLookGo(code){
       dpJanNote('見つかりました。仕入れ値と写真を入れてください。');
       /* 8.189 引けたら入力欄を空に戻す（JAN は ASIN の左に出す）。引いているあいだに別の JAN を打ち始めていたら消さない。 */
       if(String($('dpJan').value||'').replace(/\D/g,'')===d)$('dpJan').value='';
-      dpCatAuto(L,d);                             // 8.187 カテゴリの初期値（Amazon の分類から）
+      var catP=dpCatAuto(L,d);                    // 8.187 カテゴリの初期値（Amazon の分類から）・8.206 決まらなければ自動で探す
     }else dpJanNote('Amazon で見つかりませんでした。<b>商品名（日本語）を手で入れて「英語タイトルを作る」</b>を押してください。',1);
     dp.lookedJan=d;
     dpLookShow(); dpSave();
     /* 8.180 続けて英語タイトルを作る（手で直した題名があれば作り直さない）。 */
-    if(L.found&&!(dp.title&&dp.title.manual&&dp.title.jan===d))dpTitleGo(true);
+    /* 8.206 カテゴリを決めてから作る（カテゴリで英題の作り方が変わる）。 */
+    if(L.found&&!(dp.title&&dp.title.manual&&dp.title.jan===d))return Promise.resolve(catP)['catch'](function(){}).then(function(){ if(d===dp.jan)return dpTitleGo(true); });
   })['catch'](function(e){ dpJanNote('⚠ 通信できませんでした（'+esc(e.message)+'）',1); });
 }
 /* ===== 8.205（カジの依頼）JAN の無いプライズ品を、箱の写真から探して有在庫で出品する =====
@@ -12278,10 +12411,18 @@ function dpPriceReset(){
 $('dpCond').addEventListener('change',function(){ dpTitleRebuild(); });
 $('dpCat').addEventListener('change',function(){
   dp.catManualJan=dp.jan;                         // 8.187 手で選び直した品は、引き直しても変えない
+  try{ var cn=dp.catNote; if(cn&&cn.jan===dp.jan){ cn.none=!$('dpCat').value; cn.busy=false; } }catch(e){}
   try{ dpCatNoteShow(); }catch(e){}
+  try{ dpCatMapFix(); }catch(e){}                 // 8.206 その Amazon の分類の対応を直す
   if(dp.title&&!dp.title.manual&&String($('dpName').value||'').trim())dpTitleGo(true);
 });
 $('dpMake').onclick=dpMakeGo;
+/* 8.206 ⚙ カテゴリの自動の対応（見る・消す）。 */
+$('dpCatMapLoad').onclick=function(){ dpCatMapLoad(); };
+$('dpCatMapList').addEventListener('click',function(e){
+  var b=e.target.closest&&e.target.closest('[data-dpcatmapdel]'); if(!b)return;
+  b.disabled=true; dpCatMapDel(b.getAttribute('data-dpcatmapdel'));
+});
 $('dpVerify').onclick=function(){ dpQueueAdd(); return false; };
 $('dpApiTwin').addEventListener('click',csvApiTwinAct);
 $('dpReset').onclick=dpReset;
@@ -39488,7 +39629,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v456';   // sw.js の const V と必ず同じ値にする
+var APP_V='v457';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

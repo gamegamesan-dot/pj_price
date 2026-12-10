@@ -16289,6 +16289,141 @@ async function directPlatTexts(env, run, asin, name, cls) {
   return out.slice(0, 12);
 }
 /* GET /direct/look?jan=… */
+/* ===== 8.206（カジの依頼・12/10）スマホで出品：カテゴリが決まらない品を、自動で決める =====
+   画面の決まり（dpCatGuess：ゲーム・フィギュア・プラモ・コントローラーなど）で決まらない品だけ、画面がここを呼ぶ。
+     0) 覚えた対応：Amazon の分類（商品タイプ＋ブラウズの分類）→ eBay カテゴリ。あれば eBay を呼ばずにそれ（how 'map'）
+     1) 同じ JAN の eBay の出品（Browse item_summary/search?gtin=・EBAY_US・50件まで）でいちばん多い葉のカテゴリ。件数と割合も返す
+     2) 英題（無ければ商品名）で getCategorySuggestions（道筋と、ほかの候補のため。1 が無いときはこの1位）
+        決め方：1 が「3件以上かつ1位が半分以上」→ 1 の1位（how 'gtin'）。それ以外は、1 があれば 1 の1位（2 と同じなら how 'both'）、
+        1 が無ければ 2 の1位（how 'sugg'）
+     3) どちらも取れなければ ok:false（画面は「確かめてください」・カテゴリは空）
+   決めたら、その分類の対応を控える（次から 0 で決まる）。手で選び直したら画面が /direct/catmap/set で直す。
+   カテゴリの登録（/ebay/cat/add・必須の Item specifics）は画面が行う（8.205 の「写真で探す」と同じ）。 */
+const DIRECT_CATMAP = "direct.catmap", DIRECT_CATMAP_MAX = 300, DIRECT_CATPICK_LIMIT = 50;
+function directCatKey(cls) {
+  const c = cls || {};
+  const pt = String(c.ptype || "").toUpperCase().replace(/[^A-Z0-9_]/g, "").slice(0, 60);
+  const br = String(c.browse || "").replace(/[\r\n|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  return (pt || br) ? (pt + "|" + br) : "";
+}
+async function directCatMap(env) {
+  let o = {};
+  try { o = JSON.parse(String(await stateGet(env, DIRECT_CATMAP) || "") || "{}") || {}; } catch (e) { o = {}; }
+  return (o && typeof o === "object" && !Array.isArray(o)) ? o : {};
+}
+async function directCatMapPut(env, key, v) {
+  if (!key) return false;
+  const m = await directCatMap(env);
+  if (v) m[key] = v; else delete m[key];
+  /* 多くなりすぎたら古い順に捨てる。 */
+  const ks = Object.keys(m);
+  if (ks.length > DIRECT_CATMAP_MAX)
+    ks.sort((a, b) => String(m[a].at || "") < String(m[b].at || "") ? -1 : 1).slice(0, ks.length - DIRECT_CATMAP_MAX).forEach((k) => delete m[k]);
+  await stateSet(env, DIRECT_CATMAP, JSON.stringify(m)).run();
+  return true;
+}
+function directCatOk(code) { return /^\d{2,9}$/.test(String(code || "")); }
+async function directCatMapList(env) {
+  const m = await directCatMap(env);
+  const rows = Object.keys(m).map((k) => Object.assign({ key: k }, m[k]))
+    .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+  return { ok: true, n: rows.length, rows };
+}
+async function directCatMapSet(env, b) {
+  const d = b || {};
+  const key = directCatKey(d.cls) || String(d.key || "").slice(0, 150);
+  if (!key) return { ok: false, error: "bad_key", detail: "Amazon の分類がありません" };
+  if (!directCatOk(d.code)) return { ok: false, error: "bad_code", detail: "カテゴリの番号がありません" };
+  await directCatMapPut(env, key, { code: String(d.code), name: String(d.name || "").slice(0, 80), path: String(d.path || "").slice(0, 200),
+    src: "manual", at: nowIso() });
+  return { ok: true, key };
+}
+async function directCatMapDel(env, b) {
+  const key = String((b || {}).key || "").slice(0, 150);
+  const m = await directCatMap(env);
+  if (!key || !m[key]) return { ok: false, error: "not_found", detail: "その対応はありません" };
+  await directCatMapPut(env, key, null);
+  return { ok: true, key };
+}
+/* 1) 同じ JAN の eBay の出品のカテゴリ（葉）。 */
+async function directCatByGtin(env, run, jan) {
+  const out = { ok: false, n: 0, rows: [] };
+  if (!directJanOk(jan)) return out;
+  const b = await ebayAppToken(env, run, EBAY_BASE_SCOPE);
+  if (!b.ok) { out.why = "eBay のトークンが取れません（" + (b.status || 0) + "）"; return out; }
+  const q = new URLSearchParams({ gtin: jan, limit: String(DIRECT_CATPICK_LIMIT) });
+  const r = await net(run, EBAY_API + "/buy/browse/v1/item_summary/search?" + q.toString(), { headers: ebayJsonHead(b.token) });
+  const t = await r.text();
+  if (!r.ok) { out.why = "eBay の検索が " + r.status + " を返しました"; return out; }
+  run.pages++;
+  let d = {}; try { d = JSON.parse(t); } catch (e) { d = {}; }
+  /* Map にする（番号のような名前のキーは、ふつうのオブジェクトだと小さい順に並び替わり、同じ件数のときの順が変わるため）。 */
+  const by = new Map();
+  for (const it of (d.itemSummaries || [])) {
+    const cats = (it && it.categories) || [];
+    const id = String(((it && it.leafCategoryIds) || [])[0] || ((cats[0] || {}).categoryId) || "");
+    if (!directCatOk(id)) continue;
+    const nm = String(((cats.find((c) => String(c.categoryId) === id)) || cats[0] || {}).categoryName || "");
+    if (!by.has(id)) by.set(id, { code: id, name: nm, m: 0 });
+    by.get(id).m++; out.n++;
+  }
+  out.rows = Array.from(by.values()).sort((a, b2) => b2.m - a.m);
+  out.ok = true;
+  return out;
+}
+async function directCatPick(env, body) {
+  const d = body || {};
+  const res = { ok: false, how: "", key: directCatKey(d.cls), cat: null, others: [], gtin: null, sugg: [] };
+  /* 0) 覚えた対応。 */
+  if (res.key && !d.fresh) {
+    const m = await directCatMap(env);
+    const hit = m[res.key];
+    if (hit && directCatOk(hit.code)) {
+      res.ok = true; res.how = "map"; res.cat = { code: hit.code, name: hit.name || "", path: hit.path || "" }; res.src = hit.src || "";
+      return res;
+    }
+  }
+  const run = newRun("direct-catpick");
+  const jan = String(d.jan || "").replace(/\D/g, "");
+  let g = { ok: false, n: 0, rows: [] };
+  try { g = await directCatByGtin(env, run, jan); } catch (e) { g = { ok: false, n: 0, rows: [], why: String((e && e.message) || e).slice(0, 120) }; }
+  const g1 = g.rows[0] || null;
+  res.gtin = { n: g.n, rows: g.rows.slice(0, 5), why: g.why || "" };
+  /* 2) getCategorySuggestions（英題、無ければ商品名）。 */
+  const q = String(d.q || "").trim().slice(0, 350);
+  let sg = { ok: false, rows: [] };
+  if (q) { try { sg = await ebayCatFind(env, q); } catch (e) { sg = { ok: false, rows: [] }; } }
+  res.sugg = (sg.rows || []).filter((x) => directCatOk(x.code)).slice(0, 3);
+  const s1 = res.sugg[0] || null;
+  const pathOf = (code) => ((res.sugg.find((x) => x.code === code)) || {}).path || "";
+  const strong = !!(g1 && g.n >= 3 && g1.m * 2 >= g.n);
+  if (g1) {
+    res.how = strong ? "gtin" : ((s1 && s1.code === g1.code) ? "both" : "gtin_weak");
+    res.cat = { code: g1.code, name: g1.name, path: pathOf(g1.code) };
+    res.n = g.n; res.m = g1.m; res.share = Math.round(g1.m / g.n * 100);
+  } else if (s1) {
+    res.how = "sugg"; res.cat = { code: s1.code, name: s1.name, path: s1.path };
+  }
+  /* ほかの候補（1行で出す）。 */
+  const seen = {}; if (res.cat) seen[res.cat.code] = 1;
+  for (const x of g.rows.concat(res.sugg)) {
+    if (seen[x.code] || res.others.length >= 3) continue;
+    seen[x.code] = 1;
+    res.others.push({ code: x.code, name: x.name || "", path: x.path || pathOf(x.code), m: x.m || 0 });
+  }
+  if (!res.cat) {
+    res.error = "none";
+    res.detail = (g.why || (g.ok ? "同じ JAN の eBay の出品がありません" : "eBay を引けませんでした"))
+      + "・" + (q ? (sg.ok ? "eBay の候補がありません" : "eBay の候補を取れませんでした") : "英題・商品名がありません");
+    try { await saveRun(env, run); } catch (e) {}
+    return res;
+  }
+  res.ok = true;
+  if (res.key) await directCatMapPut(env, res.key, { code: res.cat.code, name: res.cat.name || "", path: res.cat.path || "",
+    src: res.how, n: res.n || 0, m: res.m || 0, at: nowIso() });
+  try { await saveRun(env, run); } catch (e) {}
+  return res;
+}
 async function directLook(env, url) {
   const res = { ok: false, jan: "", found: false };
   const cfg = await directCfg(env);
@@ -30211,6 +30346,15 @@ export default {
         return json(await mwManualDel(env, await request.json().catch(() => ({}))), 200, origin);
       if (request.method === "GET" && url.pathname === "/direct/look")
         return json(await directLook(env, url), 200, origin);
+      /* 8.206 カテゴリが決まらない品を自動で決める・覚えた対応（Amazon の分類 → eBay カテゴリ）の一覧・直す・消す。 */
+      if (request.method === "POST" && url.pathname === "/direct/catpick")
+        return json(await directCatPick(env, await request.json().catch(() => ({}))), 200, origin);
+      if (request.method === "GET" && url.pathname === "/direct/catmap")
+        return json(await directCatMapList(env), 200, origin);
+      if (request.method === "POST" && url.pathname === "/direct/catmap/set")
+        return json(await directCatMapSet(env, await request.json().catch(() => ({}))), 200, origin);
+      if (request.method === "POST" && url.pathname === "/direct/catmap/del")
+        return json(await directCatMapDel(env, await request.json().catch(() => ({}))), 200, origin);
       if (request.method === "POST" && url.pathname === "/direct/verify") {
         const b = await request.json().catch(() => ({}));
         return json(await directVerify(env, b || {}), 200, origin);
@@ -30926,7 +31070,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

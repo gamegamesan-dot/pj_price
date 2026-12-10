@@ -43,7 +43,7 @@ await p.evaluate(({ ARE })=>{
       return res({ ok:true }); }
     if(/\/ebay\/cat$/.test(url))return res({ ok:true, rows:window.__cats });
     if(/\/direct\/look/.test(url)){ const j=new URL(url).searchParams.get('jan'); window.__look.push(j);
-      return res({ ok:true, jan:j, found:true, asin:'B0ARETHA01', name:'アレサCOLLECTION - Switch', gram:320, rank:900, low:{ new:{ low:9800, n:2 } } }); }
+      return res({ ok:true, jan:j, found:true, asin:'B0ARETHA01', name:'アレサCOLLECTION - Switch', gram:320, rank:900, low:{ new:{ low:9800, n:2 } }, cls:{ group:'video_games_display_on_website', groupName:'ゲーム', browse:'ソフト', ptype:'VIDEO_GAME' } }); }   // 8.206 分類が無いとカテゴリは空（③）になるので、ゲームの分類を付ける
     if(/title\.example\/titles/.test(url))return res({ results:(body.items||[]).map(()=>({ status:'ok', english_name:'Aretha Collection', sources:['ebay'], candidates:[] })) });
     if(/sync\.example/.test(url))return res({ ok:true });
     return real(u,i);
