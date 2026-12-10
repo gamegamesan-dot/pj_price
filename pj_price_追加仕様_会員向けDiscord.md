@@ -12390,7 +12390,7 @@ eBay への問い合わせはテストではすべて作り物（モック）。
 
 配信（会員向け）には関わらない。デプロイ：画面 v459。
 
-## 8.209 スマホで出品：Item specifics の欄に入れた必須の項目を、確かめにも入れる（v460・カジの報告・12/10）
+## 8.209 スマホで出品：Item specifics の欄に入れた値を、確かめ（警告）にも入れる（v460・カジの報告・12/10）
 
 リカちゃんの品（カテゴリ 262346 Dolls & Doll Playsets・必須は Type）で「⚠ 必須の項目「Type」が空」。「Item specifics（43項目）」を開いて Type に入れても警告が消えず、「出品待ちに入れる」も止まったままだった。この欄の値は r.dpSpec に入り、eBay に送る中身（dpCols）には入るが、確かめ（dpIssuesOf → csvIssues → csvNeedMiss → csvAspectVal）は specs.aspects しか見ていなかった。出品CSVタブの「このカテゴリの必須の項目」に入れると specs.aspects に入るので消えていた。
 
@@ -12401,9 +12401,24 @@ eBay への問い合わせはテストではすべて作り物（モック）。
 - 必須の項目は eBay の候補から選べる（欄の一覧 datalist と、候補のボタン8つまで）。手入力もできる
 - pj-sync：GET /ebay/cat の行に vals（必須の項目 → 候補の値・20個まで・1つ65文字まで。D1 の ebay_cat.aspects から）。必須でない項目は名前だけ（今までどおり）
 
+### 追加（同じ日の2つ目の報告：ゲームの Game Name・Platform）
+
+ゲームの品（139973・「JAN なし（写真で探す）」で作った Mafia III・PS4）で、Item specifics の Game Name・Platform に入れても「⚠ Game Name なし」「⚠ Platform なし」が消えなかった（csvIssues は specs.gameName／specs.platform を見る）。Game Name の欄は specs.gameName が空だと英題をそのまま出していた。欄を空にすると、空の値がそのまま送る中身に入っていた。
+
+- 欄で入れた値は行の specs に入れ、dpSpec からは外す（dpSpecFold：入力したとき・dpCols・dpIssuesOf・まとめて出品の前）。送る値・確かめ・出品CSVタブが同じ specs を見る
+  - Game Name → specs.gameName。Platform → specs.platform（PLATFORMS の名前に直す：「Playstation 4」→「Sony PlayStation 4」・欄で機種の一覧から選べる）と platManual
+  - Publisher など → gspecManual（8.193）。登録したカテゴリの項目 → specs.aspects（csvAspectSet）。それ以外（確かめに使わない項目）は今までどおり dpSpec
+  - 欄を空にしたら空のまま（gameNameClr・platformClr）：「Game Name なし」「Platform なし」で止める。Amazon の機種・英題から埋め戻さない。ゲームの Game Name が空なら、送る値も空（英題をそのまま送らない）
+- Game Name が空で英題をそのまま出していた行は、英題から作った名前（csvGameNameFromEn）を specs.gameName に入れる
+- 警告の「Game Name なし」「Platform なし」も押せる（その欄へ）
+- 「JAN なし（写真で探す）」でゲーム（139973）に決めたときは、英題をゲームの形（[Used] [機種] [ソフト名] Japan Import・dpTitleFinal → gameTitleFrom）で作る（dpPhGame）
+  - ソフト名は読めた英語の名前（item_name → series）。機種は写真から読めた文字（商品名・読めた文字）から PLATFORMS で探す。読めなければ空（「Platform なし」で選んでもらう・推測しない）
+  - 「英題・出品文・値段を作る」でも、ゲームは Game Name と Platform から作る
+- 「JAN なし（写真で探す）」で次の品を始めたときも、前の品の「✓ 出品待ちに入れました」などを消す
+
 | 試験 | 件数 | 見ること |
 | --- | --- | --- |
-| `tests/dpspecneed.js` | 16 | 必須が空なら開く・必須を上に・候補／警告を押すとその欄へ／欄で入れたら警告が消え出品待ちに入れられる・送る値と出品CSVタブの値が同じ・開いたまま／候補のボタン／出品CSVタブで入れた値がスマホの欄にも／空にしたらまた警告 |
+| `tests/dpspecneed.js` | 30 | 必須が空なら開く・必須を上に・候補／警告を押すとその欄へ／欄で入れたら警告が消え出品待ちに入れられる・送る値と出品CSVタブの値が同じ・開いたまま／候補のボタン／出品CSVタブで入れた値がスマホの欄にも／空にしたらまた警告／ゲームの Game Name・Platform（空なら止める・入れたら消える・Sony PlayStation 4 に直す・空にしたら埋め戻さない）／英題そのままの Game Name を直す／JAN なしでゲーム：英題・Platform・Game Name・前の品の知らせを消す |
 | `tests/ebaycatvals.mjs` | 6 | 一覧の vals：必須の項目だけ・20個まで・65文字まで・候補の無い項目は入れない |
 
 配信（会員向け）には関わらない。デプロイ：pj-sync（GET /ebay/cat）・画面 v460。

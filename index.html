@@ -11014,6 +11014,8 @@ function dpPhApply(name,cat,f,pick){
   if(!again){
     if(dp.jan||dp.rowId)dpClearItem();             // 前の品（JAN の品）の入力はつながりを外す
     dp.look=null; dp.draft=null; dp.ver=null; dp.lookedJan='';
+    /* 8.209 前の品の「✓ 出品待ちに入れました」などは消す（前の品を出品待ちに入れたあと、入力は空になっている）。 */
+    ['dpConfirm','dpResult','dpMakeNote'].forEach(function(id){ if($(id))$(id).innerHTML=''; });
   }
   dp.jan=''; $('dpJan').value='';
   dp.noJan={ key:again?dp.noJan.key:dpNjKey(), fields:f, read:(dpPh.res||{}).read||null,
@@ -11034,10 +11036,19 @@ function dpPhApply(name,cat,f,pick){
 function dpPhTitle(f){
   var t=dpTmpRow();
   t.jan=''; t.cat=String(($('dpCat')||{}).value||t.cat);
-  if(t.cat==='139973')t.cat='261055';             // ゲームのカテゴリのときもフィギュアの組み立てで作る
-  csvApplyFields(t,f||{});
-  t.titleEn=figTitleFrom(t.condId!==1000&&t.condId!==0,csvFigParts(t),false,{ isNew:false }).text;
-  var txt=dpTitleFinal(t);
+  var txt='';
+  if(t.cat==='139973'){
+    /* 8.209 ゲームに決めたときは、ゲームの形（[Used] [機種] [ソフト名] Japan Import）で作り、Platform と Game Name を入れる。
+       機種は写真から読めた文字（商品名・読めた文字）から。読めなければ空（「Platform なし」で選んでもらう）。 */
+    var g=dpPhGame(f);
+    t.specs=t.specs||{}; t.specs.gameName=g.name; if(g.plat)t.specs.platform=g.plat.spec;
+    t.titleEn='';
+    txt=g.name?dpTitleClean(dpTitleFinal(t)):'';
+  }else{
+    csvApplyFields(t,f||{});
+    t.titleEn=figTitleFrom(t.condId!==1000&&t.condId!==0,csvFigParts(t),false,{ isNew:false }).text;
+    txt=dpTitleFinal(t);
+  }
   if(!txt){ $('dpTenSrc').textContent='⚠ 英語タイトルを作れませんでした。手で入れてください。'; return ''; }
   dp.title={ text:txt, srcText:'箱の写真で選んだ5項目から作成（要確認）', status:'review', manual:false,
              specs:JSON.parse(JSON.stringify(t.specs||{})), jan:'' };
@@ -11046,6 +11057,21 @@ function dpPhTitle(f){
   if(r&&!String(r.itemId||'').trim()){ r.titleEn=txt; r.titleManual=true; try{ r.descHtml=csvDescFor(r); }catch(e){} csvSaveList(); dpChanged(); dpEditRender(); }
   dpTenShow(); dpSave();
   return txt;
+}
+/* 8.209 写真で探した品をゲームにしたとき：ソフト名（英語）と機種。 */
+function dpPhGame(f){
+  f=f||{};
+  var R=((dpPh&&dpPh.res)||{}).read||{};
+  var plat=null;
+  [R.name_ja].concat(R.texts||[],[f.item_name,f.series,f.series_short]).some(function(x){
+    var h=csvPlatInEn(dpPlatNorm(String(x||'')));
+    if(h&&h.plat&&!h.plat.alias){ plat=h.plat; return true; }
+    return false;
+  });
+  var nm=String(f.item_name||f.series||f.series_short||'').trim();
+  var hit=csvPlatInEn(nm); if(hit&&hit.word)nm=nm.replace(hit.word,' ');
+  nm=nm.replace(/\s+Japan(\s+Import)?\s*$/i,'').replace(/\s+/g,' ').trim();
+  return { name:nm, plat:plat };
 }
 /* ---- 写真（1点ものの写真と同じ口：縮める → 横長は正方形 → pj-img に上げる）---- */
 function dpPicNote(t,bad){ var el=$('dpPicNote'); el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
@@ -11190,6 +11216,7 @@ function dpSpecRebuild(r,titleChanged){
   var sp=r.specs=r.specs||{}, game=(String(r.cat||'')==='139973');
   var ap=dpAmzPlat(dp.look), pick=String(r.platManual||'');
   var want=pick||(ap?ap.spec:'');
+  if(game&&sp.platformClr&&!pick)want='';          // 8.209 欄で Platform を空にした（「Platform なし」で止める）
   if(!want&&game&&!String(sp.platform||'').trim()){ var h=csvPlatInEn(r.titleEn); if(h&&h.plat)want=h.plat.spec; }
   if(want){
     if(game)sp.platform=want;
@@ -11198,7 +11225,7 @@ function dpSpecRebuild(r,titleChanged){
   r.platSrc=pick?'manual':(ap?('amazon_'+ap.src):'');
   if(game&&titleChanged&&String(r.titleEn||'').trim()){
     var nm=csvGameNameFromEn(r);
-    if(nm)sp.gameName=nm;
+    if(nm){ sp.gameName=nm; sp.gameNameClr=false; }
   }
 }
 /* ===== 8.193（カジの依頼）ゲームの Item specifics（Publisher・Genre・Release Year）を JAN から自動で入れる =====
@@ -11278,6 +11305,7 @@ function gspecScopeText(d){
 function dpPlatSet(spec,amazon){
   var r=dpRow(); if(!r||String(r.itemId||'').trim())return;
   r.platManual=amazon?'':String(spec||'');
+  if(r.specs)r.specs.platformClr=false;            // 8.209
   /* Item specifics の欄で手で直した Platform も、この選び方に合わせて外す。 */
   if(r.dpSpec)Object.keys(r.dpSpec).forEach(function(k){ if(/^\*?C:(Compatible )?Platform$/.test(k))delete r.dpSpec[k]; });
   dpSpecRebuild(r,false);
@@ -11384,7 +11412,9 @@ function dpMakeGo(){
   if(String(r.titleEn||'').trim()){ finish('作り直しました（英題はそのまま）。'); return; }
   /* 8.205 写真で探した品（JAN なし）は英題の API を使わず、選んだ5項目から作る。 */
   if(r.noJan){
-    var tx=dpTitleClean(figTitleFrom(r.condId!==1000&&r.condId!==0,csvFigParts(r),false,{ isNew:false }).text);
+    /* 8.209 ゲームはゲームの形（Game Name と Platform から）。 */
+    var tx=(r.cat==='139973')?(String((r.specs||{}).gameName||'').trim()?dpTitleClean(dpTitleFinal(r)):'')
+      :dpTitleClean(figTitleFrom(r.condId!==1000&&r.condId!==0,csvFigParts(r),false,{ isNew:false }).text);
     if(tx){ r.titleEn=tx; $('dpTen').value=tx; dpTenShow(); dpSave(); }
     finish(tx?'英題・出品文・値段を作りました（箱の写真で選んだ5項目から）。中身を確かめてください。'
       :'<span style="color:var(--bad)">⚠ 英題を作れませんでした。英題を手で入れてください。</span>'); return;
@@ -11484,10 +11514,51 @@ function dpChanged(){
   dp.draft=null; dp.ver=null;
   if($('dpConfirm'))$('dpConfirm').innerHTML='';
 }
+/* ===== 8.209（カジの報告・12/10）Item specifics の欄に入れた値が、確かめ（警告）に入らない =====
+   欄の値は r.dpSpec に入り、eBay に送る中身（dpCols）には入るが、確かめ（csvIssues）は行の specs しか見ていなかった
+   （ゲームの Game Name／Platform は specs.gameName／specs.platform、必須の項目は specs.aspects）。
+   欄で入れた値は行の specs に入れて、dpSpec からは外す（送る値も確かめも出品CSVタブも、同じ specs を見る）。
+     Game Name → specs.gameName（空にしたら「Game Name なし」：gameNameClr）
+     Platform  → specs.platform（PLATFORMS の名前に直す・空にしたら「Platform なし」：platformClr）・platManual
+     Publisher など → gspecManual（8.193）／登録したカテゴリの項目 → specs.aspects（csvAspectSet）
+   それ以外の項目（フィギュアの Brand など確かめに使わない項目）は今までどおり dpSpec に残す。
+   Game Name が空で英題をそのまま出していたときは、英題から作った名前（csvGameNameFromEn）を入れる。 */
+function dpPlatFromText(v){
+  var t=String(v||'').trim(); if(!t)return null;
+  var lo=t.toLowerCase(), hit=null;
+  PLATFORMS.forEach(function(p){ if(!hit&&!p.alias&&(String(p.spec).toLowerCase()===lo||String(p.title).toLowerCase()===lo))hit=p; });
+  if(hit)return hit;
+  var h=csvPlatInEn(dpPlatNorm(t));
+  return (h&&h.plat&&!h.plat.alias)?h.plat:null;
+}
+function dpSpecFold(r){
+  if(!r||String(r.itemId||'').trim())return;
+  var sp=r.specs=r.specs||{}, game=(String(r.cat||'')==='139973');
+  var ds=r.dpSpec||{}, cc=csvCatOf(r.cat);
+  Object.keys(ds).forEach(function(k){
+    if(!/^\*?C:/.test(k))return;
+    var nm=k.replace(/^\*?C:/,''), v=String(ds[k]||'').trim();
+    if(game&&nm==='Game Name'){ sp.gameName=v; sp.gameNameClr=!v; delete ds[k]; return; }
+    if(game&&nm==='Platform'){
+      var pl=dpPlatFromText(v);
+      sp.platform=pl?pl.spec:v; sp.platformClr=!v;
+      r.platManual=sp.platform; r.platSrc=v?'manual':'';
+      delete ds[k]; return;
+    }
+    if(gspecField(nm)){ gspecManual(r,nm,v); delete ds[k]; return; }
+    if(cc&&cc.d1&&((cc.need||[]).indexOf(nm)>=0||(cc.opt||[]).indexOf(nm)>=0)){ csvAspectSet(r,nm,v); delete ds[k]; return; }
+  });
+  if(game&&!String(sp.gameName||'').trim()&&!sp.gameNameClr&&String(r.titleEn||'').trim()){
+    var gn=csvGameNameFromEn(r); if(gn)sp.gameName=gn;
+  }
+}
 /* eBay に送る中身（CSV の列の名前）。写真は別に送る（PicURL は使わない）。 */
 function dpCols(r){
+  dpSpecFold(r);                                   // 8.209 欄の値を行の specs に入れてから作る（確かめと同じ値を送る）
   var o=csvRowFor(r);
   delete o.PicURL;
+  /* 8.209 ゲームの Game Name が空なら空のまま（英題をそのまま送らない・「Game Name なし」で止める）。 */
+  if(String(r.cat||'')==='139973'&&!String((r.specs||{}).gameName||'').trim())o['*C:Game Name']='';
   var ov=r.dpSpec||{};
   Object.keys(ov).forEach(function(k){ if(/^\*?C:/.test(k)&&o[k]!==undefined)o[k]=csvSpecFit(String(ov[k]||'')); });
   /* 8.205 JAN の無い品（写真で探した品）：EAN・UPC は「Does not apply」（項目が無いカテゴリでも付ける）。 */
@@ -11544,6 +11615,7 @@ function dpProfitHtml(r,o){
 /* 8.190 出品待ちに入れる前の確かめ（画面の中だけ・eBay には送らない）。④ の ⚠・「出品待ちに入れる」・出品待ちのカードで同じものを使う。
    look はその品の Amazon の情報（開いている品は dp.look・ほかの品は行に控えた dpLook）。 */
 function dpIssuesOf(r,o){
+  dpSpecFold(r);                                   // 8.209
   o=o||dpCols(r);
   var done=String(r.itemId||'').trim();
   var look=(r.id===dp.rowId)?dp.look:(r.dpLook||null);
@@ -11629,8 +11701,11 @@ function dpEditRender(){
       pnote+=gspecTag(r,nm);                 // 8.193 JAN から自動で入れた値
       /* 8.209 必須の項目は eBay の候補から選べる（手入力もできる）。 */
       var cands=need?csvAspectVals(r.cat,nm):[];
+      var plList=(String(r.cat||'')==='139973'&&nm==='Platform');      // 8.209 Platform は PLATFORMS の名前から選べる
       h+='<div class="rowv"><label for="dpSp'+i+'">'+esc(nm)+(need?' <b style="color:var(--bad)">必須</b>':'')+pnote+'</label>'
-        +'<input type="text" id="dpSp'+i+'" data-dpspec="'+esc(k)+'" data-dpspecnm="'+esc(nm)+'" maxlength="65" value="'+esc(String(o[k]||''))+'"'+(cands.length?(' list="dpSpL'+i+'"'):'')+dis+'>'
+        +'<input type="text" id="dpSp'+i+'" data-dpspec="'+esc(k)+'" data-dpspecnm="'+esc(nm)+'" maxlength="65" value="'+esc(String(o[k]||''))+'"'+((cands.length||plList)?(' list="dpSpL'+i+'"'):'')+dis+'>'
+        +(plList?('<datalist id="dpSpL'+i+'">'+PLATFORMS.filter(function(x){ return !x.alias; }).map(function(x){ return '<option value="'+esc(x.spec)+'">'; }).join('')+'</datalist>'
+          +'<div class="note2" style="margin:2px 0 0;font-size:11px">欄をタップすると機種の一覧から選べます（「Playstation 4」などは「Sony PlayStation 4」に直します）</div>'):'')
         +(cands.length?('<datalist id="dpSpL'+i+'">'+cands.map(function(v){ return '<option value="'+esc(v)+'">'; }).join('')+'</datalist>'
           +'<div class="note2" style="margin:2px 0 0;font-size:11px">eBay の候補：'+cands.slice(0,8).map(function(v){ return '<button type="button" class="btn" data-dpspecpick="'+esc(v)+'" data-dpspecfor="dpSp'+i+'" style="padding:2px 6px;margin:1px;font-size:11.5px;min-height:0">'+esc(v)+'</button>'; }).join('')
           +(cands.length>8?('（ほか '+(cands.length-8)+'・欄をタップで一覧）'):'')+'</div>'):'')
@@ -11640,7 +11715,7 @@ function dpEditRender(){
   }
   var IS=dpIssuesOf(r,o), iss=IS.iss, platBtns=IS.platBtns;
   /* 8.209 「必須の項目「Type」が空」は押すとその欄へ（Item specifics を開いて入力できるように）。 */
-  var issHtml=function(x){ var m=/^必須の項目「(.+)」が空$/.exec(x);
+  var issHtml=function(x){ var m=/^必須の項目「(.+)」が空$/.exec(x)||/^(Game Name|Platform) なし$/.exec(x);
     return m?('<a href="#" data-dpneed="'+esc(m[1])+'" style="color:inherit;text-decoration:underline">'+esc(x)+'（押すと入れる欄へ）</a>'):esc(x); };
   if(iss.length)h+='<div class="warn" style="margin-top:6px">⚠ '+iss.map(issHtml).join('<br>⚠ ')+platBtns+'</div>';
   else if(platBtns)h+='<div style="margin-top:6px">'+platBtns+'</div>';
@@ -11697,12 +11772,11 @@ function dpEditRender(){
   });
   [].slice.call(el.querySelectorAll('[data-dpspec]')).forEach(function(inp){
     inp.addEventListener('change',function(){
-      var k=this.getAttribute('data-dpspec'), nm=k.replace(/^\*?C:/,'');
+      var k=this.getAttribute('data-dpspec');
       r.dpSpec=r.dpSpec||{}; r.dpSpec[k]=String(this.value||'').trim();
-      /* 8.209 登録したカテゴリの項目なら、出品CSVタブの「このカテゴリの必須の項目」（specs.aspects）にも同じ値を入れる。 */
-      var cc=csvCatOf(r.cat);
-      if(cc&&((cc.need||[]).indexOf(nm)>=0||(cc.opt||[]).indexOf(nm)>=0))csvAspectSet(r,nm,this.value);
-      gspecManual(r,nm,this.value);   // 8.193 Publisher などは行の値も直し、自動の印を外す
+      /* 8.209 行の specs（Game Name・Platform・Publisher など・登録したカテゴリの項目）にも入れる（確かめ・出品CSVタブと同じ値）。 */
+      dpSpecFold(r);
+      try{ r.descHtml=csvDescFor(r); }catch(e){}
       dpChanged(); csvSaveList(); dpEditRender();
     });
   });
@@ -12199,6 +12273,7 @@ function dpOffDoneRender(){
 }
 /* 1品を出品する：控えた下書きがあれば、まずそれで送り直す（途中で通信が切れた品）。無ければ確かめ直して新しい下書きで。 */
 function dpBatchOne(r){
+  dpSpecFold(r);                                   // 8.209 欄の値を行の specs に（確かめと送る値を同じに）
   var local=csvIssues(r).filter(function(x){ return x!=='Amazon優先'; }).concat(dpAucIssues(r));
   if(!(r.pics||[]).length)local.unshift('写真を1枚以上入れてください');
   if(local.length)return Promise.resolve({ ok:false, why:local.join('・') });
