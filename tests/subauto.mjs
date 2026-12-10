@@ -425,6 +425,10 @@ console.log('\n=== ⑥ MW で在庫が切れた品：完売に書き換え、Sho
   reset();
   const env=env0(); await setCfg(env,{}); await seed(env);
   await W.jobSubAuto(env,{ force:true });
+  /* 消す見回りの始まり（SUB_PRUNE_FROM）は同じ回の片づけで「いま」が入る。カードを送った時刻と同じミリ秒になると
+     「始まりよりあとに出したカード」として完売で消す側（8.111）に入り、たまに落ちていた。
+     ここは「始まりより前に出したカードは消さずに完売に書き換える」を見るので、送った時刻を1分前にしておく。 */
+  await env.DB.prepare(`UPDATE sub_post SET at=?1`).bind(new Date(Date.now()-60000).toISOString()).run();
   const sent=await rowsOf(env,`SELECT jan, msg_id FROM sub_post ORDER BY jan`);
   const outJan=sent[0].jan, goneJan=sent[1].jan;
   await env.DB.prepare(`UPDATE mw_stock SET stock=0 WHERE jan=?1`).bind(outJan).run();

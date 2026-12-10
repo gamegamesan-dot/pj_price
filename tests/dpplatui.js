@@ -20,6 +20,7 @@ await p.evaluate(()=>{
   window.__add=0; window.__titles=0;
   window.__look={ ok:true, jan:'4582224495559', found:true, asin:'B00BHAF688', name:'ジョジョの奇妙な冒険 オールスターバトル(通常版) - PS3', gram:180, rank:21000,
     low:{ new:{ low:2980, n:4 }, used:{ low:900, n:9 } },
+    cls:{ group:'video_games_display_on_website', groupName:'ゲーム', browse:'ソフト', ptype:'VIDEO_GAME' },  // 8.206 分類が無いとカテゴリは空（③）になるので、ゲームの分類を付ける
     plat_texts:[{ src:'attr', key:'platform', text:'PlayStation 3' },{ src:'browse', text:'ゲームソフト' },{ src:'name', text:'ジョジョの奇妙な冒険 オールスターバトル(通常版) - PS3' }] };
   const res=(v)=>new Response(JSON.stringify(v),{status:200});
   const real=window.fetch;

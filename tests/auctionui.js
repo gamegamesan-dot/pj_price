@@ -26,7 +26,8 @@ await p.evaluate(()=>{
     if(/\/whoami/.test(url))return res({ ok:true, role:'admin', staff_key_set:true });
     if(/\/settings/.test(url))return res({ ok:true, at:'', settings:{} });
     if(/\/direct\/look/.test(url))return res({ ok:true, jan:'4582224495559', found:true, asin:'B00BHAF688',
-      name:'ジョジョの奇妙な冒険 オールスターバトル(通常版) - PS3', gram:180, rank:21000, low:{ new:{ low:2980, n:4 }, used:{ low:900, n:9 } } });
+      name:'ジョジョの奇妙な冒険 オールスターバトル(通常版) - PS3', gram:180, rank:21000, low:{ new:{ low:2980, n:4 }, used:{ low:900, n:9 } },
+      cls:{ group:'video_games_display_on_website', groupName:'ゲーム', browse:'ソフト', ptype:'VIDEO_GAME' } });   // 8.206 分類が無いとカテゴリは空（③）になるので、ゲームの分類を付ける
     if(/title\.example\/titles/.test(url))
       return res({ results:(body.items||[]).map(()=>({ status:'ok', english_name:"JoJo's Bizarre Adventure All Star Battle", sources:['amazon_us'], candidates:[] })) });
     if(/\/direct\/verify/.test(url)){ window.__verify.push(body);

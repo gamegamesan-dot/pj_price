@@ -20,8 +20,8 @@ await p.evaluate(({ JOJO, ARE, NONE })=>{
   $('csvTitleApi').value='https://title.example';
   window.__look=[]; window.__titles=[]; window.__verify=[]; window.__add=[];
   const LOOK={};
-  LOOK[ARE]={ found:true, asin:'B0ARETHA01', name:'アレサCOLLECTION 1993-1995 特装版 - Switch', gram:320, rank:900, low:{ new:{ low:9800, n:2 } } };
-  LOOK[JOJO]={ found:true, asin:'B00BHAF688', name:'ジョジョの奇妙な冒険 オールスターバトル(通常版) - PS3', gram:180, rank:21000, low:{ new:{ low:2980, n:4 }, used:{ low:900, n:9 } } };
+  LOOK[ARE]={ found:true, asin:'B0ARETHA01', name:'アレサCOLLECTION 1993-1995 特装版 - Switch', gram:320, rank:900, low:{ new:{ low:9800, n:2 } }, cls:{ group:'video_games_display_on_website', groupName:'ゲーム', browse:'ソフト', ptype:'VIDEO_GAME' } };  // 8.206 分類が無いとカテゴリは空（③）になるので、ゲームの分類を付ける
+  LOOK[JOJO]={ found:true, asin:'B00BHAF688', name:'ジョジョの奇妙な冒険 オールスターバトル(通常版) - PS3', gram:180, rank:21000, low:{ new:{ low:2980, n:4 }, used:{ low:900, n:9 } }, cls:{ group:'video_games_display_on_website', groupName:'ゲーム', browse:'ソフト', ptype:'VIDEO_GAME' } };  // 8.206 分類が無いとカテゴリは空（③）になるので、ゲームの分類を付ける
   LOOK[NONE]={ found:false };
   const EN={ 'B0ARETHA01':['Aretha Collection 1993-1995',['ebay','amazon_us']],
              'B00BHAF688':['JoJo\'s Bizarre Adventure All Star Battle',['amazon_us','amazon_jp']] };
