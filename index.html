@@ -11039,13 +11039,19 @@ function dpSyncPics(){
   r.picsOrig=dp.pics.map(function(p){ return (p.orig&&p.orig.url)?{ url:p.orig.url, key:p.orig.key||'', bg:p.bg||'' }:null; });
   csvSaveList();
 }
+var DP_PIC_HEAD='<div class="cfgsub" id="dpPicHead" style="margin-top:6px">出品に使う写真（この順で出品します）</div>';
+function dpPicEmptyHtml(){
+  return (typeof dpBg!=='undefined'&&dpBg.items.length)?(DP_PIC_HEAD+'<div class="note2" style="margin:2px 0">まだありません（加工の一覧の「選んだ写真を上げる」で入ります）。</div>'):'';
+}
 function dpPicRender(){
   var box=$('dpPicBox'); if(!box)return;
   try{ dpSyncPics(); }catch(e){}
   $('dpPicCount').textContent=String(dp.pics.length);
-  if(!dp.pics.length){ box.innerHTML=''; return; }
+  /* 8.207 見出し：加工の一覧と分けて、この順で出品することが分かるように（加工の一覧があるときは、空でも見出しを出す）。 */
+  var head=DP_PIC_HEAD;
+  if(!dp.pics.length){ box.innerHTML=dpPicEmptyHtml(); return; }
   /* 8.187 1列に3枚。タップで大きく見る。下に小さい ← × →（1枚目がメイン）。 */
-  box.innerHTML='<div class="pgrid">'
+  box.innerHTML=head+'<div class="pgrid">'
     +dp.pics.map(function(p,i){
       var lg=Math.max(+p.w||0,+p.h||0), small=lg>0&&lg<CSV_PIC_MIN;
       return '<div class="pcell'+(i===0?' main':'')+'" data-dppic="'+i+'">'
@@ -12370,6 +12376,8 @@ function dpPicAsk(files){
 function dpPicAskDone(how){
   var f=dpPicAskFiles; dpPicAskFiles=null; $('dpPicAsk').style.display='none';
   if(!f||!f.length||how==='no')return Promise.resolve();
+  /* 8.207 加工の一覧にまだ上げていない写真があるあいだは、「そのまま使う」も加工の一覧の最後に入れる（2か所に分けない）。 */
+  if(how==='raw'&&dpBgOn()&&dpBg.items.length)return dpBgQueueRaw(f);
   return how==='raw'?dpPicAdd(f,true):dpPicAdd(f);
 }
 $('dpPicAskBg').onclick=function(){ dpPicAskDone('bg'); };
@@ -13176,7 +13184,7 @@ function dpBgRun(){
   if(!it){ dpBgSay(); dpBgRender(); return Promise.resolve(); }   // 終わったら「選んだ写真を上げる」を押せるように描き直す
   dpBg.busy=true;
   /* 8.185 進み具合（「3/6枚を加工中」）。 */
-  var tot=dpBg.items.length, nth=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }).length+1;
+  var tot=dpBg.items.filter(function(x){ return x.st!=='raw'; }).length, nth=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }).length+1;
   var pr=dpPrWant(it);
   dpBgNote(nth+'/'+tot+'枚を加工中…'+(pr?'（Photoroom）':'')+((it.mode!=='light'&&!pr&&!dpBg.m)?'（切り抜きのモデルを用意しています。初回だけ約16MB を取って、この端末に控えます）':''));
   return dpBgOne(it).then(function(){ dpBg.busy=false; dpBgSaveIt(it); return dpBgRun(); },function(){ dpBg.busy=false; dpBgSaveIt(it); return dpBgRun(); });
@@ -13184,7 +13192,8 @@ function dpBgRun(){
 function dpBgSay(){
   var done=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }), ms=done.filter(function(x){ return x.st==='done'; }).map(function(x){ return x.ms; });
   if(!dpBg.items.length){ dpBgNote(''); return; }
-  dpBgNote(done.length+'/'+dpBg.items.length+'枚を加工しました'
+  var rawN=dpBg.items.filter(function(x){ return x.st==='raw'; }).length;      // 8.207 そのまま使う写真は加工の数に入れない
+  dpBgNote(done.length+'/'+(dpBg.items.length-rawN)+'枚を加工しました'+(rawN?('（ほかに そのまま '+rawN+'枚）'):'')
     +(ms.length?('（1枚あたり平均 '+(ms.reduce(function(p,q){ return p+q; },0)/ms.length/1000).toFixed(1)+'秒）'):'')
     /* 8.188 控えから一瞬で読めたとき（0ms）も出す（時間ではなく、どこから読んだかで見る）。 */
     +(dpBg.from?('・モデルの用意 '+(dpBg.loadMs/1000).toFixed(1)+'秒（'+(dpBg.from==='cache'?'この端末の控えから':'初回の取得')+'）'):'')
@@ -13223,7 +13232,7 @@ function dpBgRestore(){
   }).then(function(list){
     list.forEach(function(v){
       var it={ id:v.id, src:v.src, srcURL:URL.createObjectURL(v.src), mode:DP_BG_MODES[v.mode]?v.mode:dpBgDefMode(),
-        st:(v.st==='done'&&v.out)?'done':(v.st==='fail'?'fail':'wait'), out:v.out||null, outURL:v.out?URL.createObjectURL(v.out):'',
+        st:(v.st==='done'&&v.out)?'done':(v.st==='fail'?'fail':(v.st==='raw'?'raw':'wait')), raw:v.st==='raw', out:v.out||null, outURL:v.out?URL.createObjectURL(v.out):'',
         ms:v.ms||0, warn:v.warn||[], err:v.err||'', pick:v.pick||'out', eng:v.eng||'', prWhy:v.prWhy||'', restored:true };
       dpBg.items.push(it);
     });
@@ -13283,6 +13292,28 @@ function dpBgQueue(files){
   if(dpShot.on){ if(files.length<=list.length)dpBgNote(dpBg.items.length+'枚 撮りました。撮り終えたら「閉じて加工」を押してください。'); return Promise.resolve(); }
   return dpBgRun();
 }
+/* ===== 8.207（カジの報告）「写真を足す」の「そのまま使う」が、加工の一覧と別の場所（出品の写真）に入る =====
+   加工の一覧にまだ上げていない写真があるあいだは、一覧の最後に入れる（st 'raw'・「そのまま」の印・加工しない・加工後／元は出さない）。
+   ←→で並べ替えられ、「選んだ写真を上げる」で一覧の順に上げる（元の写真は同じなので別には残さない）。
+   一覧が空のとき・⚙「背景を白にする」が切のときは、今までどおり出品の写真に直接足す（dpPicAdd(files,true)）。 */
+function dpBgQueueRaw(files){
+  if(dp.picBusy||dpBg.up){ dpBgNote('いま写真を上げています。終わってからもう一度選んでください。',1); return Promise.resolve(); }
+  var room=dpBgRoom();
+  var full='写真は '+DP_PICS_MAX+'枚までです（出品の写真 '+dp.pics.length+'枚・加工の欄 '+dpBg.items.length+'枚）。いらない写真を × で消すと入れられます。';
+  if(room<=0){ dpBgNote('⚠ '+full,1); return Promise.resolve(); }
+  var list=[].slice.call(files).slice(0,room);
+  list.forEach(function(f){
+    var it={ id:'b'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), src:f, srcURL:URL.createObjectURL(f),
+      mode:dpBgDefMode(), st:'raw', raw:true, out:null, outURL:'', ms:0, warn:[], err:'', pick:'orig' };
+    dpBg.items.push(it);
+    dpBgSaveIt(it);
+  });
+  dpBgRender();
+  dpBgNote(list.length+'枚を加工の一覧の最後に入れました（そのまま使う・加工しません）。←→で並べ替えて「選んだ写真を上げる」を押してください。'
+    +(files.length>list.length?('<br>⚠ '+(files.length-list.length)+'枚は入れていません。'+full):''),files.length>list.length);
+  return Promise.resolve();
+}
+function dpBgReady(x){ return x.st==='done'||x.st==='fail'||x.st==='raw'; }
 /* ===== 8.187（カジの依頼）写真を1列に3枚・タップで大きく見る =====
    加工の一覧（加工前・加工後を選ぶところ）と ③ 写真の並びを、iPhone の幅で3枚並ぶ小さめの表示にする。
    各写真の下に小さいボタン（加工の一覧：「加工後／元」の切り替えと ×・③：← × →）。
@@ -13310,6 +13341,14 @@ function pjLightClose(){
 /* 加工の一覧の1枚を大きく見る（加工前・加工後・やり方・縁の拡大・お知らせ）。 */
 function dpBgZoomOpen(i){
   var it=dpBg.items[i]; if(!it)return;
+  /* 8.207 そのまま使う写真は、その写真だけ（加工前・加工後・やり方は出さない）。 */
+  if(it.st==='raw'){
+    pjLightOpen('<div class="note2" style="margin:0 0 4px"><b>'+(i+1)+'枚目</b>'+(i===0&&!dp.pics.length?'（メインになる写真）':'')+'・そのまま使う（加工しない）</div>'
+      +'<img src="'+esc(it.srcURL)+'" alt="" style="width:100%;object-fit:contain;background:#eee;border:1px solid var(--line)">'
+      +'<div style="display:flex;gap:4px;margin-top:6px"><button class="btn" data-dpbgdel="'+i+'" style="flex:1;padding:9px 2px;font-size:13px">この写真を使わない</button></div>',
+      function(d){ d.setAttribute('data-item',it.id); dpBgBind(d,true); });
+    return;
+  }
   var pickOut=(it.pick==='out'&&it.st==='done');
   var cap=({ light:'明るさと白の補正', box:'箱もの・背景を白', cut:'背景を白' }[it.mode]||'背景を白')+((it.st==='done'&&it.eng==='pr')?'・Photoroom':'');
   var st={ wait:'待っています', run:'加工しています…' };
@@ -13350,13 +13389,14 @@ function dpBgBind(root,inLight){
   [].slice.call(root.querySelectorAll('[data-dpbgpick]')).forEach(function(b){
     b.onclick=function(){ var it=dpBg.items[+this.getAttribute('data-i')]; if(!it)return false;
       if(this.getAttribute('data-dpbgpick')==='out'&&it.st!=='done')return false;
+      if(it.st==='raw')return false;                // 8.207 そのまま使う写真は切り替えない
       it.pick=this.getAttribute('data-dpbgpick'); dpBgSaveIt(it); again(); return false; };
   });
   [].slice.call(root.querySelectorAll('[data-dpbgdel]')).forEach(function(b){
     b.onclick=function(){ var it=dpBg.items[+this.getAttribute('data-dpbgdel')]; if(it)dpBgRemove(it.id); if(inLight)pjLightClose(); return false; };
   });
   [].slice.call(root.querySelectorAll('[data-dpbgmode]')).forEach(function(sel){
-    sel.onchange=function(){ var it=dpBg.items[+this.getAttribute('data-dpbgmode')]; if(!it||it.st==='run')return;
+    sel.onchange=function(){ var it=dpBg.items[+this.getAttribute('data-dpbgmode')]; if(!it||it.st==='run'||it.st==='raw')return;
       it.mode=DP_BG_MODES[this.value]?this.value:'cut'; it.st='wait'; dpBgSaveIt(it); again(); dpBgRun(); };
   });
   [].slice.call(root.querySelectorAll('[data-dpbgzoom]')).forEach(function(im){
@@ -13393,23 +13433,29 @@ function dpPicZoomOpen(i){
 function dpBgRender(){
   var box=$('dpBgBox'); if(!box)return;
   dpShotStripRender();
+  try{ if(!dp.pics.length&&$('dpPicBox'))$('dpPicBox').innerHTML=dpPicEmptyHtml(); }catch(e){}   // 8.207 下の見出し（出品に使う写真はまだ無い）
   /* 8.185 撮っているあいだは、撮影の枠の下の小さな一覧だけ（大きな一覧は閉じてから）。 */
   if(!dpBg.items.length||dpShot.on){ box.innerHTML=''; var L0=$('pjLight'); if(L0&&L0.getAttribute('data-item'))pjLightClose(); return; }
   /* 8.187 1列に3枚。写真をタップすると大きく見る（加工前・加工後・やり方・縁の拡大）。下に「加工後／元」と ×。 */
   var st={ wait:'待っています', run:'加工中…', done:'', fail:'' };
   var mvOff=!!(dpBg.up||dpBg.busy);
-  var h='<div class="pgrid">'+dpBg.items.map(function(it,i){
+  /* 8.207 見出し：上げるまでは出品の写真に入っていないことが分かるように。 */
+  var h='<div class="cfgsub" id="dpBgHead" style="margin-top:6px">加工の一覧（まだ出品の写真に入っていません）</div>'
+    +'<div class="pgrid">'+dpBg.items.map(function(it,i){
     var pickOut=(it.pick==='out'&&it.st==='done');
     var src=pickOut?it.outURL:it.srcURL;
     var cap=it.st==='done'?((pickOut?'加工後':'元の写真')+(it.eng==='pr'?'・Photoroom':'')+'・'+(it.ms/1000).toFixed(1)+'秒')
-      :(it.st==='fail'?'加工できず（元）':st[it.st]);
+      :(it.st==='fail'?'加工できず（元）':(it.st==='raw'?'そのまま（加工しない）':st[it.st]));
+    var raw=(it.st==='raw');
     var warn=(it.warn&&it.warn.length)||it.prWhy||it.st==='fail';
     return '<div class="pcell" data-dpbg="'+i+'">'
       +'<img class="pth" src="'+esc(src)+'" alt="'+(i+1)+'枚目（タップで大きく）" data-dpbgzoom="'+i+'"'+(it.st==='run'||it.st==='wait'?' style="opacity:.55"':'')+'>'
-      +'<div class="pcap">'+(i+1)+'. '+esc(cap)+(warn?' <b style="color:var(--bad)">⚠</b>':'')+'</div>'
+      +'<div class="pcap"'+(raw?' data-dpbgraw="1"':'')+'>'+(i+1)+'. '+esc(cap)+(warn?' <b style="color:var(--bad)">⚠</b>':'')+'</div>'
       +'<div class="pbtns">'
-      +'<button class="btn'+(pickOut?' on':'')+'" data-dpbgpick="out" data-i="'+i+'"'+(it.st==='done'?'':' disabled')+' aria-pressed="'+pickOut+'" aria-label="'+(i+1)+'枚目は加工後を使う">加工後</button>'
-      +'<button class="btn'+(pickOut?'':' on')+'" data-dpbgpick="orig" data-i="'+i+'" aria-pressed="'+(!pickOut)+'" aria-label="'+(i+1)+'枚目は元の写真を使う">元</button>'
+      /* 8.207 そのまま使う写真は加工しないので、加工後／元の切り替えは出さない（「そのまま」の印と × だけ）。 */
+      +(raw?('<span class="btn on" style="flex:1;cursor:default;pointer-events:none" aria-hidden="true">そのまま</span>')
+        :('<button class="btn'+(pickOut?' on':'')+'" data-dpbgpick="out" data-i="'+i+'"'+(it.st==='done'?'':' disabled')+' aria-pressed="'+pickOut+'" aria-label="'+(i+1)+'枚目は加工後を使う">加工後</button>'
+        +'<button class="btn'+(pickOut?'':' on')+'" data-dpbgpick="orig" data-i="'+i+'" aria-pressed="'+(!pickOut)+'" aria-label="'+(i+1)+'枚目は元の写真を使う">元</button>'))
       +'<button class="btn" data-dpbgdel="'+i+'" aria-label="'+(i+1)+'枚目を使わない" style="flex:0 0 30px">×</button>'
       +'</div>'
       /* 8.200 2段目：← →（隣の写真と入れ替える）。1枚目の ← と最後の → ・上げている途中・加工の途中は押せない。 */
@@ -13425,7 +13471,7 @@ function dpBgRender(){
   }).join('');
   if(notes)h+='<div style="margin-top:4px">'+notes+'</div>';
   h+='<div class="note2" style="margin:4px 0 0;font-size:11.5px">写真をタップすると大きく見られます（加工前と加工後・やり方・縁の拡大）。</div>';
-  var ready=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; }).length;
+  var ready=dpBg.items.filter(dpBgReady).length;
   var doneN=dpBg.items.filter(function(x){ return x.st==='done'; }).length;
   /* 8.185 全部 加工後を使う（加工できた写真だけ）。 */
   if(doneN>=2)h+='<button class="btn" id="dpBgAllOut" style="width:100%;padding:9px 4px;margin-top:8px"'+((dpBg.up||dpBg.busy)?' disabled':'')+'>全部 加工後を使う（'+doneN+'枚）</button>';
@@ -13456,7 +13502,7 @@ function dpBgOrigUp(blob){
 function dpBgUpload(){
   if(dpBg.up||dpBg.busy)return Promise.resolve();
   if(!csvImgBase()||!csvImgToken()){ dpBgNote('⚙の「画像サーバーURL」と「アップロードトークン」を入れてください。',1); return Promise.resolve(); }
-  var list=dpBg.items.filter(function(x){ return x.st==='done'||x.st==='fail'; });
+  var list=dpBg.items.filter(dpBgReady);
   if(!list.length)return Promise.resolve();
   dpBg.up=true; dp.picBusy=true; dpBgRender();
   var ok=0, ng=0;
@@ -13468,9 +13514,10 @@ function dpBgUpload(){
       var main=useOut
         ?csvPicUpload(it.out).then(function(d){ return { url:d.url, key:d.key||'', w:DP_BG_SIDE, h:DP_BG_SIDE, sq:true }; })
         :onePicUp(it.src);
-      return Promise.all([dpBgOrigUp(it.src),main]).then(function(x){
+      /* 8.207 そのまま使う写真は、元の写真＝使う写真なので別に残さない（今までの「そのまま使う」と同じ）。 */
+      return Promise.all([it.st==='raw'?null:dpBgOrigUp(it.src),main]).then(function(x){
         var orig=x[0], p=x[1];
-        p.orig=orig; p.bg=useOut?it.mode:''; if(useOut)p.bgMs=it.ms; p.bgId=it.id;
+        if(orig)p.orig=orig; p.bg=useOut?it.mode:''; if(useOut)p.bgMs=it.ms; p.bgId=it.id;
         dp.pics.push(p); ok++;
         var i=dpBg.items.indexOf(it);
         if(i>=0){ try{ URL.revokeObjectURL(it.srcURL); if(it.outURL)URL.revokeObjectURL(it.outURL); }catch(e){} dpBgZoomFree(it); dpBg.items.splice(i,1); }
@@ -39629,7 +39676,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v457';   // sw.js の const V と必ず同じ値にする
+var APP_V='v458';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
