@@ -20,7 +20,7 @@ import { createRequire } from "node:module";
 import { findWrangler } from "./d1-exec.mjs";
 import { runJson, parseJsonRows } from "./d1-migrate.mjs";
 import { Q_ZERO, zeroAll, zeroLogLines, zeroDiscordMsgs, mapsOf } from "./mwzero-diag.mjs";
-import { Q_FZ, fzAll, fzLines } from "./fbazero-diag.mjs";
+import { Q_FZ, fzAll, fzLines, pbKickLines } from "./fbazero-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1501,6 +1501,15 @@ async function main() {
         console.log("  まだ eBay 保管の印が無い出品 " + (c.all || 0) + "件：紐づけが残っている " + (c.ext || 0) + "件（うち数量0 " + (c.ext_qty0 || 0) + "件）・まだ見ていない " + (c.unchecked || 0) + "件・終わった出品 " + (c.ended || 0) + "件");
         if (v.mode === "fix") console.log("  入れ替えた " + (v.done || 0) + "件・できなかった " + (v.fail || 0) + "件" + ((v.fails || []).length ? ("（" + v.fails.map((x) => clean(x, 80)).join("／") + "）") : ""));
         if (v.err) console.log("  " + clean(v.err, 160));
+      }
+    }
+    /* 8.212 の続き：pb back（数量を戻す）／pb why（数量0の理由）の結果（ItemID は下4桁だけ）。 */
+    const pkq = q("SELECT k, v FROM sync_state WHERE k IN ('pb.kick.last.back','pb.kick.last.why')");
+    if (pkq.ok && (pkq.rows || []).length) {
+      console.log("\n--- 8.212 数量を戻す（pb back）／数量0の理由（pb why）---");
+      for (const r of pkq.rows) {
+        let v = {}; try { v = JSON.parse(String(r.v || "{}")) || {}; } catch (e) { v = {}; }
+        for (const line of pbKickLines(v)) console.log(clean(line, 300));
       }
     }
     /* 8.204 #お試しリスト-10件 の書き換え（free look／free retext）。 */

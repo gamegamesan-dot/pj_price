@@ -12502,3 +12502,18 @@ eBay の出品 168874750603（3DS・SKU mwgame-20261120-N-B01G1JR1B4-660・FBA �
 | `tests/phaseb.mjs`・`pbwhy.mjs`・`pbwindow.mjs` | — | 試験の行に「FBA で売れた」記録（Amazon の注文）を足した（売れた記録の無い0は24時間待つため） |
 
 配信（会員向け）には関わらない。デプロイ：pj-sync（migrate-0094 と一緒に）・画面 v463。
+
+## 8.213 8.212 の続き：Actions から数量を戻す・数量0の理由を調べる・写真の入れ替えの順番（カジの依頼・12/11）
+
+依頼：mode なしの5件（…0604・…0605・…0572・…6950・…6729）を「数量を戻す」と同じ処理で戻す（写真の入れ替えが先・FBA の販売可能まで・hold の7件はそのまま）。「記録なし」の1件の ItemID と0になった理由。写真の見回りが終わったら件数を報告して pics fix を進める（順番は「数量0 → 過去90日に売れた → そのほか」）。
+
+- cat_find「pb back 0604 0605 …」（ItemID の下4桁・10件まで）：戻せる一覧（pbBackRows：フェイズBの0の記録が最後・hold／end でない・手で直した出品でない・数量0・FBA の販売可能1以上）の中で、下4桁が1件だけ合う出品を pbBackRun で戻す。合わない・一覧に無い（hold など）出品は戻さない。数量は min(FBA の販売可能, 0にする前の数量)。写真の紐づけが残っていれば先に eBay 保管に入れ替える。pb_log の why に「Actions から」
+- cat_find「pb why 7934」（読むだけ）：数量0の出品を GetItem（状態・数量・売れた数）と GetItemTransactions（過去90日の eBay の販売・30日ずつ3回）で見て、0になった理由を推定する。ItemID と商品名は社内の Discord にだけ送る。読み取りの許可（EBAY_READ_CALLS）に GetItemTransactions を足した
+- 結果は sync_state の pb.kick.last.back／pb.kick.last.why。d1-diag --cat-find（dry_run）が ItemID の下4桁だけで出す（fbazero-diag.mjs の pbKickLines）
+- pics fix の順番：数量0の出品 → 過去90日に売れた出品（orders）→ そのほか（新しい出品から）
+
+| 試験 | 件数 | 見ること |
+| --- | --- | --- |
+| `tests/fbaback.mjs` | 40（＋10） | pb back：下4桁で戻す・FBA の販売可能まで・写真が先・hold は戻さない・結果は下4桁だけ／pb why：読むだけ（GetItemTransactions 3回）・売れて0の推定・Discord に ItemID・d1-diag の行は下4桁だけ／pics fix の順番 |
+
+画面は変えない（版はそのまま v463）。デプロイ：pj-sync。

@@ -112,3 +112,23 @@ export function fzLines(res, focus) {
   }
   return L;
 }
+/* 8.212 の続き：pb.kick.last.back／pb.kick.last.why を行にする（ItemID は下4桁・商品名は無い）。 */
+export function pbKickLines(v) {
+  const o = v || {}, L = [];
+  const tail = (s) => String(s || "").replace(/\b\d{9,}\b/g, (m) => "…" + m.slice(-4));
+  if (o.mode === "back") {
+    L.push(jst(o.at) + "　数量を戻す（頼んだ " + (o.asked || []).join(" ") + "）：戻した " + (o.done || 0) + "件・戻せなかった " + (o.failed || 0) + "件・とばした " + (o.skipped || 0) + "件" + (o.ok === false ? "（失敗：" + tail(o.err) + "）" : ""));
+    for (const u of o.unmatched || []) L.push("  " + u.id4 + "　戻せる一覧で " + u.n + "件に当たったので戻していません（hold・手で直した出品・数量がある出品は一覧に出ません）");
+    for (const x of o.items || []) L.push("  " + x.id4 + "　" + (x.done ? ("数量 " + x.qty_to + " に戻した") : "戻していない") + (x.pics === "switched" ? "・写真を eBay 保管に入れ替えた" : x.pics === "ok" ? "・写真はそのまま" : "") + (x.error ? ("・" + tail(x.error)) : ""));
+  } else if (o.mode === "why") {
+    L.push(jst(o.at) + "　数量0の理由（頼んだ " + (o.asked || []).join(" ") + "）" + (o.ok === false ? "（失敗：" + tail(o.err) + "）" : ""));
+    for (const u of o.unmatched || []) L.push("  " + u.id4 + "　数量0の出品で " + u.n + "件に当たりました");
+    for (const x of o.items || []) {
+      L.push("  " + x.id4 + "　mode=" + (x.mode || "なし") + (x.hold ? "・手で直した出品" : "") + "／eBay：" + (x.status || "?") + "・数量 " + x.quantity + "・売れた " + x.sold + "・残り " + x.avail + (x.get_err ? ("（GetItem：" + tail(x.get_err) + "）") : ""));
+      L.push("    過去90日の eBay の販売 " + (x.txns || []).length + "件" + ((x.txns || []).length ? ("（" + x.txns.map((t) => jst(t.at) + " " + t.qty + "個").join("・") + "）") : "") + (x.txn_ok === false ? ("（取れなかった期間あり：" + (x.txn_err || []).map(tail).join("／") + "）") : ""));
+      L.push("    出品 " + jst(x.start) + "・初めて見た " + jst(x.first) + "・最後に eBay を見た " + jst(x.seen) + "・行の更新 " + jst(x.upd) + (x.pb_act || x.pb_why ? ("・フェイズB " + (x.pb_act || "—") + " " + jst(x.pb_at) + " " + tail(x.pb_why).slice(0, 80)) : "") + (x.mark_at ? ("・印 " + jst(x.mark_at)) : ""));
+      L.push("    推定：" + tail(x.guess));
+    }
+  }
+  return L;
+}

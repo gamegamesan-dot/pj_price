@@ -19,7 +19,7 @@ const B64=(w,h)=>Buffer.from(w+'X'+h,'utf8').toString('base64');
 const EPS=(n)=>'https://i.ebayimg.com/00/s/'+B64(1600,1200)+'/z/old'+n+'/$_57.JPG?set_id=88';
 const R2='https://pj-img.example.workers.dev/i/20261120/9113905f-e34f-44b5-9671-54f525b28e49.jpg';
 const listing={};      // id → { qty, price, status, pics, ext }
-let calls=[], notes=[], newId=0, revInvFail={};
+let calls=[], notes=[], newId=0, revInvFail={}; const txnOf={};
 const L=(id,o)=>{ listing[id]=Object.assign({ qty:0, price:30, status:'Active', pics:[EPS(1),EPS(2)], ext:[] },o||{}); };
 const itemXml=(id)=>{ const l=listing[id]||{ qty:0, price:30, status:'Active', pics:[], ext:[] };
   return '<GetItemResponse><Ack>Success</Ack><Item><ItemID>'+id+'</ItemID><Title>Test Item</Title><Quantity>'+l.qty+'</Quantity>'
@@ -35,6 +35,8 @@ globalThis.fetch=async(u,i)=>{
     calls.push({ name, body });
     const id=(/<ItemID>(\d+)<\/ItemID>/.exec(body)||[])[1]||'';
     if(name==='GetItem')return new Response(itemXml(id),{ status:200 });
+    if(name==='GetItemTransactions'){ const tx=(txnOf[id]||[]).filter((t)=>t.at>=((/<ModTimeFrom>([^<]+)/.exec(body)||[])[1]||'')&&t.at<=((/<ModTimeTo>([^<]+)/.exec(body)||[])[1]||'z'));
+      return new Response('<GetItemTransactionsResponse><Ack>Success</Ack><TransactionArray>'+tx.map((t)=>'<Transaction><CreatedDate>'+t.at+'</CreatedDate><QuantityPurchased>'+t.qty+'</QuantityPurchased><Status><CompleteStatus>Complete</CompleteStatus></Status></Transaction>').join('')+'</TransactionArray></GetItemTransactionsResponse>',{ status:200 }); }
     if(name==='ReviseInventoryStatus'){
       const parts=[...body.matchAll(/<InventoryStatus><ItemID>(\d+)<\/ItemID>([\s\S]*?)<\/InventoryStatus>/g)];
       const good=[], bad=[];
@@ -216,5 +218,57 @@ console.log('=== ⑤ 写真の見回り・新しい出品の入れ替え・Actio
   await W.jobPicsKickTick(env);
   const l3=JSON.parse((await q(`SELECT v FROM sync_state WHERE k=?1`,W.PICS_LAST).first()).v);
   ok(l3.done===1&&l3.done_all&&listing[x2].ext.length===0&&listing[x4].ext.length===1,'★★★「pics fix 1」で見つかった1件を入れ替える（終わった出品は触らない）');
+}
+
+console.log('=== ⑥ Actions の「pb back 下4桁…」「pb why 下4桁」・pics fix の順番（12/11 カジの依頼） ===');
+{
+  await q(`UPDATE items SET ebay_qty=1`).run();                  // ここまでの行は対象外
+  for (const k in listing) listing[k].qty=Math.max(1,listing[k].qty||0);
+  const a=await item('B0KICK0001',{ qty:0, fa:2, ext:[R2] });     // 0にする前は5・FBA は2 → 2 に戻す（写真を先に入れ替える）
+  await zeroLog('B0KICK0001',a,ago(300),5).run();
+  const h=await item('B0KICKHOLD',{ qty:0, fa:2, mode:'hold' });  // hold → 戻さない
+  await zeroLog('B0KICKHOLD',h,ago(300),1).run();
+  await env.DB.prepare(`INSERT OR REPLACE INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick',?1,?2)`).bind('pb back '+a.slice(-4)+' '+h.slice(-4),now).run();
+  calls=[];
+  const out=await W.jobCatFindKick(env);
+  const bk=JSON.parse((await q(`SELECT v FROM sync_state WHERE k='pb.kick.last.back'`).first()).v);
+  console.log('   '+JSON.stringify({ done:bk.done, un:bk.unmatched, items:bk.items }));
+  ok(bk.done===1&&listing[a].qty===2&&(await row('B0KICK0001')).ebay_qty===2,'★★★「pb back 下4桁」で画面の「数量を戻す」と同じ処理で戻す（FBA の販売可能 2 まで）');
+  ok(listing[a].ext.length===0&&bk.items[0].pics==='switched','★★写真の紐づけを先に eBay 保管に入れ替えてから戻す');
+  ok(listing[h].qty===0&&bk.unmatched.length===1&&bk.unmatched[0].n===0,'★★★hold の出品は戻さない');
+  ok(/Actions から/.test((await q(`SELECT why FROM pb_log WHERE asin='B0KICK0001' AND kind='back'`).first()).why),'戻した記録に「Actions から」');
+  ok(!JSON.stringify(out).match(/\d{9,}/)&&!JSON.stringify(bk).match(/\d{9,}/),'★結果には ItemID の下4桁だけ（公開のログに出る）');
+  /* pb why：記録の無い0。GetItem と過去90日の eBay の販売を見る（読むだけ）。 */
+  const w=await item('B0WHY00001',{ qty:0, fa:1, mode:'hold' });
+  txnOf[w]=[{ at:new Date(Date.now()-40*86400000).toISOString(), qty:1 }];
+  await env.DB.prepare(`INSERT OR REPLACE INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick',?1,?2)`).bind('pb why '+w.slice(-4),now).run();
+  calls=[]; notes=[];
+  await W.jobCatFindKick(env);
+  const wy=JSON.parse((await q(`SELECT v FROM sync_state WHERE k='pb.kick.last.why'`).first()).v);
+  console.log('   '+JSON.stringify(wy.items[0]||wy));
+  ok(!calls.some((c)=>/Revise/.test(c.name))&&calls.filter((c)=>c.name==='GetItemTransactions').length===3,'★★pb why は読むだけ（GetItem と GetItemTransactions を30日ずつ3回）');
+  ok(wy.items[0].txns.length===1&&/eBay で売れて数量0/.test(wy.items[0].guess),'★★過去90日の eBay の販売から「売れて0になった」と推定する');
+  ok(notes.some((x)=>x.indexOf(w)>=0),'ItemID と商品名は社内の Discord にだけ送る');
+  const { pbKickLines }=await import('file://'+process.cwd()+'/proxy-sync/fbazero-diag.mjs');
+  const lines=pbKickLines(wy).concat(pbKickLines(bk)).join('\n');
+  console.log(lines.split('\n').map((x)=>'   '+x).join('\n'));
+  ok(!/\d{9,}/.test(lines)&&lines.indexOf('B0WHY')<0,'★★d1-diag の行は ItemID の下4桁だけ（商品名・ASIN は出さない）');
+  /* pics fix の順番：数量0 → 過去90日に売れた → そのほか。 */
+  await q(`UPDATE items SET pics_eps=1`).run();
+  const o1=await item('B0ORD00001',{ qty:1, fa:1, ext:[R2] });   // そのほか（いちばん新しい）
+  const o2=await item('B0ORD00002',{ qty:1, fa:1, ext:[R2] });   // 過去90日に売れた
+  const o3=await item('B0ORD00003',{ qty:0, fa:0, ext:[R2] });   // 数量0
+  await q(`UPDATE items SET pics_eps=0, ebay_start=?2 WHERE asin=?1`).bind('B0ORD00001',ago(1)).run();
+  await q(`UPDATE items SET pics_eps=0, ebay_start=?2 WHERE asin=?1`).bind('B0ORD00002',ago(24*50)).run();
+  await q(`UPDATE items SET pics_eps=0, ebay_start=?2 WHERE asin=?1`).bind('B0ORD00003',ago(24*80)).run();
+  await order('B0ORD00002',ago(24*20)).run();
+  await env.DB.prepare(`INSERT OR REPLACE INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','pics look',?1)`).bind(now).run();
+  await W.jobCatFindKick(env); await W.jobPicsKickTick(env);
+  await env.DB.prepare(`INSERT OR REPLACE INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','pics fix 3',?1)`).bind(now).run();
+  await W.jobCatFindKick(env); calls=[];
+  await W.jobPicsKickTick(env);
+  const seq2=calls.filter((c)=>c.name==='ReviseFixedPriceItem').map((c)=>(/<ItemID>(\d+)/.exec(c.body)||[])[1]);
+  console.log('   '+JSON.stringify(seq2.map((x)=>x.slice(-4)))+' 期待 '+JSON.stringify([o3,o2,o1].map((x)=>x.slice(-4))));
+  ok(JSON.stringify(seq2)===JSON.stringify([o3,o2,o1]),'★★★入れ替える順番は「数量0 → 過去90日に売れた → そのほか」');
 }
 await T.done();

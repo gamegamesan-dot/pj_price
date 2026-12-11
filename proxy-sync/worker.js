@@ -198,7 +198,8 @@ const COND_CODES = { N: "new", UM: "used", UVG: "used", UG: "used", UA: "used", 
    Trading API の ReviseFixedPriceItem（売値とベストオファーの自動拒否額）。
    write:true の行は、呼ぶ側が net(run, url, {write:true, ...}) と明示したときだけ
    通る。ふだんの取り込みから間違って書き込むことはできない。 */
-const EBAY_READ_CALLS = ["GetMyeBaySelling", "GetItem"];
+/* 8.212 の続き：GetItemTransactions（その出品の eBay の販売・読むだけ）を足した（数量0の理由を調べる「pb why」）。 */
+const EBAY_READ_CALLS = ["GetMyeBaySelling", "GetItem", "GetItemTransactions"];
 /* 書き込みはこの2つだけ。
    ReviseFixedPriceItem   … 自動値下げ（売値とベストオファーの自動拒否額）
                             8.131 関税の高い種類の出品の配送ポリシー（Actions から手で頼んだときだけ）
@@ -5862,7 +5863,7 @@ async function pbBackRun(env, opt) {
         continue;
       }
       one.done = true; res.done++;
-      const why = "FBA に在庫が戻ったので数量を " + r.back_qty + " に戻しました（" + (o.auto ? "自動" : "画面から") + "）";
+      const why = "FBA に在庫が戻ったので数量を " + r.back_qty + " に戻しました（" + (o.auto ? "自動" : (o.via || "画面から")) + "）";
       stmts.push(env.DB.prepare(
         `UPDATE items SET ebay_qty=?3, pb_act=NULL, pb_why=?4, pb_at=?5, pb_fail=0, updated_at=?5 WHERE asin=?1 AND cond=?2`)
         .bind(r.asin, r.cond, r.back_qty, why, at));
@@ -5906,6 +5907,94 @@ async function pbBackTick(env, run, st) {
     if (b.done || b.failed) await notify(env, run, "🔁 FBA に在庫が戻った出品の数量を自動で戻しました：" + (b.done || 0) + "件"
       + (b.failed ? ("／戻せなかった " + b.failed + "件（" + b.items.filter((x) => x.error).map((x) => "…" + String(x.item_id).slice(-4) + " " + x.error).slice(0, 3).join("・") + "）") : ""));
   }
+  return out;
+}
+/* ===== 8.212 の続き（カジの依頼・12/11）Actions の cat_find から頼む =====
+   「pb back 0604 0605 …」：ItemID の下4桁で指定した出品を、画面の「数量を戻す」と同じ処理（pbBackRun）で戻す。
+     戻せる一覧（pbBackRows：フェイズBの0の記録が最後・hold／end でない・手で直した出品でない）の中で、下4桁が1件だけ合うものだけ。
+     数量は FBA の販売可能まで（0にする前の数量を超えない）。写真の紐づけが残っていれば先に eBay 保管に入れ替える。
+   「pb why 7934」：数量0の出品の「0になった理由」を調べる（読むだけ）。GetItem（状態・数量・売れた数）と
+     GetItemTransactions（過去90日の eBay の販売）を見る。ItemID と商品名は社内の Discord にだけ送る（公開のログには下4桁）。
+   結果は sync_state の pb.kick.last（d1-diag --cat-find が読む）。 */
+const PB_KICK_LAST = "pb.kick.last";
+function pbSufs(list) {
+  return [...new Set((list || []).map((x) => String(x).replace(/\D/g, "")).filter((x) => x.length >= 4))].slice(0, PB_BACK_MAX);
+}
+async function pbKickBack(env, sufs) {
+  const out = { mode: "back", at: nowIso(), asked: sufs.map((x) => "…" + x.slice(-4)), unmatched: [], items: [], done: 0, failed: 0, skipped: 0 };
+  const rows = await pbBackRows(env, null, 500);
+  const ids = [];
+  for (const sfx of sufs) {
+    const m = rows.filter((r) => String(r.ebay_item_id).endsWith(sfx));
+    if (m.length !== 1) { out.unmatched.push({ id4: "…" + sfx.slice(-4), n: m.length }); continue; }
+    ids.push(String(m[0].ebay_item_id));
+  }
+  if (ids.length) {
+    const r = await pbBackRun(env, { ids, via: "Actions から" });
+    out.ok = !!r.ok; out.err = r.detail || r.error || "";
+    out.done = r.done || 0; out.failed = r.failed || 0; out.skipped = r.skipped || 0;
+    out.items = (r.items || []).map((x) => ({ id4: "…" + String(x.item_id).slice(-4), qty_to: x.qty_to, done: !!x.done, pics: x.pics || "", error: String(x.error || "").slice(0, 160) }));
+  } else out.ok = true;
+  return out;
+}
+/* GetItemTransactions（1回30日まで・90日前まで）。返り：[{ at, qty, status }] */
+async function ebayItemTxns(env, run, token, itemId, days) {
+  const res = { ok: true, rows: [], errs: [] };
+  const now = Date.now();
+  for (let k = 0; k < Math.ceil((days || 90) / 30); k++) {
+    const to = new Date(now - k * 30 * 86400000).toISOString(), from = new Date(now - (k + 1) * 30 * 86400000 + 60000).toISOString();
+    const body = '<?xml version="1.0" encoding="utf-8"?><GetItemTransactionsRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+      + "<ItemID>" + esc(itemId) + "</ItemID><ModTimeFrom>" + from + "</ModTimeFrom><ModTimeTo>" + to + "</ModTimeTo>"
+      + "<Pagination><EntriesPerPage>100</EntriesPerPage><PageNumber>1</PageNumber></Pagination></GetItemTransactionsRequest>";
+    const resp = await net(run, EBAY_API + "/ws/api.dll", { method: "POST", headers: { "X-EBAY-API-CALL-NAME": "GetItemTransactions",
+      "X-EBAY-API-COMPATIBILITY-LEVEL": "1193", "X-EBAY-API-SITEID": "0", "X-EBAY-API-IAF-TOKEN": token, "content-type": "text/xml" }, body });
+    const xml = await resp.text();
+    const ack = xmlTag(xml, "Ack");
+    if (!resp.ok || /^Failure$/i.test(ack)) { res.ok = false; res.errs.push([xmlTag(xml, "ErrorCode"), xmlTag(xml, "ShortMessage")].filter(Boolean).join(" ").slice(0, 120) || ("HTTP" + resp.status)); continue; }
+    const re = /<Transaction>([\s\S]*?)<\/Transaction>/g; let m;
+    while ((m = re.exec(xml))) {
+      const t = m[1];
+      res.rows.push({ at: xmlTag(t, "CreatedDate"), qty: Number(xmlTag(t, "QuantityPurchased") || 0), status: xmlTag(xmlTag(t, "Status"), "CompleteStatus") });
+    }
+  }
+  const seen = {}; res.rows = res.rows.filter((x) => { const k = x.at + "|" + x.qty; if (seen[k]) return false; seen[k] = 1; return true; });
+  res.rows.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  return res;
+}
+async function pbKickWhy(env, sufs) {
+  const out = { mode: "why", at: nowIso(), asked: sufs.map((x) => "…" + x.slice(-4)), unmatched: [], items: [] };
+  const run = newRun("pb-why");
+  try {
+    const token = await ebayToken(env, run);
+    for (const sfx of sufs.slice(0, 3)) {
+      const q = await env.DB.prepare(`SELECT asin, cond, ebay_item_id, title, ebay_start AS st_at, ebay_first, ebay_seen_at AS seen_at, updated_at,
+          COALESCE(mode,'') AS mode, pb_act, pb_at, pb_why, mark_at, mark_stop
+        FROM items WHERE scope='ebay' AND COALESCE(ebay_item_id,'')<>'' AND COALESCE(ebay_qty,0)=0 AND ebay_item_id LIKE ?1`).bind("%" + sfx).all();
+      const rs = (q && q.results) || [];
+      if (rs.length !== 1) { out.unmatched.push({ id4: "…" + sfx.slice(-4), n: rs.length }); continue; }
+      const r = rs[0], id = String(r.ebay_item_id);
+      const g = await getItemPics(env, run, token, id);
+      const tx = await ebayItemTxns(env, run, token, id, 90);
+      const one = { id4: "…" + id.slice(-4), mode: r.mode, status: g.listing_status || "", quantity: g.quantity, sold: g.quantity_sold,
+        avail: g.qty_available, get_err: g.ok ? "" : String(g.error || "").slice(0, 120), txn_ok: tx.ok, txn_err: tx.errs.slice(0, 2),
+        txns: tx.rows.slice(-10), start: r.st_at || "", first: r.ebay_first || "", seen: r.seen_at || "", upd: r.updated_at || "",
+        pb_act: r.pb_act || "", pb_at: r.pb_at || "", pb_why: String(r.pb_why || "").slice(0, 120), mark_at: r.mark_at || "", mark_stop: r.mark_stop || "",
+        hold: false };
+      try { one.hold = !!(await env.DB.prepare(`SELECT 1 AS x FROM auto_hold WHERE item_id=?1`).bind(id).first()); } catch (e) {}
+      /* 推定：最後の eBay の販売で売り切れたか。 */
+      const lastTx = tx.rows[tx.rows.length - 1];
+      one.guess = !g.ok ? "GetItem が失敗"
+        : (lastTx && Number(g.qty_available) === 0) ? ("eBay で売れて数量0になった可能性（最後の販売 " + jstText(lastTx.at) + "・" + lastTx.qty + "個）")
+        : (tx.ok && !tx.rows.length) ? "過去90日に eBay の販売なし → アプリ・Seller Hub・CSV などで数量を0にした可能性"
+        : "分かりません";
+      out.items.push(one);
+      await notify(env, run, "🔎 数量0の理由を調べました（8.212）：ItemID " + id + "（" + String(r.title || "").slice(0, 80) + "）\n"
+        + "eBay：" + (one.status || "?") + "・数量 " + one.quantity + "・売れた " + one.sold + "・残り " + one.avail
+        + "／過去90日の eBay の販売 " + tx.rows.length + "件" + (lastTx ? ("（最後 " + jstText(lastTx.at) + "）") : "") + "\n推定：" + one.guess);
+    }
+    out.ok = true;
+  } catch (e) { out.ok = false; out.err = String((e && e.message) || e).slice(0, 160); run.errors++; }
+  await saveRun(env, run);
   return out;
 }
 /* ---- 判断の前に最安値をその場で取り直す（7.96）----
@@ -20188,6 +20277,15 @@ async function jobCatFindKick(env) {
     /* 8.212「pics look」（出品中の写真に ExternalPictureURL が残っていないかを GetItem で見回る・読むだけ）／
        「pics fix N」（見回りで見つかった N 件を eBay 保管に入れ替える。N がいまの件数と合うときだけ＝件数を見てから実行）。
        15分ごとの回で少しずつ進める（pics.scan.kick）。結果は pics.scan.last。 */
+    /* 8.212 の続き「pb back 0604 0605 …」（下4桁で指定して数量を戻す）／「pb why 7934」（数量0の理由を調べる・読むだけ）。 */
+    const pbk = /^pb\s+(back|why)((?:\s+\d{4,12}){1,10})$/i.exec(q);
+    if (pbk) {
+      const sufs = pbSufs(pbk[2].trim().split(/\s+/));
+      const r = pbk[1].toLowerCase() === "back" ? await pbKickBack(env, sufs) : await pbKickWhy(env, sufs);
+      try { await stateSet(env, PB_KICK_LAST + "." + r.mode, JSON.stringify(r)).run(); } catch (e) {}
+      out.rows.push({ q: "pb " + r.mode + " " + r.asked.join(" "), ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
+      continue;
+    }
     const pm = /^pics\s+(look|fix)(?:\s+(\d{1,4}))?$/i.exec(q);
     if (pm) {
       const mode = pm[1].toLowerCase();
@@ -20356,8 +20454,13 @@ async function jobPicsKickTick(env) {
       }
       k.started = true;
     }
+    /* 入れ替える順番（カジの依頼）：数量0の出品 → 過去90日に売れた出品 → そのほか（新しい出品から）。 */
+    const since90 = new Date(Date.now() - 90 * 86400000).toISOString();
     const q = await env.DB.prepare(`SELECT i.ebay_item_id AS ebay_item_id FROM items i JOIN pics_chk c ON c.item_id=i.ebay_item_id
-      WHERE COALESCE(c.ext,0)>0 AND COALESCE(i.pics_eps,0)=0 ORDER BY COALESCE(ebay_start,'') DESC LIMIT ${PICS_FIX_PER}`).all();
+      WHERE COALESCE(c.ext,0)>0 AND COALESCE(i.pics_eps,0)=0
+      ORDER BY CASE WHEN COALESCE(i.ebay_qty,0)=0 THEN 0
+                    WHEN EXISTS (SELECT 1 FROM orders o WHERE o.asin=i.asin AND o.cond=i.cond AND o.ordered_at>=?1) THEN 1 ELSE 2 END,
+               COALESCE(ebay_start,'') DESC LIMIT ${PICS_FIX_PER}`).bind(since90).all();
     const ids = ((q && q.results) || []).map((r) => String(r.ebay_item_id));
     const f = await picsFixSome(env, ids);
     k.done = (k.done || 0) + f.done; k.fail = (k.fail || 0) + f.failed;
@@ -31437,7 +31540,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,
