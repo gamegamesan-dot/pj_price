@@ -12517,3 +12517,31 @@ eBay の出品 168874750603（3DS・SKU mwgame-20261120-N-B01G1JR1B4-660・FBA �
 | `tests/fbaback.mjs` | 40（＋10） | pb back：下4桁で戻す・FBA の販売可能まで・写真が先・hold は戻さない・結果は下4桁だけ／pb why：読むだけ（GetItemTransactions 3回）・売れて0の推定・Discord に ItemID・d1-diag の行は下4桁だけ／pics fix の順番 |
 
 画面は変えない（版はそのまま v463）。デプロイ：pj-sync。
+
+## 8.214 eBay ストアのストアカテゴリの振り分け（カジの依頼・12/11）
+
+今はほぼ全部が「Other items（未分類）」。ストアの店頭で機種ごとに見られるようにする。
+
+- 使うストアカテゴリ（Seller Hub で作成済み）：Videogames > Switch（27180643012）・Switch 2（54855579012）・PS5（54855580012）・PS4（5858933012）・3DS（3855291012）・Other Games（54855581012）／Figures（3210253012）／Arcade Parts（54855582012）。古いカテゴリ（PS3・Wii など）は使わない
+- 決まり（shared/storecat.js の1か所・画面と pj-sync が同じものを読む）。上から順に最初に当たったもの
+  1. eBay カテゴリが 139973：タイトルに「Switch 2」（大文字小文字・空白は問わない。「1-2-Switch」「1-2 Switch」は違う。Platform が Nintendo Switch 2 も）→ Switch 2／Platform が Nintendo Switch・Switch Lite → Switch／Sony PlayStation 5 → PS5／Sony PlayStation 4 → PS4／Nintendo 3DS → 3DS／Platform が空のときだけタイトルの機種名／それ以外 → Other Games
+  2. アーケードのパーツ：三和・セイミツ（タイトル・ブランド・SKU）と部品の語（ボタン・レバー・レバーボール・スティック・OBSF・JLF・LS-32 など）、またはカテゴリ（Replacement Parts・Arcade）とタイトル → Arcade Parts。メーカー名だけ・部品の語だけなど確かでないものは振り分けない（迷ったもの）
+  3. フィギュア：カテゴリが Animation Art & Merchandise 配下・Action Figures（pj の型 261068・261055）→ Figures
+  4. それ以外は触らない
+- 今の出品（Actions の cat_find）
+  - 「store look」：GetSellerList（出品中・100件ずつ・15分ごとに5ページ）で読み、振り分け先を store_cat（migrate-0095）に控える。**読むだけ**。終わったら件数と、Switch 2 と判定したタイトル・迷ったもの（商品名と ItemID）を社内の Discord に
+  - 「store fix N」：N が「書き換えが要る」件数と合うときだけ。ReviseFixedPriceItem で **Storefront.StoreCategoryID だけ**を書き換える（価格・数量・写真・説明・StoreCategory2ID は送らない）。1件ずつ 0.3秒あけて、15分ごとに60件まで。写真の入れ替え（pics fix）と同じ回の**あと**に順番に動くので同じ出品に同時に書かない。失敗は理由を控えて続け、終わったら件数と失敗（下4桁と理由）を知らせる
+  - オークション（Chinese）は ReviseItem を使わない決まりなので振り分けない（件数だけ）
+  - 結果は dry_run の cat_find（d1-diag --cat-find・storecat-diag.mjs）で件数と ItemID の下4桁だけ
+  - 読み取りの許可（EBAY_READ_CALLS）に GetSellerList を足した。書き込みの呼び出しは今までの2つのまま
+- これからの出品
+  - pj の CSV（新規・カタログ）の StoreCategory 列に StoreCategoryID を入れる（決まらない品は空）
+  - スマホで出品（AddFixedPriceItem／AddItem）に Storefront.StoreCategoryID を入れる（画面が入れた値、無ければ決まりで）
+  - pj-sync のほかの Revise（売値・数量・写真）は Storefront を送らないので、ストアカテゴリは消えない（tests/storecat.mjs で確かめる）
+
+| 試験 | 件数 | 見ること |
+| --- | --- | --- |
+| `tests/storecat.mjs` | 29 | 決まり・store look は読むだけ・ページを進める・件数・Discord の一覧・d1-diag は下4桁だけ／store fix は件数が合うときだけ・Storefront だけ・オークションなどは書かない・失敗の理由・終わりの知らせ／スマホで出品・ほかの Revise は送らない |
+| `tests/storecatui.js` | 6 | CSV の StoreCategory 列（新規・カタログ）・Switch 2・1-2-Switch・Other Games・Figures |
+
+画面 v464。デプロイ：pj-sync（migrate-0095 と一緒に）。配送の設定は変えない。

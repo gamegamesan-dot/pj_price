@@ -443,6 +443,8 @@ node tests/tools/record-baseline.js     # tests/pricing-baseline.json を作り�
 | `mwbrandcode.js` | 画面：**MW の Brand に社のコード（N049 など）を入れない**（8.211）。記号の Brand を空に戻す・英題・出品文のコードも不備・139973 を返されたら候補から・手で直した行にも Brand／Type |
 | `fbaback.mjs` | pj-sync：**FBA に在庫があるのに eBay の数量0**（8.212）。フェイズBは納品前の新しい在庫・売れた記録の無い0では0にしない・戻す一覧と戻す（写真の入れ替えが先）・自動（⚙既定 切・2回続けて）・写真の見回り／新しい出品の入れ替え／pics look・fix |
 | `pbbackui.js` | 画面：**FBA に在庫が戻った数量0の出品を戻す**（8.212）。一覧・確認・まとめて（confirm）・理由・⚙ |
+| `storecat.mjs` | pj-sync：**eBay ストアのストアカテゴリの振り分け**（8.214）。決まり（Switch 2・1-2-Switch・Platform・Other Games・Arcade Parts・Figures・迷ったもの）・store look は読むだけ・件数と下4桁だけ・store fix N（件数が合うときだけ・Storefront だけ・失敗の理由）・スマホで出品にも・ほかの Revise は送らない |
+| `storecatui.js` | 画面：CSV の StoreCategory 列（8.214）。新規・カタログの CSV に StoreCategoryID（Switch／Switch 2／PS5／PS4／3DS／Other Games／Figures） |
 | `ebtabui.js` | 画面：**eBay タブを「有在庫｜無在庫」に分ける**（8.187）。有在庫＝スマホで出品｜値付け｜出品文（スマホで出品は出品CSVタブから移した）・無在庫＝今日の自動出品の状況・MW の無在庫（仕入れタブから）・手動追加（仕入れタブから）・無在庫の設定（⚙から）・元の場所に「移しました」の1行・⚙の値はそのまま・最後に開いた方を覚える・定期タスクが押す ID はそのまま・作業者の端末 |
 | `dpfigui.js` | 画面：**スマホで出品のカテゴリ・利益・写真の並べ方**（8.187）。Amazon の分類からカテゴリの初期値（ねんどろいど B0H68HLR6J はフィギュア・Platform の警告なし）・フィギュア用の Item specifics・見込みの利益（eBay タブと同じ式・赤字は赤・オークションは開始価格も・確認画面にも）・③ 写真は1列に3枚・タップで大きく |
 | `dpprui.js` | 画面：**背景加工の方法（端末で／Photoroom）・メインだけ・加工済みの写真**（8.186）。⚙の既定（端末で・メインだけは切）・キーが未設定なら「端末で」に戻す・Photoroom で加工した写真の印と今月の枚数・メインだけは1枚目だけ・できなかった写真は端末で加工して理由・「写真を足す」で背景を白くする／加工済み（そのまま使う）を選んだ全部に |

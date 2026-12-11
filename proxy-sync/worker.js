@@ -53,6 +53,8 @@ import SUBPX from "../shared/subprice.js";
 /* 7.137（v262）Amazon の手数料の「目安」。式は shared/mwfee.js の1か所だけ
    （画面と同じものを読む）。実額が取れている行では使わない。 */
 import MWFEE from "../shared/mwfee.js";
+/* 8.214 eBay ストアのストアカテゴリの振り分け。決まりは shared/storecat.js の1か所（画面の CSV も同じものを読む）。 */
+import STORECAT from "../shared/storecat.js";
 /* 7.138（v264）MW のサイトの URL。画面と同じこれを読む。
    **社内用のカードだけ**に出す（会員には MW を見せない・§8.2）。 */
 import MWSITE from "../shared/mwsite.js";
@@ -199,7 +201,8 @@ const COND_CODES = { N: "new", UM: "used", UVG: "used", UG: "used", UA: "used", 
    write:true の行は、呼ぶ側が net(run, url, {write:true, ...}) と明示したときだけ
    通る。ふだんの取り込みから間違って書き込むことはできない。 */
 /* 8.212 の続き：GetItemTransactions（その出品の eBay の販売・読むだけ）を足した（数量0の理由を調べる「pb why」）。 */
-const EBAY_READ_CALLS = ["GetMyeBaySelling", "GetItem", "GetItemTransactions"];
+/* 8.214：GetSellerList（出品中の一覧をカテゴリ・ストアカテゴリ・Item specifics つきで読む・読むだけ）を足した（store look）。 */
+const EBAY_READ_CALLS = ["GetMyeBaySelling", "GetItem", "GetItemTransactions", "GetSellerList"];
 /* 書き込みはこの2つだけ。
    ReviseFixedPriceItem   … 自動値下げ（売値とベストオファーの自動拒否額）
                             8.131 関税の高い種類の出品の配送ポリシー（Actions から手で頼んだときだけ）
@@ -16808,6 +16811,11 @@ function directItemXml(d, eps, uuid) {
   x.push("<Title>" + esc(g("*Title")) + "</Title>");
   x.push("<Description>" + esc(g("*Description")) + "</Description>");
   x.push("<PrimaryCategory><CategoryID>" + esc(g("*Category")) + "</CategoryID></PrimaryCategory>");
+  /* 8.214 ストアカテゴリ：画面が入れた StoreCategory（数字）を使い、無ければ shared/storecat.js の決まりで決める。
+     決まらない品（触らない品・迷ったもの）は送らない（eBay の Other items のまま）。 */
+  const scid = /^\d{3,15}$/.test(g("StoreCategory")) ? g("StoreCategory")
+    : STORECAT.classify({ cat: g("*Category"), title: g("*Title"), platform: g("*C:Platform") || g("C:Platform"), brand: g("C:Brand") || g("*C:Brand"), sku: String(d.sku || "") }).id;
+  if (scid) x.push("<Storefront><StoreCategoryID>" + esc(scid) + "</StoreCategoryID></Storefront>");
   x.push("<ConditionID>" + esc(g("*ConditionID")) + "</ConditionID>");
   if (g("ConditionDescription")) x.push("<ConditionDescription>" + esc(g("ConditionDescription").slice(0, 1000)) + "</ConditionDescription>");
   const auc = directFmtOf(c) === "auction";
@@ -20286,6 +20294,15 @@ async function jobCatFindKick(env) {
       out.rows.push({ q: "pb " + r.mode + " " + r.asked.join(" "), ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
       continue;
     }
+    /* 8.214「store look」（出品中を全部読んで振り分け先を決める・読むだけ）／「store fix N」（N がいまの件数と合うときだけ書き換える）。 */
+    const sm = /^store\s+(look|fix)(?:\s+(\d{1,5}))?$/i.exec(q);
+    if (sm) {
+      const mode = sm[1].toLowerCase();
+      const kick = { mode, want: sm[2] ? Number(sm[2]) : null, at: nowIso() };
+      try { await stateSet(env, STORE_KICK, JSON.stringify(kick)).run(); } catch (e) {}
+      out.rows.push({ q: "store " + mode + (kick.want != null ? (" " + kick.want) : ""), ok: true, err: "" });
+      continue;
+    }
     const pm = /^pics\s+(look|fix)(?:\s+(\d{1,4}))?$/i.exec(q);
     if (pm) {
       const mode = pm[1].toLowerCase();
@@ -20473,6 +20490,193 @@ async function jobPicsKickTick(env) {
   }
   await stop();
   return { skip: "bad_mode" };
+}
+/* ===== 8.214 eBay ストアのストアカテゴリの振り分け（カジの依頼・2026-12-11）=====
+   今はほぼ全部が「Other items（未分類）」。ストアの店頭で機種ごとに見られるようにする。決まりは shared/storecat.js。
+   ・「store look」：GetSellerList（出品中・100件ずつ）でカテゴリ・ストアカテゴリ・Platform・Brand を読み、振り分け先を store_cat に控える（読むだけ）。
+     15分ごとの回で5ページずつ。終わったら件数と、Switch 2 と判定したタイトル・迷ったものを社内の Discord に送る
+   ・「store fix N」：振り分け先がいまと違う出品（固定価格）だけ、ReviseFixedPriceItem で Storefront.StoreCategoryID **だけ**を書き換える
+     （価格・数量・写真・説明は送らない。StoreCategory2ID も送らない）。N がいまの件数と合うときだけ＝件数を見てから実行。
+     1件ずつ間を空けて、15分ごとに60件まで。写真の入れ替え（pics fix）と同じ回の**あと**に順番に動くので、同じ出品に同時には書かない
+   ・オークション（Chinese）は ReviseItem を使わない決まりなので振り分けない（件数だけ出す） */
+const STORE_KICK = "store.kick", STORE_LAST = "store.last";
+const STORE_PER_PAGE = 100, STORE_PAGES_TICK = 5, STORE_FIX_PER = 60, STORE_FIX_GAP_MS = 300;
+function storeXmlAll(tag, src) {
+  const re = new RegExp("<" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + tag + ">", "g");
+  const a = []; let m;
+  while ((m = re.exec(src || ""))) a.push(m[1]);
+  return a;
+}
+function storeUnesc(v) { return String(v || "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'"); }
+/* GetSellerList の1ページ（終わる日が今から120日のあいだ＝出品中）。 */
+async function ebaySellerPage(env, run, token, page) {
+  const from = new Date(Date.now() - 60000).toISOString(), to = new Date(Date.now() + 119 * 86400000).toISOString();
+  const sel = ["ItemID", "Title", "SKU", "PrimaryCategory", "Storefront", "ItemSpecifics", "ListingType", "ListingStatus", "PaginationResult", "HasMoreItems", "PageNumber"];
+  const body = '<?xml version="1.0" encoding="utf-8"?><GetSellerListRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+    + "<EndTimeFrom>" + from + "</EndTimeFrom><EndTimeTo>" + to + "</EndTimeTo><DetailLevel>ReturnAll</DetailLevel>"
+    + "<Pagination><EntriesPerPage>" + STORE_PER_PAGE + "</EntriesPerPage><PageNumber>" + page + "</PageNumber></Pagination>"
+    + sel.map((x) => "<OutputSelector>" + x + "</OutputSelector>").join("") + "</GetSellerListRequest>";
+  const resp = await net(run, EBAY_API + "/ws/api.dll", { method: "POST", headers: { "X-EBAY-API-CALL-NAME": "GetSellerList",
+    "X-EBAY-API-COMPATIBILITY-LEVEL": "1193", "X-EBAY-API-SITEID": "0", "X-EBAY-API-IAF-TOKEN": token, "content-type": "text/xml" }, body });
+  const xml = await resp.text();
+  const ack = xmlTag(xml, "Ack");
+  if (!resp.ok || /^Failure$/i.test(ack))
+    return { ok: false, error: [xmlTag(xml, "ErrorCode"), xmlTag(xml, "ShortMessage")].filter(Boolean).join(" ").slice(0, 200) || ("HTTP" + resp.status) };
+  const pr = xmlTag(xml, "PaginationResult");
+  const items = [];
+  for (const it of storeXmlAll("Item", xmlTag(xml, "ItemArray"))) {
+    const spec = {};
+    for (const nv of storeXmlAll("NameValueList", xmlTag(it, "ItemSpecifics"))) {
+      const n = storeUnesc(xmlTag(nv, "Name")).trim();
+      if (n && spec[n] == null) spec[n] = storeUnesc(xmlTag(nv, "Value")).trim();
+    }
+    const pc = xmlTag(it, "PrimaryCategory"), sf = xmlTag(it, "Storefront");
+    items.push({ item_id: xmlTag(it, "ItemID"), title: storeUnesc(xmlTag(it, "Title")), sku: storeUnesc(xmlTag(it, "SKU")),
+      cat: xmlTag(pc, "CategoryID"), cat_path: storeUnesc(xmlTag(pc, "CategoryName")),
+      cur: xmlTag(sf, "StoreCategoryID"), cur2: xmlTag(sf, "StoreCategory2ID"),
+      fmt: xmlTag(it, "ListingType") || "FixedPriceItem", status: xmlTag(xmlTag(it, "SellingStatus"), "ListingStatus") || "Active",
+      platform: spec["Platform"] || "", brand: spec["Brand"] || "" });
+  }
+  return { ok: true, items, pages: Number(xmlTag(pr, "TotalNumberOfPages") || 0), total: Number(xmlTag(pr, "TotalNumberOfEntries") || 0),
+    more: /^true$/i.test(xmlTag(xml, "HasMoreItems")) };
+}
+/* いちばん新しい回の件数。 */
+async function storeCount(env) {
+  if (!(await colOk(env, "store_cat", "want"))) return { ok: false, error: "no_table", detail: "migrate-0095 の前です" };
+  const sc = await env.DB.prepare(`SELECT MAX(scan) AS scan FROM store_cat`).first();
+  const scan = sc && sc.scan;
+  if (!scan) return { ok: true, scan: "", all: 0, keys: {}, cur: {} };
+  const c = await env.DB.prepare(
+    `SELECT COUNT(*) AS all_n,
+            SUM(CASE WHEN COALESCE(want,'')<>'' AND COALESCE(cur,'')=want THEN 1 ELSE 0 END) AS same,
+            SUM(CASE WHEN COALESCE(want,'')<>'' AND COALESCE(cur,'')<>want AND fmt='FixedPriceItem' THEN 1 ELSE 0 END) AS change,
+            SUM(CASE WHEN COALESCE(want,'')<>'' AND COALESCE(cur,'')<>want AND fmt<>'FixedPriceItem' THEN 1 ELSE 0 END) AS auc,
+            SUM(CASE WHEN unsure=1 THEN 1 ELSE 0 END) AS unsure,
+            SUM(CASE WHEN COALESCE(want,'')='' AND unsure=0 THEN 1 ELSE 0 END) AS skip,
+            SUM(CASE WHEN done_at IS NOT NULL THEN 1 ELSE 0 END) AS done,
+            SUM(CASE WHEN err IS NOT NULL THEN 1 ELSE 0 END) AS failed
+       FROM store_cat WHERE scan=?1`).bind(scan).first();
+  const keys = {}, cur = {};
+  const kq = await env.DB.prepare(`SELECT COALESCE(key,'') AS k, COUNT(*) AS n FROM store_cat WHERE scan=?1 GROUP BY COALESCE(key,'')`).bind(scan).all();
+  for (const r of (kq && kq.results) || []) keys[r.k || "-"] = Number(r.n) || 0;
+  const cq = await env.DB.prepare(`SELECT COALESCE(cur,'') AS c, COUNT(*) AS n FROM store_cat WHERE scan=?1 GROUP BY COALESCE(cur,'') ORDER BY n DESC LIMIT 20`).bind(scan).all();
+  for (const r of (cq && cq.results) || []) cur[r.c || "-"] = Number(r.n) || 0;
+  return { ok: true, scan, all: Number(c.all_n) || 0, same: Number(c.same) || 0, change: Number(c.change) || 0, auc: Number(c.auc) || 0,
+    unsure: Number(c.unsure) || 0, skip: Number(c.skip) || 0, done: Number(c.done) || 0, failed: Number(c.failed) || 0, keys, cur };
+}
+/* Storefront.StoreCategoryID だけを書き換える（固定価格の出品だけ）。 */
+async function ebayStoreCatSet(env, run, token, itemId, catId) {
+  const body = '<?xml version="1.0" encoding="utf-8"?><ReviseFixedPriceItemRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+    + "<Item><ItemID>" + esc(itemId) + "</ItemID><Storefront><StoreCategoryID>" + esc(catId) + "</StoreCategoryID></Storefront></Item>"
+    + "</ReviseFixedPriceItemRequest>";
+  const resp = await net(run, EBAY_API + "/ws/api.dll", { method: "POST", write: true, headers: { "X-EBAY-API-CALL-NAME": "ReviseFixedPriceItem",
+    "X-EBAY-API-COMPATIBILITY-LEVEL": "1193", "X-EBAY-API-SITEID": "0", "X-EBAY-API-IAF-TOKEN": token, "content-type": "text/xml" }, body });
+  const xml = await resp.text();
+  const ack = xmlTag(xml, "Ack");
+  if (!resp.ok || /^Failure$/i.test(ack))
+    return { ok: false, error: [xmlTag(xml, "ErrorCode"), xmlTag(xml, "ShortMessage")].filter(Boolean).join(" ").slice(0, 200) || ("HTTP" + resp.status) };
+  return { ok: true };
+}
+async function jobStoreKickTick(env) {
+  let k = null;
+  try { k = JSON.parse(String(await stateGet(env, STORE_KICK) || "") || "null"); } catch (e) { k = null; }
+  if (!k || !k.mode) return { skip: "no_kick" };
+  const save = async (v) => { try { await stateSet(env, STORE_KICK, JSON.stringify(v)).run(); } catch (e) {} };
+  const last = async (v) => { try { await stateSet(env, STORE_LAST, JSON.stringify(Object.assign({ at: nowIso() }, v))).run(); } catch (e) {} };
+  const stop = async () => { try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(STORE_KICK).run(); } catch (e) {} };
+  if (!(await colOk(env, "store_cat", "want"))) { await stop(); await last({ mode: k.mode, err: "migrate-0095 の前です" }); return { error: "no_table" }; }
+  const run = newRun("store-" + k.mode);
+  try {
+    const token = await ebayToken(env, run);
+    if (k.mode === "look") {
+      if (!k.scan) { k.scan = nowIso(); k.page = 1; k.n = 0; }
+      let doneAll = false, err = "";
+      for (let i = 0; i < STORE_PAGES_TICK; i++) {
+        const r = await ebaySellerPage(env, run, token, k.page);
+        if (!r.ok) { err = r.error; break; }
+        const stmts = [];
+        for (const it of r.items) {
+          if (!it.item_id || !/^Active$/i.test(it.status)) continue;
+          const c = STORECAT.classify({ cat: it.cat, catPath: it.cat_path, title: it.title, platform: it.platform, brand: it.brand, sku: it.sku });
+          stmts.push(env.DB.prepare(`INSERT INTO store_cat (item_id, scan, title, sku, cat, cat_path, platform, brand, fmt, cur, want, key, why, unsure, done_at, err)
+              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,NULL,NULL)
+            ON CONFLICT(item_id) DO UPDATE SET scan=excluded.scan, title=excluded.title, sku=excluded.sku, cat=excluded.cat, cat_path=excluded.cat_path,
+              platform=excluded.platform, brand=excluded.brand, fmt=excluded.fmt, cur=excluded.cur, want=excluded.want, key=excluded.key,
+              why=excluded.why, unsure=excluded.unsure, err=NULL`)
+            .bind(it.item_id, k.scan, it.title.slice(0, 120), it.sku.slice(0, 80), it.cat, it.cat_path.slice(0, 200), it.platform.slice(0, 60),
+              it.brand.slice(0, 60), it.fmt, it.cur || "", c.id || "", c.key || "", c.why, c.unsure ? 1 : 0));
+          k.n++;
+        }
+        if (stmts.length) await runBatch(env, run, stmts);
+        k.pages = r.pages; k.total = r.total;
+        if (!r.more || k.page >= r.pages) { doneAll = true; break; }
+        k.page++;
+      }
+      const cnt = await storeCount(env);
+      if (err || doneAll) {
+        await stop();
+        await last({ mode: "look", done_all: doneAll, scan: k.scan, read: k.n, total: k.total || 0, count: cnt, err });
+        if (doneAll) await storeLookNotify(env, run, k.scan, cnt);
+      } else { await save(k); await last({ mode: "look", running: true, scan: k.scan, read: k.n, total: k.total || 0, page: k.page, pages: k.pages || 0, count: cnt }); }
+      return Object.assign(await saveRun(env, run), { look: true, read: k.n, done_all: doneAll, err });
+    }
+    if (k.mode === "fix") {
+      const c = await storeCount(env);
+      if (!k.started) {
+        if (k.want == null || Number(k.want) !== c.change) {
+          await stop(); await last({ mode: "fix", refused: true, want: k.want, count: c, err: "件数が合いません（いま " + c.change + "件・「store fix " + c.change + "」で実行）" });
+          return Object.assign(await saveRun(env, run), { refused: true });
+        }
+        k.started = true; k.done = 0; k.fail = 0; k.fails = [];
+      }
+      const q = await env.DB.prepare(`SELECT item_id, want FROM store_cat WHERE scan=?1 AND COALESCE(want,'')<>'' AND COALESCE(cur,'')<>want
+          AND fmt='FixedPriceItem' AND err IS NULL ORDER BY key, item_id LIMIT ${STORE_FIX_PER}`).bind(c.scan).all();
+      const rows = (q && q.results) || [];
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        if (i) await sleep(STORE_FIX_GAP_MS);
+        const v = await ebayStoreCatSet(env, run, token, String(r.item_id), String(r.want));
+        if (v.ok) {
+          k.done++;
+          await env.DB.prepare(`UPDATE store_cat SET cur=want, done_at=?2, err=NULL WHERE item_id=?1`).bind(String(r.item_id), nowIso()).run();
+        } else {
+          k.fail++; run.errors++;
+          k.fails = (k.fails || []).concat(["…" + String(r.item_id).slice(-4) + " " + String(v.error || "").slice(0, 80)]).slice(-20);
+          await env.DB.prepare(`UPDATE store_cat SET err=?2 WHERE item_id=?1`).bind(String(r.item_id), String(v.error || "失敗").slice(0, 200)).run();
+        }
+      }
+      const c2 = await storeCount(env);
+      const left = await env.DB.prepare(`SELECT COUNT(*) AS n FROM store_cat WHERE scan=?1 AND COALESCE(want,'')<>'' AND COALESCE(cur,'')<>want
+          AND fmt='FixedPriceItem' AND err IS NULL`).bind(c.scan).first();
+      if (!rows.length || !Number(left && left.n)) {
+        await stop();
+        await last({ mode: "fix", done_all: true, want: k.want, done: k.done, fail: k.fail, fails: k.fails, count: c2 });
+        await notifyBlocks(env, run, ["🗂 ストアカテゴリの振り分けが終わりました：書き換えた " + k.done + "件・できなかった " + k.fail + "件"],
+          k.fail ? [["できなかった出品（ItemID の下4桁と理由）"].concat(k.fails)] : []);
+      } else { await save(k); await last({ mode: "fix", running: true, want: k.want, done: k.done, fail: k.fail, fails: k.fails, count: c2 }); }
+      return Object.assign(await saveRun(env, run), { fix: true, done: k.done, fail: k.fail });
+    }
+    await stop();
+    return Object.assign(await saveRun(env, run), { skip: "bad_mode" });
+  } catch (e) {
+    run.errors++;
+    await save(k);
+    return Object.assign(await saveRun(env, run), { error: "exception", detail: String((e && e.message) || e).slice(0, 200) });
+  }
+}
+/* 見回りが終わったら社内の Discord に：件数・Switch 2 と判定したタイトル・迷ったもの（商品名と ItemID は社内だけ）。 */
+async function storeLookNotify(env, run, scan, cnt) {
+  const N = STORECAT.NAMES;
+  const head = ["🗂 ストアカテゴリの見回り（読むだけ）：出品中 " + cnt.all + "件",
+    Object.keys(N).map((k) => N[k] + " " + (cnt.keys[k] || 0) + "件").join("／"),
+    "書き換えが要る " + cnt.change + "件（すでに合っている " + cnt.same + "件）・迷ったもの " + cnt.unsure + "件・触らない " + cnt.skip + "件・オークション " + cnt.auc + "件"];
+  const sw = await env.DB.prepare(`SELECT item_id, title FROM store_cat WHERE scan=?1 AND key='switch2' ORDER BY title LIMIT 200`).bind(scan).all();
+  const un = await env.DB.prepare(`SELECT item_id, title, cat_path, why FROM store_cat WHERE scan=?1 AND unsure=1 ORDER BY title LIMIT 200`).bind(scan).all();
+  const blocks = [];
+  const s1 = (sw && sw.results) || [], u1 = (un && un.results) || [];
+  if (s1.length) blocks.push(["Switch 2 と判定した出品（" + s1.length + "件）"].concat(s1.map((r) => r.item_id + "　" + String(r.title || ""))));
+  if (u1.length) blocks.push(["迷ったもの（振り分けない・" + u1.length + "件）"].concat(u1.map((r) => r.item_id + "　" + String(r.title || "") + "（" + String(r.cat_path || "").split(":").slice(-2).join(":") + "）")));
+  await notifyBlocks(env, run, head, blocks);
 }
 /* カテゴリ番号 → Item specifics（必須とそれ以外）。 */
 async function ebayCatAspects(env, code) {
@@ -29770,7 +29974,9 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   "pb_log", "pb_runs", "rk_log", "rk_runs", "rv_log", "rv_runs",
   "settings_log", "sk_log", "sk_runs", "skus", "sync_runs", "sync_state",
   /* 8.212 FBA の0を見た時刻・在庫が戻った回数／写真の紐づけの見回り（items は100列で上限なので別の表）。 */
-  "fba_watch", "pics_chk"];
+  "fba_watch", "pics_chk",
+  /* 8.214 ストアカテゴリの振り分け（出品ごと）。 */
+  "store_cat"];
 const SCHEMA_ITEM_COLS = ["asin", "cond", "scope", "title", "ebay_item_id",
   "ebay_sku", "ebay_qty", "ebay_price", "ebay_currency", "ebay_seen_at",
   "ebay_start", "ebay_ship_profile", "ebay_bo", "ebay_bo_accept",
@@ -29796,6 +30002,8 @@ const SCHEMA_FIX = [
   /* 8.212 FBA の0を見た時刻・在庫が戻った回数／写真の紐づけの見回り。 */
   ["fba_watch", "migrate-0094-fba-zero-back.sql"],
   ["pics_chk", "migrate-0094-fba-zero-back.sql"],
+  /* 8.214 ストアカテゴリの振り分け。 */
+  ["store_cat", "migrate-0095-store-cat.sql"],
   /* 8.113 会員の品を海外向け（os-）にも出す印。 */
   ["os_pick", "migrate-0078-os-pick.sql"],
   /* 8.111 会員向けのカードを消した記録。 */
@@ -31378,6 +31586,8 @@ export default {
         try { await jobCatFindKick(env); } catch (e) { /* 止めない */ }
         /* 8.212 Actions の「pics look／pics fix N」を少しずつ進める（無ければ何もしない）。 */
         try { await jobPicsKickTick(env); } catch (e) { /* 止めない */ }
+        /* 8.214 Actions の「store look／store fix N」を少しずつ進める（写真の入れ替えのあとに順番に・同じ出品に同時に書かない）。 */
+        try { await jobStoreKickTick(env); } catch (e) { /* 止めない */ }
         /* 8.212 出してから3日以内の新しい出品の写真の紐づけ（ExternalPictureURL）を見て、残っていれば eBay 保管に入れ替える。 */
         try { await jobPicsNew(env); } catch (e) { /* 止めない */ }
         /* 8.176 Actions の「手動追加」の印があれば（判定を見るより先に足す）。 */
@@ -31540,7 +31750,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

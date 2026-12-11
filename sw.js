@@ -1,5 +1,5 @@
 // バージョンを変えるとキャッシュが更新されます
-const V = 'pj-pricing-v463';
+const V = 'pj-pricing-v464';
 const ASSETS = [
   './',
   './index.html',
@@ -24,6 +24,8 @@ const ASSETS = [
   './shared/mwmatch.js',
   // 8.108 eBay の英題の決まり（種類の語・宣伝の言葉・全部大文字・80字）。
   './shared/titlefit.js',
+  // 8.214 ストアカテゴリの振り分け（pj-sync も同じこのファイルを読む）。
+  './shared/storecat.js',
   './shared/shipq.js',
   // 8.127 アメリカの関税が高い種類の決まり（pj-sync も同じこれを読む）。
   './shared/dutyrule.js',

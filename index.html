@@ -3663,6 +3663,8 @@ body.staff #syncOnHandFix{display:none !important}
 <script src="./shared/mwmatch.js"></script>
 <!-- 8.108 eBay の英題の決まり（種類の語・宣伝の言葉・全部大文字・80字）。 -->
 <script src="./shared/titlefit.js"></script>
+<!-- 8.214 eBay ストアのストアカテゴリの振り分け（CSV の StoreCategory 列）。pj-sync も同じこれを読む。 -->
+<script src="./shared/storecat.js"></script>
 <script src="./shared/shipq.js"></script>
 <script src="./shared/dutyrule.js"></script>
 <script src="./shared/subfree.js"></script>
@@ -3729,6 +3731,9 @@ var MWMATCH=PJ_MWMATCH;
 /* 8.108 eBay の英題の決まり（figTitleFrom／gameTitleFrom が使う）。 */
 if(typeof PJ_TITLEFIT==='undefined')
   throw new Error('shared/titlefit.js が読み込めていません（英題の決まり）');
+/* 8.214 eBay ストアのストアカテゴリの振り分け（CSV の StoreCategory 列・スマホで出品）。 */
+if(typeof PJ_STORECAT==='undefined')
+  throw new Error('shared/storecat.js が読み込めていません（ストアカテゴリの振り分け）');
 /* 8.123 eBay の「発送待ち」の決まり（内容品の表・送り方・状態）。 */
 if(typeof PJ_SHIPQ==='undefined')
   throw new Error('shared/shipq.js が読み込めていません（発送待ちの決まり）');
@@ -17664,6 +17669,13 @@ function csvShipMismatch(r){
   if(!want)return '';
   return (now.toLowerCase()===want.toLowerCase())?'':now;
 }
+/* 8.214 ストアカテゴリ（StoreCategory 列・StoreCategoryID）。決まりは shared/storecat.js の1か所（pj-sync も同じ）。
+   決まらない品（触らない品・迷ったもの）は空（eBay の Other items のまま）。 */
+function csvStoreCat(r,title,sku){
+  var sp=r.specs||{}, c=csvCatOf(r.cat)||null;
+  return PJ_STORECAT.classify({ cat:String(r.cat||''), catPath:c?String(c.path||c.name||''):'', title:title||r.titleEn||'',
+    platform:sp.platform||'', brand:sp.brand||'', sku:sku||'' }).id||'';
+}
 /* raw に true を渡すと Item Specifics を切り詰めない（どの項目が長いかを見るため）。 */
 function csvRowFor(r,raw){
   var o={};
@@ -17672,6 +17684,7 @@ function csvRowFor(r,raw){
   if(csvIsLoose(r))o['ConditionDescription']=csvLooseCD(r);
   o['*Category']=r.cat;
   o['*Title']=r.titleEn;
+  o['StoreCategory']=csvStoreCat(r,r.titleEn,o['CustomLabel']);   // 8.214
   o['*ConditionID']=r.condId;
   /* 8.67 出品文の大見出しと、無在庫（MW）の言い方を直してから出す。 */
   csvDescFix(r);
@@ -18333,7 +18346,7 @@ function csvFit80(t){
 /* 列は呼ぶときに作る。CSV_ACT_COL（*Action(...) の長い列名）はこの下で定義されるので、
    読み込みの時点で配列に入れると空になってしまう。 */
 function csvNewHead(){
-  return [CSV_ACT_COL,'CustomLabel','EPID','*Category','*Title','*ConditionID',
+  return [CSV_ACT_COL,'CustomLabel','EPID','*Category','StoreCategory','*Title','*ConditionID',
     '*Description','*Format','*Duration','*StartPrice','*Quantity','*Location',
     'ShippingProfileName','ReturnProfileName','PaymentProfileName'];
 }
@@ -18349,6 +18362,7 @@ function csvNewBuild(rows,action){
     o['EPID']=pick.epid;
     o['*Category']=r.cat;
     o['*Title']=csvFit80(pick.title);             // カタログのタイトルをそのまま使う
+    o['StoreCategory']=csvStoreCat(r,o['*Title'],o['CustomLabel']);   // 8.214
     o['*ConditionID']=1000;                       // New
     o['*Description']=csvNewDesc(r,pick);
     o['*Format']='FixedPrice';
@@ -40122,7 +40136,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v463';   // sw.js の const V と必ず同じ値にする
+var APP_V='v464';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

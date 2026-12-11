@@ -1528,3 +1528,22 @@ CREATE TABLE IF NOT EXISTS pics_chk (
   ext     INTEGER,
   chk_at  TEXT
 );
+CREATE TABLE IF NOT EXISTS store_cat (
+  item_id  TEXT PRIMARY KEY,
+  scan     TEXT,
+  title    TEXT,
+  sku      TEXT,
+  cat      TEXT,
+  cat_path TEXT,
+  platform TEXT,
+  brand    TEXT,
+  fmt      TEXT,
+  cur      TEXT,
+  want     TEXT,
+  key      TEXT,
+  why      TEXT,
+  unsure   INTEGER NOT NULL DEFAULT 0,
+  done_at  TEXT,
+  err      TEXT
+);
+CREATE INDEX IF NOT EXISTS store_cat_scan ON store_cat (scan);

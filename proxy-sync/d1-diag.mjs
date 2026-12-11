@@ -21,6 +21,7 @@ import { findWrangler } from "./d1-exec.mjs";
 import { runJson, parseJsonRows } from "./d1-migrate.mjs";
 import { Q_ZERO, zeroAll, zeroLogLines, zeroDiscordMsgs, mapsOf } from "./mwzero-diag.mjs";
 import { Q_FZ, fzAll, fzLines, pbKickLines } from "./fbazero-diag.mjs";
+import { storeLines } from "./storecat-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1502,6 +1503,14 @@ async function main() {
         if (v.mode === "fix") console.log("  入れ替えた " + (v.done || 0) + "件・できなかった " + (v.fail || 0) + "件" + ((v.fails || []).length ? ("（" + v.fails.map((x) => clean(x, 80)).join("／") + "）") : ""));
         if (v.err) console.log("  " + clean(v.err, 160));
       }
+    }
+    /* 8.214 ストアカテゴリの振り分け（store look／store fix N）の進み具合（件数と ItemID の下4桁だけ）。 */
+    const stq = q("SELECT k, v FROM sync_state WHERE k IN ('store.last','store.kick')");
+    if (stq.ok && (stq.rows || []).length) {
+      console.log("\n--- 8.214 ストアカテゴリの振り分け ---");
+      let sl = null, sk = null;
+      for (const r of stq.rows) { let v = null; try { v = JSON.parse(String(r.v || "null")); } catch (e) { v = null; } if (r.k === "store.last") sl = v; else sk = v; }
+      for (const line of storeLines(sl, sk)) console.log(clean(line, 400));
     }
     /* 8.212 の続き：pb back（数量を戻す）／pb why（数量0の理由）の結果（ItemID は下4桁だけ）。 */
     const pkq = q("SELECT k, v FROM sync_state WHERE k IN ('pb.kick.last.back','pb.kick.last.why')");
