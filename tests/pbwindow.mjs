@@ -74,6 +74,9 @@ const seed=async(asin,extra)=>{
       now,d.fba_available,d.fba_inbound,d.fba_reserved,d.on_hand,d.one_off,
       d.one_off_known,d.dropship,d.restocking,d.ebay_sale,d.mode,d.pb_skip,
       d.pb_fail).run();
+  /* 8.212 FBA で売れた記録（売れた記録の無い0は24時間待つ）。 */
+  await env.DB.prepare(`INSERT INTO orders (channel,order_id,line_id,sku,asin,cond,qty,ordered_at,created_at)
+    VALUES ('amazon',?1,'1','x',?2,?3,1,?4,?4) ON CONFLICT DO NOTHING`).bind('o'+id+'-'+asin,asin,d.cond,now).run();
   return id;
 };
 const row=async(asin)=>await env.DB.prepare(

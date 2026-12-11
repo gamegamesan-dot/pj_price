@@ -1489,6 +1489,20 @@ async function main() {
         console.log("商品名つきの一覧を社内用の Discord に送りました：" + sent + "/" + msgs.length + "通");
       }
     }
+    /* 8.212 写真の紐づけ（pics look／pics fix N）の進み具合（件数と ItemID の下4桁だけ）。 */
+    const pcq = q("SELECT k, v, updated_at FROM sync_state WHERE k IN ('pics.scan.last','pics.scan.kick')");
+    if (pcq.ok && (pcq.rows || []).length) {
+      console.log("\n--- 8.212 出品中の写真の紐づけ（ExternalPictureURL）---");
+      for (const r of pcq.rows) {
+        let v = {}; try { v = JSON.parse(String(r.v || "{}")) || {}; } catch (e) { v = {}; }
+        if (r.k === "pics.scan.kick") { console.log("（まだ進めているところ：" + clean(v.mode, 10) + (v.want != null ? (" " + v.want) : "") + "・頼んだ " + clean(r.updated_at, 30) + "）"); continue; }
+        const c = v.count || {};
+        console.log(clean(v.at, 30) + "　" + (v.mode === "fix" ? "入れ替え" : "見回り") + (v.running ? "（途中）" : "") + (v.refused ? "（実行しませんでした）" : ""));
+        console.log("  まだ eBay 保管の印が無い出品 " + (c.all || 0) + "件：紐づけが残っている " + (c.ext || 0) + "件（うち数量0 " + (c.ext_qty0 || 0) + "件）・まだ見ていない " + (c.unchecked || 0) + "件・終わった出品 " + (c.ended || 0) + "件");
+        if (v.mode === "fix") console.log("  入れ替えた " + (v.done || 0) + "件・できなかった " + (v.fail || 0) + "件" + ((v.fails || []).length ? ("（" + v.fails.map((x) => clean(x, 80)).join("／") + "）") : ""));
+        if (v.err) console.log("  " + clean(v.err, 160));
+      }
+    }
     /* 8.204 #お試しリスト-10件 の書き換え（free look／free retext）。 */
     const frq = q(Q_FREE_RT);
     const fr0 = frq.ok ? (frq.rows || [])[0] : null;

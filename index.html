@@ -304,6 +304,7 @@ body.staff #syncBarPics,
 body.staff #syncPbBar,                /* フェイズB（価格と在庫を動かす） */
 body.staff #syncRkBar,                /* 再調達中の売値の追従（6.70） */
 body.staff #syncSkBar,                /* 在庫補充（数量を1に戻す）（6.77） */
+body.staff #syncPbBack,               /* 8.212 FBA に在庫が戻った出品の数量を戻す */
 body.staff #syncMwBox,                /* 無在庫（MW）の見直し（6.97・数量と売値を動かす） */
 body.staff .pbonly,
 body.staff #syncOnHandFix{display:none !important}
@@ -1981,6 +1982,11 @@ body.staff #syncOnHandFix{display:none !important}
             <button class="btn" id="syncPbGo" style="width:100%">再調達をまとめて実行</button>
             <div class="note2" id="syncPbDone" style="margin:2px 0 0"></div>
           </div>
+          <!-- 8.212 FBA に在庫が戻ったのに eBay の数量0（フェイズBで0にした出品）。管理者だけ -->
+          <div id="syncPbBack" style="margin-bottom:8px">
+            <button class="btn" id="syncPbBackLoad" style="width:100%">FBA に在庫が戻った数量0の出品を見る</button>
+            <div class="note2" id="syncPbBackList" style="margin:2px 0 0"></div>
+          </div>
           <!-- 在庫補充（数量を1に戻す）（6.77／6.78）。管理者だけ -->
           <div id="syncSkBar" style="display:none;margin-bottom:8px">
             <div class="note2" id="syncSkNote" style="margin:0 0 4px"></div>
@@ -2860,6 +2866,9 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="rowv cfgprice"><label>手元在庫をオフにしたときの既定</label><select id="amzDropPick"><option value="keep" selected>Amazon 無在庫で続ける</option><option value="zero">数量0にする</option></select><div class="note2" style="margin-top:2px">行の「手元在庫」をオフにしたときに出る確認の画面の、最初に選ばれている側です。</div></div>
       <div class="rowv cfgprice"><label>FBAで売れたときの動作（フェイズB）</label><select id="pbMode"><option value="off">オフ（今までどおり通知だけ）</option><option value="plan" selected>予定だけ表示（eBayは変えない）</option><option value="on">オン（pj-sync が eBay の数量を0にする）</option></select><div class="note2" style="margin-top:2px">FBAで売れて販売可能が0になった出品を、pj-sync が<b>まず数量0</b>にして売り越しを止めます（出品は残ります。eBayの<b>在庫切れオプション</b>をオンにしておいてください）。「在庫0時：再調達」の行は数量0にしたうえで<b>再調達の予定</b>に載せ、下の設定に従って売値を直して数量を1に戻します。<b>まず「予定だけ表示」で1〜2日ようすを見てから</b>オンにしてください。</div></div>
       <div class="rowv cfgprice"><label>再調達の実行方法</label><select id="pbRestock"><option value="confirm" selected>確認モード（予定を出すだけ・まとめて実行で承認）</option><option value="auto">自動実行（pj-sync がそのまま実行）</option></select><div class="note2" style="margin-top:2px">再調達は<b>売値をAmazon最安値基準の推奨売値に直して数量を1に戻す</b>操作です。目標の売値は pj_price が計算して送ります（24時間より古い・最安グループが2人未満・下限利益を割るときは、数量0のままにして理由を出します）。</div></div>
+      <!-- 8.212 フェイズBで数量0にしたあと FBA に在庫が戻った出品を、自動で戻す（既定 切）。 -->
+      <div class="chk cfgprice"><input type="checkbox" id="pbBackAuto"><label for="pbBackAuto" style="flex:1"><b>FBA に在庫が戻ったら数量を自動で戻す</b>（フェイズBで数量0にした記録がある出品だけ・FBA の販売可能が2回続けて1以上のとき・在庫0時の動作が「寝かせる」「終了」の出品は戻さない・既定 切）</label></div>
+      <div class="note2 cfgprice" style="margin-top:0">切のあいだは、販売連携タブの「FBA に在庫が戻った数量0の出品を見る」から1件ずつ（まとめても）戻せます。戻す前に写真を確かめ、自前の写真の紐づけが残っていれば先に eBay 保管に入れ替えます。</div>
       <div class="rowv"><label>売値の自動反映（値上げ）</label><select id="autoRvMode"><option value="off">オフ（価格更新CSVを書き出して自分でアップロード）</option><option value="confirm" selected>確認モード（予定を出すだけ・まとめて実行で承認）</option><option value="auto">自動実行（pj-sync が1日1回そのまま反映）</option></select><div class="note2" style="margin-top:2px">「売値の見直し」の対象のうち<b>値上げだけ</b>を pj-sync が eBay に直接反映します（ReviseInventoryStatus）。<b>値下げは3日ごとの自動値下げに任せ</b>、最低利益ラインより下げません。相場（Sold）が入っている行は相場の判断（推奨／相場に合わせる／見送り）が優先で、<b>見送りの行は数量0</b>にします（出品は終了しません。eBayの<b>在庫切れオプション</b>をオンにしておいてください）。設定を変えたら「見直しの目標を送る」を押してください。</div></div>
       <div class="row"><label>1日に変える上限</label><input type="number" id="autoRvMax" value="50" step="10" min="1" max="2000" inputmode="numeric"><span class="unit">件</span></div>
       <div class="row"><label>1回の変更幅の上限</label><input type="number" id="autoRvPct" value="30" step="5" min="1" max="100" inputmode="numeric"><span class="unit">%</span></div>
@@ -4635,6 +4644,8 @@ var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 'mwDropHourly',
                 /* 8.195 相場を見ずに出す（既定オン・pj-sync が読む）。 */
                 'mwNoGate',
+                /* 8.212 FBA に在庫が戻ったら数量を自動で戻す（既定 切・pj-sync が読む）。 */
+                'pbBackAuto',
                 /* 8.32 仕入れタブを開いたら一覧を自動で出す（この端末だけ）。 */
                 'mwAmzAuto',
                 /* 無在庫の仕入れ値に Amazon も入れるか（6.152／7.112）。
@@ -9095,7 +9106,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  // 売値の見直しの自動反映（値上げ）
                  'autoRvMode','autoRvMax','autoRvPct',
                  // フェイズB（FBAで売れたときの動作・再調達の実行方法）
-                 'pbMode','pbRestock','autoRkMode','mwAutoMode','mwNetMode',
+                 'pbMode','pbRestock','pbBackAuto','autoRkMode','mwAutoMode','mwNetMode',
                  // 自動処理の広告料率（6.74）／売れたあとの在庫補充（6.77）
                  'autoAdRate','autoSkMode',
                  // マッチングワールド（MW）の無在庫（6.85）
@@ -35992,6 +36003,58 @@ $('advLogBox').addEventListener('click',function(e){
   advUndo(id);
 });
 /* pj-sync に1回 POST する。失敗したときは理由（文字列）を onErr に渡す。 */
+/* ===== 8.212（カジの報告・12/11）FBA に在庫が戻ったのに eBay の数量0の出品を戻す =====
+   フェイズBが数量0にした出品（168874750603 など）は、FBA に在庫が戻っても数量0のままだった。
+   pj-sync の GET /pb/back（一覧）・POST /pb/back（戻す・2件以上は confirm）。戻す数量は min(FBA の販売可能, 0にする前の数量)。
+   戻す前に写真を確かめ、自前の写真の紐づけ（ExternalPictureURL）が残っていれば先に eBay 保管に入れ替える（7.41／7.42）。 */
+var pbBackRows=[];
+function pbBackRender(d,msg){
+  var el=$('syncPbBackList'); if(!el)return;
+  var rows=pbBackRows;
+  if(!rows.length){ el.innerHTML=(msg?(msg+'<br>'):'')+'FBA に在庫が戻った数量0の出品はありません。'; return; }
+  el.innerHTML=(msg?(msg+'<br>'):'')
+    +'<b>'+rows.length+'件</b>（フェイズBで数量0にしたあと FBA に在庫が戻った出品・在庫0時の動作が「寝かせる」「終了」の出品は入れていません）'
+    +rows.map(function(x){
+      return '<div class="pbBackRow" data-pbback="'+esc(x.item_id)+'" style="border-top:1px solid var(--line);padding:4px 0;display:flex;gap:6px;align-items:center">'
+        +'<div style="flex:1;min-width:0">'+esc(String(x.title||x.asin).slice(0,70))+'<br><span style="font-size:11.5px;color:var(--mute)">ItemID <a href="https://www.ebay.com/itm/'+esc(x.item_id)+'" target="_blank" rel="noopener">'+esc(x.item_id)+'</a>'
+        +'・FBA 販売可能 '+x.fba+'・戻す数量 <b>'+x.qty_to+'</b>・'+esc(x.zero_jst||'')+' に0（'+esc(x.zero_why||'')+'）'
+        +(x.mode?('・在庫0時 '+esc(x.mode)):'')+(x.eps?'・写真 eBay 保管':(x.ext>0?'・<b style="color:var(--bad)">写真の紐づけあり（戻す前に入れ替えます）</b>':''))
+        +(x.back_n?('・在庫を続けて見た '+x.back_n+'回'):'')+'</span></div>'
+        +'<button type="button" class="btn sm" data-pbbackgo="'+esc(x.item_id)+'">数量を戻す</button></div>';
+    }).join('')
+    +(rows.length>1?('<button type="button" class="btn" id="syncPbBackAll" style="width:100%;margin-top:6px">まとめて数量を戻す（'+Math.min(rows.length,10)+'件'+(rows.length>10?'・10件ずつ':'')+'）</button>'):'');
+}
+function pbBackLoad(){
+  var el=$('syncPbBackList'); if(!el)return;
+  if(!syncUrl()||!syncApiKey()){ el.textContent='⚙の pj-sync の URL とキーを入れてください。'; return; }
+  el.textContent='読んでいます…';
+  fetch(syncUrl()+'/pb/back',{ headers:{'X-PJ-Key':syncApiKey()} }).then(function(r){ return r.json(); }).then(function(d){
+    if(!d||d.ok!==true){ el.textContent='⚠ 読めませんでした（'+String((d&&(d.detail||d.error))||'原因不明')+'）'; return; }
+    pbBackRows=d.rows||[]; pbBackRender(d,'');
+  })['catch'](function(e){ el.textContent='⚠ 読めませんでした（'+String((e&&e.message)||e)+'）'; });
+}
+function pbBackGo(ids){
+  ids=(ids||[]).slice(0,10);
+  if(!ids.length)return;
+  var rows=pbBackRows.filter(function(x){ return ids.indexOf(x.item_id)>=0; });
+  if(!confirm(ids.length+'件の eBay の数量を戻します（売値は変えません）。\n'
+    +rows.map(function(x){ return '・'+String(x.title||x.asin).slice(0,40)+' → 数量 '+x.qty_to; }).join('\n')
+    +'\n\n写真の紐づけが残っている出品は、先に写真を eBay 保管に入れ替えます。よいですか？'))return;
+  var el=$('syncPbBackList'); el.insertAdjacentHTML('afterbegin','<div>戻しています…</div>');
+  syncJsonPost('/pb/back',{ item_ids:ids, confirm:ids.length>1 },function(d){
+    var ok=(d.items||[]).filter(function(x){ return x.done; }), ng=(d.items||[]).filter(function(x){ return !x.done; });
+    var msg='✓ 数量を戻した <b>'+ok.length+'件</b>'+(ok.some(function(x){ return x.pics==='switched'; })?'（写真を eBay 保管に入れ替えてから）':'')
+      +(ng.length?('<br><span style="color:var(--bad)">戻せなかった '+ng.length+'件：'+ng.map(function(x){ return esc(x.item_id)+' '+esc(x.error||''); }).join('／')+'</span>'):'');
+    pbBackRows=pbBackRows.filter(function(x){ return !ok.some(function(y){ return y.item_id===x.item_id; }); });
+    pbBackRender(null,msg);
+  },function(why){ pbBackRender(null,'<span style="color:var(--bad)">⚠ 戻せませんでした：'+esc(why)+'</span>'); });
+}
+if($('syncPbBackLoad'))$('syncPbBackLoad').onclick=function(){ pbBackLoad(); return false; };
+if($('syncPbBackList'))$('syncPbBackList').addEventListener('click',function(e){
+  var b=e.target.closest&&e.target.closest('[data-pbbackgo]');
+  if(b){ pbBackGo([b.getAttribute('data-pbbackgo')]); return; }
+  if(e.target.id==='syncPbBackAll')pbBackGo(pbBackRows.map(function(x){ return x.item_id; }));
+});
 function syncJsonPost(path,body,onOk,onErr){
   var st=0;
   fetch(syncUrl()+path,{method:'POST',
@@ -40059,7 +40122,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v462';   // sw.js の const V と必ず同じ値にする
+var APP_V='v463';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

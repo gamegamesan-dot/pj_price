@@ -1815,7 +1815,7 @@ const SET_NO_BLANK = ["mwRankCaps", "mwDgTypes"];
    POST /settings 自体も管理者だけだが、万一の経路でも守る。 */
 const SET_ADMIN_ONLY = ["mwRankCaps", "mwDgTypes", "mwAutoMode", "mwAutoPerHour",
   "autoMdMode", "autoMdMax", "autoRvMode", "autoRvMax", "autoRvPct",
-  "pbMode", "pbRestock", "autoRkMode", "autoSkMode", "amzDropMode", "amzDropPick",
+  "pbMode", "pbRestock", "pbBackAuto", "autoRkMode", "autoSkMode", "amzDropMode", "amzDropPick",
   "mwProfitMode", "mwNetMode", "amzKishu", "amzShipMax", "amzStockMin",
   /* 7.115：登録の売値を決める率。作業者の端末からは書き替えられない。 */
   "mwUsedPct",
@@ -5687,7 +5687,9 @@ async function pbSettings(env) {
   const mode = String(st.pbMode || "plan");
   const rs = String(st.pbRestock || "confirm");
   return { mode: PB_MODES[mode] ? mode : "plan",
-           restock: PB_RESTOCK_MODES[rs] ? rs : "confirm" };
+           restock: PB_RESTOCK_MODES[rs] ? rs : "confirm",
+           /* 8.212 ⚙「FBA に在庫が戻ったら数量を自動で戻す」（既定 切）。 */
+           backAuto: mwNtOn(st, "pbBackAuto", false) };
 }
 /* 対象にするか（2章）。
    act='zero'    … 数量0にするだけ（寝かせる／終了／一点物／未設定）
@@ -5726,6 +5728,11 @@ function pbTarget(r) {
     if (!rb2.known && !resSold(r))
       return { act: "unknown", why: "予約済み（内訳不明）" };
   }
+  /* 8.212 FBA の一時的な0では数量0にしない。
+     ・納品前の新しい在庫（12/11：168874750603 など、11/20 に仕入れた mwgame の SKU が FBA に届く前の0で数量0になった）
+     ・売れた記録（FBA の注文・顧客注文の予約）が無い0は、24時間続くまで待つ（移動中・取得の失敗・古いデータ） */
+  if (pbNewStock(r)) return no("納品前の新しい在庫（FBA にまだ届いていません）");
+  if (pbZeroWait(r)) return no("FBA の0が一時的かもしれません（売れた記録が無いので24時間待ちます）");
   /* ここまで来たら「FBAで売れた」。まず数量0にする。 */
   const wantRestock = String(r.mode || "") === "restock";
   const oneOff = !!Number(r.one_off || 0);
@@ -5737,6 +5744,169 @@ function pbTarget(r) {
                                       : "一点物かどうかが未確定なので寝かせる" };
   return { act: "zero", why: (String(r.mode || "") === "end") ? "終了の指定（数量0）"
                                                              : "寝かせる" };
+}
+/* ===== 8.212（カジの報告・12/11）FBA に在庫があるのに eBay の数量0 =====
+   168874750603（3DS・SKU mwgame-20261120-…）ほか、FBA の販売可能が1以上なのに eBay の数量が0の出品が12件（D1 の診断・12/11）。
+   11件はフェイズBが「寝かせる」で数量0にしていた。11/20 13:08 の回では、売れた記録の無い4件（11/17〜11/20 に仕入れた mwgame）
+   がまとめて0になっていた（FBA に届く前の新しい SKU の0を「FBAで売れた」と見ていた・推定）。0にしたあと戻す仕組みは無かった。
+   ・pbNewStock … 仕入れから21日以内の FBA の SKU が、まだ0（販売可能・入庫中・予約が全部0）で、そのあと FBA で売れた記録が無い
+   ・pbZeroWait … 売れた記録（3日以内の FBA の注文・顧客注文の予約）が無い0は、初めて0を見てから24時間は数量0にしない */
+const PB_NEW_DAYS = 21;
+const PB_SALE_RECENT_MS = 3 * 86400000;
+const PB_ZERO_WAIT_MS = 24 * 3600000;
+function pbNewStock(r) {
+  const po = String((r && r.pb_new_po) || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(po)) return false;
+  const poMs = Date.parse(po + "T00:00:00+09:00");
+  if (!isFinite(poMs) || Date.now() - poMs > PB_NEW_DAYS * 86400000) return false;
+  const sale = Date.parse(String((r && r.pb_fba_sale_at) || ""));
+  return !(isFinite(sale) && sale >= poMs);
+}
+function pbSoldSign(r) {
+  if (resSold(r)) return true;
+  const sale = Date.parse(String((r && r.pb_fba_sale_at) || ""));
+  return isFinite(sale) && Date.now() - sale <= PB_SALE_RECENT_MS;
+}
+function pbZeroWait(r) {
+  if (!r || !("pb_z0_at" in r)) return false;               // 列がまだ無い（migrate-0094 の前）
+  if (pbSoldSign(r)) return false;
+  const z = Date.parse(String(r.pb_z0_at || ""));
+  return !isFinite(z) || Date.now() - z < PB_ZERO_WAIT_MS;
+}
+/* フェイズBで判定に使う列（ITEM_COLS に足す）。 */
+function pbExtraCols(zeroCol) {
+  return `, (SELECT MAX(s.purchased_on) FROM skus s WHERE s.asin=items.asin AND s.cond=items.cond
+        AND COALESCE(s.purchased_on,'')<>''
+        AND COALESCE(s.fba_available,0)+COALESCE(s.fba_inbound,0)+COALESCE(s.fba_reserved,0)=0) AS pb_new_po,
+      (SELECT MAX(o.ordered_at) FROM orders o WHERE o.channel='amazon' AND o.asin=items.asin AND o.cond=items.cond) AS pb_fba_sale_at`
+    + (zeroCol ? ", (SELECT w.zero_at FROM fba_watch w WHERE w.asin=items.asin AND w.cond=items.cond) AS pb_z0_at" : "");
+}
+/* ---- 8.212 数量0にしたあと FBA に在庫が戻った出品を戻す ----
+   対象：フェイズBで数量0にした記録が最後（そのあと戻していない）で、いま eBay の数量0・FBA の販売可能1以上・
+   在庫0時の動作が「寝かせる（hold）」「終了（end）」でない・手で直した出品（auto_hold）でない・手元発送／無在庫でない。
+   戻す数量は min(FBA の販売可能, 0にする前の数量（無ければ1）)。売値は変えない。
+   戻す前に GetItem で写真を確かめ、自前ホストの紐づけ（ExternalPictureURL）が残っていれば先に eBay 保管（EPS）に入れ替える
+   （残ったまま数量や値段を直すと「Add at least 1 photo」で失敗する・7.41／7.42）。入れ替えられなければ戻さない。 */
+const PB_BACK_MAX = 10;                  // 1回に戻す上限（画面から）
+const PB_BACK_AUTO_MAX = 5;              // 自動で1回に戻す上限
+const PB_BACK_NEED = 2;                  // 自動で戻すのは、FBA の販売可能が続けてこの回数以上1以上のとき
+async function pbBackRows(env, ids, limit) {
+  const ok = (await colOk(env, "fba_watch", "back_n")) && (await colOk(env, "pics_chk", "ext"));
+  const idw = (ids && ids.length) ? (" AND i.ebay_item_id IN (" + ids.map((x) => "'" + String(x).replace(/\D/g, "") + "'").join(",") + ")") : "";
+  const q = await env.DB.prepare(
+    `SELECT i.asin AS asin, i.cond AS cond, i.title AS title, i.ebay_item_id AS ebay_item_id, i.ebay_sku AS ebay_sku,
+            i.ebay_qty AS ebay_qty, i.ebay_price AS ebay_price, i.fba_available AS fba_available, i.fba_seen_at AS fba_seen_at,
+            COALESCE(i.mode,'') AS mode, COALESCE(i.pics_eps,0) AS pics_eps,
+            ${ok ? `COALESCE((SELECT w.back_n FROM fba_watch w WHERE w.asin=i.asin AND w.cond=i.cond),0) AS back_n,
+                   (SELECT w.back_seen FROM fba_watch w WHERE w.asin=i.asin AND w.cond=i.cond) AS back_seen,
+                   (SELECT c.ext FROM pics_chk c WHERE c.item_id=i.ebay_item_id) AS ext_n,` : " 0 AS back_n, NULL AS back_seen, NULL AS ext_n,"}
+            l.at AS zero_at, l.from_qty AS from_qty, l.why AS zero_why
+       FROM items i JOIN pb_log l ON l.id = (SELECT MAX(m.id) FROM pb_log m WHERE m.asin=i.asin AND m.cond=i.cond AND m.ok=1
+                                              AND m.kind IN ('zero','back','restock'))
+      WHERE l.kind='zero' AND i.scope='ebay' AND COALESCE(i.ebay_item_id,'')<>''
+        AND COALESCE(l.item_id,'') IN ('', i.ebay_item_id)
+        AND COALESCE(i.ebay_qty,0)=0 AND COALESCE(i.fba_available,0)>=1
+        AND COALESCE(i.mode,'') NOT IN ('hold','end')
+        AND COALESCE(i.on_hand,0)=0 AND COALESCE(i.dropship,0)=0 AND COALESCE(i.cond,'') NOT IN ('cart','loose')
+        AND NOT EXISTS (SELECT 1 FROM auto_hold h WHERE h.item_id=i.ebay_item_id)${idw}
+      ORDER BY l.at DESC LIMIT ${Math.max(1, Math.min(500, Number(limit) || 200))}`).all();
+  return ((q && q.results) || []).map((r) => Object.assign(r, {
+    back_qty: Math.max(1, Math.min(Number(r.fba_available) || 0, Math.max(1, Number(r.from_qty) || 1))) }));
+}
+async function pbBackList(env) {
+  const rows = await pbBackRows(env, null, 300);
+  return { ok: true, n: rows.length, need: PB_BACK_NEED,
+    rows: rows.map((r) => ({ item_id: String(r.ebay_item_id), asin: String(r.asin), cond: String(r.cond), title: String(r.title || "").slice(0, 120),
+      sku: String(r.ebay_sku || ""), fba: Number(r.fba_available) || 0, qty_to: r.back_qty, price: Number(r.ebay_price) || 0, mode: r.mode,
+      zero_at: r.zero_at, zero_jst: jstText(r.zero_at), zero_why: String(r.zero_why || "").slice(0, 120), back_n: Number(r.back_n) || 0,
+      eps: Number(r.pics_eps) || 0, ext: (r.ext_n == null) ? null : Number(r.ext_n) })) };
+}
+/* 戻す（ids を指定・auto のときは数えた回数を見る）。返り：{ ok, n, done, items:[…] } */
+async function pbBackRun(env, opt) {
+  const o = opt || {};
+  const run = newRun("pb-back");
+  const res = { ok: false, n: 0, done: 0, failed: 0, skipped: 0, items: [] };
+  try {
+    let rows = await pbBackRows(env, o.ids || null, o.auto ? 200 : PB_BACK_MAX);
+    if (o.auto) rows = rows.filter((r) => (Number(r.back_n) || 0) >= PB_BACK_NEED).slice(0, PB_BACK_AUTO_MAX);
+    res.n = rows.length;
+    if (!rows.length) { res.ok = true; return Object.assign(await saveRun(env, run), res); }
+    const token = await ebayToken(env, run);
+    const at = nowIso(), stmts = [];
+    for (const r of rows) {
+      const id = String(r.ebay_item_id);
+      const one = { item_id: id, asin: r.asin, cond: r.cond, qty_to: r.back_qty, done: false, pics: "" };
+      res.items.push(one);
+      const g = await getItemPics(env, run, token, id);
+      if (!g.ok) { one.error = "いまの出品を確かめられません：" + String(g.error || ""); res.failed++; continue; }
+      if (!g.active) { one.error = "出品が終了しています（" + String(g.listing_status || "") + "）"; res.skipped++; continue; }
+      if (g.qty_available > 0) {
+        one.error = "eBay の数量はもう " + g.qty_available + " です（戻しません）"; res.skipped++;
+        stmts.push(env.DB.prepare(`UPDATE items SET ebay_qty=?3, updated_at=?4 WHERE asin=?1 AND cond=?2`).bind(r.asin, r.cond, g.qty_available, at));
+        continue;
+      }
+      const pics = g.pictures || {};
+      if (!pics.n) { one.error = "写真がありません（eBay で写真を足してから戻してください）"; res.failed++; continue; }
+      if (pics.ext_n > 0) {
+        /* 自前ホストの紐づけが残っている：先に eBay 保管に入れ替える。 */
+        const sw = await jobPicSwitch(env, id, null);
+        if (!sw.done) { one.error = "写真を eBay 保管に入れ替えられません（数量は戻していません）：" + String(sw.error || ""); one.pics = "ng"; res.failed++; continue; }
+        one.pics = "switched";
+      } else one.pics = "ok";
+      const v = await ebayReviseInv(env, run, token, [{ item_id: id, kind: "relist", qty: r.back_qty }]);
+      if (!v.ok(id)) {
+        const e = v.errFor(id);
+        one.error = "数量を戻せません：" + String((e && e.why) || v.why || "");
+        res.failed++; run.errors++;
+        stmts.push(pbLogRow(env, at, r, "back", 0, one.error, { fromQty: 0, toQty: r.back_qty }));
+        continue;
+      }
+      one.done = true; res.done++;
+      const why = "FBA に在庫が戻ったので数量を " + r.back_qty + " に戻しました（" + (o.auto ? "自動" : "画面から") + "）";
+      stmts.push(env.DB.prepare(
+        `UPDATE items SET ebay_qty=?3, pb_act=NULL, pb_why=?4, pb_at=?5, pb_fail=0, updated_at=?5 WHERE asin=?1 AND cond=?2`)
+        .bind(r.asin, r.cond, r.back_qty, why, at));
+      stmts.push(pbLogRow(env, at, r, "back", 1, why, { fromQty: 0, toQty: r.back_qty }));
+    }
+    await runBatch(env, run, stmts);
+    if (await colOk(env, "fba_watch", "back_n")) {
+      for (const x of res.items) if (x.done)
+        await env.DB.prepare(`UPDATE fba_watch SET back_n=0, back_seen=NULL WHERE asin=?1 AND cond=?2`).bind(x.asin, x.cond).run();
+    }
+    run.notes.push("数量を戻した（FBA に在庫が戻った）" + res.done + "件／戻せなかった " + res.failed + "件／とばした " + res.skipped + "件"
+      + (o.auto ? "（自動）" : ""));
+    res.ok = true;
+  } catch (e) {
+    run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200);
+  }
+  return Object.assign(await saveRun(env, run), res);
+}
+/* フェイズBの回ごと：FBA の販売可能が1以上なのを数える（FBA を見た時刻が変わったときだけ1つ増やす）。⚙が入なら2回以上の行を戻す。 */
+async function pbBackTick(env, run, st) {
+  const out = { n: 0, counted: 0, back: 0 };
+  if (!(await colOk(env, "fba_watch", "back_n"))) return out;
+  /* 在庫が無くなった・数量が戻った行は数え直し。 */
+  await env.DB.prepare(`UPDATE fba_watch SET back_n=0, back_seen=NULL WHERE back_n>0 AND NOT EXISTS (SELECT 1 FROM items i
+     WHERE i.asin=fba_watch.asin AND i.cond=fba_watch.cond AND COALESCE(i.fba_available,0)>0 AND COALESCE(i.ebay_qty,0)=0)`).run();
+  const rows = await pbBackRows(env, null, 300);
+  out.n = rows.length;
+  const stmts = [];
+  for (const r of rows) {
+    const seen = String(r.fba_seen_at || "");
+    if (!seen || seen === String(r.back_seen || "")) continue;
+    out.counted++;
+    stmts.push(env.DB.prepare(`INSERT INTO fba_watch (asin, cond, back_n, back_seen) VALUES (?1, ?2, 1, ?3)
+       ON CONFLICT(asin, cond) DO UPDATE SET back_n=fba_watch.back_n+1, back_seen=excluded.back_seen`).bind(r.asin, r.cond, seen));
+  }
+  if (stmts.length) await runBatch(env, run, stmts);
+  if (out.n) run.notes.push("FBA に在庫が戻った数量0の出品 " + out.n + "件（⚙「自動で戻す」" + (st.backAuto ? "入" : "切") + "）");
+  if (st.backAuto && st.mode === "on") {
+    const b = await pbBackRun(env, { auto: true });
+    out.back = b.done || 0;
+    if (b.done || b.failed) await notify(env, run, "🔁 FBA に在庫が戻った出品の数量を自動で戻しました：" + (b.done || 0) + "件"
+      + (b.failed ? ("／戻せなかった " + b.failed + "件（" + b.items.filter((x) => x.error).map((x) => "…" + String(x.item_id).slice(-4) + " " + x.error).slice(0, 3).join("・") + "）") : ""));
+  }
+  return out;
 }
 /* ---- 判断の前に最安値をその場で取り直す（7.96）----
    FBA で売れた直後の行は、日次（60件）と3時間ごと（上限あり）では
@@ -5992,8 +6162,16 @@ async function jobPhaseB(env, opt) {
     const cnt = await env.DB.prepare(
       `SELECT COUNT(*) AS n FROM items WHERE ${PB_SQL_RISKY}`).first();
     res.risky = Number((cnt && cnt.n) || 0);
+    /* 8.212 FBA の0を初めて見た時刻（売れた記録が無いときは24時間待つ）。在庫が戻った行は消す。 */
+    const zcol = await colOk(env, "fba_watch", "zero_at");
+    if (zcol) {
+      await env.DB.prepare(`UPDATE fba_watch SET zero_at=NULL WHERE zero_at IS NOT NULL
+         AND (SELECT COALESCE(i.fba_available,0) FROM items i WHERE i.asin=fba_watch.asin AND i.cond=fba_watch.cond) > 0`).run();
+      await env.DB.prepare(`INSERT INTO fba_watch (asin, cond, zero_at) SELECT asin, cond, ?1 FROM items WHERE ${PB_SQL_RISKY}
+         ON CONFLICT(asin, cond) DO UPDATE SET zero_at=COALESCE(fba_watch.zero_at, excluded.zero_at)`).bind(at).run();
+    }
     const q = await env.DB.prepare(
-      `SELECT ${ITEM_COLS} FROM items
+      `SELECT ${ITEM_COLS}${pbExtraCols(zcol)} FROM items
         WHERE ${PB_SQL_RISKY}
         ORDER BY COALESCE(pb_at,'') ASC, asin ASC, cond ASC
         LIMIT ${PB_PICK_LIMIT}`).all();
@@ -6063,6 +6241,8 @@ async function jobPhaseB(env, opt) {
             : ("数量を0にします（" + x.why + "）") });
     }
     await runBatch(env, run, stmts);
+    /* 8.212 数量0のあと FBA に在庫が戻った出品（数える・⚙が入なら戻す）。 */
+    try { res.back = await pbBackTick(env, run, st); } catch (e) { run.notes.push("在庫が戻った出品：" + String((e && e.message) || e).slice(0, 120)); }
     if (st.mode === "plan") {
       run.notes.push("フェイズB（予定だけ表示）：数量0の予定 " + res.zero_plan
         + "件／再調達の予定 " + res.restock_plan + "件／とばした " + res.skipped + "件"
@@ -20005,6 +20185,17 @@ async function jobCatFindKick(env) {
     /* 8.193「jan 4988601009973」の形なら、その JAN のゲームの Item specifics を引いてみる（読むだけ・カタログのスコープの確かめ）。
        控えるのは JAN の下4桁・段ごとの返事の番号・取れた値と取った先だけ。 */
     /* 8.197「region look」（下見）／「region fix」（直す）：日本版でない W- の Region Code。結果は region.fix.last。 */
+    /* 8.212「pics look」（出品中の写真に ExternalPictureURL が残っていないかを GetItem で見回る・読むだけ）／
+       「pics fix N」（見回りで見つかった N 件を eBay 保管に入れ替える。N がいまの件数と合うときだけ＝件数を見てから実行）。
+       15分ごとの回で少しずつ進める（pics.scan.kick）。結果は pics.scan.last。 */
+    const pm = /^pics\s+(look|fix)(?:\s+(\d{1,4}))?$/i.exec(q);
+    if (pm) {
+      const mode = pm[1].toLowerCase();
+      const kick = { mode, want: pm[2] ? Number(pm[2]) : null, at: nowIso(), done: 0, fail: 0, scanned: 0 };
+      try { await stateSet(env, PICS_KICK, JSON.stringify(kick)).run(); } catch (e) {}
+      out.rows.push({ q: "pics " + mode + (kick.want != null ? (" " + kick.want) : ""), ok: true, err: "", pics: await picsScanCount(env) });
+      continue;
+    }
     const rg = /^region\s+(look|fix)$/i.exec(q);
     if (rg) {
       const r = await regionFix(env, rg[1].toLowerCase() !== "fix");
@@ -20047,6 +20238,136 @@ async function jobCatFindKick(env) {
   }
   try { await stateSet(env, CAT_FIND_LAST, JSON.stringify(out)).run(); } catch (e) {}
   return out;
+}
+/* ===== 8.212 写真の「Add at least 1 photo」（自前ホストの紐づけ ExternalPictureURL が残った出品）=====
+   7.41／7.42 と同じ：pj-img の写真で出品すると PictureSource=Vendor・ExternalPictureURL が残り、
+   アプリで数量や値段を直すと写真のエラーになる（168874750604 は GetItem で確認済み）。
+   ・見回り（jobPicsScan）：まだ eBay 保管の印（pics_eps）が無い出品を GetItem で見て、ExternalPictureURL の数を控える（読むだけ）
+     （pics_chk 表の ext：数・-1 は出品が終わっている／chk_at）。EPS だけなら pics_eps を立てる
+   ・新しい出品（3日以内）は15分ごとに見て、紐づけが残っていれば eBay 保管に入れ替える（jobPicsNew・1回3件まで）
+     CSV で出した直後の画面の入れ替え（7.57・6.63）が走らなかった出品（定期作業・別の端末）も、ここで拾う
+   ・Actions の cat_find「pics look」で全部を見回り、「pics fix N」で N 件をまとめて入れ替える（件数を見てから・15分ごとに10件ずつ） */
+const PICS_KICK = "pics.scan.kick", PICS_LAST = "pics.scan.last";
+const PICS_SCAN_MAX = 80, PICS_FIX_PER = 10, PICS_NEW_DAYS = 3, PICS_NEW_MAX = 6, PICS_NEW_FIX_MAX = 3;
+async function picsScanCount(env) {
+  if (!(await colOk(env, "pics_chk", "ext"))) return { ok: false, error: "no_table", detail: "migrate-0094 の前です" };
+  const r = await env.DB.prepare(
+    `SELECT COUNT(*) AS all_n,
+            SUM(CASE WHEN c.chk_at IS NULL THEN 1 ELSE 0 END) AS unchecked,
+            SUM(CASE WHEN COALESCE(c.ext,0)>0 THEN 1 ELSE 0 END) AS ext,
+            SUM(CASE WHEN COALESCE(c.ext,0)>0 AND COALESCE(i.ebay_qty,0)=0 THEN 1 ELSE 0 END) AS ext_qty0,
+            SUM(CASE WHEN c.ext=-1 THEN 1 ELSE 0 END) AS ended
+       FROM items i LEFT JOIN pics_chk c ON c.item_id=i.ebay_item_id
+      WHERE COALESCE(i.ebay_item_id,'')<>'' AND COALESCE(i.pics_eps,0)=0`).first();
+  return { ok: true, all: Number((r && r.all_n) || 0), unchecked: Number((r && r.unchecked) || 0), ext: Number((r && r.ext) || 0),
+           ext_qty0: Number((r && r.ext_qty0) || 0), ended: Number((r && r.ended) || 0) };
+}
+/* 見回り（読むだけ）。opt.max（40まで）・opt.newOnly（出してから3日以内だけ）・opt.fresh（見たことのある出品も見直す） */
+async function jobPicsScan(env, opt) {
+  const o = opt || {};
+  const run = newRun("pics-scan");
+  const res = { ok: false, n: 0, ext: 0, eps: 0, ended: 0, failed: 0, ids: [] };
+  try {
+    if (!(await colOk(env, "pics_chk", "ext"))) { res.error = "no_table"; return Object.assign(await saveRun(env, run), res); }
+    const max = Math.max(1, Math.min(PICS_SCAN_MAX, Number(o.max) || PICS_SCAN_MAX));
+    const since = new Date(Date.now() - PICS_NEW_DAYS * 86400000).toISOString();
+    const q = await env.DB.prepare(
+      `SELECT asin, cond, ebay_item_id FROM items i
+        WHERE COALESCE(ebay_item_id,'')<>'' AND COALESCE(pics_eps,0)=0
+          ${o.fresh ? "" : "AND NOT EXISTS (SELECT 1 FROM pics_chk c WHERE c.item_id=i.ebay_item_id)"} ${o.newOnly ? "AND COALESCE(ebay_start,'') >= ?1" : ""}
+        ORDER BY COALESCE(ebay_start,'') DESC LIMIT ${max}`).bind(...(o.newOnly ? [since] : [])).all();
+    const rows = (q && q.results) || [];
+    res.n = rows.length;
+    if (!rows.length) { res.ok = true; return Object.assign(await saveRun(env, run), res); }
+    const token = await ebayToken(env, run);
+    const at = nowIso(), stmts = [];
+    for (const r of rows) {
+      const g = await getItemPics(env, run, token, String(r.ebay_item_id));
+      if (!g.ok) { res.failed++; continue; }
+      const p = g.pictures || {};
+      const ext = g.active ? Number(p.ext_n || 0) : -1;
+      if (ext > 0) { res.ext++; res.ids.push(String(r.ebay_item_id)); }
+      if (ext < 0) res.ended++;
+      const epsOnly = g.active && !!p.eps_only;
+      if (epsOnly) res.eps++;
+      stmts.push(env.DB.prepare(`INSERT INTO pics_chk (item_id, ext, chk_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(item_id) DO UPDATE SET ext=excluded.ext, chk_at=excluded.chk_at`).bind(String(r.ebay_item_id), ext, at));
+      if (epsOnly) stmts.push(env.DB.prepare(`UPDATE items SET pics_eps=1, pics_n=?3 WHERE asin=?1 AND cond=?2`).bind(r.asin, r.cond, Number(p.n || 0)));
+    }
+    await runBatch(env, run, stmts);
+    run.notes.push("写真の見回り：" + res.n + "件（紐づけが残っている " + res.ext + "件・eBay 保管だけ " + res.eps + "件・終わった出品 " + res.ended + "件"
+      + (res.failed ? ("・見られなかった " + res.failed + "件") : "") + "）");
+    res.ok = true;
+  } catch (e) { run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200); }
+  return Object.assign(await saveRun(env, run), res);
+}
+/* 入れ替え（見回りで紐づけが残っていた出品）。返り：{ done, failed, items } */
+async function picsFixSome(env, ids) {
+  const out = { done: 0, failed: 0, items: [] };
+  for (const id of ids) {
+    const sw = await jobPicSwitch(env, id, null);
+    out.items.push({ item_id: id, done: !!sw.done, error: String(sw.error || "").slice(0, 160) });
+    if (sw.done) {
+      out.done++;
+      await env.DB.prepare(`INSERT INTO pics_chk (item_id, ext, chk_at) VALUES (?1, 0, ?2)
+         ON CONFLICT(item_id) DO UPDATE SET ext=0, chk_at=excluded.chk_at`).bind(id, nowIso()).run();
+    } else out.failed++;
+  }
+  return out;
+}
+/* 15分ごと：出してから3日以内の新しい出品を見て、紐づけが残っていれば入れ替える（1回3件まで）。 */
+async function jobPicsNew(env) {
+  const sc = await jobPicsScan(env, { max: PICS_NEW_MAX, newOnly: true });
+  if (!sc.ok || !sc.ids.length) return { scan: sc, fix: null };
+  const fix = await picsFixSome(env, sc.ids.slice(0, PICS_NEW_FIX_MAX));
+  const run = newRun("pics-new");
+  if (fix.done || fix.failed)
+    await notify(env, run, "🖼 新しい出品の写真を eBay 保管に入れ替えました：" + fix.done + "件"
+      + (fix.failed ? ("／できなかった " + fix.failed + "件（" + fix.items.filter((x) => !x.done).map((x) => "…" + x.item_id.slice(-4) + " " + x.error).slice(0, 3).join("・") + "）") : "")
+      + "（自前ホストの紐づけが残ると、アプリで数量や値段を直したときに「Add at least 1 photo」になるため）");
+  await saveRun(env, run);
+  return { scan: sc, fix };
+}
+/* 15分ごと：Actions の「pics look／pics fix N」を少しずつ進める。 */
+async function jobPicsKickTick(env) {
+  let k = null;
+  try { k = JSON.parse(String(await stateGet(env, PICS_KICK) || "") || "null"); } catch (e) { k = null; }
+  if (!k || !k.mode) return { skip: "no_kick" };
+  const save = async (v) => { try { await stateSet(env, PICS_KICK, JSON.stringify(v)).run(); } catch (e) {} };
+  const last = async (v) => { try { await stateSet(env, PICS_LAST, JSON.stringify(Object.assign({ at: nowIso() }, v))).run(); } catch (e) {} };
+  const stop = async () => { try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(PICS_KICK).run(); } catch (e) {} };
+  if (k.mode === "look") {
+    const sc = await jobPicsScan(env, { max: PICS_SCAN_MAX });
+    k.scanned = (k.scanned || 0) + (sc.n || 0);
+    const c = await picsScanCount(env);
+    if (!sc.ok || !c.unchecked || !sc.n) { await stop(); await last({ mode: "look", done_all: !!c.unchecked === false, scanned: k.scanned, count: c, err: sc.error || "" }); }
+    else { await save(k); await last({ mode: "look", running: true, scanned: k.scanned, count: c }); }
+    return { look: sc, count: c };
+  }
+  if (k.mode === "fix") {
+    const c = await picsScanCount(env);
+    /* 件数を見てから実行する：最初の回に、指定の件数といまの件数が合うかを確かめる（合わなければ何もしない）。 */
+    if (!k.started) {
+      if (k.want == null || Number(k.want) !== c.ext) {
+        await stop(); await last({ mode: "fix", refused: true, want: k.want, count: c, err: "件数が合いません（いま " + c.ext + "件・「pics fix " + c.ext + "」で実行）" });
+        return { refused: true };
+      }
+      k.started = true;
+    }
+    const q = await env.DB.prepare(`SELECT i.ebay_item_id AS ebay_item_id FROM items i JOIN pics_chk c ON c.item_id=i.ebay_item_id
+      WHERE COALESCE(c.ext,0)>0 AND COALESCE(i.pics_eps,0)=0 ORDER BY COALESCE(ebay_start,'') DESC LIMIT ${PICS_FIX_PER}`).all();
+    const ids = ((q && q.results) || []).map((r) => String(r.ebay_item_id));
+    const f = await picsFixSome(env, ids);
+    k.done = (k.done || 0) + f.done; k.fail = (k.fail || 0) + f.failed;
+    k.fails = (k.fails || []).concat(f.items.filter((x) => !x.done).map((x) => "…" + x.item_id.slice(-4) + " " + x.error)).slice(-10);
+    const c2 = await picsScanCount(env);
+    /* 失敗した出品は pics_chk の ext が残るので、同じ回で同じ出品をくり返さないよう、全部失敗の回で止める。 */
+    if (!ids.length || !c2.ext || (f.done === 0 && ids.length)) { await stop(); await last({ mode: "fix", done_all: !c2.ext, want: k.want, done: k.done, fail: k.fail, fails: k.fails, count: c2 }); }
+    else { await save(k); await last({ mode: "fix", running: true, want: k.want, done: k.done, fail: k.fail, fails: k.fails, count: c2 }); }
+    return { fix: f, count: c2 };
+  }
+  await stop();
+  return { skip: "bad_mode" };
 }
 /* カテゴリ番号 → Item specifics（必須とそれ以外）。 */
 async function ebayCatAspects(env, code) {
@@ -29342,7 +29663,9 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   "ship", "ship_cat", "sub_buy", "sub_del", "sub_post", "sub_order", "sub_stop",
   "order_queue", "orders",
   "pb_log", "pb_runs", "rk_log", "rk_runs", "rv_log", "rv_runs",
-  "settings_log", "sk_log", "sk_runs", "skus", "sync_runs", "sync_state"];
+  "settings_log", "sk_log", "sk_runs", "skus", "sync_runs", "sync_state",
+  /* 8.212 FBA の0を見た時刻・在庫が戻った回数／写真の紐づけの見回り（items は100列で上限なので別の表）。 */
+  "fba_watch", "pics_chk"];
 const SCHEMA_ITEM_COLS = ["asin", "cond", "scope", "title", "ebay_item_id",
   "ebay_sku", "ebay_qty", "ebay_price", "ebay_currency", "ebay_seen_at",
   "ebay_start", "ebay_ship_profile", "ebay_bo", "ebay_bo_accept",
@@ -29365,6 +29688,9 @@ const SCHEMA_ITEM_COLS = ["asin", "cond", "scope", "title", "ebay_item_id",
 /* 足りない名前 → 流すマイグレーション。pj_price の SYNC_MIGRATE と同じ考え方。
    新しい順に見て、最初に当たったものを返す。 */
 const SCHEMA_FIX = [
+  /* 8.212 FBA の0を見た時刻・在庫が戻った回数／写真の紐づけの見回り。 */
+  ["fba_watch", "migrate-0094-fba-zero-back.sql"],
+  ["pics_chk", "migrate-0094-fba-zero-back.sql"],
   /* 8.113 会員の品を海外向け（os-）にも出す印。 */
   ["os_pick", "migrate-0078-os-pick.sql"],
   /* 8.111 会員向けのカードを消した記録。 */
@@ -30013,6 +30339,9 @@ export default {
         && (url.pathname === "/ebay/item" || url.pathname === "/eps/test"
             || url.pathname === "/ebay/pics/switch"))
       return forbidStaff("写真の窓口は管理者用のキーが必要です", [], origin);
+    /* 8.212 FBA に在庫が戻った出品の数量を戻す・写真の見回りは管理者だけ（出品の数量・写真を書き換える）。 */
+    if (role !== "admin" && (url.pathname === "/pb/back" || url.pathname === "/ebay/pics/scan"))
+      return forbidStaff("数量を戻す・写真の見回りは管理者用のキーが必要です", [], origin);
     if (!env.DB) return json({ error: "server_misconfigured", detail: "DB" }, 500, origin);
     if (!env.SYNC_CACHE) return json({ error: "server_misconfigured", detail: "SYNC_CACHE" }, 500, origin);
     // 配送ポリシーの名前（pj_price の設定）。判定の前に一度だけ読む
@@ -30051,6 +30380,24 @@ export default {
          2件以上は confirm:true が無いと動かさない（押し間違い防止）。
          方式は預け直し（fresh）だけ。urls を渡すと、その写真（順番そのまま）で
          入れ替える（落ちた写真を元の URL から戻すときに使う）。 */
+      /* 8.212 FBA に在庫が戻った数量0の出品（一覧・戻す）。2件以上は confirm:true。 */
+      if (request.method === "GET" && url.pathname === "/pb/back")
+        return json(await pbBackList(env), 200, origin);
+      if (request.method === "POST" && url.pathname === "/pb/back") {
+        const b = await request.json().catch(() => ({}));
+        const ids = (Array.isArray(b.item_ids) ? b.item_ids : [b.item_id]).map((v) => String(v == null ? "" : v).replace(/\D/g, "")).filter((v) => /^\d{9,15}$/.test(v));
+        if (!ids.length) return json({ ok: false, error: "bad_item_id", detail: "ItemID を送ってください" }, 400, origin);
+        if (ids.length > PB_BACK_MAX) return json({ ok: false, error: "too_many", max: PB_BACK_MAX, detail: "1回に戻せるのは " + PB_BACK_MAX + "件までです" }, 400, origin);
+        if (ids.length > 1 && b.confirm !== true) return json({ ok: false, error: "need_confirm", detail: "2件以上は confirm:true を付けてください" }, 400, origin);
+        return json(await pbBackRun(env, { ids }), 200, origin);
+      }
+      /* 8.212 出品中の写真に自前ホストの紐づけ（ExternalPictureURL）が残っていないかを GetItem で見回る（読むだけ）。 */
+      if (request.method === "POST" && url.pathname === "/ebay/pics/scan") {
+        const b = await request.json().catch(() => ({}));
+        return json(await jobPicsScan(env, { max: b.max, fresh: b.fresh === true }), 200, origin);
+      }
+      if (request.method === "GET" && url.pathname === "/ebay/pics/scan")
+        return json(await picsScanCount(env), 200, origin);
       if (request.method === "POST" && url.pathname === "/ebay/pics/switch") {
         let body; try { body = await request.json(); }
         catch (e) { return json({ error: "bad_request" }, 400, origin); }
@@ -30924,6 +31271,10 @@ export default {
         try { await mwManualSync(env, null); } catch (e) { /* 止めない */ }
         /* 8.179 Actions の「カテゴリ候補を調べる」の印があれば（読むだけ）。 */
         try { await jobCatFindKick(env); } catch (e) { /* 止めない */ }
+        /* 8.212 Actions の「pics look／pics fix N」を少しずつ進める（無ければ何もしない）。 */
+        try { await jobPicsKickTick(env); } catch (e) { /* 止めない */ }
+        /* 8.212 出してから3日以内の新しい出品の写真の紐づけ（ExternalPictureURL）を見て、残っていれば eBay 保管に入れ替える。 */
+        try { await jobPicsNew(env); } catch (e) { /* 止めない */ }
         /* 8.176 Actions の「手動追加」の印があれば（判定を見るより先に足す）。 */
         try { await jobMwManualKick(env); } catch (e) { /* 止めない */ }
         /* 8.175 Actions の「JAN の配信の判定を見る」の印があれば（無ければ何もしない・読むだけ）。 */
@@ -31084,7 +31435,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

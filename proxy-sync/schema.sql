@@ -1512,3 +1512,19 @@ CREATE TABLE IF NOT EXISTS mw_drop_log (
 );
 CREATE INDEX IF NOT EXISTS idx_mw_drop_log_jan ON mw_drop_log(jan, id);
 CREATE INDEX IF NOT EXISTS idx_mw_drop_log_at ON mw_drop_log(at);
+
+-- 8.212 FBA の0を見た時刻・在庫が戻ったのを数えた回数（items は100列で上限なので別の表・migrate-0094）
+CREATE TABLE IF NOT EXISTS fba_watch (
+  asin      TEXT NOT NULL,
+  cond      TEXT NOT NULL,
+  zero_at   TEXT,
+  back_n    INTEGER NOT NULL DEFAULT 0,
+  back_seen TEXT,
+  PRIMARY KEY (asin, cond)
+);
+-- 8.212 出品の写真の紐づけ（ExternalPictureURL）を見回った結果（migrate-0094）
+CREATE TABLE IF NOT EXISTS pics_chk (
+  item_id TEXT PRIMARY KEY,
+  ext     INTEGER,
+  chk_at  TEXT
+);

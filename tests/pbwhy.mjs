@@ -31,6 +31,9 @@ const seed=async(asin,x)=>{
           o.inbound,o.reserved,o.reserved?o.reserved:0,
           o.mode,o.on_hand,o.dropship,o.restocking,o.sale,o.skip,o.fail,
           o.one_off,o.one_off_known).run();
+  /* 8.212 FBA で売れた記録（売れた記録の無い0は24時間待つ）。 */
+  await env.DB.prepare(`INSERT INTO orders (channel,order_id,line_id,sku,asin,cond,qty,ordered_at,created_at)
+    VALUES ('amazon',?1,'1','x',?2,?3,1,?4,?4)`).bind('o'+asin,asin,o.cond,now).run();
 };
 const ev=(asin)=>env.DB._db.prepare(
   "SELECT * FROM events WHERE type='OVERSELL_RISK' AND asin=?").all(asin);

@@ -63,7 +63,7 @@ export function fzAll(q, nowMs) {
     const last = zs[zs.length - 1] || null;
     /* 0にしたあとに、数量を戻した記録（在庫補充・フェイズBの再調達）があるか。 */
     const back = (logs.sk[k] || []).concat(logs.pb[k] || []).filter((x) => Number(x.ok) && last && t(x.at) > t(last.at)
-      && ((x.kind && /relist|restock|up/.test(String(x.kind))) || Number(x.to_qty) > 0));
+      && ((x.kind && /relist|restock|up|back/.test(String(x.kind))) || Number(x.to_qty) > 0));
     const ords = ordBy[k] || [];
     const fbaSales = ords.filter((o) => String(o.channel) === "amazon");
     const before = last ? fbaSales.filter((o) => t(o.ordered_at) <= t(last.at) && t(o.ordered_at) > t(last.at) - 3 * 86400000) : [];

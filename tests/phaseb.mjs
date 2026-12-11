@@ -128,6 +128,9 @@ async function seed(asin,extra){
       d.fba_res_proc,d.on_hand,d.one_off,d.one_off_known,d.dropship,d.restocking,
       d.ebay_sale,d.mode,d.pb_want,d.pb_want_at,d.pb_max_cost,d.pb_skip,d.pb_fail,
       d.amazon_offers,d.amazon_lowest,d.ebay_bo).run();
+  /* 8.212 FBA で売れた記録（Amazon の注文）。売れた記録の無い0は24時間待つので、この試験の行は「売れた」ことにする。 */
+  if(!(extra&&extra.noSale))await env.DB.prepare(`INSERT INTO orders (channel,order_id,line_id,sku,asin,cond,qty,ordered_at,created_at)
+    VALUES ('amazon',?1,'1',?2,?3,?4,1,?5,?5)`).bind('o'+id,'x',asin,d.cond,now).run();
   return id;
 }
 const row=async(asin)=>await env.DB.prepare(
