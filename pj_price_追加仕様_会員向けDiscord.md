@@ -12545,3 +12545,16 @@ eBay の出品 168874750603（3DS・SKU mwgame-20261120-N-B01G1JR1B4-660・FBA �
 | `tests/storecatui.js` | 6 | CSV の StoreCategory 列（新規・カタログ）・Switch 2・1-2-Switch・Other Games・Figures |
 
 画面 v464。デプロイ：pj-sync（migrate-0095 と一緒に）。配送の設定は変えない。
+
+### 8.214 の続き：「触らない」出品の eBay カテゴリごとの件数（カジの依頼・12/11）
+
+store look で「触らない」とした出品（振り分け先なし・迷ったものでない）が、どんな出品かを見る。
+
+- d1-diag --cat-find（dry_run）の「8.214 ストアカテゴリの振り分け」の下に、いちばん新しい見回りの回の「触らない」出品を eBay のカテゴリ（番号と名前）ごとに多い順で出す（storecat-diag.mjs の storeSkipLines・STORE_SKIP_SQL）。**読むだけ**
+- 出すのはカテゴリの番号・名前（eBay の分類の名前）と件数だけ。商品名・ItemID は出さない。9桁以上の数字は下4桁にする
+
+| 試験 | 件数 | 見ること |
+| --- | --- | --- |
+| `tests/storecat.mjs` | 32（＋3） | 触らない出品だけを eBay のカテゴリごとに数える・商品名を出さない・多い順・9桁以上の数字は下4桁 |
+
+画面は変えない（版はそのまま v464）。pj-sync のデプロイは要らない（d1-diag は Actions で動く）。

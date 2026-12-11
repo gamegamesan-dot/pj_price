@@ -97,6 +97,14 @@ console.log('=== ② store look（読むだけ・ページを進める） ===');
   const lines=storeLines(l,null).join('\n');
   console.log(lines.split('\n').map((x)=>'   '+x).join('\n'));
   ok(!/\d{9,}/.test(lines)&&!/Mario|Sanwa/.test(lines),'★★d1-diag の行は件数と下4桁だけ（商品名は出さない）');
+  const { storeSkipLines, STORE_SKIP_SQL }=await import('file://'+process.cwd()+'/proxy-sync/storecat-diag.mjs');
+  const sk=(await env.DB.prepare(STORE_SKIP_SQL).all()).results;
+  const sl=storeSkipLines(sk).join('\n');
+  console.log(sl.split('\n').map((x)=>'   '+x).join('\n'));
+  ok(sk.length===1&&sk[0].n===1&&/触らない 1件の eBay カテゴリ/.test(sl)&&/Models & Kits　1件/.test(sl),'★★触らない出品を eBay のカテゴリ（番号と名前）ごとに数える（迷ったもの・振り分けたものは入れない）');
+  ok(!/Gundam|Sanwa|Mario/.test(sl),'★★その行に商品名は出さない');
+  const t=storeSkipLines([{ cat:'38583', cat_path:'Toys & Hobbies:Games', n:2 },{ cat:'139971', cat_path:'Video Games & Consoles:Consoles', n:5 },{ cat:'1', cat_path:'Other 123456789012', n:1 }]);
+  ok(/触らない 8件/.test(t[0])&&/139971/.test(t[1])&&/38583/.test(t[2])&&/…9012/.test(t[3])&&!/123456789012/.test(t.join()),'多い順・合計・9桁以上の数字は下4桁');
 }
 
 console.log('=== ③ store fix N（件数を見てから・Storefront だけ） ===');

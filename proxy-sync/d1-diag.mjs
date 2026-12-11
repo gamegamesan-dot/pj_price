@@ -21,7 +21,7 @@ import { findWrangler } from "./d1-exec.mjs";
 import { runJson, parseJsonRows } from "./d1-migrate.mjs";
 import { Q_ZERO, zeroAll, zeroLogLines, zeroDiscordMsgs, mapsOf } from "./mwzero-diag.mjs";
 import { Q_FZ, fzAll, fzLines, pbKickLines } from "./fbazero-diag.mjs";
-import { storeLines } from "./storecat-diag.mjs";
+import { storeLines, storeSkipLines, STORE_SKIP_SQL } from "./storecat-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1511,6 +1511,9 @@ async function main() {
       let sl = null, sk = null;
       for (const r of stq.rows) { let v = null; try { v = JSON.parse(String(r.v || "null")); } catch (e) { v = null; } if (r.k === "store.last") sl = v; else sk = v; }
       for (const line of storeLines(sl, sk)) console.log(clean(line, 400));
+      /* 8.214 の続き：「触らない」出品の eBay カテゴリごとの件数（番号と名前・件数だけ）。 */
+      const ssq = q(STORE_SKIP_SQL);
+      if (ssq.ok) for (const line of storeSkipLines(ssq.rows || [])) console.log(clean(line, 400));
     }
     /* 8.212 の続き：pb back（数量を戻す）／pb why（数量0の理由）の結果（ItemID は下4桁だけ）。 */
     const pkq = q("SELECT k, v FROM sync_state WHERE k IN ('pb.kick.last.back','pb.kick.last.why')");

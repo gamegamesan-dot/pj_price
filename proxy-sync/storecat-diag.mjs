@@ -21,3 +21,19 @@ export function storeLines(last, kick) {
   if (v.err) L.push("  " + tail(v.err));
   return L;
 }
+/* 8.214 の続き（カジの依頼・12/11）：「触らない」出品（振り分け先なし・迷ったものでない）が、どんな出品かを
+   eBay のカテゴリ（番号と名前）ごとの件数で出す。rows は store_cat を cat・cat_path でまとめたもの（{ cat, cat_path, n }）。
+   カテゴリの名前は eBay の分類の名前で、商品名ではない。念のため 9桁以上の数字は下4桁にする。 */
+export function storeSkipLines(rows) {
+  const a = (Array.isArray(rows) ? rows : []).map((r) => ({ cat: String((r && r.cat) || ""), path: String((r && r.cat_path) || ""), n: Number(r && r.n) || 0 }))
+    .filter((r) => r.n > 0).sort((x, y) => (y.n - x.n) || x.cat.localeCompare(y.cat));
+  const all = a.reduce((s, r) => s + r.n, 0);
+  const L = ["  触らない " + all + "件の eBay カテゴリ（多い順）："];
+  if (!a.length) return L.concat(["    （なし）"]);
+  for (const r of a) L.push("    " + tail(r.cat || "（番号なし）") + "　" + tail(r.path || "（名前なし）").slice(0, 160) + "　" + r.n + "件");
+  return L;
+}
+/* d1-diag が流す SQL（いちばん新しい見回りの回の「触らない」出品を、eBay のカテゴリごとに数える）。 */
+export const STORE_SKIP_SQL = "SELECT COALESCE(cat,'') AS cat, COALESCE(cat_path,'') AS cat_path, COUNT(*) AS n FROM store_cat"
+  + " WHERE scan=(SELECT MAX(scan) FROM store_cat) AND COALESCE(want,'')='' AND unsure=0"
+  + " GROUP BY COALESCE(cat,''), COALESCE(cat_path,'') ORDER BY n DESC LIMIT 60";
