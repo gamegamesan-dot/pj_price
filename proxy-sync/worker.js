@@ -20271,10 +20271,12 @@ async function jobPicsScan(env, opt) {
     if (!(await colOk(env, "pics_chk", "ext"))) { res.error = "no_table"; return Object.assign(await saveRun(env, run), res); }
     const max = Math.max(1, Math.min(PICS_SCAN_MAX, Number(o.max) || PICS_SCAN_MAX));
     const since = new Date(Date.now() - PICS_NEW_DAYS * 86400000).toISOString();
+    const notChecked = o.fresh ? "" : "AND NOT EXISTS (SELECT 1 FROM pics_chk c WHERE c.item_id=i.ebay_item_id)";
+    const newWhere = o.newOnly ? "AND COALESCE(ebay_start,'') >= ?1" : "";
     const q = await env.DB.prepare(
       `SELECT asin, cond, ebay_item_id FROM items i
         WHERE COALESCE(ebay_item_id,'')<>'' AND COALESCE(pics_eps,0)=0
-          ${o.fresh ? "" : "AND NOT EXISTS (SELECT 1 FROM pics_chk c WHERE c.item_id=i.ebay_item_id)"} ${o.newOnly ? "AND COALESCE(ebay_start,'') >= ?1" : ""}
+          ${notChecked} ${newWhere}
         ORDER BY COALESCE(ebay_start,'') DESC LIMIT ${max}`).bind(...(o.newOnly ? [since] : [])).all();
     const rows = (q && q.results) || [];
     res.n = rows.length;
