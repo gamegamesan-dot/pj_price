@@ -20,6 +20,7 @@ import { createRequire } from "node:module";
 import { findWrangler } from "./d1-exec.mjs";
 import { runJson, parseJsonRows } from "./d1-migrate.mjs";
 import { Q_ZERO, zeroAll, zeroLogLines, zeroDiscordMsgs, mapsOf } from "./mwzero-diag.mjs";
+import { Q_FZ, fzAll, fzLines } from "./fbazero-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1526,6 +1527,16 @@ async function main() {
         : ("印を置けませんでした（終了コード " + r.status + "）"));
       if (r.status !== 0) process.exit(1);
     }
+  }
+  if (args.includes("--fba-zero")) {
+    /* 8.212 FBA に在庫があるのに eBay の数量0の出品（読むだけ・下4桁と処理・時刻だけ）。 */
+    console.log("\n=== 8.212 FBA に在庫があるのに eBay の数量0（読むだけ・数量は変えない）===");
+    const q = {}; let bad = "";
+    for (const k of Object.keys(Q_FZ)) { const r = runJson(how, db, local, Q_FZ[k]); if (!r.ok) { bad = k + "：" + clean(r.err, 160); q[k] = []; } else q[k] = r.rows; }
+    if (bad) console.log("読めなかった表があります：" + bad);
+    /* 詳しく出す出品（ItemID の下4桁・カジの報告にあったもの）。 */
+    const focus = String(process.env.FBA_ZERO_IDS || "0603 0604 6729 0030 8549 7688").split(/[\s,]+/).filter((x) => /^\d{4,15}$/.test(x));
+    for (const line of fzLines(fzAll(q, Date.now()), focus)) console.log(line);
   }
   if (args.includes("--game-lang")) {
     console.log("\n=== 8.194 英題の言語（英語版なのに Japanese Ver. など・読むだけ・eBay は変えない）===");
