@@ -19,6 +19,10 @@ const r=await p.evaluate(()=>{
     ds:v({ specs:{ platform:'Nintendo 3DS' } }),
     oth:v({ specs:{ platform:'Sony PlayStation 3' } }),
     fig:v({ cat:'261068', titleEn:'Banpresto Figure', specs:{ brand:'Banpresto' } }),
+    acc:['171831','117042','171837','171858','171814','171821'].map((c)=>v({ cat:c, titleEn:'Case for Nintendo Switch', specs:{} })),
+    fig2:v({ cat:'262324', titleEn:'Gundam Figure', specs:{} }),
+    keep:v({ cat:'108857', titleEn:'Music Item', specs:{} }),
+    accHead:csvHeadFor('171831').split(',').indexOf('StoreCategory')>=0,
     head:csvHeadFor('139973').split(',').indexOf('StoreCategory')>=0,
     newHead:csvNewHead().indexOf('StoreCategory')>=0,
     shared:typeof PJ_STORECAT==='object'&&PJ_STORECAT.IDS.ps5==='54855580012',
@@ -31,5 +35,8 @@ ok(r.sw==='27180643012'&&r.ps5==='54855580012'&&r.ps4==='5858933012'&&r.ds==='38
 ok(r.sw2==='54855579012'&&r.one2==='27180643012','★★★タイトルに Switch 2 → Switch 2（1-2-Switch は Switch 2 にしない）');
 ok(r.oth==='54855581012','★★ほかの機種は Other Games');
 ok(r.fig==='3210253012','★★フィギュアのカテゴリは Figures');
+ok(r.acc.every((x)=>x==='3859910012'),'★★★周辺機器の6カテゴリは Accessories（3859910012）');
+ok(r.fig2==='3210253012'&&r.keep==='','★★262324 は Figures・108857 などは空（触らない）');
+ok(r.accHead,'周辺機器のカテゴリの CSV にも StoreCategory 列がある');
 await T.done();
 })();

@@ -114,7 +114,7 @@ on:
       # 1回目で印を置き、15分後に同じ JAN で流すと結果が出る。ログには JAN の下4桁と判定・数字だけ（商品名・卸値は出さない）。
       # 8.179（カジの依頼）英語の言葉から eBay のカテゴリ候補（上位3件）を調べる（読むだけ・言葉は「|」区切り）。
       cat_find:
-        description: 'カテゴリ候補を調べる英語の言葉（「|」区切り・8件まで・「jan 4988601009973」ならゲームの Item specifics の取れ方・「region look／region fix」なら日本版でない W- の Region Code の下見／直し・「pics look／pics fix N」なら出品中の写真の紐づけの見回り／N 件の入れ替え・「pb back 下4桁…」なら FBA に在庫が戻った数量0の出品を戻す・「pb why 下4桁」なら数量0の理由（読むだけ）・「store look／store fix N」ならストアカテゴリの振り分けの下見／N 件の書き換え・「store skip」なら触らない出品の例と store fix でできなかった出品を社内の Discord に・「pics ng」なら写真の入れ替えでできなかった出品の ItemID と英題を社内の Discord に（dry_run で）・結果は15分後にもう一度流すと出る）'
+        description: 'カテゴリ候補を調べる英語の言葉（「|」区切り・8件まで・「jan 4988601009973」ならゲームの Item specifics の取れ方・「region look／region fix」なら日本版でない W- の Region Code の下見／直し・「pics look／pics fix N」なら出品中の写真の紐づけの見回り／N 件の入れ替え・「pb back 下4桁…」なら FBA に在庫が戻った数量0の出品を戻す・「pb why 下4桁」なら数量0の理由（読むだけ）・「store look／store fix N」ならストアカテゴリの振り分けの下見／N 件の書き換え・「store skip」なら触らない出品の例と store fix でできなかった出品を社内の Discord に・「pics ng」なら写真の入れ替えでできなかった出品の ItemID と英題を社内の Discord に（dry_run で）・「pics retry 下4桁…」なら写真の入れ替えでできなかった出品をもう1回だけやり直す（元の写真の状態・eBay のエラーの本文を控える）・結果は15分後にもう一度流すと出る）'
         type: string
         default: ''
       # 8.176（カジの依頼）在庫CSVに出てこない MW の品を手動追加する（JAN・最低購入数・在庫数・機種だけ。卸値は在庫CSV の最後の値＝ログに出さない）。

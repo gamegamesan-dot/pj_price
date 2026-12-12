@@ -20303,6 +20303,15 @@ async function jobCatFindKick(env) {
       out.rows.push({ q: "store " + mode + (kick.want != null ? (" " + kick.want) : ""), ok: true, err: "" });
       continue;
     }
+    /* 8.214 の続き「pics retry 8125 8336 …」（写真の入れ替えでできなかった出品を下4桁で指定して、もう1回だけやり直す）。
+       元の写真が開けるか（HTTP の状態・形式・大きさ）と、eBay が返したエラーの本文を控える。結果は pics.retry.last。 */
+    const prt = /^pics\s+retry((?:\s+\d{4,12}){1,10})$/i.exec(q);
+    if (prt) {
+      const r = await picsRetry(env, pbSufs(prt[1].trim().split(/\s+/)));
+      try { await stateSet(env, PICS_RETRY_LAST, JSON.stringify(r)).run(); } catch (e) {}
+      out.rows.push({ q: "pics retry " + r.asked.join(" "), ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
+      continue;
+    }
     const pm = /^pics\s+(look|fix)(?:\s+(\d{1,4}))?$/i.exec(q);
     if (pm) {
       const mode = pm[1].toLowerCase();
@@ -20445,6 +20454,67 @@ async function jobPicsNew(env) {
   await saveRun(env, run);
   return { scan: sc, fix };
 }
+/* ===== 8.214 の続き（カジの依頼・12/12）写真の入れ替えでできなかった出品を、もう1回だけやり直す =====
+   ・下4桁で指定（10件まで）。紐づけが残っていて（pics_chk.ext>0）、eBay 保管の印が無い出品の中で、下4桁が1件だけ合うものだけ
+   ・入れ替えは今までと同じ jobPicSwitch（預け直せない写真があれば Revise を送らない＝出品は今の写真のまま・止めない）
+   ・元の写真を開いてみる（probeUrl：HTTP の状態・形式・バイト数・縦横。pj-img はサービスバインディングで見る）
+   ・eBay が返したエラーの本文（errorId・message）を控える
+   ・やり直した出品は pics fix の回では試さない（picsRetrySkipIds）
+   ・ItemID の全桁・英題・写真の URL は社内の Discord にだけ。Actions のログは下4桁と状態・大きさだけ */
+const PICS_RETRY_LAST = "pics.retry.last", PICS_RETRY_PHOTOS = 12;
+async function picsRetrySkipIds(env) {
+  try {
+    const v = JSON.parse(String(await stateGet(env, PICS_RETRY_LAST) || "") || "null");
+    return ((v && v.items) || []).map((x) => String(x.id || "")).filter(Boolean);
+  } catch (e) { return []; }
+}
+async function picsRetry(env, sufs) {
+  const out = { mode: "retry", at: nowIso(), asked: sufs.map((x) => "…" + x.slice(-4)), unmatched: [], items: [], done: 0, failed: 0 };
+  if (!(await colOk(env, "pics_chk", "ext"))) { out.err = "migrate-0094 の前です"; return out; }
+  const run = newRun("pics-retry");
+  try {
+    for (const suf of sufs) {
+      const q = await env.DB.prepare(`SELECT i.ebay_item_id AS id, i.title AS title FROM items i JOIN pics_chk c ON c.item_id=i.ebay_item_id
+          WHERE COALESCE(c.ext,0)>0 AND COALESCE(i.pics_eps,0)=0 AND i.ebay_item_id LIKE ?1`).bind("%" + suf).all();
+      const rows = (q && q.results) || [];
+      if (rows.length !== 1) { out.unmatched.push("…" + suf.slice(-4) + (rows.length ? "（下4桁が同じ出品が " + rows.length + "件）" : "（紐づけが残っている出品に見当たりません）")); continue; }
+      const id = String(rows[0].id);
+      const sw = await jobPicSwitch(env, id, null);
+      const t = (sw.tries || [])[0] || {};
+      const eps = t.eps || [];
+      const src = ((t.before && t.before.picture_url) || []).concat((t.before && t.before.external_picture_url) || []);
+      const urls = [...new Set(src.map((u) => String(u || "")).filter(Boolean))].slice(0, PICS_RETRY_PHOTOS);
+      const bad = eps.filter((e) => !e.ok)[0] || null;
+      const photos = [];
+      for (let i = 0; i < urls.length; i++) {
+        const u = urls[i];
+        const e = eps.filter((x) => x.source_in === u)[0] || null;
+        let p = null;
+        try { p = await probeUrl(run, epsMaxUrl(u), env); } catch (err) { p = { status: 0, error: String((err && err.message) || err).slice(0, 120) }; }
+        photos.push({ n: i + 1, url: u, host: (/^https?:\/\/([^/]+)/.exec(u) || [])[1] || "",
+          eps: e ? (e.ok ? "ok" : ("ng " + (e.status || ""))) : "—", http: Number(p.status || 0), type: String((p.headers || {})["content-type"] || ""),
+          bytes: Number(p.bytes || 0), w: Number(p.width || 0), h: Number(p.height || 0), redirect: !!p.redirected, perr: p.error || "" });
+      }
+      const it = { id, title: String(sw.title || rows[0].title || "").slice(0, 120), done: !!sw.done, error: String(sw.error || "").slice(0, 200),
+        ebay: bad && bad.ebay_err ? bad.ebay_err : null, bad_n: bad ? (urls.indexOf(bad.source_in) + 1) : 0, photos };
+      if (sw.done) {
+        out.done++;
+        await env.DB.prepare(`INSERT INTO pics_chk (item_id, ext, chk_at) VALUES (?1, 0, ?2)
+           ON CONFLICT(item_id) DO UPDATE SET ext=0, chk_at=excluded.chk_at`).bind(id, nowIso()).run();
+      } else out.failed++;
+      out.items.push(it);
+    }
+    out.ok = true;
+    const lines = out.items.map((x) => [x.id + "｜" + x.title + "｜" + (x.done ? "入れ替えた" : ("できなかった：" + x.error))]
+      .concat(x.ebay ? ["  eBay：errorId " + (x.ebay.errorId || "—") + "／" + (x.ebay.message || "") + (x.ebay.longMessage ? ("／" + x.ebay.longMessage) : "") + (x.ebay.params ? ("／" + x.ebay.params) : "")] : [])
+      .concat(x.photos.map((p) => "  写真" + p.n + (x.bad_n === p.n ? "（預けられなかった）" : "") + "：HTTP " + (p.http || "—") + "・" + (p.type || "—")
+        + "・" + (p.bytes < 1024 ? (p.bytes + "B") : p.bytes < 1048576 ? (Math.round(p.bytes / 1024) + "KB") : ((p.bytes / 1048576).toFixed(1) + "MB")) + "・" + (p.w && p.h ? (p.w + "×" + p.h) : "大きさ不明") + (p.perr ? ("・" + p.perr) : "") + "　" + p.url)));
+    await notifyBlocks(env, run, ["🖼 写真の入れ替えのやり直し（1回だけ）：入れ替えた " + out.done + "件・できなかった " + out.failed + "件"
+      + (out.unmatched.length ? ("・見当たらない " + out.unmatched.join(" ")) : "")], lines);
+  } catch (e) { run.errors++; out.err = "exception：" + String((e && e.message) || e).slice(0, 160); }
+  await saveRun(env, run);
+  return out;
+}
 /* 15分ごと：Actions の「pics look／pics fix N」を少しずつ進める。 */
 async function jobPicsKickTick(env) {
   let k = null;
@@ -20473,11 +20543,14 @@ async function jobPicsKickTick(env) {
     }
     /* 入れ替える順番（カジの依頼）：数量0の出品 → 過去90日に売れた出品 → そのほか（新しい出品から）。 */
     const since90 = new Date(Date.now() - 90 * 86400000).toISOString();
+    /* 8.214 の続き：「pics retry」でやり直した出品は、ここでは試さない（1回だけ・同じ出品を何度も試さない）。 */
+    const skipIds = await picsRetrySkipIds(env);
     const q = await env.DB.prepare(`SELECT i.ebay_item_id AS ebay_item_id FROM items i JOIN pics_chk c ON c.item_id=i.ebay_item_id
       WHERE COALESCE(c.ext,0)>0 AND COALESCE(i.pics_eps,0)=0
+        AND i.ebay_item_id NOT IN (SELECT value FROM json_each(?2))
       ORDER BY CASE WHEN COALESCE(i.ebay_qty,0)=0 THEN 0
                     WHEN EXISTS (SELECT 1 FROM orders o WHERE o.asin=i.asin AND o.cond=i.cond AND o.ordered_at>=?1) THEN 1 ELSE 2 END,
-               COALESCE(ebay_start,'') DESC LIMIT ${PICS_FIX_PER}`).bind(since90).all();
+               COALESCE(ebay_start,'') DESC LIMIT ${PICS_FIX_PER}`).bind(since90, JSON.stringify(skipIds)).all();
     const ids = ((q && q.results) || []).map((r) => String(r.ebay_item_id));
     const f = await picsFixSome(env, ids);
     k.done = (k.done || 0) + f.done; k.fail = (k.fail || 0) + f.failed;
@@ -28833,6 +28906,22 @@ function epsSize(u) {
   const d = /^(\d+)X(\d+)$/i.exec(String(t).trim());
   return d ? { w: Number(d[1]), h: Number(d[2]) } : { w: 0, h: 0 };
 }
+/* Media API のエラーの本文（{ errors:[{ errorId, message, longMessage, parameters }] }）を短くまとめる。
+   本文が JSON でなければ先頭だけ。何も無ければ null。 */
+function mediaErrOf(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  let j = null;
+  try { j = JSON.parse(raw); } catch (e) { j = null; }
+  const e0 = j && Array.isArray(j.errors) ? (j.errors[0] || null) : null;
+  if (!e0) return { errorId: "", message: raw.slice(0, 200), longMessage: "", params: "", text: raw.replace(/\s+/g, " ").slice(0, 160) };
+  const params = (Array.isArray(e0.parameters) ? e0.parameters : [])
+    .map((x) => String((x && x.name) || "") + "=" + String((x && x.value) || "")).join(" ").slice(0, 200);
+  const o = { errorId: String(e0.errorId == null ? "" : e0.errorId), message: String(e0.message || "").slice(0, 200),
+              longMessage: String(e0.longMessage || "").slice(0, 300), params };
+  o.text = ("errorId " + (o.errorId || "—") + "：" + (o.message || o.longMessage || "")).replace(/\s+/g, " ").slice(0, 160);
+  return o;
+}
 /* 写真1枚を eBay（EPS）に預ける（Media API の createImageFromUrl）。
    元画像は pj-img（R2）の URL でも、eBay 自身の i.ebayimg.com でもよい。
    ・201 → Location の image_id → getImage で i.ebayimg.com の URL と期限
@@ -28862,7 +28951,9 @@ async function epsFromUrl(env, run, token, url) {
     return out;
   }
   if (!(cr.status === 201 || cr.status === 200)) {
-    out.error = "createImageFromUrl が " + cr.status;
+    /* 8.214 の続き（カジの依頼・12/12）：eBay が返したエラーの本文（errorId・message）を残す。番号だけでは原因が分からないため。 */
+    out.ebay_err = mediaErrOf(crText);
+    out.error = "createImageFromUrl が " + cr.status + (out.ebay_err ? ("（" + out.ebay_err.text + "）") : "");
     return out;
   }
   const id = String(out.create.location || "").split("/").pop();
@@ -29016,7 +29107,7 @@ async function picSwitchOnce(env, run, token, itemId, srcUrls) {
     t.eps.push({ source: r.source, source_in: u, ok: r.ok, eps_url: r.eps_url,
                  image_id: r.image_id, status: r.status, expiration: r.expiration,
                  w: r.w, h: r.h, long: r.long, ok_for_ebay: r.ok_for_ebay,
-                 error: r.error || "" });
+                 error: r.error || "", ebay_err: r.ebay_err || null });
     if (!r.ok) { t.error = "写真を預け直せませんでした：" + (r.error || r.status); return t; }
     /* 預かった写真が小さくなっていたら、出品に使えない（21919137）。
        Revise は送らずにここで止める（7.45）。 */
@@ -31750,7 +31841,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

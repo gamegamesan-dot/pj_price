@@ -27,6 +27,13 @@ console.log('=== ① 決まり（shared/storecat.js） ===');
   ok(k({ cat:'1', catPath:'Video Games', title:'Sanwa Denshi T-shirt' })==='-?','★迷うもの（メーカー名だけ）は振り分けない');
   ok(k({ cat:'261068', title:'Banpresto Figure' })==='figure'&&k({ cat:'9', catPath:'Collectibles:Animation Art & Merchandise:Animation Merchandise:Figures', title:'x' })==='figure','★★フィギュア → Figures');
   ok(k({ cat:'9', catPath:'Toys & Hobbies:Models & Kits', title:'Gundam' })==='-','それ以外は触らない');
+  /* 8.214 の続き（12/12）：ゲームの周辺機器 → Accessories・Models & Kits:Figures（262324）→ Figures。 */
+  const acc=['171831','117042','171837','171858','171814','171821'].map((c)=>S.classify({ cat:c, title:'Carrying Case for Nintendo Switch' }));
+  ok(acc.every((r)=>r.key==='accessory'&&r.id==='3859910012'),'★★★周辺機器の6カテゴリ（ケース・コントローラー・保護フィルム・充電・ケーブル・ヘッドセット）→ Accessories（3859910012）');
+  ok(k({ cat:'262324', catPath:'Toys & Hobbies:Models & Kits:Figures', title:'Gundam Figure' })==='figure'&&S.classify({ cat:'262324', title:'x' }).id==='3210253012','★★★262324（Models & Kits:Figures）→ Figures');
+  ok(['108857','139971','180506','747'].every((c)=>k({ cat:c, title:'X' })==='-'),'★★108857・139971・180506・747 は今のまま触らない');
+  ok(k({ cat:'117042', title:'Sanwa Denshi JLF Joystick Lever' })==='arcade'&&k({ cat:'117042', title:'Sanwa Denshi Controller' })==='-?','アーケードのパーツの決まりのほうが先（迷ったものも周辺機器にしない）');
+  ok(k({ cat:'139973', title:'Mario Kart World Nintendo Switch 2 Japan', platform:'Nintendo Switch' })==='switch2','ゲームの決まりは変わらない');
 }
 
 const m=await import('file://'+process.cwd()+'/proxy-sync/worker.js?storecat=1');
@@ -159,6 +166,9 @@ console.log('=== ④ スマホで出品・ほかの Revise ===');
   ok(/<Storefront><StoreCategoryID>54855580012<\/StoreCategoryID><\/Storefront>/.test(a),'★★★スマホで出品（AddFixedPriceItem）にもストアカテゴリを入れる（決まりで決める）');
   ok(/<StoreCategoryID>54855579012</.test(b),'画面が入れた StoreCategory を使う');
   ok(!/Storefront/.test(c),'決まらない品は送らない（Other items のまま）');
+  const d=x({ '*Category':'171831', '*Title':'Carrying Case for Nintendo Switch 2' });
+  const e=x({ '*Category':'262324', '*Title':'Gundam Figure' });
+  ok(/<StoreCategoryID>3859910012</.test(d)&&/<StoreCategoryID>3210253012</.test(e),'★★スマホで出品：周辺機器は Accessories・262324 は Figures');
   const src=readFileSync('proxy-sync/worker.js','utf8');
   const hits=(src.match(/<Storefront>/g)||[]).length;
   ok(hits===2,'★★★<Storefront> を送るのは新規出品と store fix の2か所だけ（価格・数量・写真の Revise はストアカテゴリを送らない＝消さない）');

@@ -21,7 +21,7 @@ import { findWrangler } from "./d1-exec.mjs";
 import { runJson, parseJsonRows } from "./d1-migrate.mjs";
 import { Q_ZERO, zeroAll, zeroLogLines, zeroDiscordMsgs, mapsOf } from "./mwzero-diag.mjs";
 import { Q_FZ, fzAll, fzLines, pbKickLines } from "./fbazero-diag.mjs";
-import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ERR_SQL, storeSkipDiscordMsgs, picsNgTails, picsNgSql, picsNgDiscordMsgs } from "./storecat-diag.mjs";
+import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ERR_SQL, storeSkipDiscordMsgs, picsNgTails, picsNgSql, picsNgDiscordMsgs, picsRetryLines } from "./storecat-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1524,6 +1524,13 @@ async function main() {
           console.log("  できなかった出品の ItemID と英題を社内用の Discord に送りました：" + n);
         }
       }
+    }
+    /* 8.214 の続き：「pics retry 下4桁…」（もう1回だけやり直す）の結果。下4桁・状態・大きさだけ。 */
+    const prq = q("SELECT v FROM sync_state WHERE k='pics.retry.last'");
+    if (prq.ok && (prq.rows || []).length) {
+      let v = null; try { v = JSON.parse(String(prq.rows[0].v || "null")); } catch (e) { v = null; }
+      const lines = picsRetryLines(v);
+      if (lines.length) { console.log("\n--- 8.214 の続き 写真の入れ替えのやり直し（pics retry）---"); for (const line of lines) console.log(clean(line, 400)); }
     }
     /* 8.214 ストアカテゴリの振り分け（store look／store fix N）の進み具合（件数と ItemID の下4桁だけ）。 */
     const stq = q("SELECT k, v FROM sync_state WHERE k IN ('store.last','store.kick')");

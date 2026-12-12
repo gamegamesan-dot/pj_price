@@ -2,9 +2,9 @@
    **件数と ItemID の下4桁だけ**（商品名は社内の Discord にだけ送る）。d1-diag.mjs --cat-find が使う。 */
 const NAMES = {
   "54855579012": "Switch 2", "27180643012": "Switch", "54855580012": "PS5", "5858933012": "PS4", "3855291012": "3DS",
-  "54855581012": "Other Games", "3210253012": "Figures", "54855582012": "Arcade Parts", "1": "Other items", "": "（なし）", "-": "（なし）",
+  "54855581012": "Other Games", "3210253012": "Figures", "54855582012": "Arcade Parts", "3859910012": "Accessories", "1": "Other items", "": "（なし）", "-": "（なし）",
 };
-const KEYS = [["switch2", "Switch 2"], ["switch", "Switch"], ["ps5", "PS5"], ["ps4", "PS4"], ["3ds", "3DS"], ["othergame", "Other Games"], ["figure", "Figures"], ["arcade", "Arcade Parts"]];
+const KEYS = [["switch2", "Switch 2"], ["switch", "Switch"], ["ps5", "PS5"], ["ps4", "PS4"], ["3ds", "3DS"], ["othergame", "Other Games"], ["figure", "Figures"], ["arcade", "Arcade Parts"], ["accessory", "Accessories"]];
 const tail = (s) => String(s || "").replace(/\b\d{9,}\b/g, (m) => "…" + m.slice(-4));
 export function storeLines(last, kick) {
   const L = [];
@@ -95,4 +95,31 @@ export function picsNgDiscordMsgs(fails, rows) {
     else for (const r of hit) lines.push(String(r.item_id) + "｜" + String(r.title || "").slice(0, 80) + "｜" + m[2] + (hit.length > 1 ? "（下4桁が同じ出品が " + hit.length + "件）" : ""));
   }
   return chunks(lines);
+}
+/* 8.214 の続き（12/12）「pics retry 下4桁…」の結果（pj-sync の pics.retry.last）を、公開のログに出す行にする。
+   ItemID は下4桁・写真は番号と HTTP の状態・形式・大きさだけ（URL・商品名は出さない。URL は社内の Discord にだけ）。 */
+/* 写真の置き場の区分だけ（ホスト名は仕入先が分かることがあるので出さない）。 */
+export function hostKind(h) {
+  const x = String(h || "").toLowerCase();
+  if (!x) return "置き場不明";
+  if (/(^|\.)ebayimg\.com$/.test(x)) return "eBay";
+  if (/^pj-img\./.test(x)) return "pj-img";
+  return "そのほかの置き場";
+}
+export function sizeTxt(n) { const b = Number(n || 0); return b < 1024 ? (b + "B") : b < 1048576 ? (Math.round(b / 1024) + "KB") : ((b / 1048576).toFixed(1) + "MB"); }
+export function picsRetryLines(v) {
+  const o = v || {};
+  if (o.mode !== "retry") return [];
+  const nourl = (x) => tail(String(x || "").replace(/^blocked_by_readonly_guard.*$/, "pj-sync からは開けない置き場（読み取りの許可に無い）").replace(/https?:\/\/\S+/g, "（URL）"));
+  const L = [String(o.at || "") + "　やり直し（1回だけ・頼んだ " + (o.asked || []).join(" ") + "）：入れ替えた " + (o.done || 0) + "件・できなかった " + (o.failed || 0) + "件"
+    + ((o.unmatched || []).length ? ("・見当たらない " + o.unmatched.join(" ")) : "")];
+  if (o.err) L.push("  " + nourl(o.err));
+  for (const x of o.items || []) {
+    L.push("  …" + String(x.id || "").slice(-4) + "　" + (x.done ? "入れ替えた" : ("できなかった：" + nourl(x.error))));
+    if (x.ebay) L.push("    eBay のエラー：errorId " + (x.ebay.errorId || "—") + "／" + nourl(x.ebay.message) + (x.ebay.longMessage ? ("／" + nourl(x.ebay.longMessage)) : "") + (x.ebay.params ? ("／" + nourl(x.ebay.params)) : ""));
+    for (const p of x.photos || [])
+      L.push("    写真" + p.n + (x.bad_n === p.n ? "（預けられなかった）" : "") + "：預け " + (p.eps || "—") + "・元の写真 HTTP " + (p.http || "—") + "・" + (nourl(p.type) || "—")
+        + "・" + sizeTxt(p.bytes) + "・" + (p.w && p.h ? (p.w + "×" + p.h) : "大きさ不明") + (p.redirect ? "・転送あり" : "") + (p.perr ? ("・" + nourl(p.perr)) : "") + "（" + hostKind(p.host) + "）");
+  }
+  return L;
 }

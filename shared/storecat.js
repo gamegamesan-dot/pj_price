@@ -12,6 +12,7 @@
      Videogames > PS4          5858933012
      Videogames > 3DS          3855291012
      Videogames > Other Games  54855581012
+     Videogames > Accessories  3859910012（8.214 の続き・12/12）
      Figures                   3210253012
      Arcade Parts              54855582012（トップ階層）
    ほかの古いカテゴリ（PS3・Wii など）は使わない。
@@ -27,8 +28,12 @@
      2. アーケードのパーツ（三和電子・セイミツ工業などのボタン・レバー・レバーボール・スティック）→ Arcade Parts
         タイトル・ブランド・SKU と eBay カテゴリ（Replacement Parts・Arcade）で決める。
         確かでないもの（メーカー名だけ・部品の語だけ・カテゴリだけ）は振り分けない（unsure＝一覧で報告）
-     3. フィギュア（eBay カテゴリが Animation Art & Merchandise 配下・Action Figures など）→ Figures
-     4. それ以外 → 触らない（key ''）
+     3. フィギュア（eBay カテゴリが Animation Art & Merchandise 配下・Action Figures など、
+        Toys & Hobbies:Models & Kits:Figures（262324）も）→ Figures
+     4. ゲームの周辺機器（eBay カテゴリ 171831 Bags, Skins & Travel Cases／117042 Controllers & Attachments／
+        171837 Screen Protectors／171858 Chargers & Charging Docks／171814 Cables & Adapters／171821 Headsets）→ Accessories
+        （8.214 の続き・カジの依頼・12/12。アーケードのパーツの決まりのほうが先）
+     5. それ以外 → 触らない（key ''）。108857・139971・180506・747 なども今のまま触らない
 
    classify(x) … x = { cat, catPath, title, platform, brand, sku }
                  返り { key, id, name, why, unsure }（key '' は触らない。unsure は迷ったもの） */
@@ -36,16 +41,19 @@
   "use strict";
   var IDS = {
     switch2: "54855579012", "switch": "27180643012", ps5: "54855580012", ps4: "5858933012",
-    "3ds": "3855291012", othergame: "54855581012", figure: "3210253012", arcade: "54855582012"
+    "3ds": "3855291012", othergame: "54855581012", figure: "3210253012", arcade: "54855582012",
+    accessory: "3859910012"
   };
   var NAMES = {
     switch2: "Videogames > Switch 2", "switch": "Videogames > Switch", ps5: "Videogames > PS5",
     ps4: "Videogames > PS4", "3ds": "Videogames > 3DS", othergame: "Videogames > Other Games",
-    figure: "Figures", arcade: "Arcade Parts"
+    figure: "Figures", arcade: "Arcade Parts", accessory: "Videogames > Accessories"
   };
   var GAME_CAT = "139973";
   /* pj の出品で使うフィギュアのカテゴリ（CSV の型・8.33）。カテゴリの道筋が分からないときに使う。 */
-  var FIG_CATS = { "261068": 1, "261055": 1 };
+  var FIG_CATS = { "261068": 1, "261055": 1, "262324": 1 };
+  /* ゲームの周辺機器のカテゴリ（8.214 の続き・12/12）。番号だけで決める（CSV の行は道筋を持たないことがある）。 */
+  var ACC_CATS = { "171831": 1, "117042": 1, "171837": 1, "171858": 1, "171814": 1, "171821": 1 };
   var FIG_PATH = /Animation Art\s*&(?:amp;)?\s*Merchandise|Action Figures/i;
   var ARC_PATH = /Replacement Parts|Arcade/i;
   var ARC_BRAND = /\b(?:sanwa|seimitsu)\b|三和|セイミツ/i;
@@ -100,9 +108,10 @@
     if (hasBrand || (arcPath && hasPart) || (/arcade/i.test(title) && hasPart))
       return out("", "アーケードのパーツかもしれない（確かでないので振り分けない）", true);
     if (FIG_CATS[cat] || FIG_PATH.test(path)) return out("figure", "カテゴリ（フィギュア）");
+    if (ACC_CATS[cat]) return out("accessory", "カテゴリ（ゲームの周辺機器）");
     return out("", "対象外のカテゴリ");
   }
-  var API = { IDS: IDS, NAMES: NAMES, GAME_CAT: GAME_CAT, FIG_CATS: FIG_CATS,
+  var API = { IDS: IDS, NAMES: NAMES, GAME_CAT: GAME_CAT, FIG_CATS: FIG_CATS, ACC_CATS: ACC_CATS,
               isSwitch2: isSwitch2, platKey: platKey, titleKey: titleKey, classify: classify };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.PJ_STORECAT = API;
