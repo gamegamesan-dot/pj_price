@@ -20478,7 +20478,7 @@ async function picsRetry(env, sufs) {
       /* 12/12 の1回目で6件とも「紐づけが残っている出品に見当たりません」だった（失敗したあとに印が変わっている）。
          印に頼らず、下4桁で出品全体から選ぶ。2件以上なら「紐づけが残っている」→「出品中（いちばん新しい store look）」の順でしぼる。
          もう eBay 保管だけなら jobPicSwitch は書かずに「すでに eBay 保管だけ」と返す。 */
-      const q = await env.DB.prepare(`SELECT i.ebay_item_id AS id, i.title AS title, COALESCE(i.pics_eps,0) AS eps, i.pics_eps_at AS eps_at,
+      const q = await env.DB.prepare(`SELECT i.ebay_item_id AS id, i.title AS title, COALESCE(i.pics_eps,0) AS eps, pics_eps_at AS eps_at,
             c.ext AS ext, c.chk_at AS chk_at,
             (SELECT 1 FROM store_cat s WHERE s.item_id=i.ebay_item_id AND s.scan=(SELECT MAX(scan) FROM store_cat)) AS live
           FROM items i LEFT JOIN pics_chk c ON c.item_id=i.ebay_item_id
