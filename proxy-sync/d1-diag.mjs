@@ -21,10 +21,22 @@ import { findWrangler } from "./d1-exec.mjs";
 import { runJson, parseJsonRows } from "./d1-migrate.mjs";
 import { Q_ZERO, zeroAll, zeroLogLines, zeroDiscordMsgs, mapsOf } from "./mwzero-diag.mjs";
 import { Q_FZ, fzAll, fzLines, pbKickLines } from "./fbazero-diag.mjs";
-import { storeLines, storeSkipLines, STORE_SKIP_SQL } from "./storecat-diag.mjs";
+import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ERR_SQL, storeSkipDiscordMsgs, picsNgTails, picsNgSql, picsNgDiscordMsgs } from "./storecat-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
+/* 社内用の Discord に送る（送れた数／全部の数）。鍵が無ければ送らない。 */
+export function discordSend(msgs) {
+  const hook = process.env.DISCORD_WEBHOOK_URL || "";
+  if (!hook) return "鍵が無いので送っていません";
+  let sent = 0;
+  for (const body of msgs || []) {
+    const r = spawnSync("curl", ["-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-", hook],
+      { input: JSON.stringify({ content: body, allowed_mentions: { parse: [] } }), encoding: "utf8" });
+    if (r.status === 0) sent++;
+  }
+  return sent + "/" + (msgs || []).length + "通";
+}
 export function clean(v, n) {
   return String(v == null ? "" : v)
     .replace(/https?:\/\/\S+/g, "（URL）")
@@ -1095,6 +1107,8 @@ export function subWhyText(v) {
 }
 /* 8.179 カテゴリ候補（英語の言葉 → eBay の上位3件）。言葉は「|」で区切る（商品名・卸値は入れない）。 */
 export function catFindKickSql(v, now) {
+  /* 8.214 の続き：「store skip」「pics ng」は Discord に送るだけ（pj-sync に頼むことは無い）。 */
+  if (/^\s*(store\s+skip|pics\s+ng)\s*$/i.test(String(v || ""))) return "";
   const qs = String(v || "").split("|").map((x) => x.replace(/[^A-Za-z0-9 .,&()\/+-]/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8);
   const t = String(now).replace(/[^0-9TZ:.\-]/g, "");
   return qs.length ? ("INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','" + qs.join("|").replace(/'/g, "''") + "','" + t + "') "
@@ -1502,6 +1516,13 @@ async function main() {
         console.log("  まだ eBay 保管の印が無い出品 " + (c.all || 0) + "件：紐づけが残っている " + (c.ext || 0) + "件（うち数量0 " + (c.ext_qty0 || 0) + "件）・まだ見ていない " + (c.unchecked || 0) + "件・終わった出品 " + (c.ended || 0) + "件");
         if (v.mode === "fix") console.log("  入れ替えた " + (v.done || 0) + "件・できなかった " + (v.fail || 0) + "件" + ((v.fails || []).length ? ("（" + v.fails.map((x) => clean(x, 80)).join("／") + "）") : ""));
         if (v.err) console.log("  " + clean(v.err, 160));
+        /* 「pics ng」：できなかった出品の ItemID と英題は社内の Discord にだけ送る（ログは下4桁のまま）。 */
+        if (r.k === "pics.scan.last" && /^\s*pics\s+ng\s*$/i.test(String(process.env.CAT_FIND || ""))) {
+          const sql = picsNgSql(picsNgTails(v.fails || []));
+          const pr = sql ? q(sql) : { ok: true, rows: [] };
+          const n = discordSend(picsNgDiscordMsgs(v.fails || [], pr.ok ? (pr.rows || []) : []));
+          console.log("  できなかった出品の ItemID と英題を社内用の Discord に送りました：" + n);
+        }
       }
     }
     /* 8.214 ストアカテゴリの振り分け（store look／store fix N）の進み具合（件数と ItemID の下4桁だけ）。 */
@@ -1514,6 +1535,12 @@ async function main() {
       /* 8.214 の続き：「触らない」出品の eBay カテゴリごとの件数（番号と名前・件数だけ）。 */
       const ssq = q(STORE_SKIP_SQL);
       if (ssq.ok) for (const line of storeSkipLines(ssq.rows || [])) console.log(clean(line, 400));
+      /* 「store skip」：例（ItemID と英題）と、store fix でできなかった出品は社内の Discord にだけ送る。 */
+      if (/^\s*store\s+skip\s*$/i.test(String(process.env.CAT_FIND || ""))) {
+        const ex = q(STORE_SKIP_EX_SQL), er = q(STORE_ERR_SQL);
+        const n = discordSend(storeSkipDiscordMsgs(ex.ok ? (ex.rows || []) : [], er.ok ? (er.rows || []) : []));
+        console.log("  商品名つきの例を社内用の Discord に送りました：" + n);
+      }
     }
     /* 8.212 の続き：pb back（数量を戻す）／pb why（数量0の理由）の結果（ItemID は下4桁だけ）。 */
     const pkq = q("SELECT k, v FROM sync_state WHERE k IN ('pb.kick.last.back','pb.kick.last.why')");

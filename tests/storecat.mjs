@@ -127,6 +127,23 @@ console.log('=== ③ store fix N（件数を見てから・Storefront だけ） 
   ok(!rv.some((c)=>/100000000011|100000000004|100000000009|100000000010/.test(c.body)),'★★オークション・もう合っている・迷ったもの・触らないものは書き換えない');
   ok(listings.find((x)=>x.id==='100000000002').store==='54855579012'&&listings.find((x)=>x.id==='100000000008').store==='54855582012'&&listings.find((x)=>x.id==='100000000007').store==='3210253012','振り分け先に入った');
   ok(l.done_all&&notes.some((x)=>/振り分けが終わりました：書き換えた 7件・できなかった 1件/.test(x)&&/…0003 21916750 Store category is not valid/.test(x)),'★終わったら件数と、できなかった出品（下4桁と理由）を知らせる');
+  /* 8.214 の続き：「store skip」で社内の Discord に送る一覧（例・できなかった出品）。 */
+  const D=await import('file://'+process.cwd()+'/proxy-sync/storecat-diag.mjs');
+  const er=(await env.DB.prepare(D.STORE_ERR_SQL).all()).results;
+  const ex0=(await env.DB.prepare(D.STORE_SKIP_EX_SQL).all()).results;
+  ok(er.length===1&&er[0].item_id==='100000000003'&&/21916750/.test(er[0].err)&&ex0.length===0,'★store fix でできなかった出品を引ける・10件未満のカテゴリは例に出さない');
+  const ex=[{ cat:'171831', cat_path:'Video Game Accessories:Bags', item_id:'111111111101', title:'Case A', n:91 },{ cat:'171831', cat_path:'Video Game Accessories:Bags', item_id:'111111111102', title:'Case B', n:91 },
+    { cat:'262324', cat_path:'Models & Kits:Figures', item_id:'222222222201', title:'Figure X', n:60 }];
+  const sm=D.storeSkipDiscordMsgs(ex, er).join('\n');
+  ok(/171831　Video Game Accessories:Bags（91件）/.test(sm)&&/111111111102｜Case B/.test(sm)&&/262324/.test(sm)&&/store fix でできなかった出品（1件）/.test(sm)&&/100000000003｜.*｜21916750/.test(sm),'★★Discord 向け：カテゴリごとの例（ItemID の全桁と英題）と、できなかった出品');
+  const DG=await import('file://'+process.cwd()+'/proxy-sync/d1-diag.mjs');
+  ok(DG.catFindKickSql('store skip','2026-12-12T00:00:00Z')===''&&DG.catFindKickSql(' pics ng ','2026-12-12T00:00:00Z')==='','★「store skip」「pics ng」は pj-sync に印を置かない（Discord に送るだけ）');
+  const fails=['…0003 写真を預け直せませんでした：createImageFromUrl が 400','…9999 写真を預け直せませんでした：createImageFromUrl が 400'];
+  const tl=D.picsNgTails(fails);
+  const pr=(await env.DB.prepare(D.picsNgSql(tl)).all()).results;
+  const pm=D.picsNgDiscordMsgs(fails, pr).join('\n');
+  ok(tl.join()==='0003,9999'&&/100000000003｜.+｜写真を預け直せませんでした：createImageFromUrl が 400/.test(pm)&&/…9999｜（出品中に見当たりません）/.test(pm),'★★pics ng：下4桁から ItemID の全桁と英題を引く（見当たらなければそう書く）');
+  ok(D.picsNgSql(["1'; DROP TABLE x;--"])==='','下4桁でないものは SQL に入れない');
   /* もう一度見回ると、書き換えた分は「合っている」になる。 */
   await kick('store look'); await W.jobStoreKickTick(env);
   l=await last();

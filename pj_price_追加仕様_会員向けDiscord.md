@@ -12558,3 +12558,16 @@ store look で「触らない」とした出品（振り分け先なし・迷っ
 | `tests/storecat.mjs` | 32（＋3） | 触らない出品だけを eBay のカテゴリごとに数える・商品名を出さない・多い順・9桁以上の数字は下4桁 |
 
 画面は変えない（版はそのまま v464）。pj-sync のデプロイは要らない（d1-diag は Actions で動く）。
+
+### 8.214 の続き：触らない出品の例・できなかった出品の ItemID（カジの依頼・12/12）
+
+- cat_find「store skip」（dry_run）：触らない出品のうち件数の多い（10件以上の）eBay カテゴリごとに、例を3件（ItemID と英題）と、store fix でできなかった出品（ItemID・英題・理由）を**社内の Discord にだけ**送る（STORE_SKIP_EX_SQL・STORE_ERR_SQL・storeSkipDiscordMsgs）
+- cat_find「pics ng」（dry_run）：写真の入れ替え（pics fix）でできなかった出品の ItemID（全桁）と英題を、ログの下4桁から出品中の一覧（store_cat）で引いて**社内の Discord にだけ**送る（picsNgDiscordMsgs）。下4桁が同じ出品が2件以上あるときは全部出す
+- どちらも読むだけで、pj-sync に印を置かない（catFindKickSql は空を返す）。公開のログは今までどおり件数と下4桁だけ
+- 写真の入れ替えの失敗「createImageFromUrl が 400」は、eBay が返した本文を今は残していない（番号だけ）
+
+| 試験 | 件数 | 見ること |
+| --- | --- | --- |
+| `tests/storecat.mjs` | 37（＋5） | できなかった出品を引く・10件未満のカテゴリは例に出さない・Discord 向けの一覧・印を置かない・下4桁から ItemID と英題を引く・下4桁でないものは SQL に入れない |
+
+画面は変えない（v464 のまま）。pj-sync のデプロイは要らない。
