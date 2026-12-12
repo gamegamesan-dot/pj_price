@@ -101,7 +101,7 @@ console.log('=== ② pics retry 下4桁（もう1回だけ） ===');
   ok(calls.some((c)=>c.name==='ReviseFixedPriceItem'&&c.id==='168800008336')&&listing['168800008336'].ext.length===0,'入れ替えられた出品は eBay 保管になる');
   const c2=await env.DB.prepare(`SELECT ext FROM pics_chk WHERE item_id='168800008336'`).first();
   ok(c2.ext===0,'入れ替えられた出品は紐づけ無しの印');
-  ok(r.unmatched.some((x)=>/…0534（下4桁が同じ出品が 2件）/.test(x))&&r.unmatched.some((x)=>/…9999（紐づけが残っている出品に見当たりません）/.test(x))
+  ok(r.unmatched.some((x)=>/…0534（下4桁が同じ出品が 2件）/.test(x))&&r.unmatched.some((x)=>/…9999（出品に見当たりません）/.test(x))
     &&!calls.some((c)=>/0534$/.test(c.id)),'★★下4桁が2件以上合う・見当たらない出品は試さない');
   ok(creates.filter((u)=>u===R2('bad2')).length===1,'★★試すのは1回だけ');
   const n=notes.join('\n');
@@ -115,10 +115,26 @@ console.log('=== ② pics retry 下4桁（もう1回だけ） ===');
   ok(D.hostKind('i.ebayimg.com')==='eBay'&&D.hostKind('pj-img.gamegamesan.workers.dev')==='pj-img'&&D.hostKind('example.asia')==='そのほかの置き場','置き場は区分だけ');
 }
 
+console.log('=== ②b 印が変わっていても下4桁で選ぶ（12/12 の1回目は6件とも見当たらなかった） ===');
+{
+  await item('168800008192',[R2('bad2')],'Mark Changed Item');
+  await env.DB.prepare(`UPDATE items SET pics_eps=1, pics_eps_at='2026-12-11T05:00:00Z' WHERE ebay_item_id='168800008192'`).run();
+  await env.DB.prepare(`UPDATE pics_chk SET ext=0 WHERE item_id='168800008192'`).run();
+  calls=[]; notes=[];
+  await kick('pics retry 8192');
+  const r=await lastOf(W.PICS_RETRY_LAST);
+  const x=r.items[0]||{};
+  ok(r.items.length===1&&x.id==='168800008192'&&!x.done&&x.ebay&&x.ebay.errorId==='190002','★★★印が eBay 保管済み・紐づけ0でも、下4桁で選んでやり直す（eBay のエラーの本文が取れる）');
+  ok(x.state&&x.state.eps===1&&x.state.ext===0&&!x.state.live,'前の印（eBay 保管・紐づけの数・出品中か）を控える');
+  const lines=D.picsRetryLines(r).join('\n');
+  ok(/前の印：eBay 保管 済み（2026-12-11T05:00）・紐づけ 0（.+）・出品中の一覧に無い/.test(lines),'★ログにも前の印を出す');
+  ok(!calls.some((c)=>c.name==='ReviseFixedPriceItem'),'直せないので Revise は送らない');
+}
+
 console.log('=== ③ pics fix はやり直した出品を試さない ===');
 {
   const c=await W.picsRetrySkipIds(env);
-  ok(c.indexOf('168800008125')>=0,'やり直した出品の一覧');
+  ok(c.indexOf('168800008125')>=0&&c.indexOf('168800008192')>=0,'★やり直した出品の一覧は、やり直すたびに足していく（前の回の分も残る）');
   const cnt=(await env.DB.prepare(`SELECT COUNT(*) AS n FROM items i JOIN pics_chk c ON c.item_id=i.ebay_item_id WHERE c.ext>0 AND i.pics_eps=0`).first()).n;
   calls=[]; creates=[];
   await kick('pics fix '+cnt);
@@ -133,7 +149,7 @@ console.log('=== ④ pics fix の失敗にも eBay のエラーの本文が入�
 {
   await item('168800002570',[R2('bad9')],'Another Bad');
   await env.DB.prepare(`UPDATE pics_chk SET ext=0 WHERE item_id<>'168800002570'`).run();
-  await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(W.PICS_RETRY_LAST).run();
+  await env.DB.prepare(`DELETE FROM sync_state WHERE k IN ('pics.retry.last','pics.retry.skip')`).run();
   await kick('pics fix 1');
   await W.jobPicsKickTick(env);
   const l=await lastOf('pics.scan.last');

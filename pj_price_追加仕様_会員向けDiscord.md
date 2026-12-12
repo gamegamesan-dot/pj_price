@@ -12581,13 +12581,14 @@ store look で「触らない」とした出品（振り分け先なし・迷っ
 2. 写真の入れ替え（pics fix）の「createImageFromUrl が 400」
    - 2xx でないとき、eBay が返したエラーの本文（errors[0] の errorId・message・longMessage・parameters）を控え、「できなかった」の理由に「（errorId …：message）」を足す（mediaErrOf）
    - cat_find「pics retry 下4桁…」（10件まで）：紐づけが残っている出品の中で下4桁が1件だけ合うものを、jobPicSwitch で**もう1回だけ**入れ替える。預け直せない写真があれば Revise を送らない（出品は今の写真のまま・止めない）。元の写真を probeUrl で開いて HTTP の状態・形式・バイト数・縦横を控える（pj-img はサービスバインディング・読み取りの許可に無い置き場は開かない）。結果は sync_state の pics.retry.last
-   - やり直した出品は pics fix の回で試さない（picsRetrySkipIds・同じ出品を何度も試さない）
+   - やり直した出品は pics fix の回で試さない（picsRetrySkipIds・sync_state の pics.retry.skip に、やり直すたびに足していく・200件まで）
+   - 12/12 の1回目（紐づけが残っている印のある出品からだけ選んだ）は6件とも「見当たらない」だった＝失敗したあとに印が変わっている。そこで下4桁で出品全体から選ぶ（2件以上なら「紐づけが残っている」→「出品中（いちばん新しい store look）」の順でしぼる）。前の印（eBay 保管の印・紐づけの数・見た時刻・出品中か）も控えてログに出す。もう eBay 保管だけなら書かない
    - ItemID の全桁・英題・写真の URL は社内の Discord にだけ。Actions のログ（d1-diag の picsRetryLines）は下4桁・eBay のエラー（URL は伏せる）・写真ごとの HTTP の状態・形式・大きさ・置き場の区分（pj-img／eBay／そのほか）だけ
 
 | 試験 | 件数 | 見ること |
 | --- | --- | --- |
 | `tests/storecat.mjs` | 43（＋6） | 周辺機器の6カテゴリ → Accessories・262324 → Figures・ほかは触らない・アーケードが先・スマホで出品 |
 | `tests/storecatui.js` | 9（＋3） | CSV の StoreCategory：周辺機器・262324・触らないカテゴリは空・周辺機器の CSV にも列がある |
-| `tests/picsretry.mjs` | 20 | eBay のエラーの本文・1回だけ・元の写真の状態と大きさ・Revise を送らない・下4桁が2件以上は試さない・Discord に全桁と URL・ログは下4桁だけ・pics fix で試さない・pics fix の失敗にも errorId |
+| `tests/picsretry.mjs` | 24 | eBay のエラーの本文・1回だけ・元の写真の状態と大きさ・Revise を送らない・下4桁が2件以上は試さない・Discord に全桁と URL・ログは下4桁だけ・pics fix で試さない（前の回の分も）・pics fix の失敗にも errorId・印が変わっていても下4桁で選ぶ・前の印を控える |
 
 画面 v465（shared/storecat.js が変わったので画面の版も上げる）。デプロイ：pj-sync。配信は変わらない。

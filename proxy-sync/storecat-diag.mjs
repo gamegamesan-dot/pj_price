@@ -115,7 +115,9 @@ export function picsRetryLines(v) {
     + ((o.unmatched || []).length ? ("・見当たらない " + o.unmatched.join(" ")) : "")];
   if (o.err) L.push("  " + nourl(o.err));
   for (const x of o.items || []) {
-    L.push("  …" + String(x.id || "").slice(-4) + "　" + (x.done ? "入れ替えた" : ("できなかった：" + nourl(x.error))));
+    L.push("  …" + String(x.id || "").slice(-4) + "　" + (x.done ? (x.skipped ? "もう eBay 保管だけ（書いていない）" : "入れ替えた") : ("できなかった：" + nourl(x.error))));
+    if (x.state) L.push("    前の印：eBay 保管 " + (x.state.eps ? ("済み（" + String(x.state.eps_at || "").slice(0, 16) + "）") : "なし") + "・紐づけ "
+      + (x.state.ext == null ? "未確認" : x.state.ext) + (x.state.chk_at ? ("（" + String(x.state.chk_at).slice(0, 16) + "）") : "") + "・" + (x.state.live ? "出品中" : "出品中の一覧に無い"));
     if (x.ebay) L.push("    eBay のエラー：errorId " + (x.ebay.errorId || "—") + "／" + nourl(x.ebay.message) + (x.ebay.longMessage ? ("／" + nourl(x.ebay.longMessage)) : "") + (x.ebay.params ? ("／" + nourl(x.ebay.params)) : ""));
     for (const p of x.photos || [])
       L.push("    写真" + p.n + (x.bad_n === p.n ? "（預けられなかった）" : "") + "：預け " + (p.eps || "—") + "・元の写真 HTTP " + (p.http || "—") + "・" + (nourl(p.type) || "—")

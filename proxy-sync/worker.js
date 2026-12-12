@@ -20461,11 +20461,12 @@ async function jobPicsNew(env) {
    ・eBay が返したエラーの本文（errorId・message）を控える
    ・やり直した出品は pics fix の回では試さない（picsRetrySkipIds）
    ・ItemID の全桁・英題・写真の URL は社内の Discord にだけ。Actions のログは下4桁と状態・大きさだけ */
-const PICS_RETRY_LAST = "pics.retry.last", PICS_RETRY_PHOTOS = 12;
+const PICS_RETRY_LAST = "pics.retry.last", PICS_RETRY_SKIP = "pics.retry.skip", PICS_RETRY_PHOTOS = 12, PICS_RETRY_SKIP_MAX = 200;
+/* やり直した出品（何回やり直しても足していく）。pics fix の回ではこれを試さない。 */
 async function picsRetrySkipIds(env) {
   try {
-    const v = JSON.parse(String(await stateGet(env, PICS_RETRY_LAST) || "") || "null");
-    return ((v && v.items) || []).map((x) => String(x.id || "")).filter(Boolean);
+    const v = JSON.parse(String(await stateGet(env, PICS_RETRY_SKIP) || "") || "null");
+    return (Array.isArray(v) ? v : []).map((x) => String(x || "")).filter(Boolean);
   } catch (e) { return []; }
 }
 async function picsRetry(env, sufs) {
@@ -20474,11 +20475,21 @@ async function picsRetry(env, sufs) {
   const run = newRun("pics-retry");
   try {
     for (const suf of sufs) {
-      const q = await env.DB.prepare(`SELECT i.ebay_item_id AS id, i.title AS title FROM items i JOIN pics_chk c ON c.item_id=i.ebay_item_id
-          WHERE COALESCE(c.ext,0)>0 AND COALESCE(i.pics_eps,0)=0 AND i.ebay_item_id LIKE ?1`).bind("%" + suf).all();
-      const rows = (q && q.results) || [];
-      if (rows.length !== 1) { out.unmatched.push("…" + suf.slice(-4) + (rows.length ? "（下4桁が同じ出品が " + rows.length + "件）" : "（紐づけが残っている出品に見当たりません）")); continue; }
+      /* 12/12 の1回目で6件とも「紐づけが残っている出品に見当たりません」だった（失敗したあとに印が変わっている）。
+         印に頼らず、下4桁で出品全体から選ぶ。2件以上なら「紐づけが残っている」→「出品中（いちばん新しい store look）」の順でしぼる。
+         もう eBay 保管だけなら jobPicSwitch は書かずに「すでに eBay 保管だけ」と返す。 */
+      const q = await env.DB.prepare(`SELECT i.ebay_item_id AS id, i.title AS title, COALESCE(i.pics_eps,0) AS eps, i.pics_eps_at AS eps_at,
+            c.ext AS ext, c.chk_at AS chk_at,
+            (SELECT 1 FROM store_cat s WHERE s.item_id=i.ebay_item_id AND s.scan=(SELECT MAX(scan) FROM store_cat)) AS live
+          FROM items i LEFT JOIN pics_chk c ON c.item_id=i.ebay_item_id
+          WHERE COALESCE(i.ebay_item_id,'')<>'' AND i.ebay_item_id LIKE ?1`).bind("%" + suf).all();
+      let rows = (q && q.results) || [];
+      if (rows.length > 1) { const a = rows.filter((r) => Number(r.ext) > 0); if (a.length) rows = a; }
+      if (rows.length > 1) { const a = rows.filter((r) => Number(r.live) === 1); if (a.length) rows = a; }
+      if (rows.length !== 1) { out.unmatched.push("…" + suf.slice(-4) + (rows.length ? "（下4桁が同じ出品が " + rows.length + "件）" : "（出品に見当たりません）")); continue; }
       const id = String(rows[0].id);
+      const state = { eps: Number(rows[0].eps) || 0, eps_at: String(rows[0].eps_at || ""), ext: rows[0].ext == null ? null : Number(rows[0].ext),
+                      chk_at: String(rows[0].chk_at || ""), live: Number(rows[0].live) === 1 };
       const sw = await jobPicSwitch(env, id, null);
       const t = (sw.tries || [])[0] || {};
       const eps = t.eps || [];
@@ -20495,7 +20506,7 @@ async function picsRetry(env, sufs) {
           eps: e ? (e.ok ? "ok" : ("ng " + (e.status || ""))) : "—", http: Number(p.status || 0), type: String((p.headers || {})["content-type"] || ""),
           bytes: Number(p.bytes || 0), w: Number(p.width || 0), h: Number(p.height || 0), redirect: !!p.redirected, perr: p.error || "" });
       }
-      const it = { id, title: String(sw.title || rows[0].title || "").slice(0, 120), done: !!sw.done, error: String(sw.error || "").slice(0, 200),
+      const it = { id, state, skipped: !!(t.skipped), note: String(t.note || "").slice(0, 80), title: String(sw.title || rows[0].title || "").slice(0, 120), done: !!sw.done, error: String(sw.error || "").slice(0, 200),
         ebay: bad && bad.ebay_err ? bad.ebay_err : null, bad_n: bad ? (urls.indexOf(bad.source_in) + 1) : 0, photos };
       if (sw.done) {
         out.done++;
@@ -20505,7 +20516,14 @@ async function picsRetry(env, sufs) {
       out.items.push(it);
     }
     out.ok = true;
-    const lines = out.items.map((x) => [x.id + "｜" + x.title + "｜" + (x.done ? "入れ替えた" : ("できなかった：" + x.error))]
+    if (out.items.length) {
+      const prev = await picsRetrySkipIds(env);
+      const ids = [...new Set(prev.concat(out.items.map((x) => x.id)))].slice(-PICS_RETRY_SKIP_MAX);
+      try { await stateSet(env, PICS_RETRY_SKIP, JSON.stringify(ids)).run(); } catch (e) {}
+    }
+    const stTxt = (x) => "  前の印：eBay 保管 " + (x.state.eps ? ("済み（" + x.state.eps_at.slice(0, 16) + "）") : "なし") + "・紐づけ " + (x.state.ext == null ? "未確認" : x.state.ext)
+      + (x.state.chk_at ? ("（" + x.state.chk_at.slice(0, 16) + "）") : "") + "・" + (x.state.live ? "出品中" : "出品中の一覧に無い");
+    const lines = out.items.map((x) => [x.id + "｜" + x.title + "｜" + (x.done ? (x.skipped ? "もう eBay 保管だけ（書いていない）" : "入れ替えた") : ("できなかった：" + x.error)), stTxt(x)]
       .concat(x.ebay ? ["  eBay：errorId " + (x.ebay.errorId || "—") + "／" + (x.ebay.message || "") + (x.ebay.longMessage ? ("／" + x.ebay.longMessage) : "") + (x.ebay.params ? ("／" + x.ebay.params) : "")] : [])
       .concat(x.photos.map((p) => "  写真" + p.n + (x.bad_n === p.n ? "（預けられなかった）" : "") + "：HTTP " + (p.http || "—") + "・" + (p.type || "—")
         + "・" + (p.bytes < 1024 ? (p.bytes + "B") : p.bytes < 1048576 ? (Math.round(p.bytes / 1024) + "KB") : ((p.bytes / 1048576).toFixed(1) + "MB")) + "・" + (p.w && p.h ? (p.w + "×" + p.h) : "大きさ不明") + (p.perr ? ("・" + p.perr) : "") + "　" + p.url)));
