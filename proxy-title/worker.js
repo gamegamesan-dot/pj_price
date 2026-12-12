@@ -708,6 +708,12 @@ const FIG_SYSTEM = [
   "- chara is the character name, series is the work/franchise title. Use the",
   "  official English name when one exists; otherwise the official romanization.",
   "  NEVER invent a name that is not in the Japanese name or the candidates.",
+  "- For series, use the title that the official English release (anime, manga,",
+  "  game) uses overseas, NOT a literal translation. Keep the whole title: a",
+  '  number or a word is never the title by itself (怪獣8号 -> "Kaiju No. 8",',
+  '  never "No. 8"; 鬼滅の刃 -> "Demon Slayer"; 呪術廻戦 -> "Jujutsu Kaisen";',
+  '  僕のヒーローアカデミア -> "My Hero Academia"; 葬送のフリーレン -> "Frieren").',
+  "  When the work title is in the Japanese name, series must not be empty.",
   "- chara_short is the same character name with parenthetical notes and middle",
   '  initials removed (e.g. "Captain America (John F. Walker)" -> "Captain',
   '  America John Walker"). If chara is already short, repeat it.',
@@ -951,7 +957,13 @@ async function handleFigure(env, item, force) {
   const jan = String(item.jan || "").trim();
   const asin = String(item.asin || "").trim().toUpperCase();
   const hasJan = validJan(jan), hasAsin = validAsin(asin);
-  const key = hasJan ? ("jan:" + jan) : (hasAsin ? ("asin:" + asin) : "");
+  /* 8.215 JAN の無い品（箱の写真で探した品）で、人が日本語の商品名を手で入れたときは
+     by_name:true で送ってもらう。Amazon・eBay は引けないので、日本語名だけから AI に5項目を作らせる
+     （キャッシュは日本語名のハッシュごと）。by_name が無いときは今までどおり invalid_id。 */
+  const byName = !hasJan && !hasAsin && item.by_name === true
+    && !!normRoman(String(item.ja_title || "")).trim();
+  const key = hasJan ? ("jan:" + jan) : (hasAsin ? ("asin:" + asin)
+    : (byName ? ("ja:" + (await figNameHash(item.ja_title))) : ""));
   if (!key)
     return { key: "", status: "invalid_id", fields: emptyFields(), jan_resolved: "",
              sources: [], candidates: [], note: "JANもASINも正しくありません" };
@@ -981,6 +993,7 @@ async function handleFigure(env, item, force) {
                candidates: hit.candidates || [], note: "キャッシュ", cached: true };
   }
 
+  if (byName) return figByName(env, item, ck, need, maker, hint, log);
   // Amazon（日本）。JANがあればEAN、なければASINで引く
   let jp = await spCatalogFig(env, hasJan ? jan : asin, hasJan ? "EAN" : "ASIN", log);
   /* 再試行しても呼び出し上限だった行は、AIに渡さず通信エラーとして返す。
@@ -1074,6 +1087,42 @@ async function handleFigure(env, item, force) {
     JSON.stringify({ fields: f, sources, candidates, status, jan_resolved: janResolved }),
     { expirationTtl: CACHE_TTL });
   return result;
+}
+/* 8.215 日本語名のキャッシュのキー（全角・半角・空白の違いは同じ名前として扱う）。 */
+async function figNameHash(ja) {
+  const t = normRoman(String(ja || "")).normalize("NFKC").replace(/\s+/g, " ").trim().slice(0, MAX_JA);
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).slice(0, 16).join("");
+}
+/* 8.215 JAN の無い品：手で入れた日本語名だけから5項目を作る（Amazon・eBay は引かない）。
+   人の目で確かめてもらうので、結果は必ず review。 */
+async function figByName(env, item, ck, need, maker, hint, log) {
+  const key = ck.replace(/^fig:v4:/, "").split("|")[0];
+  const jaTitle = normRoman(String(item.ja_title || "")).slice(0, MAX_JA);
+  const ai = await figAskClaude(env, jaTitle, null, [], log, need, { maker, hint });
+  if (!ai)
+    return { key, status: "review", fields: emptyFields(), jan_resolved: "",
+             sources: [], candidates: [], note: "5項目を判定できませんでした", log };
+  const f = ai.fields;
+  f.scale = scaleFrom(jaTitle);
+  f.origin = "";
+  const codeAdd = figCodeFill(f, jaTitle);
+  if (codeAdd.length) log.push("型番を補いました " + codeAdd.join(" "));
+  const mkBrand = maker ? figBrand(maker) : "";
+  if (mkBrand) f.brand = mkBrand;
+  const ln = figLine([jaTitle, f.line, f.brand].join(" "));
+  if (ln) { if (!f.line) f.line = ln.line; if (!f.brand) f.brand = ln.brand; }
+  const nb = figBrand(f.brand) || figBrand(jaTitle);
+  if (nb) f.brand = nb;
+  const notes = ["JANなし：手で入れた日本語名から作成"];
+  if (!f.chara && !f.series) notes.push("キャラクター名も作品名も取れていません");
+  if (f.item_type !== "figure") notes.push("フィギュア以外（" + f.item_type + "）");
+  const sources = ["translation"];
+  await env.TITLE_CACHE.put(ck,
+    JSON.stringify({ fields: f, sources, candidates: [], status: "review", jan_resolved: "" }),
+    { expirationTtl: CACHE_TTL });
+  return { key, status: "review", fields: f, jan_resolved: "", sources, candidates: [],
+           note: notes.join("／"), log };
 }
 function emptyFields() {
   const o = {}; for (const k of FIG_FIELDS) o[k] = ""; return o;
@@ -1227,6 +1276,8 @@ const PHOTO_SYSTEM = [
   "  Bandai Spirits, Good Smile Company, Kotobukiya).",
   "- series / chara: official English names when they exist, otherwise the official",
   "  romanization. NEVER invent a name that is not supported by the box.",
+  "  series is the title of the official English release, kept whole",
+  '  (怪獣8号 -> "Kaiju No. 8", never "No. 8"; 鬼滅の刃 -> "Demon Slayer").',
   "- series_short / chara_short / chara_alias / item_name: as for a figure listing",
   '  (chara_alias only when certain, else "").',
   '- variant: version, pose or colour difference. Write "Ver. X". Use "Prize A" ONLY',
@@ -1460,4 +1511,5 @@ export default {
 export const __test = { platformsIn, platformKey, filterCandidates, keyRole, eqKey,
                         figNeedAspects, figAspectRule,
                         figCodesIn, figCodeFill, figBrand, FIG_SYSTEM, figAliasClean, FIG_FIELDS,
-                        figFieldsFrom, photoB64, photoRead, photoCats, PHOTO_MODEL, PHOTO_SYSTEM };
+                        figFieldsFrom, photoB64, photoRead, photoCats, PHOTO_MODEL, PHOTO_SYSTEM,
+                        figNameHash };

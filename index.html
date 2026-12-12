@@ -6981,7 +6981,8 @@ function figTitleFrom(used, p, loose, opt){
                               itemName:st.itemName, series:st.series, variant:st.variant});
   var tail=(ty==='model_kit')?MODEL_PTYPE:nn.noun, tail0=tail;
   /* 商品名にもう種類の語が入っていれば足さない（Storage Bangle Plush Plush にしない） */
-  if(tail&&ty!=='model_kit'&&ty!=='figure'&&new RegExp('\\b'+tail.replace(/ /g,'\\s+')+'s?$','i').test(st.itemName))
+  /* 8.215 フィギュアでも、Figure 以外の種類の語（Night Light など）が商品名の終わりにあれば足さない */
+  if(tail&&ty!=='model_kit'&&!/figure$/i.test(tail)&&new RegExp('\\b'+tail.replace(/ /g,'\\s+')+'s?$','i').test(st.itemName))
     tail=tail0='';
   var lo=loose?CSV_LOOSE_TITLE:'';
   /* フィギュアに商品名は入れない。ただしキャラクター名も作品名も無いときは
@@ -10680,8 +10681,24 @@ function dpTitleFinal(t){
     }else txt=t.titleEn;
   }else{
     txt=String(t.titleEn||'').trim()?figTitleFrom(used,csvFigParts(t),false,{ isNew:false }).text:'';
+    if(txt)txt=dpTitleFill(txt,t);
   }
   return dpTitleClean(txt);
+}
+/* 8.215（カジの依頼）英題が短いときは、検索に使われる語で 80字に近づける（80字は超えない・入る語だけ・同じ語は重ねない）。
+   語は商品から分かるものだけ：作品名・キャラクター名があれば Anime、プライズ品なら Prize、
+   明かり（ライト・ランプ）なら Lamp、そのあと Collectible、フィギュア以外は Merch。
+   産地の語（Japan Import）は一番後ろのまま。New は入れない（8.180）。 */
+function dpTitleFill(txt,t){
+  var TF=PJ_TITLEFIT, p=csvFigParts(t), ja=String(t.titleJa||''), ty=p.itemType||'figure', w=[];
+  if(p.series||p.chara)w.push('Anime');
+  var prize=TF.isPrize(ja,{ brand:p.brand, line:p.line, itemName:p.itemName, series:p.series, variant:p.variant })
+    ||(typeof dpNjOn==='function'&&dpNjOn()&&$('bPrize')&&$('bPrize').checked);
+  if(prize&&ty!=='model_kit')w.push('Prize');
+  if(ty!=='figure'&&ty!=='model_kit'&&/ライト|ランプ|照明/.test(ja))w.push('Lamp');
+  w.push('Collectible');
+  if(ty!=='figure'&&ty!=='model_kit')w.push('Merch');
+  return TF.fillTo(txt,w,TITLE_MAX);
 }
 /* 状態（新品／中古）を変えたら、控えた英題の API の結果から作り直す（API は呼ばない・中古は先頭に Used）。 */
 function dpTitleRebuild(){
@@ -10697,8 +10714,16 @@ var dpTitleBusy=false;
 function dpTitleGo(auto){
   if(dpTitleBusy)return Promise.resolve();
   var name=String($('dpName').value||'').trim();
-  /* 8.205 写真で探した品（JAN なし）は、選んだ5項目から作り直す（英題の API は JAN が無いと引けない）。 */
-  if(dpNjOn()){ dpPhTitle(dp.noJan.fields||{}); return Promise.resolve(); }
+  /* 8.205 写真で探した品（JAN なし）は、選んだ5項目から作り直す（英題の API は JAN が無いと引けない）。
+     8.215 ただし商品名（日本語）を手で入れた・直したときは、その日本語名から作る（5項目より優先）。 */
+  if(dpNjOn()){
+    if(dpNjNameHand()&&String(($('dpCat')||{}).value||'')!=='139973'){
+      if(String($('csvTitleApi').value||'').trim())return dpNjNameTitle();
+      dpPhTitle(dp.noJan.fields||{},'⚙の「英語タイトル生成のURL」が空なので、箱の写真で選んだ5項目から作成（要確認）');
+      return Promise.resolve();
+    }
+    dpPhTitle(dp.noJan.fields||{}); return Promise.resolve();
+  }
   if(!dpJanOk(dp.jan)){ if(!auto)$('dpTenSrc').textContent='先に JAN を入れて 🔍（引く）を押してください。'; return Promise.resolve(); }
   if(!name){ if(!auto)$('dpTenSrc').textContent='先に商品名（日本語）を入れてください。'; return Promise.resolve(); }
   if(!String($('csvTitleApi').value||'').trim()){ $('dpTenSrc').textContent='⚠ ⚙の「英語タイトル生成のURL」が空です。英語タイトルを手で入れてください。'; return Promise.resolve(); }
@@ -10723,6 +10748,40 @@ function dpTitleGo(auto){
   })['catch'](function(e){
     dpTitleBusy=false; $('dpTenGo').disabled=false;
     $('dpTenSrc').textContent='⚠ 英語タイトルを作れませんでした（'+String((e&&e.message)||e)+'）。手で入れてください。';
+  });
+}
+/* 8.215 写真で探した品の商品名（日本語）が、写真から読めた名前と違うか（＝人が手で入れた・直した）。
+   全角・半角・空白の違いは同じとみなす。読めた名前が無いときは、入っていれば手で入れたもの。 */
+function dpNameKey(x){ return String(x||'').normalize('NFKC').replace(/\s+/g,'').toLowerCase(); }
+function dpNjNameHand(){
+  var nm=dpNameKey($('dpName').value); if(!nm)return false;
+  var R=(dp.noJan&&dp.noJan.read)||null;
+  return nm!==dpNameKey(R&&R.name_ja);
+}
+/* 8.215 手で入れた日本語名から英題を作る（pj-title に by_name で送る。Amazon・eBay は引けないので日本語名だけから）。
+   作れなかったときは、箱の写真の5項目から作る（空のままにしない）。 */
+function dpNjNameTitle(){
+  var t=dpTmpRow(), key=dp.noJan.key, name=t.titleJa;
+  t.jan=''; t.asin=''; t.byName=true;
+  dpTitleBusy=true; $('dpTenGo').disabled=true;
+  $('dpTenSrc').textContent='手で入れた商品名（日本語）から英語タイトルを作っています…';
+  function back(why){
+    dpPhTitle(dp.noJan.fields||{},'⚠ 手で入れた商品名からは作れませんでした（'+why+'）。箱の写真で選んだ5項目から作成（要確認）');
+  }
+  return csvTitleSend('fig',[t],false).then(function(){
+    dpTitleBusy=false; $('dpTenGo').disabled=false;
+    if(!dpNjOn()||dp.noJan.key!==key||String($('dpName').value||'').trim()!==name)return;   // 途中で別の品・別の名前に変わった
+    var txt=dpTitleFinal(t);
+    if(!txt){ back(t.titleNote||'5項目が空'); return; }
+    dp.title={ text:txt, srcText:'手で入れた商品名（日本語）から作成（要確認）', status:'review', manual:false,
+               specs:JSON.parse(JSON.stringify(t.specs||{})), jan:'', byName:name };
+    $('dpTen').value=txt;
+    var r=dpRow();
+    if(r&&!String(r.itemId||'').trim()){ r.titleEn=txt; r.titleManual=true; try{ r.descHtml=csvDescFor(r); }catch(e){} csvSaveList(); dpChanged(); dpEditRender(); }
+    dpTenShow(); dpSave();
+  })['catch'](function(e){
+    dpTitleBusy=false; $('dpTenGo').disabled=false;
+    if(dpNjOn()&&dp.noJan.key===key)back(String((e&&e.message)||e));
   });
 }
 function dpLookShow(){
@@ -11046,13 +11105,15 @@ function dpPhApply(name,cat,f,pick){
   /* プライズ品の注意書きは入（JAN の無いプライズ品）。 */
   if($('bPrize'))$('bPrize').checked=true;
   dpPhTitle(f);
+  /* 8.215 写真から読めた名前を直して決めたときは、その日本語名から作り直す（まず5項目の英題を入れておく）。 */
+  if(!dpTitleBusy&&dpNjNameHand()&&String(cat||'')!=='139973'&&String($('csvTitleApi').value||'').trim())dpNjNameTitle();
   dpLookShow(); dpCatNoteShow();
   dpJanNote('写真で探した品（JAN なし）にしました。仕入れ値と出品の写真を入れてください。');
   $('dpPhBox').style.display='none';
   dpSave();
 }
 /* 5項目から英題（今のフィギュアの組み立て）。 */
-function dpPhTitle(f){
+function dpPhTitle(f,srcText){
   var t=dpTmpRow();
   t.jan=''; t.cat=String(($('dpCat')||{}).value||t.cat);
   var txt='';
@@ -11069,7 +11130,7 @@ function dpPhTitle(f){
     txt=dpTitleFinal(t);
   }
   if(!txt){ $('dpTenSrc').textContent='⚠ 英語タイトルを作れませんでした。手で入れてください。'; return ''; }
-  dp.title={ text:txt, srcText:'箱の写真で選んだ5項目から作成（要確認）', status:'review', manual:false,
+  dp.title={ text:txt, srcText:srcText||'箱の写真で選んだ5項目から作成（要確認）', status:'review', manual:false,
              specs:JSON.parse(JSON.stringify(t.specs||{})), jan:'' };
   $('dpTen').value=txt;
   var r=dpRow();
@@ -32682,12 +32743,15 @@ function csvTitleSend(kind,rows,force){
     if(kind==='fig')
       /* 8.65 登録したカテゴリの行は、そのカテゴリで必須の Item specifics も
          一緒に埋めてもらう（項目名は eBay から取ったものをそのまま渡す）。 */
-      return { jan:r.jan||'', asin:r.asin||'', ja_title:r.titleJa||'', condition:cond,
+    { var o={ jan:r.jan||'', asin:r.asin||'', ja_title:r.titleJa||'', condition:cond,
                need_aspects:csvCatNeed(r.cat),
                /* 8.74 メーカー名（商品名の末尾の【 】など）。ブランドの取り違えを
                   防ぐ。8.75 プラモデルは Figure と書かせない。 */
                maker:csvMakerOf(r),
                hint:csvIsModelKit(r)?'model_kit':'' };
+      /* 8.215 JAN の無い品で日本語名を手で入れたとき（スマホで出品）。日本語名だけから作ってもらう。 */
+      if(r.byName===true)o.by_name=true;
+      return o; }
     var p=csvPlatOf(r);
     // ASINも送る。JANが商品と結びついていない行はASINで引いてもらう。
     return { jan:r.jan, asin:r.asin||'', ja_title:r.titleJa||'', platform:p?p.title:'',
@@ -40136,7 +40200,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v465';   // sw.js の const V と必ず同じ値にする
+var APP_V='v466';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

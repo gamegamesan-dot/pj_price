@@ -34,6 +34,10 @@ ok(n('呪術廻戦 缶バッジ',{itemType:'other'})==='Can Badge','★缶バッ
 ok(n('呪術廻戦 アクリルキーホルダー',{itemType:'other'})==='Acrylic Keychain','★アクキー → Acrylic Keychain');
 ok(n('ガンダム HG プラモデル',{itemType:'model_kit'})==='','★プラモデルは呼び出し側の決まり（Plastic Model Kit）');
 ok(n('なにかの小物',{itemType:'other'})==='','★★★分からないものは作り出さない');
+ok(n('怪獣8号 ナイトライト',{itemType:'other'})==='Night Light','★8.215 ナイトライト → Night Light');
+ok(F.fillTo('Kaiju No. 8 Night Light Japan Import',['Anime','Collectible'])==='Kaiju No. 8 Night Light Anime Collectible Japan Import','★★8.215 足す語は産地の語の前に');
+ok(F.fillTo('A'.repeat(70)+' Japan Import',['Anime'])==='A'.repeat(70)+' Japan Import','★★8.215 80字を超える語は足さない');
+ok(F.fillTo('Kaiju No. 8 Lamp Japan',['lamp','Free Shipping'])==='Kaiju No. 8 Lamp Japan','★8.215 もうある語・宣伝の言葉は足さない');
 
 console.log('\n=== 単語の途中で切らない ===');
 const c=F.cutWords('Bandai Spirits Mobile Suit Gundam SEED Destiny Strike Freedom Gundam Metal Build Figure',60);

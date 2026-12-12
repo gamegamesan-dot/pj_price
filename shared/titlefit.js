@@ -112,7 +112,10 @@
     [/トートバッグ/, "Tote Bag"],
     [/クッション/, "Cushion"],
     [/ブランケット/, "Blanket"],
-    [/キーホルダー|キーチェーン/, "Keychain"]
+    [/キーホルダー|キーチェーン/, "Keychain"],
+    /* 8.215 明かり（怪獣8号 ナイトライト など） */
+    [/ナイトライト/, "Night Light"],
+    [/ルームライト/, "Room Light"]
   ];
   /* 種類の語。{ noun, why }。
      ・プラモデル（itemType model_kit）・PROPLICA など（prop_replica）は呼び出し側の決まりのまま（''）
@@ -130,9 +133,30 @@
     return { noun: "Figure", why: "" };
   }
 
+  /* 8.215（カジの依頼）短い英題を、検索に使われる語で 80字に近づける。
+     ・words を前から順に、入るものだけ足す（80字＝max を超える語は飛ばして次を見る）
+     ・もう題名にある語（大文字小文字は同じとみなす）は足さない
+     ・末尾の産地の語（Japan Import／Japan／Import）は一番後ろのまま、その前に足す
+     ・宣伝の言葉（Free Shipping など）・New は呼び出し側が渡さない（ここでも宣伝の言葉は落とす） */
+  function fillTo(s, words, max) {
+    var lim = max || MAX, t = String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+    if (!t) return "";
+    var m = /^(.*?)((?:\s+Japan\s+Import|\s+Japan|\s+Import)?)$/i.exec(t);
+    var body = m[1], tail = m[2];
+    var list = words || [];
+    for (var i = 0; i < list.length; i++) {
+      var w = tidy(list[i]);
+      if (!w || promoHits(w).length) continue;
+      var re = new RegExp("(^|[^A-Za-z0-9])" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|[^A-Za-z0-9])", "i");
+      if (re.test(body + tail)) continue;
+      if ((body + " " + w + tail).length <= lim) body = body + " " + w;
+    }
+    return body + tail;
+  }
+
   var API = { MAX: MAX, AIM: AIM, PRIZE_LINE: PRIZE_LINE, NOUNS: NOUNS,
               tidy: tidy, promoHits: promoHits, cutWords: cutWords,
-              isPrize: isPrize, nounOf: nounOf };
+              isPrize: isPrize, nounOf: nounOf, fillTo: fillTo };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.PJ_TITLEFIT = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);
