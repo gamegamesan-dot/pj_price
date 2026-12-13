@@ -10690,7 +10690,7 @@ function dpJanSet(code,scan){
   }
   /* 8.180 新しい JAN は、前の品の入力（商品名・英語タイトル・仕入れ値・写真・状態・数量・重さ）を初期値に戻す。
      前の品の行は出品リストに残す（この欄とのつながりだけ外す）。 */
-  if(d!==dp.jan){ dp.look=null; dp.draft=null; dp.ver=null; if(dp.jan||dp.noJan)dpClearItem(); }
+  if(d!==dp.jan){ dp.look=null; dp.draft=null; dp.ver=null; if(dp.jan||dp.noJan)dpClearItem(); else dpStaleClear(); }
   dp.noJan=null;                                  // 8.205 JAN を読んだら「写真で探した品」はやめる
   dp.jan=d; $('dpJan').value=scan?'':d;
   dpLookShow(); dpSave();
@@ -11285,7 +11285,7 @@ function dpPicMove(i,d){
   var j=i+d;
   if(dp.picBusy||i<0||j<0||i>=dp.pics.length||j>=dp.pics.length)return;
   var t=dp.pics[i]; dp.pics[i]=dp.pics[j]; dp.pics[j]=t;
-  dpChanged(); dpPicRender(); dpSave();
+  dpPicsDone();
 }
 function dpPicDel(i){
   if(dp.picBusy||i<0||i>=dp.pics.length)return;
@@ -11297,7 +11297,7 @@ function dpPicDel(i){
     /* 8.182 元の写真（加工前）も一緒に消す（出品していない写真だけ）。 */
     if(p.orig&&p.orig.key&&p.orig.key!==p.key)csvPicDelete(p.orig.key);
   }
-  dpChanged(); dpPicRender(); dpSave();
+  dpPicsDone();
 }
 function dpPicAdd(files,raw){
   if(!files||!files.length)return Promise.resolve();
@@ -11308,7 +11308,7 @@ function dpPicAdd(files,raw){
   var room=DP_PICS_MAX-dp.pics.length;
   if(room<=0){ dpPicNote('写真は '+DP_PICS_MAX+'枚までです。',1); return Promise.resolve(); }
   var list=files.slice(0,room), over=files.length-list.length, ok=0, ng=0;
-  dp.picBusy=true;
+  dp.picBusy=true; dpChanged();                    // 8.219 前の知らせは上げ始めに消す
   return list.reduce(function(chain,f,k){
     return chain.then(function(){
       dpPicNote((k+1)+'/'+list.length+' を上げています…');
@@ -11316,7 +11316,7 @@ function dpPicAdd(files,raw){
         ['catch'](function(){ ng++; });
     });
   },Promise.resolve()).then(function(){
-    dp.picBusy=false; dpChanged(); dpPicRender(); dpSave();
+    dp.picBusy=false; dpPicsDone();
     dpPicNote(ok+'枚を足しました。'+(ng?('　'+ng+'枚は上げられませんでした。'):'')
       +(over?('　'+over+'枚は '+DP_PICS_MAX+'枚を超えるので足していません。'):''),ng>0);
   });
@@ -11693,6 +11693,25 @@ function dpAucSync(force){
 function dpChanged(){
   dp.draft=null; dp.ver=null;
   if($('dpConfirm'))$('dpConfirm').innerHTML='';
+  if($('dpResult'))$('dpResult').innerHTML='';     // 8.219 前の品の「✓ 出品待ちに入れました（いま n件）」は、入力が変わったら消す
+}
+/* 8.219（カジの報告・12/13）前の品の警告とお知らせが、新しい品に替わっても残っていた。
+   出品待ちに入れたあと（入力は空・dp.jan も空）に次の JAN を読むと、dpClearItem を通らないので
+   「✓ 出品待ちに入れました（いま 6件）」「出品待ちに入れられません」などが残っていた。新しい品を始めたら消す。
+   写真を先に足していた（この品の写真がある）ときは、写真の知らせは残す。 */
+function dpStaleClear(){
+  ['dpConfirm','dpResult','dpMakeNote'].forEach(function(id){ if($(id))$(id).innerHTML=''; });
+  if(!dp.pics.length&&$('dpPicNote'))dpPicNote('');
+  dp.qWait=false;
+}
+/* 8.219 写真を足した・消した・並べ替えたあと。カードの「⚠ 写真なし」などを今の写真で出し直す（前は英題・値段を作ったときのままだった）。
+   「出品待ちに入れる」を写真を上げている途中に押していたら、上げ終わったことと、もう一度押すことを知らせる。 */
+function dpPicsDone(){
+  var wait=dp.qWait; dp.qWait=false;
+  dpChanged(); dpPicRender(); dpSave();
+  if(dpRow())dpEditRender();
+  if(wait&&dpRow()&&$('dpConfirm'))$('dpConfirm').innerHTML='<div class="note2" id="dpQAddAgain" style="margin-top:6px">写真を上げ終わりました（いま '
+    +dp.pics.length+'枚）。もう一度「出品待ちに入れる」を押してください（まだ出品待ちには入っていません）。</div>';
 }
 /* ===== 8.209（カジの報告・12/10）Item specifics の欄に入れた値が、確かめ（警告）に入らない =====
    欄の値は r.dpSpec に入り、eBay に送る中身（dpCols）には入るが、確かめ（csvIssues）は行の specs しか見ていなかった
@@ -11991,8 +12010,20 @@ function dpQueueAdd(force){
   var out=$('dpConfirm'), r=dpRow();
   if(!r){ out.innerHTML='<div class="warn" style="margin-top:6px">⚠ 先に「英題・出品文・値段を作る」を押してください。</div>'; return false; }
   if(String(r.itemId||'').trim()||r.dpQueued)return false;
+  $('dpResult').innerHTML='';                      // 8.219 前の品の「✓ 出品待ちに入れました」を残さない
+  /* 8.219 写真を上げている途中に押すと、まだ足していない写真が「写真なし」になり、上げ終わると知らせが消えて
+     押したことが分からなかった。途中なら入れずにそう知らせ、上げ終わったら「もう一度押す」を出す。 */
+  if(dp.picBusy||dpBg.up){
+    dp.qWait=true;
+    out.innerHTML='<div class="warn" id="dpQAddBusy" style="margin-top:6px">写真を上げている途中です。上げ終わってから、もう一度「出品待ちに入れる」を押してください（まだ出品待ちには入っていません）。</div>';
+    return false;
+  }
   try{ dpSyncPics(); }catch(e){}
   var C=dpQueueCheck(r,true);
+  /* 8.219 加工の欄（背景を白にする）に写真があるのに、まだ出品の写真に足していない。 */
+  var bgN=dpBg.items.length;
+  if(!dp.pics.length&&bgN)C.iss=C.iss.map(function(x){ return x==='写真なし'
+    ?('写真なし（加工の欄に '+bgN+'枚あります。「選んだ写真を上げる」を押して、出品の写真に足してください）'):x; });
   if(C.iss.length){
     out.innerHTML='<div class="warn" id="dpQAddNg" style="margin-top:6px"><b>出品待ちに入れられません。</b>次を直してから、もう一度押してください。'
       +'<br>⚠ '+C.iss.map(esc).join('<br>⚠ ')+'</div>';
@@ -12522,6 +12553,10 @@ function dpBatchGo(){
        できなかった品がある・入力欄に別の品（作りかけ）を開いているときは空にしない。⑤ のお知らせと出品済みの一覧は残る。 */
     var cur=dp.rowId;
     if(!ngN&&cur&&list.some(function(x){ return x.id===cur&&String(x.itemId||'').trim(); })){ try{ dpReset(); }catch(e){} }
+    /* 8.219 まとめて出品したら、①〜④ の下に残っている「✓ 出品待ちに入れました（いま n件）」は古いので消す。
+       入力が空（開いている品が無い）なら、前の品の警告も消す。作りかけの品を開いているときは、その品の警告は残す。 */
+    if($('dpResult'))$('dpResult').innerHTML='';
+    if(!dpRow()){ ['dpConfirm','dpMakeNote'].forEach(function(id){ if($(id))$(id).innerHTML=''; }); dp.qWait=false; }
   });
 }
 function dpReset(quiet){
@@ -13889,7 +13924,7 @@ function dpBgUpload(){
   if(!csvImgBase()||!csvImgToken()){ dpBgNote('⚙の「画像サーバーURL」と「アップロードトークン」を入れてください。',1); return Promise.resolve(); }
   var list=dpBg.items.filter(dpBgReady);
   if(!list.length)return Promise.resolve();
-  dpBg.up=true; dp.picBusy=true; dpBgRender();
+  dpBg.up=true; dp.picBusy=true; dpChanged(); dpBgRender();   // 8.219 前の知らせは上げ始めに消す
   var ok=0, ng=0;
   return list.reduce(function(chain,it,k){
     return chain.then(function(){
@@ -13912,7 +13947,7 @@ function dpBgUpload(){
     });
   },Promise.resolve()).then(function(){ return dpBgSaveIds(); }).then(function(){
     dpBg.up=false; dp.picBusy=false;
-    dpChanged(); dpPicRender(); dpBgRender(); dpSave();
+    dpPicsDone(); dpBgRender();
     dpBgNote(ok+'枚を出品の写真に足しました（いま '+dp.pics.length+'/'+DP_PICS_MAX+'枚・元の写真も残しました）。'+(ng?('　'+ng+'枚は上げられませんでした（もう一度押してください）。'):''),ng>0);
   });
 }
@@ -40318,7 +40353,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v469';   // sw.js の const V と必ず同じ値にする
+var APP_V='v470';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

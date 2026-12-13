@@ -245,7 +245,8 @@ console.log('=== ⑧ まとめて出品 → Item ID を行に控え、出品済�
   const l=await p.evaluate((id)=>{ const a=$('dpDone').querySelector('[data-dpqopen="'+id+'"] a'); a.addEventListener('click',(e)=>e.preventDefault()); a.click();
     const d=$('pjLight'); return !d||d.style.display!=='block'; },ids.A);
   ok(l,'リンクを押したときは詳細を開かない');
-  await p.click('#dpDone [data-dpqopen="'+ids.A+'"]');
+  /* 8.219 カードの真ん中が Item ID のリンクに重なることがある（リンクは詳細を開かない）ので、左上の余白を押す。 */
+  await p.click('#dpDone [data-dpqopen="'+ids.A+'"]',{ position:{ x:6, y:6 } });
   const d=await p.evaluate(()=>({ kind:$('dpQD').getAttribute('data-kind'), item:$('dpQDItem').textContent, href:$('dpQDItem').querySelector('a').href, edit:!!$('dpQDEdit'), off:!!$('dpQDOff'), fee:$('dpFee').textContent }));
   ok(d.kind==='done'&&d.item.indexOf('Item ID '+ra.id)>=0&&d.href==='https://www.ebay.com/itm/'+ra.id&&!d.edit&&!d.off,'★出品済みの詳細にも Item ID とリンク（直す・外すは無い）');
   ok(/\$0\.35/.test(d.fee),'出品手数料（まとめて出品のときに確かめた額）');
