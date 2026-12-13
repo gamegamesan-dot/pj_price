@@ -521,7 +521,8 @@ export function baseNo(v) {
 export function shortErr(r) {
   const raw = [(r && r.stderr) || "", (r && r.stdout) || ""].join("\n");
   const lines = raw.split(/\r?\n/)
-    .map((x) => x.trim())
+    /* 8.220 の直し：Cloudflare API の URL（アカウント・データベースの ID）を出さない（公開リポジトリのログ）。 */
+    .map((x) => x.trim().replace(/\/accounts\/[^\s)"]*/g, "（Cloudflare API）"))
     .filter(Boolean)
     .filter((x) => !/token|secret|api[_-]?key|authorization|bearer/i.test(x));
   const msg = lines.filter((x) => /error|failed|✘|✖/i.test(x)).slice(0, 3).join(" / ")

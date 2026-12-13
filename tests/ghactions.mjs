@@ -641,4 +641,8 @@ ok(/timeout-minutes:/.test(y),'★時間の上限がある');
 
 /* 片付け */
 fs.rmSync(TMP,{ recursive:true, force:true });
+/* 8.220 の直し：Cloudflare API の URL（アカウント・データベースの ID）をログに出さない。 */
+{ const M=await import('../proxy-sync/d1-migrate.mjs');
+  const e=M.shortErr({ status:1, stdout:'"text": "A request to the Cloudflare API (/accounts/d6dd29a1220e00ff/d1/database/b12c9007-181f-48a1-8ade-c5aa37ea6f45/query) failed."' });
+  ok(!/d6dd29a1|b12c9007|\/accounts\//.test(e)&&/Cloudflare API/.test(e),'★★★エラーの文に Cloudflare のアカウント・データベースの ID を出さない（shortErr）'); }
 T.done();

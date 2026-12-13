@@ -12721,3 +12721,5 @@ store look で「触らない」とした出品（振り分け先なし・迷っ
 | `tests/mwship99diag.mjs` | 9 | 種類ごとの件数・指定の JAN・ログに英題や全部の番号を出さない・読むだけ |
 
 pj-sync。画面は変わらない（shared/mwcsv.js に shipKind を足しただけ）。配送ポリシーは変えない。
+
+追記（12/13）：mw ship99 の JAN 指定の読み取りが D1 で失敗したとき、エラーの文に Cloudflare API の URL（アカウント・データベースの ID の一部）が出ていた（Actions のログ）。d1-migrate.mjs の shortErr で `/accounts/…` を伏せ、mwship-diag の maskNums でも16進の長い ID・UUID を下4桁にする（ghactions.mjs +1・mwship99diag.mjs +1）。
