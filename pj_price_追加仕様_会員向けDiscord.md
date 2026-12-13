@@ -12772,3 +12772,5 @@ pj-sync。画面は変わらない（shared/mwcsv.js に shipKind を足した�
 | `tests/mwamzplan.mjs` | 31 | すぐ発送の新品の最安値（予約・発送まで長い出品者・中古は入れない）・MW で買えない品だけ・予約品は0のまま・Amazon 本体／FBA で数量1・eBay と控えを変えない・ログに英題や全部の番号や仕入れ値を出さない・mw zero why の内訳 |
 
 pj-sync。画面は変わらない。
+
+追記（12/13）：点検「mw zero why」に、MW にある（MW で買える）のに数量0の品を1件ずつ足した（カジの依頼）。ログは ItemID・JAN の下4桁・MW の在庫と出荷日数・0にした理由の種類と日付・手で直した出品（auto_hold・自動で戻さない）・eBay で売れた日・予約品・Amazon の値段の古さだけ。英題・ItemID の全桁・記録の文は社内の Discord にだけ。mwamzplan.mjs +2。

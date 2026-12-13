@@ -123,6 +123,10 @@ console.log('=== ③ 60件ずつ進める（15分ごとの回）===');
 console.log('=== ④ 点検「mw zero why」（読むだけ）===');
 {
   const D=await import('../proxy-sync/mwamz-diag.mjs');
+  /* MW にある品（mwok）は手で直した出品・eBay で売れた記録つき。 */
+  const mo=await env.DB.prepare(`SELECT ebay_item_id AS id FROM items WHERE ebay_sku=?1`).bind('W-'+J.mwok).first();
+  await env.DB.prepare(`INSERT INTO auto_hold (item_id,note,at,created_at) VALUES (?1,'手','x','x')`).bind(mo.id).run();
+  await env.DB.prepare(`INSERT INTO orders (channel,order_id,sku,qty,ordered_at,created_at) VALUES ('ebay','O-1',?1,1,'2026-12-12T01:00:00Z','x')`).bind('W-'+J.mwok).run().catch((e)=>console.log('   orders: '+e.message));
   const a=(await env.DB.prepare(D.MW_ZERO_SQL).all()).results;
   const ids=['960283807541','960283807545','111111111'];
   const b=(await env.DB.prepare(D.zeroIdsSql(ids)).all()).results;
@@ -132,6 +136,8 @@ console.log('=== ④ 点検「mw zero why」（読むだけ）===');
   ok(/Amazon：新品あり（24時間より古い） 7件/.test(log),'Amazon の値段の古さ（24時間）');
   ok(/ItemID …7541　JAN …0011　数量 0　MW で欠品/.test(log)&&/ItemID …1111　pj の出品の控えにありません/.test(log),'指定の ItemID ごとの状態');
   ok(log.indexOf('Test Game')<0&&dis.indexOf('Test Game gone Japan')>=0&&dis.indexOf('960283807541')>=0,'英題・全桁は Discord にだけ');
+  ok(/MW にあり（ほかの理由で0）：1件/.test(log)&&new RegExp('ItemID …'+mo.id.slice(-4)+'　JAN …0073　MW 在庫 5点・出荷 2日　0にした理由：記録なし　手で直した出品（自動で戻さない）・eBay で売れた 2026-12-12').test(log),'★★MW にある数量0の品を1件ずつ（在庫・理由・手で直した出品・売れた日）');
+  ok(dis.indexOf('ItemID '+mo.id+'｜Test Game mwok Japan')>=0&&log.indexOf('Test Game mwok')<0,'MW にある品の英題・全桁は Discord にだけ');
   ok(D.MW_ZERO_SQL.indexOf('?')<0&&!/UPDATE|INSERT|DELETE/i.test(D.MW_ZERO_SQL),'読むだけの SQL（? なし）');
   const { catFindKickSql }=await import('../proxy-sync/d1-diag.mjs');
   const t='2026-12-13T00:00:00Z';

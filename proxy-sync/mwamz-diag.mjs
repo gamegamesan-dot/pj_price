@@ -19,6 +19,8 @@ export const MW_ZERO_SQL = "SELECT i.ebay_sku AS sku, i.ebay_item_id AS item_id,
   + " (SELECT l.why_kind FROM mw_drop_log l WHERE l.jan=substr(i.ebay_sku,3,13) AND l.ok=1 AND l.act IN ('zero','sold') ORDER BY l.id DESC LIMIT 1) AS z_kind,"
   + " (SELECT l.at FROM mw_drop_log l WHERE l.jan=substr(i.ebay_sku,3,13) AND l.ok=1 AND l.act IN ('zero','sold') ORDER BY l.id DESC LIMIT 1) AS z_at,"
   + " (SELECT l.why FROM mw_drop_log l WHERE l.jan=substr(i.ebay_sku,3,13) AND l.ok=1 AND l.act IN ('zero','sold') ORDER BY l.id DESC LIMIT 1) AS z_why"
+  + ", (SELECT 1 FROM auto_hold h WHERE h.item_id=i.ebay_item_id LIMIT 1) AS held,"
+  + " (SELECT MAX(o.ordered_at) FROM orders o WHERE o.sku=i.ebay_sku AND o.channel='ebay') AS sold_at"
   + " FROM items i"
   + " LEFT JOIN mw_stock s ON s.jan=substr(i.ebay_sku,3,13) AND s.pick=1 AND s.sha<>'" + MANUAL_SHA + "'"
   + " LEFT JOIN mw_amz a ON a.jan=substr(i.ebay_sku,3,13)"
@@ -106,6 +108,23 @@ export function mwZeroWhyReport(rows, ids, idRows, now) {
         + "｜" + s.mw + (s.pre ? "・予約品 " + s.rel : "") + "｜理由 " + lk + (r.z_why ? "（" + String(r.z_why).slice(0, 80) + "）" : "")
         + "｜" + s.amz + (s.low > 0 ? "・¥" + s.low.toLocaleString("en-US") : ""));
     }
+  }
+  /* 8.222 の続き（カジの依頼）「MW にあり（ほかの理由で0）」の品を1件ずつ。ログは下4桁・在庫・出荷日数・理由の種類・日付だけ。
+     英題・ItemID の全桁・記録の文（金額が入ることがある）は社内の Discord にだけ。 */
+  const ok = list.filter((r) => zeroState(r, t, preCut).mw === "MW にあり").sort((a, b) => String(a.z_at || "").localeCompare(String(b.z_at || "")));
+  if (ok.length) {
+    lines.push("MW にあり（ほかの理由で0）：" + ok.length + "件");
+    dis.push("", "__MW にあり（ほかの理由で0）" + ok.length + "件__");
+  }
+  for (const r of ok) {
+    const s = zeroState(r, t, preCut);
+    const lk = KIND_JA[String(r.z_kind || "")] || (r.z_kind ? String(r.z_kind) : "記録なし");
+    const jan = String(r.sku || "").slice(2);
+    const extra = [r.held ? "手で直した出品（自動で戻さない）" : "", r.sold_at ? ("eBay で売れた " + String(r.sold_at).slice(0, 10)) : "", s.pre ? ("予約品 " + s.rel) : ""].filter(Boolean).join("・");
+    lines.push("  ItemID " + tail4(r.item_id) + "　JAN …" + jan.slice(-4) + "　MW 在庫 " + (Number(r.stock) || 0) + "点・出荷 " + (r.ship_days === null || r.ship_days === undefined ? "?" : r.ship_days) + "日"
+      + "　0にした理由：" + lk + (r.z_at ? "（" + String(r.z_at).slice(0, 10) + "）" : "") + (extra ? "　" + extra : "") + "　" + s.amz);
+    dis.push("・ItemID " + r.item_id + "｜" + String(r.title || "").slice(0, 70) + "｜0にした理由 " + lk + (r.z_at ? "（" + String(r.z_at).slice(0, 10) + "）" : "")
+      + (r.z_why ? "：" + String(r.z_why).slice(0, 90) : "") + (extra ? "｜" + extra : ""));
   }
   const out = []; let cur = "";
   for (const l of dis) { if ((cur + "\n" + l).length > 1900) { out.push(cur); cur = l; } else cur = cur ? (cur + "\n" + l) : l; }
