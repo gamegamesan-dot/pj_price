@@ -560,6 +560,8 @@ const FIG_BRAND = [
   ["タイトー", "Taito"], ["taito", "Taito"],
   ["ウェーブ", "Wave"], ["wave", "Wave"],
   ["ワンダフルワークス", "Wonderful Works"], ["wonderful works", "Wonderful Works"],
+  /* 8.221（カジの報告）DIGACTION の品が Good Smile Company（Amazon の販売元）になっていた。 */
+  ["ディグアクション", "DIGACTION"], ["digaction", "DIGACTION"],
 ];
 /* 商品ライン。見つかれば line に入れ、ブランドが空なら親ブランドで補う。
    pj_price の CSV_LINE と揃える。 */
@@ -581,6 +583,23 @@ function figBrand(t) {
   const s = String(t || "").toLowerCase();
   for (const [k, v] of FIG_BRAND) if (s.indexOf(k.toLowerCase()) >= 0) return v;
   return "";
+}
+/* 8.221 日本語名の頭にブランド名がはっきり書いてあるとき（「DIGACTION『北斗の拳』…」）、
+   そのブランドを返す。AI や Amazon のブランド欄（販売元・発売元が入ることがある）より先に使う。 */
+function figBrandLead(t) {
+  const s = String(t || "").replace(/^[\s【\[（(「『]+/, "").toLowerCase();
+  for (const [k, v] of FIG_BRAND) if (s.startsWith(k.toLowerCase())) return v;
+  return "";
+}
+/* 頭のブランドで上書きする。今のブランドが頭のブランドで始まる（Bandai Spirits と Bandai）ときは今のまま。 */
+function figBrandLeadFix(f, ja, mk, log) {
+  if (mk) return;
+  const lead = figBrandLead(ja);
+  if (!lead) return;
+  const cur = String(f.brand || "");
+  if (cur.toLowerCase().startsWith(lead.toLowerCase())) return;
+  if (log) log.push("ブランドを日本語名の頭の " + lead + " にしました（前は " + (cur || "空") + "）");
+  f.brand = lead;
 }
 /* 作品名などに付く飾りのハイフンを外す。
    「Touken Ranbu -ONLINE-」→「Touken Ranbu Online」。
@@ -763,6 +782,8 @@ const FIG_SYSTEM = [
   "- brand is the manufacturer, normalized to its official spelling",
   "  (Banpresto, Bandai Spirits, Good Smile Company, Max Factory, Kotobukiya,",
   "  MegaHouse, Taito, SEGA, FuRyu, Tamashii Nations).",
+  "  When the Japanese name begins with a brand name (e.g. DIGACTION), that is",
+  "  the brand: the Amazon brand field may show the distributor instead.",
   "- line is the product line, ONLY when stated in the name or the catalog",
   "  (Ichiban Kuji, Nendoroid, figma, POP UP PARADE, Figuarts ZERO, S.H.Figuarts).",
   "- variant is the version, pose or colour difference.",
@@ -1043,6 +1064,7 @@ async function handleFigure(env, item, force) {
   if (ln) { if (!f.line) f.line = ln.line; if (!f.brand) f.brand = ln.brand; }
   const nb = figBrand(f.brand) || figBrand(src);
   if (nb) f.brand = nb;
+  figBrandLeadFix(f, jaTitle, mkBrand, log);
 
   const sources = [];
   if (flt.kept.length) sources.push(eb.via === "q" ? "ebay_keyword" : "ebay");
@@ -1114,6 +1136,7 @@ async function figByName(env, item, ck, need, maker, hint, log) {
   if (ln) { if (!f.line) f.line = ln.line; if (!f.brand) f.brand = ln.brand; }
   const nb = figBrand(f.brand) || figBrand(jaTitle);
   if (nb) f.brand = nb;
+  figBrandLeadFix(f, jaTitle, mkBrand, log);
   const notes = ["JANなし：手で入れた日本語名から作成"];
   if (!f.chara && !f.series) notes.push("キャラクター名も作品名も取れていません");
   if (f.item_type !== "figure") notes.push("フィギュア以外（" + f.item_type + "）");
@@ -1426,6 +1449,7 @@ async function handlePhoto(env, body) {
   if (ln) { if (!f.line) f.line = ln.line; if (!f.brand) f.brand = ln.brand; }
   const nb = figBrand(f.brand) || figBrand(src);
   if (nb) f.brand = nb;
+  figBrandLeadFix(f, read.name_ja, mk, log);
   f.scale = scaleFrom(read.name_ja) || "";
   f.origin = "";
   const conf = obj && ["high", "medium", "low"].includes(obj.confidence) ? obj.confidence : "low";
@@ -1510,6 +1534,6 @@ export default {
    本番の動きには関与しない（fetch からは使わない）。 */
 export const __test = { platformsIn, platformKey, filterCandidates, keyRole, eqKey,
                         figNeedAspects, figAspectRule,
-                        figCodesIn, figCodeFill, figBrand, FIG_SYSTEM, figAliasClean, FIG_FIELDS,
+                        figCodesIn, figCodeFill, figBrand, figBrandLead, figBrandLeadFix, FIG_SYSTEM, figAliasClean, FIG_FIELDS,
                         figFieldsFrom, photoB64, photoRead, photoCats, PHOTO_MODEL, PHOTO_SYSTEM,
                         figNameHash };

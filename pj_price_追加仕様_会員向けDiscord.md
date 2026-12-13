@@ -12723,3 +12723,30 @@ store look で「触らない」とした出品（振り分け先なし・迷っ
 pj-sync。画面は変わらない（shared/mwcsv.js に shipKind を足しただけ）。配送ポリシーは変えない。
 
 追記（12/13）：mw ship99 の JAN 指定の読み取りが D1 で失敗したとき、エラーの文に Cloudflare API の URL（アカウント・データベースの ID の一部）が出ていた（Actions のログ）。d1-migrate.mjs の shortErr で `/accounts/…` を伏せ、mwship-diag の maskNums でも16進の長い ID・UUID を下4桁にする（ghactions.mjs +1・mwship99diag.mjs +1）。
+
+追記（12/13 その2）：日付・空欄も含めて 99 の品はすべて数量0にする（カジの依頼）。デプロイのときの「いますぐ取り込む」は 08:01 に拾われたが、MW の CSV が変わっていなかった（304）ので取り込みが走らず、10件とも数量1のままだった。cat_find「mw zero」を足した：取り込みのたびに走る「数量0にするだけ」（jobMwDrop の only:zero・3割の歯止めつき・値上げや数量1に戻すはしない）を今すぐ走らせる。結果は sync_state の mw.zero.last（数量0にした件数と、99 の品の JAN・ItemID・英題）。点検の表示はログに件数と下4桁だけ、英題と ItemID は社内の Discord にだけ（「mw zero show」は読むだけ）。mwship99.mjs +4。
+
+## 8.221 スマホで出品した品のブランドを直す・日本語名の頭のブランドを優先（pj-sync・pj-title・画面・カジの報告・12/13）
+
+報告：スマホで出品した ItemID 880202091409（SKU D-B0F1BSYZ8D-N-2612131502・DIGACTION『北斗の拳』ユダ＆レイ(白髪) セット）の英題が「Good Smile Company Fist of the North Star …」、Brand が Good Smile Company になっていた。正しいブランドは DIGACTION。
+
+原因（見立て）：
+- スマホで出品の Brand は英題の API（pj-title /figure-titles）の fields.brand。AI には「brand is the manufacturer」と伝え、Amazon（日本）のカタログ（ブランド欄・メーカー欄）も渡している。DIGACTION の品は Amazon のブランド欄が販売元（グッドスマイルカンパニー）になっていることがあり、AI がそれに寄せた
+- pj-title も画面も、ブランドの表（FIG_BRAND・CSV_BRAND）に DIGACTION が無く、日本語名から拾い直せなかった。表の「good smile」で AI の答えがそのまま Good Smile Company にそろえられた
+- 画面は英題の API の Brand を日本語名より先に使い、空なら Amazon のブランド欄（dpAmzBrand）を入れる
+- 直すときに Amazon のブランド欄・メーカー欄を控えて確かめる（item fix の控え）
+
+直したこと：
+- pj-title：figBrandLead（日本語名の頭（【「『 などを除く）が表のブランドで始まれば、そのブランド）。3つの道（JAN・手で入れた名前・写真）で、表とラインでそろえたあとに当てる（figBrandLeadFix）。【メーカー】で決めたブランドは変えない。今の Brand が頭のブランドで始まる（Bandai Spirits と Bandai）ときは今のまま。AI への指示にも「日本語名の頭のブランドがブランド（Amazon の欄は販売元のことがある）」を足した。表に DIGACTION（ディグアクション）を足した
+- 画面：CSV_BRAND に DIGACTION。csvBrandLead・csvBrandLeadFix。出品リストの英題の API の結果（csvApplyFields）と、スマホで出品の行を作るとき（dpBuildRow・新しい行だけ）に当てる。スマホで出品では英題の頭が前のブランドなら、それも頭のブランドに直す
+- pj-sync：cat_find「item fix <ItemID> brand <Brand> [title <英題>]」／「item look <ItemID>」（読むだけ）。GetItem で今の英題・Item specifics を読み、Brand と、前の Brand と同じ値のほかの項目（Manufacturer など・大文字小文字は見ない）を新しい値に。ReviseFixedPriceItem には ItemID・Title・ItemSpecifics だけを送る（売値・数量・配送ポリシー・写真・説明文は送らない＝変えない）。出品中でない品・80字を超える英題は直さない。直したら GetItem で読み直して控える（item.fix.last）。pj の控え（items.title・direct_list の title と item_xml）もそろえ、item.fix.log（最新50件）に残す
+- GET /direct/fixes：item.fix.log。画面は出品リスト・スマホで出品を開いたとき（10分に1回まで）に読み、同じ ItemID の行の英題・Brand（と前の Brand と同じ項目の値）をそろえる（dpFixApply・同じ直しは1回だけ＝あとで手で直した値を戻さない）。売値・数量・配送には触らない
+- 点検（読むだけ）：cat_find「item show」（前の item fix／look の結果）。ログは ItemID の下4桁・Brand・項目名・字数だけ。英題・SKU・日本語名・Amazon の欄は社内の Discord にだけ
+- 点検（読むだけ・直さない）：cat_find「brand check」。スマホで出品した品（direct_list・ItemID あり）の日本語名と、出品した XML の Brand を比べる。A：日本語名の頭のブランドと違う／B：日本語名の頭の英字の言葉（商品ラインを除く）が Brand に無い（表に無いブランドかも）／C：Brand が Good Smile Company なのに日本語名に GSC の名前・ライン（ねんどろいど・POP UP PARADE・figma など）が無い。ログは件数と ItemID の下4桁・Brand だけ。一覧（ItemID・SKU・日本語名）は社内の Discord にだけ。CSV で出品した品は pj-sync に日本語名が無いので見ていない
+
+| 試験 | 件数 | 見ること |
+| --- | --- | --- |
+| `tests/itemfix.mjs` | 37 | 項目の直し方・送るのは ItemID・Title・ItemSpecifics だけ・look は書き換えない・Amazon の欄を控える・出品中でない／80字超は直さない・読み直し・items と direct_list をそろえる・/direct/fixes・ログに英題や全部の番号を出さない・brand check の A／B／C・pj-title の頭のブランド |
+| `tests/dpbrandlead.js` | 15 | 画面の頭のブランド・スマホで出品で Good Smile Company より DIGACTION（英題の頭も）・頭に無い品は今までどおり・csvApplyFields・直した出品を行にそろえる（売値・数量・配送は触らない・1回だけ・10分に1回） |
+
+画面 v471。pj-sync・pj-title のデプロイが要る。

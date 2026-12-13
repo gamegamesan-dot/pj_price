@@ -6543,6 +6543,7 @@ function switchTab(t){
   /* 8.181 スマホで出品したオークションの結果（落札／終了・未落札）を取る（5分に1回まで・対象が無ければ何もしない）。
      8.187 出品リストを見る出品CSVタブと、スマホで出品（eBay タブ → 有在庫）のどちらでも。 */
   if(t==='D'||t==='P')try{ dpAucSync(false); }catch(e){}
+  if(t==='D'||t==='P')try{ dpFixSync(false); }catch(e){}       // 8.221 pj-sync で直した出品（英題・Brand）を行にそろえる
   if(t==='P')try{ dpShow(); }catch(e){}
   /* 8.187 無在庫（MW）：今日の自動出品の状況を描き直す・候補一覧を持っていれば描き直す。 */
   if(t==='W'){
@@ -9018,7 +9019,9 @@ var CSV_BRAND=[['バンプレスト','Banpresto'],['Banpresto','Banpresto'],
   ['マックスファクトリー','Max Factory'],['Max Factory','Max Factory'],
   ['メガハウス','MegaHouse'],['MegaHouse','MegaHouse'],['メガハウス','MegaHouse'],
   ['メディコム','MEDICOM'],['バンダイ','Bandai'],['フリュー','FuRyu'],['セガ','SEGA'],
-  ['タイトー','Taito']];
+  ['タイトー','Taito'],
+  /* 8.221（カジの報告）DIGACTION の品が Good Smile Company（Amazon の販売元）になっていた。 */
+  ['ディグアクション','DIGACTION'],['DIGACTION','DIGACTION']];
 /* 商品ライン（line）。和名・英名 → 表記と、その親ブランド。
    ブランドが別に見つからなかったときだけ親ブランドを使う。 */
 /* 4列目はeBayのカテゴリ。'act'=可動（261068 Action Figure）、'fig'=非可動（261055）。
@@ -9820,6 +9823,23 @@ function csvBrandFrom(t){
   for(var i=0;i<CSV_BRAND.length;i++)
     if(s.indexOf(CSV_BRAND[i][0].toLowerCase())>=0)return CSV_BRAND[i][1];
   return '';
+}
+/* 8.221 日本語名の頭にブランド名がはっきり書いてあるとき（「DIGACTION『北斗の拳』…」）、そのブランド。
+   英題の API（AI）や Amazon のブランド欄（販売元が入ることがある）より先に使う。 */
+function csvBrandLead(t){
+  var s=String(t||'').replace(/^[\s【\[（(「『]+/,'').toLowerCase();
+  for(var i=0;i<CSV_BRAND.length;i++)
+    if(s.indexOf(CSV_BRAND[i][0].toLowerCase())===0)return CSV_BRAND[i][1];
+  return '';
+}
+/* 頭のブランドで Brand を上書きする。今の Brand が頭のブランドで始まる（Bandai Spirits と Bandai）ときは今のまま。
+   上書きしたら前の Brand を返す（しなければ ''）。 */
+function csvBrandLeadFix(sp,name){
+  var lead=csvBrandLead(name); if(!lead)return '';
+  var cur=String(sp.brand||'').trim();
+  if(cur.toLowerCase().indexOf(lead.toLowerCase())===0)return '';
+  sp.brand=lead; sp.brandAmz=false; sp.brandMaker=false;
+  return cur||'(空)';
 }
 // 商品ラインを拾う。見つかれば {line, brand}（brand は親ブランド）を返す。
 function csvLineFrom(t){
@@ -11542,6 +11562,12 @@ function dpBuildRow(){
     if(base.titleEn!==ten){ base.titleEn=ten; base.descHtml=''; }
     base.titleManual=true;
   }else{ base.titleManual=false; base.titleEn=''; base.descHtml=''; }   // 欄を空にした＝作り直す
+  /* 8.221 日本語名の頭にブランドがはっきり書いてあれば、それを Brand にする（英題の頭の前のブランドも直す）。 */
+  if(fig&&!r){
+    var obr=csvBrandLeadFix(sp,name);
+    if(obr&&obr!=='(空)'&&base.titleEn&&base.titleEn.toLowerCase().indexOf(obr.toLowerCase()+' ')===0)
+      base.titleEn=(sp.brand+base.titleEn.slice(obr.length)).slice(0,80);
+  }
   /* 8.187 フィギュアなどで Brand が空なら、Amazon のブランドの英語の部分を入れる（英語が無ければ空のまま）。 */
   if(fig&&!String(sp.brand||'').trim()){ var ab=dpAmzBrand(L); if(ab){ sp.brand=ab; sp.brandAmz=true; } }
   /* 8.193 ゲームの Publisher・Genre・Release Year など（引いたときに pj-sync が JAN から取った値）。手で直した値は残す。 */
@@ -11666,6 +11692,34 @@ function dpAucBadgeText(r){
   if(st==='ended')return 'オークション・終了（結果を確かめ中）';
   if(st==='live')return 'オークション（終わる '+(dpJstEnd(r.aucEnd)||'—')+'）';
   return '';
+}
+/* ===== 8.221（カジの依頼・12/13）pj-sync で直した出品（item fix：英題と Brand）を、出品リストの行にそろえる =====
+   GET /direct/fixes の ItemID ごとの英題・Brand を、同じ ItemID の行に入れる（同じ直しは1回だけ・fixAt）。
+   売値・数量・配送・説明文には触らない。10分に1回まで（force で今すぐ）。 */
+var dpFixAt=0;
+function dpFixApply(rows){
+  var by={}, n=0;
+  (rows||[]).forEach(function(x){ if(x&&x.item_id)by[String(x.item_id)]=x; });
+  csvList.forEach(function(r){
+    var x=by[String(r.itemId||'').trim()]; if(!x||r.fixAt===x.at)return;
+    var sp=r.specs=r.specs||{}, b=String(x.brand||''), old=(x.old||[]).map(function(v){ return String(v).toLowerCase(); });
+    if(x.title)r.titleEn=String(x.title).slice(0,80);
+    if(b){
+      sp.brand=b; sp.brandAmz=false; sp.brandMaker=false;
+      /* ほかの項目で前の Brand と同じ値（Item specifics の欄の値）も直す。 */
+      [sp.aspects||{},r.dpSpec||{}].forEach(function(o){ Object.keys(o).forEach(function(k){ if(old.indexOf(String(o[k]||'').toLowerCase())>=0)o[k]=b; }); });
+    }
+    r.titleManual=true; r.fixAt=x.at; n++;
+  });
+  if(n){ csvSaveList(); try{ csvRender(); }catch(e){} try{ dpQueueRender(); dpEditRender(); }catch(e){} }
+  return n;
+}
+function dpFixSync(force){
+  if(!dpOn()||!syncUrl()||!syncApiKey())return Promise.resolve(0);
+  if(!csvList.some(function(r){ return String(r.itemId||'').trim(); }))return Promise.resolve(0);
+  if(!force&&Date.now()-dpFixAt<10*60000)return Promise.resolve(0);
+  dpFixAt=Date.now();
+  return dpGet('/direct/fixes').then(function(d){ return (d&&d.ok&&Array.isArray(d.rows))?dpFixApply(d.rows):0; })['catch'](function(){ return 0; });
 }
 /* pj-sync から結果を取る（GET /direct/auc）。5分に1回まで（force で今すぐ）。 */
 var dpAucAt=0;
@@ -32829,6 +32883,7 @@ function csvApplyFields(r,f){
   ['brand','series','chara','variant','line'].forEach(function(k){
     if(f[k]!==undefined)sp[CSV_FIG_MAP[k]]=f[k]||'';
   });
+  if(f.brand!==undefined)csvBrandLeadFix(sp,r.titleJa);   // 8.221 日本語名の頭のブランドを先に
   if(f.item_name!==undefined)sp.itemName=f.item_name||'';
   // 「Ver.」だけの版は意味がないので空にする（Worker側でも落としている）
   if(/^Ver\.?$/i.test(String(sp.model||'').trim()))sp.model='';
@@ -40353,7 +40408,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v470';   // sw.js の const V と必ず同じ値にする
+var APP_V='v471';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

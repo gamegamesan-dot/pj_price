@@ -81,3 +81,34 @@ export function ship99Report(rows, jans, items, mw) {
   }
   return { lines, discord: chunks(dis) };
 }
+
+/* 8.221「item fix／item look」の結果（item.fix.last）。
+   ログ：ItemID の下4桁・出品の状態・Brand（前／後）・直した項目の名前・英題の字数・Amazon のブランド欄とメーカー欄。
+   Discord：英題（前／後）・日本語名・SKU。 */
+export function itemFixReport(v) {
+  const o = v || {}, lines = [], dis = ["**出品の英題と Brand（item " + (o.brand ? "fix" : "look") + "）**"];
+  const b = o.before || {}, a = o.after || {};
+  lines.push((o.at ? String(o.at).slice(0, 16) + "　" : "") + "ItemID " + tail4(o.item_id) + "　" + (o.ok ? "できた" : ("できなかった：" + maskNums(o.err || ""))) + (o.dry ? "（下見）" : ""));
+  if (b.status !== undefined) lines.push("  直す前：" + (b.status || "?") + "・カテゴリ " + (b.cat || "?") + "・Brand「" + (b.brand || "なし") + "」・英題 " + String(b.title || "").length + "字"
+    + ((b.others || []).length ? ("・ほかの項目 " + b.others.map((x) => String(x).slice(0, 60)).join("／")) : ""));
+  if (o.amz) lines.push("  Amazon のブランド欄「" + (o.amz.brand || "なし") + "」・メーカー欄「" + (o.amz.manufacturer || "なし") + "」");
+  if ((o.changed || []).length) lines.push("  直した項目：" + o.changed.join("・") + "（前の Brand「" + (o.old || []).join(" / ") + "」→「" + o.brand + "」）");
+  if (a.title !== undefined || a.err) lines.push("  eBay から読み直し：" + (a.err ? ("読めませんでした " + maskNums(a.err)) : ("Brand「" + (a.brand || "なし") + "」・英題 " + String(a.title || "").length + "字・" + (a.status || ""))));
+  if ((o.warn || []).length) lines.push("  eBay の注意：" + o.warn.map((x) => maskNums(x)).join("／"));
+  dis.push("ItemID " + (o.item_id || "") + (o.sku ? ("｜" + o.sku) : "") + (o.title_ja ? ("｜" + o.title_ja) : ""));
+  if (b.title !== undefined) dis.push("直す前：" + (b.title || "") + "｜Brand " + (b.brand || "なし"));
+  if (a.title !== undefined) dis.push("eBay から読み直し：" + (a.title || "") + "｜Brand " + (a.brand || "なし"));
+  if (o.amz) dis.push("Amazon：ブランド欄 " + (o.amz.brand || "なし") + "｜メーカー欄 " + (o.amz.manufacturer || "なし"));
+  return { lines, discord: chunks(dis) };
+}
+/* 8.220 の続き「mw zero」（数量0にするだけを今すぐ）の結果。ログは件数と JAN・ItemID の下4桁だけ。英題は社内の Discord にだけ。 */
+export function mwZeroReport(v) {
+  const o = v || {}, lines = [], dis = ["**MW 無在庫：数量0にするだけを今すぐ（mw zero）**"];
+  const z9 = o.ship99 || [];
+  lines.push((o.at ? String(o.at).slice(0, 16) + "　" : "") + (o.ok ? "できた" : ("できなかった：" + maskNums(o.err || o.guard || "")))
+    + "　数量0にした " + (Number(o.zero) || 0) + "件（うち出荷日数 99 の品 " + z9.length + "件）・失敗 " + (Number(o.failed) || 0) + "件");
+  for (const x of z9) lines.push("  JAN …" + String(x.jan || "").slice(-4) + "　ItemID " + tail4(x.item_id));
+  dis.push((o.at ? String(o.at).slice(0, 16) + "　" : "") + "数量0 " + (Number(o.zero) || 0) + "件（出荷日数 99 の品 " + z9.length + "件）" + (o.ok ? "" : ("・できなかった：" + (o.err || o.guard || ""))));
+  for (const x of z9) dis.push("・ItemID " + (x.item_id || "") + "｜W-" + (x.jan || "") + "｜" + (x.title || ""));
+  return { lines, discord: chunks(dis) };
+}

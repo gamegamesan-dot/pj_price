@@ -14013,12 +14013,12 @@ function regionReviseBody(itemId, specs) {
         + x.values.map((v) => "<Value>" + esc(v) + "</Value>").join("") + "</NameValueList>").join("")
     + "</ItemSpecifics></Item></ReviseFixedPriceItemRequest>";
 }
-async function regionRevise(env, run, token, itemId, specs) {
+async function regionRevise(env, run, token, itemId, specs, body) {
   const resp = await net(run, EBAY_API + "/ws/api.dll", {
     method: "POST", write: true,
     headers: { "X-EBAY-API-CALL-NAME": "ReviseFixedPriceItem", "X-EBAY-API-COMPATIBILITY-LEVEL": "1193", "X-EBAY-API-SITEID": "0",
                "X-EBAY-API-IAF-TOKEN": token, "content-type": "text/xml" },
-    body: regionReviseBody(itemId, specs),
+    body: body || regionReviseBody(itemId, specs),
   });
   const xml = await resp.text();
   const ack = xmlTag(xml, "Ack");
@@ -14031,6 +14031,107 @@ async function regionRevise(env, run, token, itemId, specs) {
            warn: errs.filter((x) => /^Warning$/i.test(x.sev)).map((x) => x.why).slice(0, 2) };
 }
 const regionIsJ = (v) => /NTSC-J/i.test(String(v || ""));
+/* ===== 8.221（カジの依頼・12/13）出品中の1件の英題と Brand を直す（cat_find「item fix <ItemID> brand <Brand> [title <英題>]」）=====
+   スマホで出品した品のブランドが違っていた（DIGACTION の品が Good Smile Company）。
+   ・GetItem で今の英題と Item specifics を読む（出品中だけ）
+   ・Brand を指定の値に。ほかの項目で、今の Brand と同じ値（大文字小文字は見ない）も指定の値に
+   ・ReviseFixedPriceItem には ItemID・Title・ItemSpecifics だけを送る（売値・数量・配送ポリシーは送らない＝変えない）
+   ・直したら GetItem で読み直して控える（item.fix.last）。pj の控え（items・direct_list）もそろえ、
+     画面が出品リストの行にそろえられるように item.fix.log に残す（GET /direct/fixes）
+   ・原因を見るため、その品の Amazon のブランド欄・メーカー欄も控える（読むだけ）
+   「item look <ItemID>」は読むだけ（今の英題と Brand）。 */
+const MW_ZERO_LAST = "mw.zero.last";   // 8.220 の続き「mw zero」の結果
+const ITEM_FIX_LAST = "item.fix.last", ITEM_FIX_LOG = "item.fix.log", ITEM_FIX_LOG_MAX = 50;
+function itemFixSpecs(specs, brand) {
+  const old = [];
+  for (const x of specs || []) if (/^brand$/i.test(x.name)) for (const v of x.values || []) if (String(v).trim()) old.push(String(v).trim());
+  const oldL = old.map((v) => v.toLowerCase());
+  const changed = [];
+  const out = (specs || []).map((x) => {
+    if (/^brand$/i.test(x.name)) { if (!(x.values.length === 1 && x.values[0] === brand)) changed.push(x.name); return { name: x.name, values: [brand] }; }
+    let hit = false;
+    const vals = (x.values || []).map((v) => { if (oldL.indexOf(String(v).trim().toLowerCase()) >= 0 && String(v).trim() !== brand) { hit = true; return brand; } return v; });
+    if (hit) changed.push(x.name);
+    return { name: x.name, values: vals };
+  });
+  if (!out.some((x) => /^brand$/i.test(x.name))) { out.push({ name: "Brand", values: [brand] }); changed.push("Brand"); }
+  return { specs: out, old: old, changed: changed };
+}
+function itemFixBody(itemId, title, specs) {
+  return '<?xml version="1.0" encoding="utf-8"?><ReviseFixedPriceItemRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+    + "<Item><ItemID>" + esc(itemId) + "</ItemID>"
+    + (title ? ("<Title>" + esc(title) + "</Title>") : "")
+    + "<ItemSpecifics>"
+    + specs.map((x) => "<NameValueList><Name>" + esc(x.name) + "</Name>"
+        + x.values.map((v) => "<Value>" + esc(v) + "</Value>").join("") + "</NameValueList>").join("")
+    + "</ItemSpecifics></Item></ReviseFixedPriceItemRequest>";
+}
+/* 控えの出品の XML（direct_list.item_xml）の英題と Brand（と同じ値）を書き換える。 */
+function itemFixXml(xml, title, old, brand) {
+  let s = String(xml || "");
+  if (title) s = s.replace(/<Title>[\s\S]*?<\/Title>/, "<Title>" + esc(title) + "</Title>");
+  for (const o of old || []) s = s.split("<Value>" + esc(o) + "</Value>").join("<Value>" + esc(brand) + "</Value>");
+  return s;
+}
+const brandOfSpecs = (specs) => ((specs || []).filter((x) => /^brand$/i.test(x.name))[0] || { values: [] }).values.join(" / ");
+async function itemFix(env, itemId, brand, title, dry) {
+  const out = { at: nowIso(), item_id: String(itemId || ""), dry: !!dry, ok: false, brand: String(brand || ""), title: String(title || "") };
+  const run = newRun("item-fix");
+  try {
+    if (!/^\d{9,13}$/.test(out.item_id)) { out.err = "ItemID は数字（9〜13桁）"; return out; }
+    /* brand が無い＝item look（読むだけ）。英題だけを直す使い方はしない。 */
+    if (out.title && out.title.length > 80) { out.err = "英題が80字を超えています（" + out.title.length + "字）"; return out; }
+    const token = await ebayToken(env, run);
+    const b = await regionGet(env, run, token, out.item_id);
+    if (!b.ok) { out.err = "GetItem：" + b.why; return out; }
+    out.before = { title: b.title, brand: brandOfSpecs(b.specs), status: b.status, cat: b.cat,
+                   others: b.specs.filter((x) => !/^brand$/i.test(x.name) && x.values.some((v) => /good smile/i.test(v) || (brand && String(v).toLowerCase() === brand.toLowerCase()))).map((x) => x.name + "=" + x.values.join("/")) };
+    /* 原因を見る：この品の Amazon のブランド欄・メーカー欄（スマホで出品の控えの ASIN）。 */
+    try {
+      const d = await env.DB.prepare(`SELECT asin, sku, title_ja FROM direct_list WHERE item_id=?1 ORDER BY made_at DESC LIMIT 1`).bind(out.item_id).first();
+      if (d) {
+        out.sku = String(d.sku || ""); out.title_ja = String(d.title_ja || "").slice(0, 120);
+        if (d.asin) { const cls = {}; await directPlatTexts(env, run, String(d.asin), "", cls); out.amz = { brand: String(cls.brand || ""), manufacturer: String(cls.manufacturer || "") }; }
+      }
+    } catch (e) { out.amz_err = String((e && e.message) || e).slice(0, 120); }
+    if (!out.brand) { out.ok = true; return out; }                // item look（読むだけ）
+    if (!/^Active$/i.test(String(b.status || ""))) { out.err = "出品中ではありません（" + b.status + "）"; return out; }
+    const ns = itemFixSpecs(b.specs, out.brand);
+    out.changed = ns.changed; out.old = ns.old;
+    out.plan = { title: out.title || b.title, brand: out.brand };
+    if (dry) { out.ok = true; return out; }
+    const rv = await regionRevise(env, run, token, out.item_id, ns.specs, itemFixBody(out.item_id, out.title, ns.specs));
+    out.warn = rv.warn;
+    if (!rv.ok) { out.err = "ReviseFixedPriceItem：" + rv.why; return out; }
+    const a = await regionGet(env, run, token, out.item_id);
+    out.after = a.ok ? { title: a.title, brand: brandOfSpecs(a.specs), status: a.status } : { err: a.why };
+    /* pj の控えをそろえる（売値・数量・ポリシーには触らない）。 */
+    const newTitle = (a.ok && a.title) || out.title || b.title;
+    try { await env.DB.prepare(`UPDATE items SET title=?2 WHERE ebay_item_id=?1`).bind(out.item_id, newTitle).run(); } catch (e) { run.notes.push("items: " + String((e && e.message) || e)); }
+    try {
+      const rows = await env.DB.prepare(`SELECT id, item_xml FROM direct_list WHERE item_id=?1`).bind(out.item_id).all();
+      for (const r of (rows && rows.results) || [])
+        await env.DB.prepare(`UPDATE direct_list SET title=?2, item_xml=?3 WHERE id=?1`).bind(r.id, newTitle, itemFixXml(r.item_xml, out.title, ns.old, out.brand)).run();
+    } catch (e) { run.notes.push("direct_list: " + String((e && e.message) || e)); }
+    let log = [];
+    try { log = JSON.parse((await stateGet(env, ITEM_FIX_LOG)) || "[]") || []; } catch (e) { log = []; }
+    log = log.filter((x) => String(x.item_id) !== out.item_id);
+    log.unshift({ item_id: out.item_id, title: newTitle, brand: out.brand, old: ns.old, at: out.at });
+    try { await stateSet(env, ITEM_FIX_LOG, JSON.stringify(log.slice(0, ITEM_FIX_LOG_MAX))).run(); } catch (e) {}
+    out.ok = true;
+  } catch (e) {
+    out.err = String((e && e.message) || e).slice(0, 200);
+  } finally {
+    try { await saveRun(env, run); } catch (e) {}
+  }
+  return out;
+}
+/* GET /direct/fixes … 直した出品（画面が出品リストの行の英題と Brand をそろえる）。 */
+async function directFixes(env) {
+  let log = [];
+  try { log = JSON.parse((await stateGet(env, ITEM_FIX_LOG)) || "[]") || []; } catch (e) { log = []; }
+  return { ok: true, rows: log };
+}
 async function regionFix(env, dry) {
   const out = { at: nowIso(), dry: !!dry, ok: false, n: { all: 0, done: 0, plan: 0, ok: 0, fail: 0 }, rows: [] };
   const run = newRun("region-fix");
@@ -20356,6 +20457,28 @@ async function jobCatFindKick(env) {
       const kick = { mode, want: pm[2] ? Number(pm[2]) : null, at: nowIso(), done: 0, fail: 0, scanned: 0 };
       try { await stateSet(env, PICS_KICK, JSON.stringify(kick)).run(); } catch (e) {}
       out.rows.push({ q: "pics " + mode + (kick.want != null ? (" " + kick.want) : ""), ok: true, err: "", pics: await picsScanCount(env) });
+      continue;
+    }
+    /* 8.220 の続き「mw zero」：取り込みのたびに走る「数量0にするだけ」（欠品・出荷日数 99）を今すぐ走らせる。
+       MW の CSV が変わっていない（304）と取り込みが走らず、99 の品が次の取り込みまで数量1のままになるため。
+       数量を減らす方向だけ（値上げ・数量1に戻すはしない）。結果は mw.zero.last（ItemID と英題）。 */
+    if (/^mw\s+zero$/i.test(q)) {
+      const z = await jobMwDrop(env, { approve: true, only: "zero", quiet: false, guard: true, src: "kick" });
+      const r = { at: nowIso(), ok: !!(z && z.mode === "auto" && !z.guard), zero: Number((z && z.zero) || 0), need: Number((z && z.need) || 0),
+                  failed: Number((z && z.failed) || 0), guard: String((z && z.guard) || ""), err: String((z && (z.error || z.err)) || "").slice(0, 120),
+                  ship99: ((z && z.ship99) || []).map((x) => ({ jan: x.jan, item_id: x.item_id, title: x.title })) };
+      try { await stateSet(env, MW_ZERO_LAST, JSON.stringify(r)).run(); } catch (e) {}
+      out.rows.push({ q: "mw zero", ok: r.ok, err: r.err || r.guard });
+      continue;
+    }
+    /* 8.221「item fix <ItemID> brand <Brand> [title <英題>]」／「item look <ItemID>」。結果は item.fix.last。 */
+    const im = /^item\s+(fix|look)\s+(\d{9,13})(?:\s+brand\s+(.+?))?(?:\s+title\s+(.+))?$/i.exec(q);
+    if (im) {
+      const fix = im[1].toLowerCase() === "fix";
+      const r = (fix && !String(im[3] || "").trim()) ? { at: nowIso(), item_id: im[2], ok: false, err: "item fix には brand が要ります" }
+        : await itemFix(env, im[2], fix ? String(im[3] || "").trim() : "", fix ? String(im[4] || "").trim() : "", false);
+      try { await stateSet(env, ITEM_FIX_LAST, JSON.stringify(r)).run(); } catch (e) {}
+      out.rows.push({ q: "item " + im[1].toLowerCase() + " …" + im[2].slice(-4), ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
       continue;
     }
     const rg = /^region\s+(look|fix)$/i.exec(q);
@@ -31205,6 +31328,9 @@ export default {
       /* 8.181 スマホで出品したオークションの一覧（終わる日時・落札／未落札）。 */
       if (request.method === "GET" && url.pathname === "/direct/auc")
         return json(await directAucList(env), 200, origin);
+      /* 8.221 直した出品（英題と Brand）。画面が出品リストの行をそろえる。 */
+      if (request.method === "GET" && url.pathname === "/direct/fixes")
+        return json(await directFixes(env), 200, origin);
       /* 8.191 API で出品した品の一覧（ItemID・eBay の写真の URL）。 */
       if (request.method === "GET" && url.pathname === "/direct/listed")
         return json(await directListed(env, url), 200, origin);
@@ -31915,7 +32041,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { MW_ZERO_LAST, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,
@@ -32119,7 +32245,7 @@ export const __test = { picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf
                         epsMaxUrl, epsSize,
                         parseSku, parseLabel, warnOf, noteOf, judgeRow,
                         isShipRestock, shipKindOf, shipNamesLoad,
-                        mwShipCheck, mwShipFit, mwShipDaysOf, MW_SHIP_ADD, MW_SHIP_WARNED_KEY, mwStockAfter, mwShip99, mwShipKindOf,
+                        itemFix, itemFixSpecs, itemFixBody, itemFixXml, directFixes, ITEM_FIX_LAST, ITEM_FIX_LOG, mwShipCheck, mwShipFit, mwShipDaysOf, MW_SHIP_ADD, MW_SHIP_WARNED_KEY, mwStockAfter, mwShip99, mwShipKindOf,
                         jobAmzDrop, amzDropWhy, amzDropSettings, AMZD_SQL,
                         amzDropSet, amzDropDel,
                         isDropship, isRestock, stateEvents, pbNoteFor, pbRisky, PB_SQL_RISKY,

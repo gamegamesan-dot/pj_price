@@ -128,4 +128,24 @@ console.log('=== ④ 出荷日が数字に戻ったら、日次で数量1に戻�
   if(lg)ok(back.kind==='ship99'&&/MW の出荷日が数字に戻った（2営業日/.test(back.why),'★★戻す理由は「MW の出荷日が数字に戻った」');
   ok(W.mwBackWhy('ship99',5,'',2)==='MW の出荷日が数字に戻った（2営業日・在庫 5点）','戻すときの文言');
 }
+console.log('=== ⑤ mw zero：CSV が変わらず取り込みが走らなくても、数量0にするだけを今すぐ ===');
+{
+  /* 取り込みを通さずに、出品中の 99 の品を数量1に戻しておく（本番で 304 のため取り込みが走らなかったのと同じ状態）。 */
+  const J='4961818039032';
+  await env.DB.prepare(`UPDATE items SET ebay_qty=1 WHERE ebay_sku=?1`).bind('W-'+J).run();
+  notes=[]; sent=[];
+  await env.DB.prepare(`INSERT OR REPLACE INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','mw zero','x')`).run();
+  await W.jobCatFindKick(env);
+  const q=await env.DB.prepare(`SELECT ebay_qty AS qty, ebay_ship_profile AS prof FROM items WHERE ebay_sku=?1`).bind('W-'+J).first();
+  const v=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k=?1`).bind(W.MW_ZERO_LAST).first()).v);
+  console.log('   '+JSON.stringify({ ok:v.ok, zero:v.zero, ship99:v.ship99.map((x)=>x.jan.slice(-4)), sent:sent.map((x)=>x.call) }));
+  ok(v.ok&&q.qty===0&&v.ship99.some((x)=>x.jan===J&&x.item_id==='2569'+J.slice(-8)&&/Test Game 9032/.test(x.title)),'★★★「mw zero」で 99 の品を数量0にした（ItemID と英題を控える）');
+  const body=sent.map((x)=>x.body).join('\n');
+  ok(sent.every((x)=>x.call==='ReviseInventoryStatus')&&!/ShippingProfile|SellerProfiles|EndItem|StartPrice/.test(body)&&q.prof==='W2000-MW','★★★数量だけ（配送ポリシー・売値は変えない・出品は終了しない）');
+  const { mwZeroReport }=await import('../proxy-sync/mwship-diag.mjs');
+  const r=mwZeroReport(v), log=r.lines.join('\n'), dis=r.discord.join('\n');
+  ok(/…9032/.test(log)&&log.indexOf('Test Game')<0&&log.indexOf('2569'+J.slice(-8))<0&&dis.indexOf('Test Game 9032')>=0&&dis.indexOf('2569'+J.slice(-8))>=0,'★★ログは下4桁だけ・英題と ItemID は社内の Discord にだけ');
+  const { catFindKickSql }=await import('../proxy-sync/d1-diag.mjs');
+  ok(/'mw zero'/.test(catFindKickSql('mw zero','2026-12-13T00:00:00Z'))&&catFindKickSql('mw zero show','2026-12-13T00:00:00Z')==='','mw zero は pj-sync に頼む・mw zero show は読むだけ');
+}
 T.done();

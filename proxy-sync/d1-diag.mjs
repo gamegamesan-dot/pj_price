@@ -23,7 +23,8 @@ import { Q_ZERO, zeroAll, zeroLogLines, zeroDiscordMsgs, mapsOf } from "./mwzero
 import { Q_FZ, fzAll, fzLines, pbKickLines } from "./fbazero-diag.mjs";
 import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ERR_SQL, storeSkipDiscordMsgs, picsNgTails, picsNgSql, picsNgDiscordMsgs, picsRetryLines,
   catBooksReport, catBooksItems, bookIdsOf, bookItemsSql, BOOK_CAT_SQL, BOOK_MAP_SQL, BOOK_DIRECT_SQL, BOOK_STORE_SQL } from "./storecat-diag.mjs";
-import { ship99Report, janList, janSql, SHIP99_SQL, maskNums } from "./mwship-diag.mjs";
+import { ship99Report, janList, janSql, SHIP99_SQL, maskNums, itemFixReport, mwZeroReport } from "./mwship-diag.mjs";
+import { BRAND_CHECK_SQL, brandCheckReport } from "./brandcheck-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1113,8 +1114,14 @@ export function catFindKickSql(v, now) {
   if (/^\s*(store\s+skip|pics\s+ng)\s*$/i.test(String(v || ""))) return "";
   /* 8.217「cat books [SKU]」も読むだけ。 */
   if (/^\s*cat\s+books\b/i.test(String(v || ""))) return "";
+  /* 8.221「item show」は読むだけ（前の item fix の結果を Discord に送り直す）。 */
+  if (/^\s*item\s+show\s*$/i.test(String(v || ""))) return "";
   /* 8.220「mw ship99 [JAN …]」も読むだけ。 */
   if (/^\s*mw\s+ship99\b/i.test(String(v || ""))) return "";
+  /* 8.220 の続き「mw zero show」は読むだけ（前の mw zero の結果を Discord に送り直す）。 */
+  if (/^\s*mw\s+zero\s+show\s*$/i.test(String(v || ""))) return "";
+  /* 8.221「brand check」も読むだけ。 */
+  if (/^\s*brand\s+check\s*$/i.test(String(v || ""))) return "";
   const qs = String(v || "").split("|").map((x) => x.replace(/[^A-Za-z0-9 .,&()\/+-]/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8);
   const t = String(now).replace(/[^0-9TZ:.\-]/g, "");
   return qs.length ? ("INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','" + qs.join("|").replace(/'/g, "''") + "','" + t + "') "
@@ -1573,6 +1580,39 @@ async function main() {
         const it = catBooksItems(a.ok ? (a.rows || []) : [], e.ok ? (e.rows || []) : [], f.ok ? (f.rows || []) : [], ids);
         for (const line of it.lines) console.log(clean(line, 300));
         console.log("  社内用の Discord に送りました：" + discordSend(it.discord));
+      }
+    }
+    /* 8.221「item fix／item look」（出品中の1件の英題と Brand）の結果。ログは ItemID の下4桁・ブランド・項目名・字数だけ。英題は社内の Discord にだけ。 */
+    const ifq = q("SELECT v FROM sync_state WHERE k='item.fix.last'");
+    if (ifq.ok && (ifq.rows || []).length) {
+      let v = null; try { v = JSON.parse(String(ifq.rows[0].v || "null")); } catch (e) { v = null; }
+      if (v) {
+        const it = itemFixReport(v);
+        console.log("\n--- 8.221 出品の英題と Brand（item fix／item look）---");
+        for (const line of it.lines) console.log(clean(line, 400));
+        if (/^\s*item\s+(fix|look|show)\b/i.test(String(process.env.CAT_FIND || ""))) console.log("  英題つきを社内用の Discord に送りました：" + discordSend(it.discord));
+      }
+    }
+    /* 8.220 の続き「mw zero」（数量0にするだけを今すぐ）の結果。 */
+    const mzq = q("SELECT v FROM sync_state WHERE k='mw.zero.last'");
+    if (mzq.ok && (mzq.rows || []).length) {
+      let v = null; try { v = JSON.parse(String(mzq.rows[0].v || "null")); } catch (e) { v = null; }
+      if (v) {
+        const it = mwZeroReport(v);
+        console.log("\n--- 8.220 数量0にするだけを今すぐ（mw zero）---");
+        for (const line of it.lines) console.log(clean(line, 300));
+        if (/^\s*mw\s+zero\b/i.test(String(process.env.CAT_FIND || ""))) console.log("  英題つきを社内用の Discord に送りました：" + discordSend(it.discord));
+      }
+    }
+    /* 8.221「brand check」：スマホで出品した品の Brand と日本語名の食い違い（読むだけ・直さない）。 */
+    if (/^\s*brand\s+check\s*$/i.test(String(process.env.CAT_FIND || ""))) {
+      const bc = q(BRAND_CHECK_SQL);
+      console.log("\n--- 8.221 Brand の点検（brand check）---");
+      if (!bc.ok) console.log("  読めませんでした：" + maskNums(bc.err));
+      else {
+        const rep = brandCheckReport(bc.rows || []);
+        for (const line of rep.lines) console.log(clean(line, 300));
+        console.log("  日本語名・SKU つきを社内用の Discord に送りました：" + discordSend(rep.discord));
       }
     }
     /* 8.220「mw ship99 [JAN …]」：MW 99営業日（無在庫に使わない印）の品の出荷日の種類（読むだけ）。 */
