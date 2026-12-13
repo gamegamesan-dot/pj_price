@@ -125,3 +125,47 @@ export function picsRetryLines(v) {
   }
   return L;
 }
+/* ===== 8.217（カジの報告・12/13）フィギュアに本のカテゴリが付いた件（「cat books」・読むだけ）=====
+   ・登録したカテゴリ（ebay_cat）のうち道筋に Books が入るもの
+   ・スマホで出品が覚えた対応（sync_state 'direct.catmap'：Amazon の分類 → eBay カテゴリ）のうち本のカテゴリ
+   ・スマホで出品の下書き・出品（direct_list）のうち本のカテゴリ
+   ・出品中（いちばん新しい store look）の本のカテゴリの件数
+   ログは番号・カテゴリ名・Amazon の分類・SKU の下4桁・件数だけ。英題と SKU の全部は社内の Discord にだけ。 */
+export const BOOK_RE = /(^|[>:\s])Books?(\s|$|[>:&,])/i;
+export function isBookCat(name, path) { return BOOK_RE.test(String(path || "")) || BOOK_RE.test(String(name || "")); }
+export const BOOK_CAT_SQL = "SELECT code, COALESCE(name,'') AS name, COALESCE(path,'') AS path, COALESCE(created_at,'') AS created_at FROM ebay_cat ORDER BY code";
+export const BOOK_MAP_SQL = "SELECT v FROM sync_state WHERE k='direct.catmap'";
+export const BOOK_DIRECT_SQL = "SELECT id, sku, COALESCE(cat,'') AS cat, state, COALESCE(title,'') AS title, COALESCE(item_id,'') AS item_id, made_at FROM direct_list ORDER BY made_at DESC LIMIT 500";
+export const BOOK_STORE_SQL = "SELECT item_id, COALESCE(title,'') AS title, COALESCE(sku,'') AS sku, COALESCE(cat,'') AS cat, COALESCE(cat_path,'') AS cat_path FROM store_cat"
+  + " WHERE scan=(SELECT MAX(scan) FROM store_cat) AND (cat_path LIKE '%Books%' OR cat_path LIKE '%Book %') ORDER BY item_id LIMIT 200";
+const tail4 = (s) => { const t = String(s || ""); return t.length > 4 ? ("…" + t.slice(-4)) : t; };
+/* 返り：{ lines（ログ）, discord（社内の Discord に送る文）, codes（本のカテゴリの番号） } */
+export function catBooksReport(cats, mapV, direct, store, sku) {
+  const lines = [], dis = ["**本のカテゴリの点検（cat books）**"];
+  const book = {};
+  for (const c of cats || []) if (isBookCat(c.name, c.path)) book[String(c.code)] = c;
+  const codes = Object.keys(book);
+  lines.push("登録したカテゴリ " + (cats || []).length + " 件のうち、本のカテゴリ " + codes.length + " 件");
+  for (const k of codes) lines.push("  " + k + "　" + String(book[k].path || book[k].name).slice(0, 120) + "（登録 " + String(book[k].created_at || "").slice(0, 16) + "）");
+  let m = {}; try { m = JSON.parse(String(mapV || "{}")) || {}; } catch (e) { m = {}; }
+  const mk = Object.keys(m);
+  const mb = mk.filter((k) => book[String((m[k] || {}).code)] || isBookCat((m[k] || {}).name, (m[k] || {}).path));
+  lines.push("スマホで出品が覚えた対応（Amazon の分類 → eBay カテゴリ）" + mk.length + " 件のうち、本のカテゴリ " + mb.length + " 件");
+  for (const k of mb) { const v = m[k] || {}; lines.push("  " + String(k).slice(0, 120) + " → " + v.code + "　" + String(v.name || "").slice(0, 40) + "（" + (v.src || "") + (+v.n ? ("・" + v.m + "/" + v.n + "件") : "") + "・" + String(v.at || "").slice(0, 16) + "）"); }
+  const db = (direct || []).filter((r) => book[String(r.cat)]);
+  lines.push("スマホで出品の下書き・出品 " + (direct || []).length + " 件のうち、本のカテゴリ " + db.length + " 件");
+  for (const r of db) lines.push("  SKU " + tail4(r.sku) + "　カテゴリ " + r.cat + "　" + r.state + (r.item_id ? ("　ItemID " + tail4(r.item_id)) : "") + "　" + String(r.made_at || "").slice(0, 16));
+  if (sku) {
+    const hit = (direct || []).filter((r) => String(r.sku) === String(sku));
+    lines.push("指定の SKU " + tail4(sku) + "：" + (hit.length ? hit.map((r) => "カテゴリ " + r.cat + (book[String(r.cat)] ? "（本）" : "") + "・" + r.state).join("／") : "pj-sync に下書きがありません（確認の画面まで進んでいない）"));
+  }
+  const sb = store || [];
+  lines.push("出品中（いちばん新しい store look）で道筋に Books が入る出品 " + sb.length + " 件");
+  const byCat = {};
+  for (const r of sb) { const k = r.cat + "　" + String(r.cat_path || "").slice(0, 80); byCat[k] = (byCat[k] || 0) + 1; }
+  for (const k of Object.keys(byCat)) lines.push("  " + k + "：" + byCat[k] + "件");
+  if (db.length) { dis.push("", "__スマホで出品の下書き・出品（本のカテゴリ）__"); for (const r of db) dis.push(r.sku + "｜" + r.cat + "｜" + r.state + (r.item_id ? ("｜" + r.item_id) : "") + "｜" + String(r.title || "").slice(0, 80)); }
+  if (sb.length) { dis.push("", "__出品中（本のカテゴリ）__"); for (const r of sb) dis.push(r.item_id + "｜" + r.cat + "｜" + String(r.sku || "") + "｜" + String(r.title || "").slice(0, 80)); }
+  if (!db.length && !sb.length) dis.push("本のカテゴリの下書き・出品はありませんでした");
+  return { lines, discord: chunks(dis), codes };
+}

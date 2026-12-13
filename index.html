@@ -10383,13 +10383,61 @@ function dpClsText(c){
   if(c.ptype)t+=(t?'（':'')+String(c.ptype)+(t?'）':'');
   return t;
 }
+/* ===== 8.217（カジの報告・12/13）フィギュアに本のカテゴリが付いた =====
+   ドラゴンクエスト クリスタルモンスターズ ギャラリー メタルドラキー（箱入りのフィギュア）が、自動のカテゴリ（/direct/catpick）で
+   本のカテゴリになり、Item specifics の必須に Author・Book Title が出た。
+   ・名前に「フィギュア」が無いフィギュアの商品ライン（クリスタルモンスターズ・メタリックモンスターズ・ブライトアーツ・プレイアーツなど）は、
+     Amazon の分類を見る前にフィギュアにする（DP_FIG_LINE_RE）
+   ・決まったカテゴリが本（道筋・名前に Books、または必須に Book Title）で、品の名前・英題に本の言葉が無いときは
+     フィギュアと分かる品（フィギュアの言葉・商品ライン・Amazon の分類）はフィギュアのカテゴリに直し、
+     分からない品はカテゴリを空にして「⚠ カテゴリを確認してください」（dpBookGuard）
+   ・選んであるカテゴリが本で、品と合わないときは、カテゴリの欄の下に ⚠ と「フィギュアのカテゴリにする」 */
+var DP_FIG_LINE_RE=/クリスタルモンスターズ|メタリックモンスターズ|ブライトアーツ|プレイアーツ|プレイアーツ改|ブリングアーツ|スタチュー|ソフビ|フィギュアライズ|crystal\s*monsters|metallic\s*monsters|bright\s*arts|play\s*arts|bring\s*arts|statue|sofubi/i;
+var DP_BOOK_CAT_RE=/(^|[>:\s])Books?(\s|$|[>:&,])/i;
+var DP_BOOK_WORD_RE=/書籍|単行本|文庫|新書|コミック|漫画|マンガ|小説|画集|設定資料|攻略本|公式ガイド|ガイドブック|ムック|雑誌|写真集|絵本|ファンブック|アートブック|イラスト集|資料集|\b(books?|novels?|manga|comics?|art\s?books?|magazines?|guide\s?books?|light\s+novels?)\b/i;
+var DP_FIG_WORD_RE=/フィギュア|ドール|ねんどろいど|フィギュアーツ|\b(figures?|figurines?|nendoroid|figma|figuarts|statues?)\b/i;
+/* 本のカテゴリか（c0 … { name, path, need } を渡せばそれで見る）。 */
+function catIsBook(code,c0){
+  var c=c0||ebCatOf(code)||{}, nm=String(c.name||CSV_CAT[String(code||'')]||''), pt=String(c.path||'');
+  if(DP_BOOK_CAT_RE.test(pt)||DP_BOOK_CAT_RE.test(nm))return true;
+  var need=(c.need||ebCatNeed(code)||[]).map(String);
+  return need.indexOf('Book Title')>=0;
+}
+/* いまの品の文字（商品名・英題・Amazon の名前と分類）。 */
+function dpItemText(){
+  var L=dp.look||{}, c=L.cls||{};
+  return [String(($('dpName')||{}).value||''),String(($('dpTen')||{}).value||''),String(L.name||''),String(c.groupName||''),String(c.browse||''),String(c.ptype||'')].join(' ');
+}
+/* 品のほうが本らしいか（本の言葉が名前・英題にある）。 */
+function dpItemIsBook(){
+  var L=dp.look||{};
+  return DP_BOOK_WORD_RE.test([String(($('dpName')||{}).value||''),String(($('dpTen')||{}).value||''),String(L.name||'')].join(' '));
+}
+/* フィギュアと分かる品なら、フィギュアのカテゴリ（無ければ ''）。 */
+function dpFigCatFor(){
+  var nm=String(($('dpName')||{}).value||''), L=dp.look||{}, pt=String((L.cls||{}).ptype||'').toUpperCase();
+  var t=dpItemText();
+  var ty=String((((dp.title||{}).specs)||{}).itemType||'');
+  if(ty&&ty!=='figure')return '';
+  if(!(DP_FIG_WORD_RE.test(t)||DP_FIG_LINE_RE.test(t)||/FIGURE|DOLL/.test(pt)))return '';
+  return csvCatFromLine({ titleJa:nm, specs:{ itemType:'figure', line:'', scale:csvScaleFrom(nm), brand:'' } })||'261055';
+}
+/* 決まったカテゴリが本で、品と合わないか。返り：null（そのまま）か { to:直すカテゴリ（''＝空にする）, why } */
+function dpBookGuard(code,c0){
+  if(!code||!catIsBook(code,c0)||dpItemIsBook())return null;
+  var to=dpFigCatFor();
+  var lab=String((c0&&(c0.path||c0.name))||((ebCatOf(code)||{}).path)||((ebCatOf(code)||{}).name)||CSV_CAT[code]||'').trim();
+  var was='本のカテゴリ『'+(lab?(lab+'（'+code+'）'):code)+'』';
+  return { to:to, was:code, why:to?(was+'でしたが、品はフィギュアなので、フィギュア（'+to+'）にしました。カテゴリを確認してください')
+    :(was+'でしたが、品の名前・英題に本の言葉がありません。カテゴリを確認してください') };
+}
 function dpCatGuess(L,name){
   var c=(L&&L.cls)||{}, nm=String(name||'');
   var g=String(c.group||''), b=String(c.browse||''), pt=String(c.ptype||'').toUpperCase(), all=b+' '+String(c.groupName||'')+' '+nm;
   var game=/video_games/.test(g)||/^VIDEO_GAME/.test(pt)||/ゲーム/.test(String(c.groupName||'')+' '+b);
   var kind='';
   if(/MODEL_KIT|PLASTIC_MODEL/.test(pt)||/プラモデル/.test(all))kind='model';
-  else if(/FIGURE|DOLL/.test(pt)||/フィギュア|ドール|ねんどろいど|figma|figuarts|フィギュアーツ/i.test(all))kind='fig';
+  else if(/FIGURE|DOLL/.test(pt)||/フィギュア|ドール|ねんどろいど|figma|figuarts|フィギュアーツ/i.test(all)||DP_FIG_LINE_RE.test(nm))kind='fig';
   else if(game){
     if(/CONTROLLER|GAMEPAD/.test(pt)||/コントローラ|ジョイコン|プロコン/.test(b+' '+nm))kind='ctrl';
     else if(/HEADPHONE|HEADSET/.test(pt)||/ヘッドセット|ヘッドホン|イヤホン/.test(b+' '+nm))kind='head';
@@ -10485,9 +10533,27 @@ function dpCatPick(L,jan,g){
     .then(function(r){
       if(jan!==dp.jan||dp.catNote!==n)return g;
       if(!r||r.ok!==true||!r.cat||!r.cat.code)return fail(String((r&&(r.detail||r.error))||'原因不明'));
+      /* 8.217 本のカテゴリで、品と合わないとき。 */
+      function book(bg){
+        n.busy=false; n.auto=true; n.book=bg.was; n.how=r.how; n.key=r.key||n.key; n.sub=dpCatOthersText(r);
+        if(!bg.to){ n.none=true; n.bad=true; n.cat=''; n.why=bg.why; if(sel&&dp.catManualJan!==jan)sel.value=''; dpCatNoteShow(); dpSave(); return g; }
+        n.none=false; n.bad=true; n.cat=bg.to; n.why=bg.why;
+        dpCatOpts(bg.to);
+        if(sel&&dp.catManualJan!==jan){ sel.value=bg.to; n.set=true; }
+        /* その Amazon の分類が本の分類でなければ、覚えた対応もフィギュアに直す（次から本にならない）。 */
+        if(n.key&&!/BOOK/i.test(n.key.split('|')[0])&&!DP_BOOK_WORD_RE.test(n.key)&&!/本/.test(n.key.split('|').slice(1).join('|'))){
+          dpPost('/direct/catmap/set',{ key:n.key, code:bg.to, name:String(CSV_CAT[bg.to]||''), path:'' })['catch'](function(){});
+        }
+        dpCatNoteShow(); dpSave();
+        return { cat:bg.to, kind:'fig', why:n.why };
+      }
+      var bg0=dpBookGuard(String(r.cat.code),r.cat);
+      if(bg0)return book(bg0);
       return dpCatReg(r.cat).then(function(reg){
         if(jan!==dp.jan||dp.catNote!==n)return g;
         if(reg!==true&&reg!=='new')return fail('カテゴリ '+r.cat.code+' を登録できませんでした・'+reg);
+        var bg1=dpBookGuard(String(r.cat.code));   // 登録して分かった必須の項目（Book Title）でも見る
+        if(bg1)return book(bg1);
         dpCatOpts(r.cat.code);
         n.busy=false; n.none=false; n.bad=false; n.auto=true;
         n.cat=String(r.cat.code); n.why=dpCatPickText(r,reg==='new'); n.sub=dpCatOthersText(r);
@@ -10541,13 +10607,29 @@ function dpCatMapDel(key){
 function dpCatNoteShow(){
   var el=$('dpCatNote'); if(!el)return;
   var n=dp.catNote;
-  if(!n||n.jan!==dp.jan){ el.innerHTML=''; return; }
   var cur=String(($('dpCat')||{}).value||'');
+  /* 8.217 選んであるカテゴリが本で、品と合わないとき（引き直さない品・前の版で作った品も）。 */
+  var bk=cur?dpBookGuard(cur):null;
+  if(bk){
+    el.innerHTML='⚠ '+esc(bk.to?('選んであるカテゴリは本のカテゴリ（'+cur+'）です。品はフィギュアなので、カテゴリを確認してください')
+      :('選んであるカテゴリは本のカテゴリ（'+cur+'）です。品の名前・英題に本の言葉がありません。カテゴリを確認してください'))
+      +(bk.to?('<br><button class="btn" id="dpBookFix" data-to="'+esc(bk.to)+'" style="margin-top:4px">フィギュアのカテゴリ（'+esc(bk.to)+'）にする・Item specifics を作り直す</button>'):'');
+    el.style.color='var(--bad)';
+    return;
+  }
+  if(!n||n.jan!==dp.jan){ el.innerHTML=''; return; }
   var t=esc(n.why);
   if(n.cat&&cur!==n.cat)t+='（いまは手で選んだ '+esc(cur||'なし')+'）';
   if(n.sub)t+='<br><span style="font-size:12px;color:var(--mute)">'+esc(n.sub)+'</span>';      // 8.206 ほかの候補
   if(n.mapNote)t+='<br><span style="font-size:12px">'+esc(n.mapNote)+'</span>';
   el.innerHTML=(n.bad?'⚠ ':'')+t; el.style.color=n.bad?'var(--bad)':'';
+}
+/* 8.217「フィギュアのカテゴリにする」：カテゴリを直し、行があれば作り直す（Item specifics はそのカテゴリの必須で取り直す）。 */
+function dpBookFixGo(to){
+  var sel=$('dpCat'); if(!sel||!to)return;
+  dpCatOpts(to); sel.value=to;
+  sel.dispatchEvent(new Event('change'));
+  if(dpRow())dpMakeGo();
 }
 /* フィギュアの Brand：Amazon のブランド（「グッドスマイルカンパニー(GOOD SMILE COMPANY)」）の英語の部分。英語が無ければ空（推して入れない）。 */
 function dpAmzBrand(L){
@@ -11488,6 +11570,24 @@ function dpMakeGo(){
     note.innerHTML=msg;
     dpEditRender();
     try{ csvRender(); }catch(e){}
+  }
+  /* 8.217 Item specifics（必須の項目の値）を取ったときとカテゴリが違えば、そのカテゴリの必須で取り直す（英題は残す）。 */
+  var sp0=r.specs||{};
+  if(String(r.titleEn||'').trim()&&r.cat!=='139973'&&!r.noJan&&csvCatNeed(r.cat).length&&sp0.aspCat!==r.cat
+     &&String($('csvTitleApi').value||'').trim()){
+    var keepT=r.titleEn, keepM=!!(dp.title&&dp.title.manual);
+    /* 前のカテゴリで取った値（本の Author・Book Title など）は、いまのカテゴリの必須にあるものだけ残す。 */
+    var a0=sp0.aspects||{}, nd0=csvCatNeed(r.cat); sp0.aspects={};
+    nd0.forEach(function(k){ if(a0[k])sp0.aspects[k]=a0[k]; });
+    dp.busy=true; $('dpMake').disabled=true;
+    note.textContent='カテゴリの必須の Item specifics を取り直しています…';
+    csvTitleSend('fig',[r],false).then(function(){
+      r.titleEn=keepM?keepT:(dpTitleFinal(r)||keepT);
+      if(r.titleEn!==keepT){ $('dpTen').value=r.titleEn; dpTenShow(); }
+      dpSave();
+      finish('作り直しました（カテゴリ '+esc(r.cat)+' の必須の Item specifics を取り直しました）。中身を確かめてください。');
+    })['catch'](function(e){ r.titleEn=keepT; finish('<span style="color:var(--bad)">⚠ Item specifics を取り直せませんでした（'+esc(e.message)+'）。手で入れてください。</span>'); });
+    return;
   }
   if(String(r.titleEn||'').trim()){ finish('作り直しました（英題はそのまま）。'); return; }
   /* 8.205 写真で探した品（JAN なし）は英題の API を使わず、選んだ5項目から作る。 */
@@ -12696,6 +12796,11 @@ $('dpCat').addEventListener('change',function(){
   if(dp.title&&!dp.title.manual&&String($('dpName').value||'').trim())dpTitleGo(true);
 });
 $('dpMake').onclick=dpMakeGo;
+/* 8.217 本のカテゴリの ⚠ の「フィギュアのカテゴリにする」。 */
+$('dpCatNote').addEventListener('click',function(e){
+  var b=e.target.closest&&e.target.closest('#dpBookFix'); if(!b)return;
+  e.preventDefault(); dpBookFixGo(String(b.getAttribute('data-to')||''));
+});
 /* 8.206 ⚙ カテゴリの自動の対応（見る・消す）。 */
 $('dpCatMapLoad').onclick=function(){ dpCatMapLoad(); };
 $('dpCatMapList').addEventListener('click',function(e){
@@ -21335,13 +21440,16 @@ function mwCatPickRun(rows,noteEl){
       r.catPickTried=true;
       return dpPost('/direct/catpick',{ jan:String(r.jan||''), cls:{}, q:String(r.titleEn||r.titleJa||'') }).then(function(d){
         /* 8.211 答えが 139973（ソフトのカテゴリ）なら、eBay の候補（getCategorySuggestions）のうち 139973 以外のいちばん上を使う。 */
-        if(d&&d.ok===true&&d.cat&&d.cat.code==='139973'){
-          var alt=(d.sugg||[]).filter(function(x){ return x&&/^\d{2,9}$/.test(String(x.code||''))&&String(x.code)!=='139973'; })[0];
+        /* 8.217 本のカテゴリ（周辺機器に本はない）も、eBay の候補のうち本・ソフト以外のいちばん上にする。 */
+        var bookC=!!(d&&d.ok===true&&d.cat&&d.cat.code&&catIsBook(String(d.cat.code),d.cat)&&!DP_BOOK_WORD_RE.test(String(r.titleEn||'')+' '+String(r.titleJa||'')));
+        if(d&&d.ok===true&&d.cat&&(d.cat.code==='139973'||bookC)){
+          var alt=(d.sugg||[]).filter(function(x){ return x&&/^\d{2,9}$/.test(String(x.code||''))&&String(x.code)!=='139973'&&!catIsBook(String(x.code),x); })[0];
           if(alt)d={ ok:true, how:'sugg_alt', cat:{ code:String(alt.code), name:String(alt.name||''), path:String(alt.path||'') }, others:[] };
         }
-        if(!d||d.ok!==true||!d.cat||!d.cat.code||d.cat.code==='139973'){
+        if(!d||d.ok!==true||!d.cat||!d.cat.code||d.cat.code==='139973'||(bookC&&d.how!=='sugg_alt')){
           r.cat=''; r.catPick='ng';
-          r.catPickWhy=(d&&d.ok&&d.cat&&d.cat.code==='139973')?'eBay ではゲームソフトのカテゴリでした（ソフトでない品なので、カテゴリを選んでください）'
+          r.catPickWhy=(d&&d.ok&&d.cat&&bookC&&d.how!=='sugg_alt')?'⚠ eBay では本のカテゴリでした（品と合わないので、カテゴリを確認してください）'
+            :(d&&d.ok&&d.cat&&d.cat.code==='139973')?'eBay ではゲームソフトのカテゴリでした（ソフトでない品なので、カテゴリを選んでください）'
             :('自動で決められませんでした：'+String((d&&(d.detail||d.error))||'原因不明'));
           res.ng++; return;
         }
@@ -21349,7 +21457,7 @@ function mwCatPickRun(rows,noteEl){
           if(reg!==true&&reg!=='new'){ r.cat=''; r.catPick='ng'; r.catPickWhy='カテゴリ '+d.cat.code+' を登録できませんでした・'+reg; res.ng++; return; }
           if(reg==='new')res.reg.push(dpCatLab(d.cat));
           r.cat=String(d.cat.code); r.catPick='done'; r.catFixed=true;
-          r.catPickWhy=(d.how==='sugg_alt')?('eBay ではゲームソフトのカテゴリが多かったので、eBay の候補のうちゲームソフト以外のいちばん上『'+dpCatLab(d.cat)+'』にしました'+(reg==='new'?'（自動で登録）':''))
+          r.catPickWhy=(d.how==='sugg_alt')?('eBay では'+(bookC?'本':'ゲームソフト')+'のカテゴリが多かったので、eBay の候補のうち'+(bookC?'本・ゲームソフト':'ゲームソフト')+'以外のいちばん上『'+dpCatLab(d.cat)+'』にしました'+(reg==='new'?'（自動で登録）':''))
             :dpCatPickText(d,reg==='new');
           mwAccSpecFill(r);
           try{ csvRecalc(r); }catch(e){}
@@ -32688,6 +32796,7 @@ function csvApplyFields(r,f){
   /* 8.65 登録したカテゴリの必須の Item specifics。取れた項目だけ入れる
      （取れなかった項目は手で入れてもらうので、前の値は消さない）。 */
   if(f.aspects&&typeof f.aspects==='object'){
+    sp.aspCat=String(r.cat||'');                 // 8.217 どのカテゴリの必須で取ったか
     sp.aspects=sp.aspects||{};
     Object.keys(f.aspects).forEach(function(k){
       var v=String(f.aspects[k]||'').trim();
@@ -40200,7 +40309,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v467';   // sw.js の const V と必ず同じ値にする
+var APP_V='v468';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
