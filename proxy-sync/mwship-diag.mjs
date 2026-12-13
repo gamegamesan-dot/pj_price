@@ -7,6 +7,8 @@
    ・cat_find「mw ship99」… 出品中（数量1以上）の W- で、MW の代表の行が 99 の品を種類ごとに数える
    ・「mw ship99 JAN JAN …」… 指定の JAN（W-<JAN>）ごとに、出品中か・数量・MW の全部の行の出荷日の種類
    ・ログは JAN と ItemID の下4桁・数量・出荷日数・種類だけ。英題・出荷日の文字・社のコードは社内の Discord にだけ。 */
+/* エラーの文から長い数字（JAN・ItemID）を下4桁だけにする。 */
+export const maskNums = (t) => String(t || "").replace(/\d{5,}/g, (m) => "…" + m.slice(-4)).slice(0, 300);
 const tail4 = (s) => { const t = String(s || ""); return t.length > 4 ? ("…" + t.slice(-4)) : t; };
 import MWCSV from "../shared/mwcsv.js";
 /* 出荷日の文字の種類（99 になる理由）。読み方は shared/mwcsv.js の1か所だけ。 */
@@ -30,8 +32,8 @@ export function janSql(jans) {
   if (!s) return { items: "", mw: "" };
   return {
     items: "SELECT ebay_sku AS sku, COALESCE(ebay_item_id,'') AS item_id, COALESCE(ebay_qty,0) AS qty, COALESCE(title,'') AS title,"
-      + " COALESCE(ebay_ship_profile,'') AS prof, scope FROM items WHERE ebay_sku IN (" + s + ")",
-    mw: "SELECT jan, sha, pick, COALESCE(ship_text,'') AS ship_text, ship_days, COALESCE(stock,0) AS stock, gone_at, COALESCE(release,'') AS release"
+      + " COALESCE(ebay_ship_profile,'') AS prof FROM items WHERE ebay_sku IN (" + s + ")",
+    mw: "SELECT jan, sha, pick, COALESCE(ship_text,'') AS ship_text, ship_days, COALESCE(stock,0) AS stock, gone_at, COALESCE(release,'') AS rel_txt"
       + " FROM mw_stock WHERE jan IN (" + j + ") ORDER BY jan, pick DESC",
   };
 }
@@ -49,6 +51,8 @@ export function ship99Report(rows, jans, items, mw) {
   const hold = (rows || []).filter((r) => SHIP_HOLD_KINDS.indexOf(shipKind(r.ship_text)) >= 0).length;
   lines.push("出品中（数量1以上）の W- で、MW の代表の行が 99 の品 " + (rows || []).length + " 件（うち予約・入荷未定など " + hold + " 件）");
   for (const k of Object.keys(by)) lines.push("  " + k + "：" + by[k] + "件");
+  /* 8.220 品ごと（JAN と ItemID の下4桁・数量・種類だけ）。 */
+  for (const r of rows || []) lines.push("  JAN " + tail4(String(r.sku || "").replace(/^W-/, "")) + "　ItemID " + tail4(r.item_id) + "　数量 " + (Number(r.qty) || 0) + "　" + shipKind(r.ship_text) + "　" + String(r.prof || "").slice(0, 20));
   if ((rows || []).length) {
     dis.push("", "__出品中で 99 の品__");
     for (const r of rows) dis.push(r.sku + "｜" + r.item_id + "｜数量 " + r.qty + "｜" + shipKind(r.ship_text) + "「" + String(r.ship_text).slice(0, 40) + "」｜" + String(r.title).slice(0, 70));
@@ -66,7 +70,7 @@ export function ship99Report(rows, jans, items, mw) {
         + (pk ? ("・代表の行 " + (pk.ship_days == null ? "?" : pk.ship_days) + "営業日（" + (Number(pk.ship_days) >= 99 ? shipKind(pk.ship_text) : "数字") + "）・MW在庫 " + (Number(pk.stock) || 0)) : "・代表の行なし")
         + (ms.length > 1 ? ("・ほかの行 " + ms.filter((x) => x !== pk).map((x) => (x.gone_at ? "欠品" : ((x.ship_days == null ? "?" : x.ship_days) + "日"))).join("/")) : ""));
       dis.push("W-" + j + "｜" + (it ? (it.item_id || "出品なし") + "｜数量 " + (Number(it.qty) || 0) + "｜" + String(it.title || "").slice(0, 70) : "行なし")
-        + ms.map((x) => "\n　　" + x.sha + (Number(x.pick) === 1 ? "（代表）" : "") + (x.gone_at ? "・欠品" : "") + "・" + (x.ship_days == null ? "?" : x.ship_days) + "日「" + String(x.ship_text).slice(0, 40) + "」・在庫 " + (Number(x.stock) || 0) + (x.release ? ("・発売日 " + x.release) : "")).join(""));
+        + ms.map((x) => "\n　　" + x.sha + (Number(x.pick) === 1 ? "（代表）" : "") + (x.gone_at ? "・欠品" : "") + "・" + (x.ship_days == null ? "?" : x.ship_days) + "日「" + String(x.ship_text).slice(0, 40) + "」・在庫 " + (Number(x.stock) || 0) + (x.rel_txt ? ("・発売日 " + x.rel_txt) : "")).join(""));
     }
   }
   return { lines, discord: chunks(dis) };

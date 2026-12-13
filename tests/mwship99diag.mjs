@@ -17,8 +17,8 @@ const rows=[{ sku:'W-4988601012218', item_id:'257000012218', qty:1, title:'Drago
             { sku:'W-4996802260581', item_id:'257000060581', qty:2, title:'Dragon Game B', ship_text:'入荷未定', ship_days:99 },
             { sku:'W-4984995905563', item_id:'257000005563', qty:1, title:'Game C', ship_text:'', ship_days:99 }];
 const items=[{ sku:'W-4988601012218', item_id:'257000012218', qty:1, title:'Dragon Game A', prof:'W2000-MW', scope:'ebay' }];
-const mw=[{ jan:'4988601012218', sha:'M200', pick:1, ship_text:'予約受付中', ship_days:99, stock:3, gone_at:null, release:'2027/02/26' },
-          { jan:'4988601012218', sha:'ST00', pick:0, ship_text:'', ship_days:99, stock:0, gone_at:'2026-12-01', release:'' }];
+const mw=[{ jan:'4988601012218', sha:'M200', pick:1, ship_text:'予約受付中', ship_days:99, stock:3, gone_at:null, rel_txt:'2027/02/26' },
+          { jan:'4988601012218', sha:'ST00', pick:0, ship_text:'', ship_days:99, stock:0, gone_at:'2026-12-01', rel_txt:'' }];
 const r=M.ship99Report(rows,['4988601012218','4573685185424'],items,mw);
 const log=r.lines.join('\n'), dis=r.discord.join('\n');
 console.log(log.split('\n').map((x)=>'   '+x).join('\n'));
@@ -28,4 +28,6 @@ ok(/JAN …5424：pj に行がありません/.test(log),'行の無い JAN');
 ok(!/Dragon|予約受付中|M200|ST00|257000012218|4988601012218/.test(log),'★★★ログに英題・出荷日の文字・社のコード・ItemID と JAN の全部を出さない');
 ok(/Dragon Game A/.test(dis)&&/予約受付中/.test(dis)&&/M200（代表）/.test(dis)&&/257000012218/.test(dis)&&/発売日 2027\/02\/26/.test(dis),'★★英題・出荷日の文字・社・ItemID は社内の Discord にだけ');
 ok(D.catFindKickSql('mw ship99','2026-12-13T00:00:00Z')===''&&D.catFindKickSql('mw ship99 4988601012218','x')==='','★★★pj-sync に印を置かない（読むだけ）');
+ok(/JAN …2218　ItemID …2218　数量 1　予約/.test(log)&&/JAN …5563　ItemID …5563　数量 1　空欄/.test(log),'★★品ごとに JAN と ItemID の下4桁・数量・種類');
+ok(M.maskNums('no such column near W-4988601012218 item 257000012218')==='no such column near W-…2218 item …2218','★★エラーの文の長い数字は下4桁だけ');
 T.done();

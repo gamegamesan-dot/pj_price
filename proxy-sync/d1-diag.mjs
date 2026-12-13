@@ -23,7 +23,7 @@ import { Q_ZERO, zeroAll, zeroLogLines, zeroDiscordMsgs, mapsOf } from "./mwzero
 import { Q_FZ, fzAll, fzLines, pbKickLines } from "./fbazero-diag.mjs";
 import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ERR_SQL, storeSkipDiscordMsgs, picsNgTails, picsNgSql, picsNgDiscordMsgs, picsRetryLines,
   catBooksReport, catBooksItems, bookIdsOf, bookItemsSql, BOOK_CAT_SQL, BOOK_MAP_SQL, BOOK_DIRECT_SQL, BOOK_STORE_SQL } from "./storecat-diag.mjs";
-import { ship99Report, janList, janSql, SHIP99_SQL } from "./mwship-diag.mjs";
+import { ship99Report, janList, janSql, SHIP99_SQL, maskNums } from "./mwship-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1581,7 +1581,8 @@ async function main() {
       const jans = janList(msm[1]), a9 = q(SHIP99_SQL), sq = janSql(jans);
       const it = sq.items ? q(sq.items) : { ok: true, rows: [] }, mw = sq.mw ? q(sq.mw) : { ok: true, rows: [] };
       console.log("\n--- 8.220 MW 99営業日の品（mw ship99）---");
-      if (!a9.ok || !it.ok || !mw.ok) console.log("  読めなかった表があります");
+      if (!a9.ok || !it.ok || !mw.ok) console.log("  読めなかった表があります："
+        + [a9.ok ? "" : ("99 の品 " + maskNums(a9.err)), it.ok ? "" : ("出品 " + maskNums(it.err)), mw.ok ? "" : ("MW の行 " + maskNums(mw.err))].filter(Boolean).join("／"));
       const rep = ship99Report(a9.ok ? (a9.rows || []) : [], jans, it.ok ? (it.rows || []) : [], mw.ok ? (mw.rows || []) : []);
       for (const line of rep.lines) console.log(clean(line, 400));
       console.log("  社内用の Discord に送りました：" + discordSend(rep.discord));
