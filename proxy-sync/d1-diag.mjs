@@ -22,7 +22,7 @@ import { runJson, parseJsonRows } from "./d1-migrate.mjs";
 import { Q_ZERO, zeroAll, zeroLogLines, zeroDiscordMsgs, mapsOf } from "./mwzero-diag.mjs";
 import { Q_FZ, fzAll, fzLines, pbKickLines } from "./fbazero-diag.mjs";
 import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ERR_SQL, storeSkipDiscordMsgs, picsNgTails, picsNgSql, picsNgDiscordMsgs, picsRetryLines,
-  catBooksReport, BOOK_CAT_SQL, BOOK_MAP_SQL, BOOK_DIRECT_SQL, BOOK_STORE_SQL } from "./storecat-diag.mjs";
+  catBooksReport, catBooksItems, bookIdsOf, bookItemsSql, BOOK_CAT_SQL, BOOK_MAP_SQL, BOOK_DIRECT_SQL, BOOK_STORE_SQL } from "./storecat-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1553,7 +1553,8 @@ async function main() {
       }
     }
     /* 8.217「cat books [SKU]」：本のカテゴリの点検（読むだけ。英題と SKU の全部は社内の Discord にだけ）。 */
-    const cbm = /^\s*cat\s+books(?:\s+(D-[A-Za-z0-9-]{6,60}))?\s*$/i.exec(String(process.env.CAT_FIND || ""));
+    /* 8.219 SKU のあとに ItemID を並べてもよい（cat books [SKU] [ItemID …]）。 */
+    const cbm = /^\s*cat\s+books(?:\s+(D-[A-Za-z0-9-]{6,60}))?((?:\s+\d{9,13}){0,10})\s*$/i.exec(String(process.env.CAT_FIND || ""));
     if (cbm) {
       const a = q(BOOK_CAT_SQL), b = q(BOOK_MAP_SQL), c = q(BOOK_DIRECT_SQL), d = q(BOOK_STORE_SQL);
       const rep = catBooksReport(a.ok ? (a.rows || []) : [], b.ok && (b.rows || []).length ? b.rows[0].v : "{}",
@@ -1562,6 +1563,14 @@ async function main() {
       if (!a.ok || !c.ok || !d.ok) console.log("  読めなかった表があります：" + [a.ok ? "" : "ebay_cat", c.ok ? "" : "direct_list", d.ok ? "" : "store_cat"].filter(Boolean).join("・"));
       for (const line of rep.lines) console.log(clean(line, 300));
       console.log("  社内用の Discord に送りました：" + discordSend(rep.discord));
+      const ids = bookIdsOf(cbm[2] || "");
+      if (ids.length) {
+        const sq = bookItemsSql(ids), e = q(sq.direct), f = q(sq.store);
+        if (!e.ok || !f.ok) console.log("  読めなかった表があります：" + [e.ok ? "" : "direct_list", f.ok ? "" : "store_cat"].filter(Boolean).join("・"));
+        const it = catBooksItems(a.ok ? (a.rows || []) : [], e.ok ? (e.rows || []) : [], f.ok ? (f.rows || []) : [], ids);
+        for (const line of it.lines) console.log(clean(line, 300));
+        console.log("  社内用の Discord に送りました：" + discordSend(it.discord));
+      }
     }
     /* 8.212 の続き：pb back（数量を戻す）／pb why（数量0の理由）の結果（ItemID は下4桁だけ）。 */
     const pkq = q("SELECT k, v FROM sync_state WHERE k IN ('pb.kick.last.back','pb.kick.last.why')");

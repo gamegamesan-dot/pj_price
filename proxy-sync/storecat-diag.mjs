@@ -139,6 +139,48 @@ export const BOOK_DIRECT_SQL = "SELECT id, sku, COALESCE(cat,'') AS cat, state, 
 export const BOOK_STORE_SQL = "SELECT item_id, COALESCE(title,'') AS title, COALESCE(sku,'') AS sku, COALESCE(cat,'') AS cat, COALESCE(cat_path,'') AS cat_path FROM store_cat"
   + " WHERE scan=(SELECT MAX(scan) FROM store_cat) AND (cat_path LIKE '%Books%' OR cat_path LIKE '%Book %') ORDER BY item_id LIMIT 200";
 const tail4 = (s) => { const t = String(s || ""); return t.length > 4 ? ("…" + t.slice(-4)) : t; };
+/* 8.219 ItemID を指定した点検（cat books 960306152428 880202054561 …）。ItemID は数字だけ（9〜13桁・10件まで）。 */
+export function bookIdsOf(v) {
+  return String(v || "").split(/\s+/).filter((x) => /^\d{9,13}$/.test(x)).filter((x, i, a) => a.indexOf(x) === i).slice(0, 10);
+}
+export function bookItemsSql(ids) {
+  const s = (ids || []).filter((x) => /^\d{9,13}$/.test(String(x))).map((x) => "'" + x + "'").join(",");
+  if (!s) return { direct: "", store: "" };
+  return {
+    direct: "SELECT sku, COALESCE(cat,'') AS cat, state, COALESCE(item_id,'') AS item_id, COALESCE(item_xml,'') AS item_xml, made_at FROM direct_list WHERE item_id IN (" + s + ") ORDER BY made_at DESC",
+    store: "SELECT item_id, COALESCE(cat,'') AS cat, COALESCE(cat_path,'') AS cat_path, scan FROM store_cat WHERE item_id IN (" + s + ") ORDER BY scan DESC",
+  };
+}
+/* 出品に送った XML の Item specifics の名前（値は出さない）。 */
+export function specNamesOf(xml) {
+  const out = [], re = /<NameValueList>\s*<Name>([^<]{1,60})<\/Name>/g;
+  let m; while ((m = re.exec(String(xml || "")))) if (out.indexOf(m[1]) < 0) out.push(m[1]);
+  return out;
+}
+const BOOK_SPEC_RE = /^(Book Title|Author|Publisher|Language|Topic|Format|Genre|Narrative Type|ISBN)$/i;
+/* 返り：{ lines（ログ：ItemID の下4桁・カテゴリの番号と名前・Item specifics の名前だけ）, discord, books（本のカテゴリだった ItemID） } */
+export function catBooksItems(cats, direct, store, ids) {
+  const byCode = {}; for (const c of cats || []) byCode[String(c.code)] = c;
+  const lines = ["指定の ItemID " + (ids || []).length + " 件のカテゴリ"], dis = ["__指定の ItemID のカテゴリ__"], books = [];
+  for (const id of ids || []) {
+    const d = (direct || []).filter((r) => String(r.item_id) === String(id))[0] || null;
+    const st = (store || []).filter((r) => String(r.item_id) === String(id))[0] || null;
+    const code = String((d && d.cat) || (st && st.cat) || "");
+    const c = byCode[code] || null;
+    const path = String((st && st.cat_path) || (c && (c.path || c.name)) || "");
+    const isB = isBookCat(c ? c.name : "", path) || (!!c && isBookCat(c.name, c.path));
+    const sp = d ? specNamesOf(d.item_xml) : [];
+    const bsp = sp.filter((n) => BOOK_SPEC_RE.test(n));
+    if (isB) books.push(id);
+    const head = "  ItemID " + tail4(id) + "：";
+    if (!d && !st) { lines.push(head + "pj-sync に記録がありません（スマホで出品の記録にも store look にも無い）"); dis.push(id + "｜記録なし"); continue; }
+    lines.push(head + "カテゴリ " + (code || "?") + "　" + (path || "（名前は未登録）").slice(0, 100) + (isB ? "　← 本のカテゴリ" : "　（本ではない）")
+      + (d ? ("　" + d.state) : "") + (sp.length ? ("　Item specifics " + sp.length + " 項目" + (bsp.length ? ("（本の項目：" + bsp.join("・") + "）") : "")) : ""));
+    dis.push(id + "｜" + (code || "?") + "｜" + path.slice(0, 100) + (isB ? "｜本のカテゴリ" : "｜本ではない") + (bsp.length ? ("｜本の項目：" + bsp.join("・")) : ""));
+  }
+  lines.push("  本のカテゴリだった ItemID：" + (books.length ? books.map(tail4).join("・") : "なし"));
+  return { lines, discord: chunks(dis), books };
+}
 /* 返り：{ lines（ログ）, discord（社内の Discord に送る文）, codes（本のカテゴリの番号） } */
 export function catBooksReport(cats, mapV, direct, store, sku) {
   const lines = [], dis = ["**本のカテゴリの点検（cat books）**"];
