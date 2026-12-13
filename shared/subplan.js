@@ -1283,6 +1283,15 @@
     var g = (c && c.x) ? c.x.gross : (c || {}).gross;
     return (g === null || g === undefined || !isFinite(Number(g))) ? null : Number(g);
   }
+  /* 8.216 同点（並べる数がすべて同じ）のときは JAN の小さい順。
+     今までは並べる前の順のまま（安定ソート）だったため、案（JAN 順の行から作る）と
+     本番のカード（送った控えの順など）で同点の品の順が入れ替わることがあった。
+     同点でないときの並びは変わらない。 */
+  function janOfCand(c) { return String((c && c.x) ? c.x.jan : (c || {}).jan || ""); }
+  function janCmp(a, b) {
+    var ja = janOfCand(a), jb = janOfCand(b);
+    return ja < jb ? -1 : (ja > jb ? 1 : 0);
+  }
   function sortPick(list, key, opt) {
     var o = opt || {};
     if (isAll(key)) {
@@ -1290,7 +1299,7 @@
         var ga = grossOfCand(a), gb = grossOfCand(b);
         if ((ga === null) !== (gb === null)) return ga === null ? 1 : -1;
         if (ga !== null && gb !== ga) return gb - ga;
-        return num(b.score) - num(a.score);
+        return (num(b.score) - num(a.score)) || janCmp(a, b);
       });
       /* 8.148 全件のチャンネル1本のときだけ、ジャンルの最低件数を先に取る。 */
       if (s(key) === ALL.key) genreBalance(list || [], o);
@@ -1302,17 +1311,17 @@
     };
     (list || []).sort(function (a, b) {
       if (!!a.slow !== !!b.slow) return a.slow ? 1 : -1;
-      if (!o.sortNet) return num(b.score) - num(a.score);
+      if (!o.sortNet) return (num(b.score) - num(a.score)) || janCmp(a, b);
       if (upper) {
         var dn = num(b.net) - num(a.net);
         if (dn) return dn;
-        return num(b.score) - num(a.score);
+        return (num(b.score) - num(a.score)) || janCmp(a, b);
       }
       var ds = spd(b) - spd(a);
       if (ds) return ds;
       var dn2 = num(b.net) - num(a.net);
       if (dn2) return dn2;
-      return num(b.score) - num(a.score);
+      return (num(b.score) - num(a.score)) || janCmp(a, b);
     });
     return list || [];
   }
