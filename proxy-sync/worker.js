@@ -10974,7 +10974,8 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty, opt) {
      予約品（発売日が今日＋⚙ mwPreDays 日以降・未定）・Amazon の値段が古い／無い・商品違いの疑いは今までどおり数量0（判断保留にしない）。 */
   if (opt && opt.amzNow !== undefined) {
     const ng = mwNgOf(mw);
-    if (ng) { const alt = mwAmzAlt(S, r, mw, amz, opt.amzNow, st, opt.amzPre || opt.preCut || "", ng, opt.nowMs); if (alt) return alt; }
+    if (ng) { const alt = mwAmzAlt(S, r, mw, amz, opt.amzNow, st, opt.amzPre || opt.preCut || "", ng, opt.nowMs); if (alt && alt.kind === "amz") return alt; }
+    /* Amazon で戻せない（予約品・値段が無い／古い・商品違い）ときは、今までの決まり（MW の理由のまま数量0）。 */
   }
   /* MW から消えた（欠品）。 */
   if (!mw || mw.gone_at) {
@@ -32210,12 +32211,8 @@ export default {
         try { await jobCatFindKick(env); } catch (e) { /* 止めない */ }
         /* 8.212 Actions の「pics look／pics fix N」を少しずつ進める（無ければ何もしない）。 */
         try { await jobPicsKickTick(env); } catch (e) { /* 止めない */ }
-        /* 8.222 MW で買えない出品中の W- の Amazon（本体・すぐ発送）の値段を少しずつ取り直す（表が無ければ何もしない）。 */
-        try { await jobMwAmzNow(env); } catch (e) { /* 止めない */ }
         /* 8.222 Actions の「mw amz plan」を少しずつ進める（無ければ何もしない・読むだけ）。 */
         try { await mwAmzPlanTick(env, false); } catch (e) { /* 止めない */ }
-        /* 8.222 の続き Actions の「mw amz apply」を少しずつ進める（無ければ何もしない）。 */
-        try { await mwAmzApplyTick(env, false); } catch (e) { /* 止めない */ }
         /* 8.214 Actions の「store look／store fix N」を少しずつ進める（写真の入れ替えのあとに順番に・同じ出品に同時に書かない）。 */
         try { await jobStoreKickTick(env); } catch (e) { /* 止めない */ }
         /* 8.212 出してから3日以内の新しい出品の写真の紐づけ（ExternalPictureURL）を見て、残っていれば eBay 保管に入れ替える。 */
@@ -32230,6 +32227,10 @@ export default {
         try { await jobMonRoleWatch(env, {}); } catch (e) { /* 止めない */ }
         /* 8.125 モニターの見回り（終わる人のロールを外す・知らせ）。対象がいなければ何もしない。 */
         try { await jobMonTick(env, {}); } catch (e) { /* 止めない */ }
+        /* 8.222 MW で買えない出品中の W- の Amazon（本体・すぐ発送）の値段を少しずつ取り直す（表が無ければ何もしない）・
+           Actions の「mw amz apply」を少しずつ進める（無ければ何もしない）。 */
+        try { await jobMwAmzNow(env); } catch (e) { /* 止めない */ }
+        try { await mwAmzApplyTick(env, false); } catch (e) { /* 止めない */ }
         await jobOrders(env, 0);
         /* 8.181 終わったオークションの結果（落札／終了・未落札）を GetItem で見る（読むだけ・対象が無ければ何もしない）。 */
         try { await jobDirectAuc(env, {}); } catch (e) { /* 止めない */ }
