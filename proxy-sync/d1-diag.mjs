@@ -23,6 +23,7 @@ import { Q_ZERO, zeroAll, zeroLogLines, zeroDiscordMsgs, mapsOf } from "./mwzero
 import { Q_FZ, fzAll, fzLines, pbKickLines } from "./fbazero-diag.mjs";
 import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ERR_SQL, storeSkipDiscordMsgs, picsNgTails, picsNgSql, picsNgDiscordMsgs, picsRetryLines,
   catBooksReport, catBooksItems, bookIdsOf, bookItemsSql, BOOK_CAT_SQL, BOOK_MAP_SQL, BOOK_DIRECT_SQL, BOOK_STORE_SQL } from "./storecat-diag.mjs";
+import { ship99Report, janList, janSql, SHIP99_SQL } from "./mwship-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1112,6 +1113,8 @@ export function catFindKickSql(v, now) {
   if (/^\s*(store\s+skip|pics\s+ng)\s*$/i.test(String(v || ""))) return "";
   /* 8.217「cat books [SKU]」も読むだけ。 */
   if (/^\s*cat\s+books\b/i.test(String(v || ""))) return "";
+  /* 8.220「mw ship99 [JAN …]」も読むだけ。 */
+  if (/^\s*mw\s+ship99\b/i.test(String(v || ""))) return "";
   const qs = String(v || "").split("|").map((x) => x.replace(/[^A-Za-z0-9 .,&()\/+-]/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8);
   const t = String(now).replace(/[^0-9TZ:.\-]/g, "");
   return qs.length ? ("INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','" + qs.join("|").replace(/'/g, "''") + "','" + t + "') "
@@ -1571,6 +1574,17 @@ async function main() {
         for (const line of it.lines) console.log(clean(line, 300));
         console.log("  社内用の Discord に送りました：" + discordSend(it.discord));
       }
+    }
+    /* 8.220「mw ship99 [JAN …]」：MW 99営業日（無在庫に使わない印）の品の出荷日の種類（読むだけ）。 */
+    const msm = /^\s*mw\s+ship99\b(.*)$/i.exec(String(process.env.CAT_FIND || ""));
+    if (msm) {
+      const jans = janList(msm[1]), a9 = q(SHIP99_SQL), sq = janSql(jans);
+      const it = sq.items ? q(sq.items) : { ok: true, rows: [] }, mw = sq.mw ? q(sq.mw) : { ok: true, rows: [] };
+      console.log("\n--- 8.220 MW 99営業日の品（mw ship99）---");
+      if (!a9.ok || !it.ok || !mw.ok) console.log("  読めなかった表があります");
+      const rep = ship99Report(a9.ok ? (a9.rows || []) : [], jans, it.ok ? (it.rows || []) : [], mw.ok ? (mw.rows || []) : []);
+      for (const line of rep.lines) console.log(clean(line, 400));
+      console.log("  社内用の Discord に送りました：" + discordSend(rep.discord));
     }
     /* 8.212 の続き：pb back（数量を戻す）／pb why（数量0の理由）の結果（ItemID は下4桁だけ）。 */
     const pkq = q("SELECT k, v FROM sync_state WHERE k IN ('pb.kick.last.back','pb.kick.last.why')");

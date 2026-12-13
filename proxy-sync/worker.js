@@ -8340,7 +8340,19 @@ async function mwStockAfter(env, run, at, res) {
     res.ship_over = sc.over;
     res.ship_seen = sc.seen;
     res.ship_rows = sc.rows.slice(0, 20);
+    res.ship_fresh = sc.fresh;
   } catch (e) { run.notes.push("mw-ship: " + String((e && e.message) || e)); }
+  /* 8.220 出荷日数 99（予約・入荷未定など）で数量0にした品（数量0にしたその回だけ・同じ品は出ない）。 */
+  try {
+    const z9 = res.ship99_zeroed || [];
+    if (z9.length) {
+      const t = ["📦 MW の出荷日が予約・入荷未定などの品を数量0にしました（" + z9.length + "件・出品は残しています）",
+        "出荷日が数字に戻ったら、今までどおり数量1に戻します。配送ポリシーは変えていません。"];
+      for (const x of z9.slice(0, 20)) t.push("・" + x.title.slice(0, 50) + "（W-" + x.jan + "・ItemID " + x.item_id + "）" + String(x.why || "").replace(/：.*$/, ""));
+      if (z9.length > 20) t.push("ほか " + (z9.length - 20) + "件");
+      await notify(env, run, t.join("\n"));
+    }
+  } catch (e) { run.notes.push("mw-ship99: " + String((e && e.message) || e)); }
   /* 6.193／7.143：海外向け Shopify（os-）の在庫・値段の追従。
      eBay の数量を0にするのと**同じ間合い**で、直しが要る商品を見つけて
      社内用の Discord に「Shopify に読み込んでください ◯件」と知らせる。 */
@@ -8777,6 +8789,7 @@ async function mwStockPut(env, body) {
           res.zero_left = Number((z && z.left) || 0);
           res.zero_failed = Number((z && z.failed) || 0);
           res.zero_guard = String((z && z.guard) || "");
+          res.ship99_zeroed = (z && z.mode === "auto" && !z.guard && Array.isArray(z.ship99)) ? z.ship99 : [];   // 8.220
           if (res.zeroed)
             run.notes.push("欠品した出品 " + res.zeroed + "件の数量を0にしました");
         }
@@ -10864,10 +10877,21 @@ function dutyFeeOf(S) {
   return Math.max(0, (Number(o.fee) || 0) + (Number(o.intlFee) || 0)) / 100;
 }
 /* 1行ぶんの判定。値付けの式は shared/pricing.js のものだけを使う。 */
+/* 8.220 MW の代表の行の出荷日数が 99（予約・入荷未定など）か。出荷日数が分からない（列が無い・null）ときは見ない。 */
+function mwShip99(mw) {
+  if (!mw || mw.ship_days === undefined || mw.ship_days === null || mw.ship_days === "") return false;
+  return Number(mw.ship_days) >= 99;
+}
+/* 出荷日の文字の種類（予約・入荷未定・日付など）。文字を引いていなければ ''。 */
+function mwShipKindOf(mw) {
+  return (mw && mw.ship_text !== undefined && mw.ship_text !== null) ? MWCSV.shipKind(mw.ship_text) : "";
+}
 /* 8.192 数量1に戻すときの文言は、0にした理由（mw_drop_log の最後の記録）で分ける。
    last … 'gone'|'stock0'（MW の欠品）・'loss'（赤字）・'sold'（売れた）・''（記録なし） */
-function mwBackWhy(last, stock, costText) {
+function mwBackWhy(last, stock, costText, shipDays) {
   if (last === "gone" || last === "stock0") return "MWに在庫が戻った（在庫 " + stock + "点）";
+  /* 8.220 出荷日数 99（予約・入荷未定など）で0にした品。 */
+  if (last === "ship99") return "MW の出荷日が数字に戻った（" + (Number(shipDays) || 0) + "営業日・在庫 " + stock + "点）";
   if (last === "loss") return "赤字が直ったので戻す（" + (costText || "仕入れ基準が下がった") + "）";
   if (last === "sold") return "売れたあと、MW に在庫があり利益も出るので戻す（在庫 " + stock + "点）";
   return "MW に在庫があり利益も出るので戻す（在庫 " + stock + "点・0にした理由の記録なし）";
@@ -10885,6 +10909,16 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty, opt) {
   const stock = Number(mw.stock) || 0;
   if (stock <= 0) {
     if (qty > 0) { o.act = "zero"; o.kind = "stock0"; o.why = "MWの在庫が0"; }
+    return o;
+  }
+  /* 8.220（カジの依頼・12/13）MW の出荷日数が 99＝出荷日が営業日数で書かれていない（予約・入荷未定・日付など。
+     shared/mwcsv.js の shipDays の「無在庫に使わない」印）。配送ポリシーを切り替えても間に合わないので、
+     eBay の数量を0にする（出品は終了しない）。出荷日が数字に戻ったら、下の今までの決まりで数量1に戻す。 */
+  if (mwShip99(mw)) {
+    o.kind = "ship99"; o.ship_kind = mwShipKindOf(mw);
+    const sk = o.ship_kind ? ("「" + o.ship_kind + "」") : "";
+    if (qty > 0) { o.act = "zero"; o.why = "MW の出荷日が" + sk + "（出荷日数 99＝営業日数で書かれていない）：出荷日が数字に戻るまで数量0"; }
+    else o.why = "MW の出荷日が" + sk + "（出荷日数 99）：出荷日が数字に戻るまで数量1に戻しません";
     return o;
   }
   /* 8.203 予約品（発売日が「今日＋⚙ mwPreDays 日」以降・未定）は、数量0の出品を戻さない。
@@ -10973,13 +11007,13 @@ function mwDropPlan(S, r, mw, mk, over, amz, st, duty, opt) {
     }
     if (now >= p.floor && (!cap || now <= cap)) {
       o.act = "relist"; o.qty = 1; o.kind = last || "none";
-      o.why = mwBackWhy(last, stock, o.cost_text);
+      o.why = mwBackWhy(last, stock, o.cost_text, mw.ship_days);
       return o;
     }
     /* いまの売値では下限を割るので、売値を直してから戻す。 */
     if (!cap || p.price <= cap) {
       o.act = "restock"; o.to = p.price; o.qty = 1; o.kind = last || "none";
-      o.why = mwBackWhy(last, stock, o.cost_text) + "・売値を直して数量1";
+      o.why = mwBackWhy(last, stock, o.cost_text, mw.ship_days) + "・売値を直して数量1";
       return o;
     }
     o.why = "戻せません（目標利益の売値が相場の"
@@ -11080,7 +11114,7 @@ async function jobMwDrop(env, opt) {
       const part = jans.slice(i, i + step);
       const marks = part.map(() => "?").join(",");
       const a = await env.DB.prepare(
-        `SELECT jan, sha, name, wholesale, stock, ship_days, gone_at, list_price${relCol}
+        `SELECT jan, sha, name, wholesale, stock, ship_days, ship_text, gone_at, list_price${relCol}
            FROM mw_stock WHERE pick=1 AND sha <> '${MW_MANUAL_SHA}' AND jan IN (${marks})`).bind(...part).all();
       for (const x of (a && a.results) || []) mwBy[x.jan] = x;
       const b = await env.DB.prepare(
@@ -11243,6 +11277,9 @@ async function jobMwDrop(env, opt) {
         else if (x.act === "up") res.up++;
         else if (x.act === "relist") res.relist++;
         else res.restock++;
+        /* 8.220 出荷日数 99 で数量0にした品（取り込みの知らせに ItemID と英題を出す）。 */
+        if (x.act === "zero" && x.why_kind === "ship99")
+          (res.ship99 = res.ship99 || []).push({ jan: x.jan, item_id: x.item_id, title: String(x.title || "").slice(0, 80), why: x.why });
         /* 控え。数量と売値を D1 にも合わせておく。 */
         const sets = [];
         const bind = [x.asin, x.cond, nowIso()];
@@ -11318,7 +11355,8 @@ const MW_DROP_SIG_MS = 12 * 3600000;
 const MW_BACK_HEAD = {
   gone: "↩ 数量を1に戻す（MW に在庫が戻った）", stock0: "↩ 数量を1に戻す（MW に在庫が戻った）",
   loss: "↩ 数量を1に戻す（赤字が直った）", sold: "↩ 数量を1に戻す（売れたあと・MW に在庫あり）",
-  none: "↩ 数量を1に戻す（0にした理由の記録なし・MW に在庫あり・利益も出る）" };
+  none: "↩ 数量を1に戻す（0にした理由の記録なし・MW に在庫あり・利益も出る）",
+  ship99: "↩ 数量を1に戻す（MW の出荷日が数字に戻った）" };
 function mwDropNotifyBlocks(res, done) {
   const rows = res.rows || [];
   const line = (x) => "・JAN " + x.jan + " " + String(x.title || "") + " … " + x.why;
@@ -11326,7 +11364,7 @@ function mwDropNotifyBlocks(res, done) {
   const zero = rows.filter((x) => x.act === "zero");
   if (zero.length) blocks.push(["", "🛑 数量を0に" + (done ? "した" : "する予定") + " … " + zero.length + "件"].concat(zero.map(line)));
   const back = rows.filter((x) => x.act === "relist" || x.act === "restock");
-  const order = ["gone", "loss", "sold", "none"];
+  const order = ["gone", "ship99", "loss", "sold", "none"];
   const kindOf = (x) => { const k = String(x.kind || "none"); return (k === "stock0") ? "gone" : (MW_BACK_HEAD[k] ? k : "none"); };
   for (const k of order) {
     const g = back.filter((x) => kindOf(x) === k);
@@ -29608,8 +29646,12 @@ function mwShipFit(shipDays, name) {
     ? n.mw2 : "";
   return { ok: !days || need <= days, need, days, name: String(name || ""), next };
 }
+/* 8.220（カジの報告・12/13）同じ9件の「足りません」が取り込みのたびに届いていた。
+   知らせた品（SKU → 「必要な日数|ポリシー」）を控え、**新しく足りなくなった品・中身が変わった品があるときだけ**知らせる。
+   足りなくなくなった品は控えから外す（また足りなくなったら知らせる）。 */
+const MW_SHIP_WARNED_KEY = "mw.ship.warned";
 async function mwShipCheck(env, run) {
-  const res = { seen: 0, over: 0, rows: [], no_name: 0 };
+  const res = { seen: 0, over: 0, rows: [], no_name: 0, fresh: 0, same: 0 };
   const n = SHIP_NAMES || {};
   /* ポリシーの日数が1つも分からないときは何も言わない（誤報を出さない）。 */
   if (!(Number(n.mw_days) > 0) && !(Number(n.mw2_days) > 0)) return res;
@@ -29623,33 +29665,47 @@ async function mwShipCheck(env, run) {
       WHERE i.scope='ebay' AND COALESCE(i.ebay_item_id,'')<>''
         AND COALESCE(i.ebay_qty,0) >= 1
         AND i.ebay_sku LIKE 'W-%'
+        AND (s.ship_days IS NULL OR s.ship_days < 99)
       LIMIT 2000`).all();
+  /* 8.220 出荷日数 99（予約・入荷未定など）の品は、ポリシーではなく数量0で扱う（jobMwDrop）。ここでは見ない。 */
+  let warned = {};
+  try { warned = JSON.parse((await stateGet(env, MW_SHIP_WARNED_KEY)) || "{}") || {}; } catch (e) { warned = {}; }
+  const now = {}, fresh = [];
   for (const r of (q && q.results) || []) {
     res.seen++;
     if (!String(r.prof || "").trim()) { res.no_name++; continue; }
     const f = mwShipFit(r.ship_days, r.prof);
     if (f.ok) continue;
     res.over++;
-    if (res.rows.length < MW_SHIP_WARN_MAX)
-      res.rows.push({ asin: String(r.asin), title: String(r.mw_name || r.title || ""),
-                      item_id: String(r.item_id), sku: String(r.sku),
-                      prof: f.name, days: f.days, need: f.need,
-                      ship_days: Math.round(Number(r.ship_days) || 0),
-                      next: f.next });
+    const row = { asin: String(r.asin), title: String(r.mw_name || r.title || ""),
+                  item_id: String(r.item_id), sku: String(r.sku),
+                  prof: f.name, days: f.days, need: f.need,
+                  ship_days: Math.round(Number(r.ship_days) || 0),
+                  next: f.next };
+    const sig = f.need + "|" + shipNorm(f.name);
+    now[row.sku] = sig;
+    if (warned[row.sku] === sig) res.same++;
+    else fresh.push(row);
+    if (res.rows.length < MW_SHIP_WARN_MAX) res.rows.push(row);
   }
-  if (res.over) {
-    const t = ["🚚 無在庫の配送ポリシーが足りません（" + res.over + "件）",
+  res.fresh = fresh.length;
+  /* 控えは今足りない品だけにする（直った品は外す）。変わったときだけ書く。 */
+  if (JSON.stringify(now) !== JSON.stringify(warned)) {
+    try { await stateSet(env, MW_SHIP_WARNED_KEY, JSON.stringify(now)).run(); } catch (e) { run.notes.push("mw-ship-warned: " + String((e && e.message) || e)); }
+  }
+  if (res.over) run.notes.push("配送ポリシーが足りない無在庫 " + res.over + "件（新しく " + res.fresh + "件・見た " + res.seen + "件）");
+  if (fresh.length) {
+    const t = ["🚚 無在庫の配送ポリシーが足りません（新しく " + fresh.length + "件"
+        + (res.same ? ("・前に知らせた " + res.same + "件は続いています") : "") + "）",
       "MW の出荷日数が変わって、いまのポリシーのハンドリングを超えました。"
         + "eBay の発送期限に間に合わないので、ポリシーを切り替えてください。"];
-    for (const x of res.rows.slice(0, 10))
+    for (const x of fresh.slice(0, 10))
       t.push("・" + x.title.slice(0, 30) + "（" + x.sku + "）MW " + x.ship_days
         + "営業日＋" + MW_SHIP_ADD + "日＝" + x.need + "日 > " + x.prof
         + " の" + x.days + "日"
         + (x.next ? ("　→ " + x.next + " に切り替え") : "　→ 切り替え先がありません"));
-    if (res.over > 10) t.push("ほか " + (res.over - 10) + "件");
+    if (fresh.length > 10) t.push("ほか " + (fresh.length - 10) + "件");
     await notify(env, run, t.join("\n"));
-    run.notes.push("配送ポリシーが足りない無在庫 " + res.over + "件（見た "
-      + res.seen + "件）");
   }
   return res;
 }
@@ -32063,7 +32119,7 @@ export const __test = { picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf
                         epsMaxUrl, epsSize,
                         parseSku, parseLabel, warnOf, noteOf, judgeRow,
                         isShipRestock, shipKindOf, shipNamesLoad,
-                        mwShipCheck, mwShipFit, mwShipDaysOf, MW_SHIP_ADD,
+                        mwShipCheck, mwShipFit, mwShipDaysOf, MW_SHIP_ADD, MW_SHIP_WARNED_KEY, mwStockAfter, mwShip99, mwShipKindOf,
                         jobAmzDrop, amzDropWhy, amzDropSettings, AMZD_SQL,
                         amzDropSet, amzDropDel,
                         isDropship, isRestock, stateEvents, pbNoteFor, pbRisky, PB_SQL_RISKY,

@@ -60,6 +60,20 @@
     if (m) return +m[1];
     return null;                                         // 読めない
   }
+  /* 8.220（カジの報告・12/13）99 になる出荷日の文字の種類。99 は MW の文字ではなく「無在庫に使わない」印なので、
+     知らせと記録には、どの書き方だったか（予約・入荷未定・日付など）を添える。 */
+  function shipKind(t) {
+    var z = norm(t);
+    if (!z) return "空欄";
+    if (/予約/.test(z)) return "予約";
+    if (/入荷未定|未定/.test(z)) return "入荷未定";
+    if (/入荷/.test(z)) return "入荷待ち";
+    if (/発売/.test(z)) return "発売日";
+    if (/再販/.test(z)) return "再販";
+    if (/週|[月火水木金土日]曜|中旬|上旬|下旬|月末|ヶ月|か月|箇月|\d+\s*月/.test(z)) return "週・月の書き方";
+    if (/^\d{3,4}\s*出荷/.test(z) || /\d+\s*\/\s*\d+/.test(z) || /\d+\s*日\s*[（(]/.test(z)) return "日付";
+    return "読めない文字";
+  }
 
   /* MW の在庫CSV専用の読み方（6.88）。
      MW の書き出しは「1行＝1件・全部の欄を " で囲む」形だが、備考に**閉じていない
@@ -227,7 +241,7 @@
   }
 
   var API = {
-    norm: norm, shipDays: shipDays,
+    norm: norm, shipDays: shipDays, shipKind: shipKind,
     splitLine: splitLine, lines: lines, parse: parse,
     makerOf: makerOf, nameNoMaker: nameNoMaker,
     SJIS_LABELS: SJIS_LABELS, sjisOk: sjisOk, garbled: garbled, decode: decode
