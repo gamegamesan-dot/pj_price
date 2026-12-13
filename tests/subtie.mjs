@@ -31,6 +31,8 @@ console.log('=== ② 同点のときは JAN の小さい順（並べる前の順
   ok(jans(P.sortPick(mk(a),'premium',o))==='12,16,11','★★上のプランも同じ');
   ok(jans(P.sortPick(mk(a,true),'all',o))===jans(P.sortPick(mk(b,true),'all',o)),'★★全件も同じ');
   ok(jans(P.sortPick(mk(a,true),'light',o))==='12,16,11','★pj-sync のカードの形（{ x:{ jan } }）でも JAN で比べる');
+  const n1=[['16',1,0,5,null],['12',1,0,5,null]];
+  ok(jans(P.sortPick(mk(n1,true),'all_goods',o))==='16,12','★★全件：粗利が分からない品どうしは今までどおり並べる前の順（ジャンルの最低件数がこの順を使う）');
   const o2=P.pickOpt({ subSortNet:false });
   ok(jans(P.sortPick(mk(a),'light',o2))==='11,12,16','点数だけで並べる設定でも、同点は JAN の順');
 }

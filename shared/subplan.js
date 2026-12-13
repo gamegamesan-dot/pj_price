@@ -1286,7 +1286,7 @@
   /* 8.216 同点（並べる数がすべて同じ）のときは JAN の小さい順。
      今までは並べる前の順のまま（安定ソート）だったため、案（JAN 順の行から作る）と
      本番のカード（送った控えの順など）で同点の品の順が入れ替わることがあった。
-     同点でないときの並びは変わらない。 */
+     同点でないときの並びは変わらない。全件のチャンネルで粗利が分からない品どうしは今までどおり。 */
   function janOfCand(c) { return String((c && c.x) ? c.x.jan : (c || {}).jan || ""); }
   function janCmp(a, b) {
     var ja = janOfCand(a), jb = janOfCand(b);
@@ -1299,6 +1299,8 @@
         var ga = grossOfCand(a), gb = grossOfCand(b);
         if ((ga === null) !== (gb === null)) return ga === null ? 1 : -1;
         if (ga !== null && gb !== ga) return gb - ga;
+        /* 粗利が分からない品どうしは今までどおり（並べる前の順・8.148 のジャンルの最低件数がこの順を使う） */
+        if (ga === null) return num(b.score) - num(a.score);
         return (num(b.score) - num(a.score)) || janCmp(a, b);
       });
       /* 8.148 全件のチャンネル1本のときだけ、ジャンルの最低件数を先に取る。 */
