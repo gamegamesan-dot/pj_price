@@ -23,7 +23,7 @@ const OFF={
   B0MWOK0004:[ off(1000,{ SellerId:SELF }) ],
   B0PRE00005:[ off(5000,{ SellerId:SELF }) ],
 };
-let sent=[], asked=[];
+let sent=[], asked=[], dc=[];
 globalThis.fetch=async(u,i)=>{
   const url=String(u&&u.url?u.url:u), o=i||{};
   if(/o2\/token/.test(url))return new Response(JSON.stringify({ access_token:'t', expires_in:3600 }),{ status:200 });
@@ -41,7 +41,7 @@ globalThis.fetch=async(u,i)=>{
     sent.push({ call, body:String(o.body||'') });
     return new Response('<?xml version="1.0"?><X><Ack>Success</Ack></X>',{status:200});
   }
-  if(/discord/.test(url))return new Response(null,{status:204});
+  if(/discord/.test(url)){ dc.push(String(o.body||'')); return new Response(null,{status:204}); }
   return new Response('{}',{status:200});
 };
 const ST={ fx:150, fxc:2, fee:13.6, intlFee:1.35, autoAdRate:6, feeTax:10, fixed:0.40, pack:150, shipCharge:15, usTaxRate:8,
@@ -134,5 +134,49 @@ console.log('=== ③ 段取り D（日次）で適用 ===');
   ok(g&&g.why_kind==='amz'&&/Amazon の新品で買える/.test(g.why),'記録の理由は amz（MW で買えないが Amazon で買える）');
   const blocks=W.mwDropNotifyBlocks(d,true).map((b)=>b.join('\n')).join('\n');
   ok(/MW で買えないが Amazon の新品で買える/.test(blocks),'知らせに「MW で買えないが Amazon の新品で買える」の見出し');
+}
+
+console.log('=== ④ 「mw amz apply」：Amazon の値段をそろえてから段取り D を回し、結果を Discord に（カジの OK・12/13）===');
+{
+  const K={ up:'4900000000073', same:'4900000000080', held:'4900000000097' };
+  const KA={ up:'B0UP000007', same:'B0SAME0008', held:'B0HELD0009' };
+  OFF[KA.up]=[ off(4500,{ IsFulfilledByAmazon:true }) ]; OFF[KA.same]=[ off(3000,{ SellerId:SELF }) ]; OFF[KA.held]=[ off(3000,{ SellerId:SELF }) ];
+  const ids={ up:'960284459001', same:'960284459002', held:'960284459003' };
+  for(const k of Object.keys(K)){
+    await env.DB.prepare(`INSERT INTO items (asin,cond,scope,title,ebay_sku,ebay_item_id,ebay_qty,ebay_price,ebay_ship_profile,weight_g,dropship,updated_at)
+      VALUES (?1,'new','ebay',?2,?3,?4,0,?5,'W2000',150,1,'x')`).bind(KA[k],'Apply Game '+k+' (Nintendo Switch) Japan','W-'+K[k],ids[k],k==='up'?20:200).run();
+    await env.DB.prepare(`INSERT INTO mw_amz (jan,asin,name,price,low,price_at,checked_at) VALUES (?1,?2,?3,5000,4000,'2026-12-01T00:00:00Z','x')`).bind(K[k],KA[k],'テストのゲーム '+k).run();
+  }
+  await env.DB.prepare(`INSERT INTO auto_hold (item_id,note,at,created_at) VALUES (?1,'手で直した','x','x')`).bind(ids.held).run();
+  asked=[]; sent=[]; dc=[];
+  const t1=await W.mwAmzApplyTick(env,true);
+  ok(t1.phase==='drop'&&[KA.up,KA.same,KA.held].every((a)=>asked.indexOf(a)>=0),'★★1回目：MW で買えない品の Amazon の値段を取り直す（残りが無ければ次は段取り D）');
+  ok(sent.length===0&&dc.length===0,'取り直しの回は eBay に何も送らない・知らせない');
+  const k1=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k=?1`).bind(W.MW_AMZ_APPLY_KICK).first()).v);
+  ok(k1.phase==='drop','印は「段取り D」に進む');
+  const t2=await W.mwAmzApplyTick(env,false);
+  const q=(await env.DB.prepare(`SELECT ebay_sku AS sku, ebay_qty AS qty, ebay_price AS price, ebay_ship_profile AS prof FROM items`).all()).results;
+  const by={}; for(const x of q)by[x.sku.slice(2)]=x;
+  ok(t2.phase==='done'&&by[K.up].qty===1&&by[K.up].price>20,'★★★2回目：段取り D で Amazon 基準の売値に直して数量1');
+  ok(by[K.same].qty===1&&by[K.same].price===200,'★★今の売値で利益が出る品は売値そのままで数量1');
+  ok(by[K.held].qty===0,'★★★手で直した出品は戻さない');
+  ok(by[K.up].prof==='W2000'&&by[K.same].prof==='W2000','配送ポリシーは変えない');
+  ok(!(await env.DB.prepare(`SELECT v FROM sync_state WHERE k=?1`).bind(W.MW_AMZ_APPLY_KICK).first()),'終わったら印を消す');
+  const last=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k=?1`).bind(W.MW_AMZ_APPLY_LAST).first()).v);
+  ok(last.amz.length>=2&&last.amz.some((x)=>x.item_id===ids.up&&x.act==='restock')&&!last.amz.some((x)=>x.item_id===ids.held),'結果を控える（手で直した出品は入らない）');
+  const msg=dc.map((b)=>{ try { return JSON.parse(b).content||''; } catch(e){ return b; } }).join('\n');
+  ok(/Amazon 基準で数量1に戻しました/.test(msg)&&/数量1に戻した：\d+件（売値そのまま \d+件・売値を直して戻した \d+件）/.test(msg),'★★★Discord に戻した件数');
+  ok(new RegExp('ItemID '+ids.up+'　Apply Game up \\(Nintendo Switch\\) Japan　\\$20\\.00 → \\*\\*\\$\\d+\\.\\d\\d').test(msg),'★★★売値を直した品は ItemID・英題・新しい売値');
+  const t3=await W.mwAmzApplyTick(env,false);
+  ok(t3.skip==='no_kick','印が無ければ何もしない');
+  const bl=W.mwAmzApplyBlocks({ at:'2026-12-13T18:00:00Z', runs:3, failed:1, amz:[{ item_id:'1', title:'A', act:'restock', from:10, to:12.5 },{ item_id:'2', title:'B', act:'relist', from:30, to:30 }] });
+  ok(/売値そのまま 1件・売値を直して戻した 1件）・失敗 1件・段取り D を 3回/.test(bl.head.join('\n'))&&/\$10\.00 → \*\*\$12\.50\*\*/.test(bl.blocks.map((b)=>b.join('\n')).join('\n')),'知らせの形');
+  const MD=await import('../proxy-sync/mwamz-diag.mjs');
+  const D=await import('../proxy-sync/d1-diag.mjs');
+  const rp=MD.mwAmzApplyReport(null,{ done_at:'2026-12-13T19:00:00Z', runs:3, failed:0, amz:[{ item_id:'960284459001', title:'Secret Title', act:'restock', from:20, to:31.5 },{ item_id:'960284459002', title:'Other', act:'relist', from:30, to:30 }] }).join('\n');
+  ok(/数量1に戻した 2件（売値そのまま 1件・売値を直して戻した 1件）/.test(rp)&&/ItemID …9001　\$20\.00 → \$31\.50/.test(rp),'ログ：件数と、売値を直した品の ItemID 下4桁・売値');
+  ok(!/Secret Title|960284459001/.test(rp),'★★★ログに英題・ItemID の全桁を出さない');
+  ok(/段取り D を回し中/.test(MD.mwAmzApplyReport({ at:'x', phase:'drop', runs:1 },null).join('')),'進行中の表示');
+  ok(D.catFindKickSql('mw amz apply show','2026-12-13T00:00:00Z')===''&&/cat\.find\.kick','mw amz apply'/.test(D.catFindKickSql('mw amz apply','2026-12-13T00:00:00Z')),'「mw amz apply」は pj-sync に頼む・show は読むだけ');
 }
 T.done();

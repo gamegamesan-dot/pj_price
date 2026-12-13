@@ -25,7 +25,7 @@ import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ER
   catBooksReport, catBooksItems, bookIdsOf, bookItemsSql, BOOK_CAT_SQL, BOOK_MAP_SQL, BOOK_DIRECT_SQL, BOOK_STORE_SQL } from "./storecat-diag.mjs";
 import { ship99Report, janList, janSql, SHIP99_SQL, maskNums, itemFixReport, mwZeroReport } from "./mwship-diag.mjs";
 import { BRAND_CHECK_SQL, brandCheckReport } from "./brandcheck-diag.mjs";
-import { MW_ZERO_SQL, zeroIdList, zeroIdsSql, mwZeroWhyReport, mwAmzPlanReport } from "./mwamz-diag.mjs";
+import { MW_ZERO_SQL, zeroIdList, zeroIdsSql, mwZeroWhyReport, mwAmzPlanReport, mwAmzApplyReport } from "./mwamz-diag.mjs";
 import { COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeArg, competeKey, competeSeal, competeOpen, competeLines, competeMsgs } from "./compete-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
@@ -1124,6 +1124,8 @@ export function catFindKickSql(v, now) {
   if (/^\s*mw\s+zero\s+show\s*$/i.test(String(v || ""))) return "";
   /* 8.222「mw amz plan show」も読むだけ（「mw amz plan」は pj-sync に下見を頼む）。 */
   if (/^\s*mw\s+amz\s+plan\s+show\s*$/i.test(String(v || ""))) return "";
+  /* 8.222 の続き「mw amz apply show」も読むだけ（「mw amz apply」は pj-sync に適用を頼む）。 */
+  if (/^\s*mw\s+amz\s+apply\s+show\s*$/i.test(String(v || ""))) return "";
   /* 8.222「mw zero why [ItemID …]」も読むだけ。 */
   if (/^\s*mw\s+zero\s+why\b/i.test(String(v || ""))) return "";
   /* 8.221「brand check」も読むだけ。 */
@@ -1613,6 +1615,13 @@ async function main() {
       }
     }
     /* 8.222「mw amz plan」の下見の結果（数量1に戻る品の一覧）。 */
+    /* 8.222 の続き「mw amz apply」の進み具合（頼んだ回と show のときだけ）。 */
+    if (/^\s*mw\s+amz\s+apply\b/i.test(String(process.env.CAT_FIND || ""))) {
+      const ak = q("SELECT k, v FROM sync_state WHERE k IN ('mw.amz.apply.kick','mw.amz.apply.last')");
+      const by = {}; for (const r of (ak.ok ? ak.rows : []) || []) { try { by[r.k] = JSON.parse(String(r.v || "null")); } catch (e) {} }
+      console.log("\n--- 8.222 の続き Amazon 基準で数量1に戻す（mw amz apply）---");
+      for (const line of mwAmzApplyReport(by["mw.amz.apply.kick"] || null, by["mw.amz.apply.last"] || null)) console.log("  " + clean(line, 300));
+    }
     const apq = q("SELECT v FROM sync_state WHERE k='mw.amz.plan'");
     if (apq.ok && (apq.rows || []).length) {
       let v = null; try { v = JSON.parse(String(apq.rows[0].v || "null")); } catch (e) { v = null; }

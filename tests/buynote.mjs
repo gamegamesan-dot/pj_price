@@ -166,6 +166,15 @@ console.log('\n=== ③ Amazon が安い／MW の在庫0／CSV が古い ===');
   ok(/おすすめ：\*\*Amazon\*\*/.test(b)&&/MW の在庫が 0 です/.test(b)&&/在庫 0点/.test(b),
      '★★★MW の在庫が 0（欠品）なら注意を出し、Amazon をすすめる（MW のほうが安くても）');
   ok(/MW の在庫CSV が古いです/.test(a)&&/7時間前/.test(a),'★★★在庫CSV が6時間以上古いと注意');
+  ok(/仕入れ先：\*\*Amazon（出品者）\*\*　\[Amazon の商品ページ\]\(<https:\/\/www\.amazon\.co\.jp\/dp\/B0BAMZ0001>\)/.test(a),
+     '★★★8.222 の続き：Amazon から仕入れる品は「仕入れ先：Amazon（本体／FBA／出品者）」と商品ページを先頭に');
+  ok(/\*\*Amazon\*\*（出品者）　最安値/.test(b),'Amazon の行にもだれから買うかを出す');
+  for(const who of ['本体','FBA']){
+    const t=W.buyNoteText({ orderId:'03-1', jan:'4900000000011', qty:1, usd:50, name:'x', mw:{ cost:0 }, amz:{ asin:'B0BAMZ0009', low:3000, who, profit:900 }, warn:[] });
+    ok(t.includes('仕入れ先：**Amazon（'+who+'）**')&&t.includes('https://www.amazon.co.jp/dp/B0BAMZ0009'),'仕入れ先：Amazon（'+who+'）');
+  }
+  const tm=W.buyNoteText({ orderId:'03-2', jan:'4900000000011', qty:1, usd:50, name:'x', mw:{ cost:2000, stock:3, wholesale:1600, fee:176, profit:1500 }, amz:{ asin:'B0BAMZ0009', low:3000, who:'本体', profit:900 }, warn:[] });
+  ok(!/仕入れ先：/.test(tm),'MW から仕入れる品には出さない（今までどおり）');
   ok(hooks.every((h)=>h===HOOK_OPS),'★★送り先：運営専用があればそちら（会員向けではない）');
 }
 

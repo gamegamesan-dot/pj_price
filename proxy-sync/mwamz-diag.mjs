@@ -159,3 +159,18 @@ export function mwAmzPlanReport(v) {
   if (cur) out.push(cur);
   return { lines, discord: out };
 }
+
+/* 8.222 の続き「mw amz apply」の進み具合（ログ用：件数と ItemID の下4桁・売値だけ。英題は社内の Discord に worker が送る）。 */
+export function mwAmzApplyReport(kick, last) {
+  const lines = [];
+  if (kick) lines.push("進行中：" + (kick.phase === "fill" ? "Amazon の値段を取り直し中（" + (kick.fills || 0) + "回目まで）" : "段取り D を回し中（" + (kick.runs || 0) + "回目まで）")
+    + "・始めた " + String(kick.at || "").slice(0, 16));
+  if (last) {
+    const a = last.amz || [], rs = a.filter((x) => x.act === "restock");
+    lines.push("前回 " + String(last.done_at || "").slice(0, 16) + " 終了：数量1に戻した " + a.length + "件（売値そのまま " + (a.length - rs.length)
+      + "件・売値を直して戻した " + rs.length + "件）・失敗 " + (Number(last.failed) || 0) + "件・段取り D " + (Number(last.runs) || 0) + "回" + (last.err ? "・" + last.err : ""));
+    for (const x of rs) lines.push("  ItemID " + tail4(x.item_id) + "　$" + (Number(x.from) || 0).toFixed(2) + " → $" + (Number(x.to) || 0).toFixed(2));
+  }
+  if (!lines.length) lines.push("まだ頼まれていません");
+  return lines;
+}
