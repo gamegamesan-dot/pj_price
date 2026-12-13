@@ -8,7 +8,13 @@
    ・「mw ship99 JAN JAN …」… 指定の JAN（W-<JAN>）ごとに、出品中か・数量・MW の全部の行の出荷日の種類
    ・ログは JAN と ItemID の下4桁・数量・出荷日数・種類だけ。英題・出荷日の文字・社のコードは社内の Discord にだけ。 */
 /* エラーの文から長い数字（JAN・ItemID）を下4桁だけにする。 */
-export const maskNums = (t) => String(t || "").replace(/\d{5,}/g, (m) => "…" + m.slice(-4)).slice(0, 300);
+/* 8.220 の直し：Cloudflare の URL（アカウント・データベースの ID）は丸ごと伏せ、16進の長い ID・UUID も下4桁だけにする。 */
+export const maskNums = (t) => String(t || "")
+  .replace(/\(\/accounts\/[^)\s]*\)?/g, "(Cloudflare API)")
+  .replace(/\/accounts\/\S*/g, "Cloudflare API")
+  .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (m) => "…" + m.slice(-4))
+  .replace(/[0-9a-f]{8,}/gi, (m) => "…" + m.slice(-4))
+  .replace(/\d{5,}/g, (m) => "…" + m.slice(-4)).slice(0, 300);
 const tail4 = (s) => { const t = String(s || ""); return t.length > 4 ? ("…" + t.slice(-4)) : t; };
 import MWCSV from "../shared/mwcsv.js";
 /* 出荷日の文字の種類（99 になる理由）。読み方は shared/mwcsv.js の1か所だけ。 */

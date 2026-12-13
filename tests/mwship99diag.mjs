@@ -30,4 +30,7 @@ ok(/Dragon Game A/.test(dis)&&/予約受付中/.test(dis)&&/M200（代表）/.te
 ok(D.catFindKickSql('mw ship99','2026-12-13T00:00:00Z')===''&&D.catFindKickSql('mw ship99 4988601012218','x')==='','★★★pj-sync に印を置かない（読むだけ）');
 ok(/JAN …2218　ItemID …2218　数量 1　予約/.test(log)&&/JAN …5563　ItemID …5563　数量 1　空欄/.test(log),'★★品ごとに JAN と ItemID の下4桁・数量・種類');
 ok(M.maskNums('no such column near W-4988601012218 item 257000012218')==='no such column near W-…2218 item …2218','★★エラーの文の長い数字は下4桁だけ');
+{ const e=M.maskNums('"text": "A request to the Cloudflare API (/accounts/d6dd29a1220e1234567890abcdef4299/d1/database/b12c9007-181f-48a1-8ade-c5aa37ea6f45/query) failed." abcdef0123456789 b12c9007-181f-48a1-8ade-c5aa37ea6f45');
+  console.log('   '+e);
+  ok(!/d6dd29a1|b12c9007|accounts\/|database\/|abcdef0123/.test(e)&&/Cloudflare API/.test(e),'★★★エラーの文に Cloudflare のアカウント・データベースの ID を出さない'); }
 T.done();
