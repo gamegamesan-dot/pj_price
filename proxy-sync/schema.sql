@@ -1547,3 +1547,16 @@ CREATE TABLE IF NOT EXISTS store_cat (
   err      TEXT
 );
 CREATE INDEX IF NOT EXISTS store_cat_scan ON store_cat (scan);
+
+-- 8.222 MW で買えない W- の「Amazon 本体か、すぐ発送の出品者」の新品の最安値（migrate-0096）
+CREATE TABLE IF NOT EXISTS mw_amz_now (
+  jan   TEXT PRIMARY KEY,
+  asin  TEXT,
+  low   INTEGER,                 -- すぐ発送の新品の最安値（送料込み・0＝無い）
+  self  INTEGER,                 -- 最安が Amazon 本体
+  fba   INTEGER,                 -- 最安が FBA
+  n     INTEGER,                 -- すぐ発送の新品の数
+  any_low INTEGER,               -- 新品の最安値（どの出品者でも・参考）
+  at    TEXT                     -- 取った時刻
+);
+CREATE INDEX IF NOT EXISTS idx_mw_amz_now_at ON mw_amz_now(at);
