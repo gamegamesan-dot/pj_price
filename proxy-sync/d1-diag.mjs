@@ -26,6 +26,7 @@ import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ER
 import { ship99Report, janList, janSql, SHIP99_SQL, maskNums, itemFixReport, mwZeroReport } from "./mwship-diag.mjs";
 import { BRAND_CHECK_SQL, brandCheckReport } from "./brandcheck-diag.mjs";
 import { MW_ZERO_SQL, zeroIdList, zeroIdsSql, mwZeroWhyReport, mwAmzPlanReport } from "./mwamz-diag.mjs";
+import { COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeArg, competeKey, competeSeal, competeOpen, competeLines, competeMsgs } from "./compete-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1127,6 +1128,8 @@ export function catFindKickSql(v, now) {
   if (/^\s*mw\s+zero\s+why\b/i.test(String(v || ""))) return "";
   /* 8.221「brand check」も読むだけ。 */
   if (/^\s*brand\s+check\s*$/i.test(String(v || ""))) return "";
+  /* 8.223「compete dump／send」も読むだけ（D1 にも eBay にも書かない）。 */
+  if (/^\s*compete\s/i.test(String(v || ""))) return "";
   const qs = String(v || "").split("|").map((x) => x.replace(/[^A-Za-z0-9 .,&()\/+-]/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8);
   const t = String(now).replace(/[^0-9TZ:.\-]/g, "");
   return qs.length ? ("INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','" + qs.join("|").replace(/'/g, "''") + "','" + t + "') "
@@ -1629,6 +1632,34 @@ async function main() {
       const rep = mwZeroWhyReport(a0.ok ? (a0.rows || []) : [], ids, b0.ok ? (b0.rows || []) : [], Date.now());
       for (const line of rep.lines) console.log(clean(line, 400));
       console.log("  英題・値段つきを社内用の Discord に送りました：" + discordSend(rep.discord));
+    }
+    /* 8.223「compete dump <公開鍵>」「compete send <暗号文>」：よそのセラーとの突き合わせ（読むだけ）。
+       ログには件数と暗号文だけ。英題・値段は暗号文の中か、社内の Discord にだけ。 */
+    const cpa = competeArg(process.env.CAT_FIND);
+    if (cpa) {
+      console.log("\n--- 8.223 よそのセラーとの突き合わせ（compete " + cpa.op + "）---");
+      const key = competeKey(process.env.CLOUDFLARE_API_TOKEN || "");
+      if (!key) console.log("  鍵を作れませんでした（秘密の値が無い）");
+      else if (cpa.op === "dump") {
+        const it = q(COMPETE_ITEMS_SQL), mw = q(COMPETE_MW_SQL), az = q(COMPETE_AMZ_SQL), st = q(COMPETE_SET_SQL);
+        const bad = [["出品", it], ["MW", mw], ["Amazon", az], ["設定", st]].filter((x) => !x[1].ok);
+        if (bad.length) console.log("  読めなかった表があります：" + bad.map((x) => x[0] + " " + maskNums(x[1].err)).join("／"));
+        let box = "";
+        try {
+          box = competeSeal({ at: new Date().toISOString(), key: key.toString("base64"),
+            items: it.rows || [], mw: mw.rows || [], amz: az.rows || [], set: st.rows || [] }, cpa.arg);
+        } catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
+        console.log("  出品 " + (it.rows || []).length + "行・MW " + (mw.rows || []).length + "行・Amazon " + (az.rows || []).length + "行を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）");
+        if (box) for (const line of competeLines(box)) console.log(line);
+      } else {
+        let o = null;
+        try { o = competeOpen(cpa.arg, key); } catch (e) { o = null; }
+        if (!o) console.log("  開けませんでした（鍵がちがうか、暗号文が途中で切れています）");
+        else {
+          const ms = competeMsgs(o);
+          console.log("  社内用の Discord に送りました：" + discordSend(ms));
+        }
+      }
     }
     /* 8.221「brand check」：スマホで出品した品の Brand と日本語名の食い違い（読むだけ・直さない）。 */
     if (/^\s*brand\s+check\s*$/i.test(String(process.env.CAT_FIND || ""))) {

@@ -12774,3 +12774,12 @@ pj-sync。画面は変わらない（shared/mwcsv.js に shipKind を足した�
 pj-sync。画面は変わらない。
 
 追記（12/13）：点検「mw zero why」に、MW にある（MW で買える）のに数量0の品を1件ずつ足した（カジの依頼）。ログは ItemID・JAN の下4桁・MW の在庫と出荷日数・0にした理由の種類と日付・手で直した出品（auto_hold・自動で戻さない）・eBay で売れた日・予約品・Amazon の値段の古さだけ。英題・ItemID の全桁・記録の文は社内の Discord にだけ。mwamzplan.mjs +2。
+
+## 8.223 よそのセラーの販売済み一覧との突き合わせ（読むだけ・12/13・カジの依頼）
+
+- よそのセラーの販売済み一覧（CSV）と、こちらの出品（出品中・数量0・終了済み）・MW・Amazon を突き合わせるための読み出し。**D1 にも eBay にも書かない。**
+- 公開リポジトリなので、英題・商品名・値段を Actions のログに出せない。そのため中身は暗号化してやりとりする。
+  - cat_find「compete dump <公開鍵>」… 出品（items）・MW の一覧（mw_stock）・Amazon の値段（mw_amz）・売値の設定（ui.settings・fx.usdjpy）を、渡された公開鍵（RSA-OAEP-SHA256 で AES-256-GCM の鍵を包む）で暗号化してログに出す。ログに出るのは行数と暗号文だけ。中身は秘密の鍵を持つ人だけが読める。
+  - 暗号文の中には「送るときの鍵」も入れる。これは Actions の秘密の値から一方向（HMAC）に作るので、元の値は戻せない。
+  - cat_find「compete send <暗号文>」… 上の鍵で開いて、社内の Discord にだけ送る（60通まで・@everyone は鳴らさない）。開けないときは送らない。
+- テスト：tests/compete.mjs

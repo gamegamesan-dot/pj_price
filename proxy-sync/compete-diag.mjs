@@ -1,0 +1,74 @@
+/* 8.223（カジの依頼・12/13）よそのセラーの販売済み一覧との突き合わせ（読むだけ）。
+
+   公開リポジトリなので、Actions のログに英題・商品名・値段を出せない。そこで
+   cat_find「compete dump <公開鍵>」… こちらの出品（出品中・数量0・終了済み）・MW の一覧・
+     Amazon の値段・売値の設定を、渡された公開鍵（RSA-OAEP）で暗号化してログに出す。
+     中身は秘密の鍵を持つ人（頼んだ Claude の作業）しか読めない。ログに出るのは件数と暗号文だけ。
+   cat_find「compete send <暗号文>」… 社内の Discord に送る文を、上の回で一緒に渡した
+     鍵（Actions の秘密の値から決まった形で作る・値そのものは出さない）で開いて送る。
+   ・どちらも D1 にも eBay にも書かない（読むだけ）。 */
+import crypto from "node:crypto";
+import zlib from "node:zlib";
+
+export const COMPETE_ITEMS_SQL = "SELECT COALESCE(ebay_sku,'') AS sku, COALESCE(ebay_item_id,'') AS item_id,"
+  + " COALESCE(title,'') AS title, ebay_qty AS qty, COALESCE(ebay_price,0) AS price,"
+  + " COALESCE(ebay_seen_at,'') AS seen, COALESCE(mode,'') AS mode, COALESCE(asin,'') AS asin,"
+  + " COALESCE(cond,'') AS cond, COALESCE(scope,'') AS scope"
+  + " FROM items WHERE COALESCE(ebay_item_id,'')<>'' OR COALESCE(ebay_sku,'')<>'' LIMIT 30000";
+export const COMPETE_MW_SQL = "SELECT jan, sha, kishu, name, cond, wholesale, stock, ship_days, pick,"
+  + " gone_at, rel_ymd, release FROM mw_stock LIMIT 80000";
+export const COMPETE_AMZ_SQL = "SELECT jan, asin, name, price, basis, low, amz, fba_n, new_n, price_at"
+  + " FROM mw_amz LIMIT 80000";
+export const COMPETE_SET_SQL = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('ui.settings','fx.usdjpy')";
+
+/* 鍵の文字だけ通す（公開鍵は base64 の SPKI DER）。 */
+export function competeArg(v) {
+  const m = /^\s*compete\s+(dump|send)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
+  return m ? { op: m[1].toLowerCase(), arg: m[2] } : null;
+}
+/* 送るときの鍵。秘密の値から一方向に作る（元の値は戻せない）。 */
+export function competeKey(secret) {
+  if (!secret) return null;
+  return crypto.createHmac("sha256", String(secret)).update("pj-compete-v1").digest();
+}
+/* 公開鍵で暗号化（AES-256-GCM の鍵を RSA-OAEP-SHA256 で包む）。返すのは base64 の1本。 */
+export function competeSeal(obj, pubB64) {
+  const pub = crypto.createPublicKey({ key: Buffer.from(pubB64, "base64"), format: "der", type: "spki" });
+  const k = crypto.randomBytes(32), iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv("aes-256-gcm", k, iv);
+  const body = Buffer.concat([c.update(zlib.gzipSync(Buffer.from(JSON.stringify(obj), "utf8"))), c.final()]);
+  const wrap = crypto.publicEncrypt({ key: pub, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" }, k);
+  const len = Buffer.alloc(2); len.writeUInt16BE(wrap.length);
+  return Buffer.concat([len, wrap, iv, c.getAuthTag(), body]).toString("base64");
+}
+/* 秘密の鍵で開く（手元で使う・テスト用）。 */
+export function competeUnseal(b64, privPem) {
+  const b = Buffer.from(b64, "base64"), n = b.readUInt16BE(0);
+  const k = crypto.privateDecrypt({ key: privPem, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" }, b.subarray(2, 2 + n));
+  const iv = b.subarray(2 + n, 14 + n), tag = b.subarray(14 + n, 30 + n);
+  const d = crypto.createDecipheriv("aes-256-gcm", k, iv); d.setAuthTag(tag);
+  return JSON.parse(zlib.gunzipSync(Buffer.concat([d.update(b.subarray(30 + n)), d.final()])).toString("utf8"));
+}
+/* 共通鍵（competeKey）で包む／開く。 */
+export function competeBox(obj, key) {
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const body = Buffer.concat([c.update(zlib.gzipSync(Buffer.from(JSON.stringify(obj), "utf8"))), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), body]).toString("base64");
+}
+export function competeOpen(b64, key) {
+  const b = Buffer.from(String(b64 || "").replace(/-/g, "+").replace(/_/g, "/"), "base64");
+  const d = crypto.createDecipheriv("aes-256-gcm", key, b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28));
+  return JSON.parse(zlib.gunzipSync(Buffer.concat([d.update(b.subarray(28)), d.final()])).toString("utf8"));
+}
+/* 暗号文をログに出す形（1行 4000字・印つき）。 */
+export function competeLines(b64) {
+  const out = ["COMPETE-BEGIN " + b64.length];
+  for (let i = 0; i < b64.length; i += 4000) out.push("COMPETE " + b64.slice(i, i + 4000));
+  out.push("COMPETE-END");
+  return out;
+}
+/* Discord に送る文を取り出す（多すぎ・長すぎは切る）。 */
+export function competeMsgs(o) {
+  const ms = (o && Array.isArray(o.msgs)) ? o.msgs : [];
+  return ms.slice(0, 60).map((m) => String(m || "").replace(/@(everyone|here)/g, "＠$1").slice(0, 1990)).filter(Boolean);
+}
