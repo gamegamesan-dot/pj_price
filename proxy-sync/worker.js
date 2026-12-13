@@ -1199,6 +1199,29 @@ function pick(o, ...names) {
   }
   return undefined;
 }
+/* 8.222（カジの依頼）「Amazon 本体か、すぐ発送の出品者」の新品の最安値（送料込み）。
+   ShippingTime.availabilityType が NOW（無ければ NOW とみなす）で、Amazon 本体でなければ maximumHours が
+   AMZ_NOW_HOURS 以内のものだけ。予約（FUTURE_WITH_DATE など）・取り寄せは入れない。
+   返り：{ low（0＝無し）, self（最安が Amazon 本体）, fba（最安が FBA）, n（すぐ発送の新品の数）} */
+const AMZ_NOW_HOURS = 48;
+function amzNowOf(offers, cond) {
+  let best = null, n = 0;
+  for (const o of offers || []) {
+    const oc = condOf(subCondOf(o));
+    if (oc && cond && oc !== cond) continue;
+    const st = pick(o, "ShippingTime") || {};
+    const av = String(pick(st, "availabilityType", "AvailabilityType") || "NOW").toUpperCase();
+    if (av !== "NOW") continue;
+    const self = String(pick(o, "SellerId") || "") === AMZ_SELF_ID;
+    const mx = Number(pick(st, "maximumHours", "MaximumHours"));
+    if (!self && isFinite(mx) && mx > AMZ_NOW_HOURS) continue;
+    const v = Math.round(landed(o));
+    if (!(v > 0)) continue;
+    n++;
+    if (!best || v < best.v) best = { v, self, fba: pick(o, "IsFulfilledByAmazon") === true };
+  }
+  return best ? { low: best.v, self: best.self ? 1 : 0, fba: best.fba ? 1 : 0, n } : { low: 0, self: 0, fba: 0, n: 0 };
+}
 function amzSelf(p) {
   for (const o of (p && p.Offers) || []) {
     if (String(pick(o, "SellerId") || "") === AMZ_SELF_ID) return 1;
@@ -1291,7 +1314,10 @@ async function amazonLowest(env, run, keys, stat, maxCalls) {
       const lowN = vals.filter(function (v) { return v <= low + 0.01; }).length;
       const total = Math.max(vals.length,
         Number((p.Summary && p.Summary.TotalOfferCount) || 0));
+      const nw = amzNowOf(p.Offers || [], cond);
       out[asin + "|" + cond] = { low: low, lowN: lowN, total: total,
+                                 /* 8.222 Amazon 本体か、すぐ発送（在庫あり・48時間以内に発送）の出品者だけの最安値。 */
+                                 nowLow: nw.low, nowSelf: nw.self, nowFba: nw.fba, nowN: nw.n,
                                  /* 7.115：最安の本体と送料（根拠の内訳）。 */
                                  lowB: offers[0].b || 0, lowS: offers[0].s || 0,
                                  offers: offers.slice(0, 10),
@@ -14132,6 +14158,124 @@ async function directFixes(env) {
   try { log = JSON.parse((await stateGet(env, ITEM_FIX_LOG)) || "[]") || []; } catch (e) { log = []; }
   return { ok: true, rows: log };
 }
+/* ===== 8.222（カジの依頼・12/13）MW で買えない W- を、Amazon の新品で数量1のまま出す（下見・eBay は書き換えない）=====
+   cat_find「mw amz plan」… 出品中（ItemID あり）で数量0の W- のうち、MW で買えない品（MW に行が無い・欠品・在庫0・出荷日数 99）を、
+   いま Amazon の出品を取り直して（getItemOffersBatch・20件ずつ）、Amazon 本体か、すぐ発送の出品者の新品の最安値（amzNowOf）で計算する。
+   ・発売日が今日＋2日以降（MW の発売日・未定）の予約品は数量0のまま
+   ・Amazon が商品違いの疑い（8.101）の品・Amazon にすぐ発送の新品が無い品は数量0のまま
+   ・今の売値で下限利益を割らなければ今の売値で数量1（relist）、割るなら目標利益の売値に直して数量1（restock）。段取り D と同じ式
+   ・手で直した出品（holdSet）は印を付けるだけ
+   15分ごとの回で MW_AMZ_PLAN_STEP 件ずつ進め、結果は mw.amz.plan（ItemID・英題・今の売値・新しい売値・見込みの利益）。
+   eBay の出品・mw_amz の控えは変えない（読むだけ）。 */
+const MW_AMZ_PLAN_KICK = "mw.amz.plan.kick", MW_AMZ_PLAN = "mw.amz.plan", MW_AMZ_PLAN_STEP = 60, MW_AMZ_PRE_DAYS = 2;
+/* 1件の下見。r … items（ebay_qty・ebay_price・weight_g・prefix）、mw … MW の代表の行（無ければ null）、
+   az … mw_amz の行、nw … amzNowOf の結果、preCut … 今日＋2日（YYYY-MM-DD）。 */
+function mwAmzPlanRow(S, st, r, mw, az, nw, preCut) {
+  const o = { act: "", why: "", to: 0, profit: 0, cost: 0 };
+  const now = Number(r.ebay_price) || 0;
+  const rel = mw ? ((mw.rel_ymd !== undefined && mw.rel_ymd !== null) ? String(mw.rel_ymd) : mwRelYmd(mw.release, mw.note)) : "";
+  if (rel && mwRelIsPre(rel, preCut)) { o.why = "予約品（発売日 " + (rel === "TBD" ? "未定" : rel) + "）：数量0のまま"; o.kind = "pre"; return o; }
+  if (!az || !az.asin) { o.why = "Amazon の ASIN がありません：数量0のまま"; o.kind = "noasin"; return o; }
+  if (!nw || !(nw.low > 0)) { o.why = "Amazon に本体・すぐ発送の新品がありません：数量0のまま"; o.kind = "noamz"; return o; }
+  if (mw && mwMisOf({ mw_name: mw.name, amz_name: az.amz_name, list_price: mw.list_price, amz_price: az.amz_price,
+                      asin: az.asin, same_asin: az.same_asin, wholesale: mw.wholesale }, st && st.mwMisX).bad) {
+    o.why = "Amazon は商品違いの疑い：数量0のまま"; o.kind = "mis"; return o;
+  }
+  const cost = nw.low;
+  const w = Number(r.weight_g) || (Number(az.amz_g) > 0 ? Number(az.amz_g) : 0) || (skuCatOf(r.prefix) === "game" ? 150 : 400);
+  const p = PRICING.priceFor(S, cost, w, 0);
+  const m = PRICING.model(S, { cost: cost, weight: w, flat: 0 });
+  o.cost = cost; o.floor = p.floor; o.target = p.price;
+  if (now > 0 && now >= p.floor) { o.act = "relist"; o.to = now; o.why = "Amazon の新品で数量1（今の売値のまま）"; }
+  else { o.act = "restock"; o.to = p.price; o.why = "Amazon の新品で数量1（売値を直す）"; }
+  o.profit = Math.round(m.zoneProfit(o.to, m.basisZone).profit);
+  o.kind = o.act;
+  return o;
+}
+async function mwAmzPlanCands(env) {
+  const q = await env.DB.prepare(
+    `SELECT i.ebay_item_id AS item_id, i.ebay_sku AS sku, COALESCE(i.title,'') AS title, i.ebay_qty AS ebay_qty, i.ebay_price AS ebay_price,
+            i.weight_g AS weight_g, (SELECT k.prefix FROM skus k WHERE k.asin=i.asin AND k.cond=i.cond LIMIT 1) AS prefix
+       FROM items i
+      WHERE i.ebay_sku LIKE 'W-%' AND COALESCE(i.ebay_item_id,'')<>'' AND COALESCE(i.ebay_qty,0)<=0`).all();
+  return (q && q.results) || [];
+}
+async function mwAmzPlanTick(env, start) {
+  let k = null;
+  try { k = JSON.parse((await stateGet(env, MW_AMZ_PLAN_KICK)) || "null"); } catch (e) { k = null; }
+  if (start) k = { at: nowIso(), off: 0 };
+  if (!k) return { ok: true, skip: "no_kick" };
+  const run = newRun("mw-amz-plan");
+  let res = null;
+  try {
+    const ps = await pricingSettings(env, run);
+    const S = ps.S; S.mwShipFee = Number(ps.st.mwShipFee) || 176;
+    const preCut = mwPreCutOf({ mwPreDays: MW_AMZ_PRE_DAYS });
+    if (start) res = { at: k.at, done: false, pre_cut: preCut, n: { zero: 0, cand: 0, mw_ok: 0, seen: 0 }, kinds: {}, rows: [], skip: [] };
+    else { try { res = JSON.parse((await stateGet(env, MW_AMZ_PLAN)) || "null"); } catch (e) { res = null; } }
+    if (!res) res = { at: k.at, done: false, pre_cut: preCut, n: { zero: 0, cand: 0, mw_ok: 0, seen: 0 }, kinds: {}, rows: [], skip: [] };
+    const rows = await mwAmzPlanCands(env);
+    res.n.zero = rows.length;
+    const jans = [];
+    for (const r of rows) { const j = mwJanOfSku(r.sku); if (j && jans.indexOf(j) < 0) jans.push(j); }
+    const mwBy = {}, azBy = {};
+    const relCol = (await colOk(env, "mw_stock", "rel_ymd")) ? ", rel_ymd" : "";
+    const sameCol = (await mwSameOk(env)) ? ", (SELECT ms.asin FROM mw_same ms WHERE ms.jan = mw_amz.jan) AS same_asin" : "";
+    const step = d1Step(1);
+    for (let i = 0; i < jans.length; i += step) {
+      const part = jans.slice(i, i + step), marks = part.map(() => "?").join(",");
+      const a = await env.DB.prepare(`SELECT jan, name, wholesale, stock, ship_days, gone_at, list_price, release, note${relCol}
+           FROM mw_stock WHERE pick=1 AND sha <> '${MW_MANUAL_SHA}' AND jan IN (${marks})`).bind(...part).all();
+      for (const x of (a && a.results) || []) { const o = mwBy[x.jan]; if (!o || (o.gone_at && !x.gone_at) || ((!o.gone_at === !x.gone_at) && (Number(x.stock) || 0) > (Number(o.stock) || 0))) mwBy[x.jan] = x; }
+      const c = await env.DB.prepare(`SELECT jan, asin, size_g AS amz_g, name AS amz_name, price AS amz_price${sameCol}
+           FROM mw_amz WHERE jan IN (${marks})`).bind(...part).all();
+      for (const x of (c && c.results) || []) azBy[x.jan] = x;
+    }
+    /* MW で買えない品だけ（MW で買える品は今までの決まり＝段取り D）。 */
+    const cands = [];
+    let mwOk = 0;
+    for (const r of rows) {
+      const j = mwJanOfSku(r.sku); if (!j) continue;
+      const mw = mwBy[j] || null;
+      const mwNg = !mw ? "MW に行が無い" : (mw.gone_at ? "MW で欠品" : (!(Number(mw.stock) > 0) ? "MW の在庫0" : (mwShip99(mw) ? "MW の出荷日数 99" : "")));
+      if (!mwNg) { mwOk++; continue; }
+      cands.push({ r, j, mw, mwNg });
+    }
+    cands.sort((a, b) => String(a.r.item_id).localeCompare(String(b.r.item_id)));
+    res.n.cand = cands.length; res.n.mw_ok = mwOk;
+    const held = await holdSet(env);
+    const part = cands.slice(k.off, k.off + MW_AMZ_PLAN_STEP);
+    const keys = part.filter((c) => azBy[c.j] && azBy[c.j].asin).map((c) => ({ asin: String(azBy[c.j].asin), cond: "new" }));
+    const g = keys.length ? await amazonLowest(env, run, keys, {}, Math.ceil(keys.length / PRICING_BATCH)) : {};
+    for (const c of part) {
+      const az = azBy[c.j] || null;
+      const z = az && az.asin ? (g[String(az.asin) + "|new"] || null) : null;
+      const nw = z ? { low: Number(z.nowLow) || 0, self: z.nowSelf, fba: z.nowFba, n: z.nowN, any: Number(z.low) || 0 } : { low: 0, any: 0 };
+      const pl = mwAmzPlanRow(S, ps.st, c.r, c.mw, az, nw, preCut);
+      res.kinds[pl.kind] = (res.kinds[pl.kind] || 0) + 1;
+      const x = { item_id: String(c.r.item_id), jan: c.j, title: String(c.r.title || "").slice(0, 80), mw: c.mwNg,
+                  now: Number(c.r.ebay_price) || 0, act: pl.act, why: pl.why };
+      if (pl.act) Object.assign(x, { to: pl.to, profit: pl.profit, cost: pl.cost, floor: pl.floor, self: nw.self ? 1 : 0, fba: nw.fba ? 1 : 0,
+                                     hold: held[String(c.r.item_id)] ? 1 : 0 });
+      else if (nw.any > 0) x.any = nw.any;            // すぐ発送でない新品の最安値（参考）
+      (pl.act ? res.rows : res.skip).push(x);
+      res.n.seen++;
+    }
+    k.off += part.length;
+    res.done = k.off >= cands.length;
+    res.upd = nowIso();
+    res.rows = res.rows.slice(0, 400); res.skip = res.skip.slice(0, 400);
+    await stateSet(env, MW_AMZ_PLAN, JSON.stringify(res)).run();
+    if (res.done) await stateSet(env, MW_AMZ_PLAN_KICK, "").run();
+    else await stateSet(env, MW_AMZ_PLAN_KICK, JSON.stringify(k)).run();
+    return { ok: true, done: res.done, seen: res.n.seen };
+  } catch (e) {
+    run.notes.push("mw-amz-plan: " + String((e && e.message) || e).slice(0, 160));
+    return { ok: false, err: String((e && e.message) || e).slice(0, 160) };
+  } finally {
+    try { await saveRun(env, run); } catch (e) {}
+  }
+}
 async function regionFix(env, dry) {
   const out = { at: nowIso(), dry: !!dry, ok: false, n: { all: 0, done: 0, plan: 0, ok: 0, fail: 0 }, rows: [] };
   const run = newRun("region-fix");
@@ -20469,6 +20613,12 @@ async function jobCatFindKick(env) {
                   ship99: ((z && z.ship99) || []).map((x) => ({ jan: x.jan, item_id: x.item_id, title: x.title })) };
       try { await stateSet(env, MW_ZERO_LAST, JSON.stringify(r)).run(); } catch (e) {}
       out.rows.push({ q: "mw zero", ok: r.ok, err: r.err || r.guard });
+      continue;
+    }
+    /* 8.222「mw amz plan」：MW で買えない数量0の W- を Amazon の新品で数量1にする下見（読むだけ・15分ごとに60件ずつ）。 */
+    if (/^mw\s+amz\s+plan$/i.test(q)) {
+      const r = await mwAmzPlanTick(env, true);
+      out.rows.push({ q: "mw amz plan", ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
       continue;
     }
     /* 8.221「item fix <ItemID> brand <Brand> [title <英題>]」／「item look <ItemID>」。結果は item.fix.last。 */
@@ -31877,6 +32027,8 @@ export default {
         try { await jobCatFindKick(env); } catch (e) { /* 止めない */ }
         /* 8.212 Actions の「pics look／pics fix N」を少しずつ進める（無ければ何もしない）。 */
         try { await jobPicsKickTick(env); } catch (e) { /* 止めない */ }
+        /* 8.222 Actions の「mw amz plan」を少しずつ進める（無ければ何もしない・読むだけ）。 */
+        try { await mwAmzPlanTick(env, false); } catch (e) { /* 止めない */ }
         /* 8.214 Actions の「store look／store fix N」を少しずつ進める（写真の入れ替えのあとに順番に・同じ出品に同時に書かない）。 */
         try { await jobStoreKickTick(env); } catch (e) { /* 止めない */ }
         /* 8.212 出してから3日以内の新しい出品の写真の紐づけ（ExternalPictureURL）を見て、残っていれば eBay 保管に入れ替える。 */
@@ -32041,7 +32193,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { MW_ZERO_LAST, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { MW_ZERO_LAST, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

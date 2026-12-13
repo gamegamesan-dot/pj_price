@@ -25,6 +25,7 @@ import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ER
   catBooksReport, catBooksItems, bookIdsOf, bookItemsSql, BOOK_CAT_SQL, BOOK_MAP_SQL, BOOK_DIRECT_SQL, BOOK_STORE_SQL } from "./storecat-diag.mjs";
 import { ship99Report, janList, janSql, SHIP99_SQL, maskNums, itemFixReport, mwZeroReport } from "./mwship-diag.mjs";
 import { BRAND_CHECK_SQL, brandCheckReport } from "./brandcheck-diag.mjs";
+import { MW_ZERO_SQL, zeroIdList, zeroIdsSql, mwZeroWhyReport, mwAmzPlanReport } from "./mwamz-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1120,6 +1121,10 @@ export function catFindKickSql(v, now) {
   if (/^\s*mw\s+ship99\b/i.test(String(v || ""))) return "";
   /* 8.220 の続き「mw zero show」は読むだけ（前の mw zero の結果を Discord に送り直す）。 */
   if (/^\s*mw\s+zero\s+show\s*$/i.test(String(v || ""))) return "";
+  /* 8.222「mw amz plan show」も読むだけ（「mw amz plan」は pj-sync に下見を頼む）。 */
+  if (/^\s*mw\s+amz\s+plan\s+show\s*$/i.test(String(v || ""))) return "";
+  /* 8.222「mw zero why [ItemID …]」も読むだけ。 */
+  if (/^\s*mw\s+zero\s+why\b/i.test(String(v || ""))) return "";
   /* 8.221「brand check」も読むだけ。 */
   if (/^\s*brand\s+check\s*$/i.test(String(v || ""))) return "";
   const qs = String(v || "").split("|").map((x) => x.replace(/[^A-Za-z0-9 .,&()\/+-]/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8);
@@ -1603,6 +1608,27 @@ async function main() {
         for (const line of it.lines) console.log(clean(line, 300));
         if (/^\s*mw\s+zero\b/i.test(String(process.env.CAT_FIND || ""))) console.log("  英題つきを社内用の Discord に送りました：" + discordSend(it.discord));
       }
+    }
+    /* 8.222「mw amz plan」の下見の結果（数量1に戻る品の一覧）。 */
+    const apq = q("SELECT v FROM sync_state WHERE k='mw.amz.plan'");
+    if (apq.ok && (apq.rows || []).length) {
+      let v = null; try { v = JSON.parse(String(apq.rows[0].v || "null")); } catch (e) { v = null; }
+      if (v) {
+        const it = mwAmzPlanReport(v);
+        console.log("\n--- 8.222 MW で買えない数量0の品を Amazon の新品で数量1にする下見（mw amz plan）---");
+        for (const line of it.lines) console.log(clean(line, 300));
+        if (/^\s*mw\s+amz\s+plan\b/i.test(String(process.env.CAT_FIND || ""))) console.log("  英題つきを社内用の Discord に送りました：" + discordSend(it.discord));
+      }
+    }
+    /* 8.222「mw zero why [ItemID …]」：数量0の W- の出品の、いまの状態と0にした理由（読むだけ）。 */
+    const zwm = /^\s*mw\s+zero\s+why\b(.*)$/i.exec(String(process.env.CAT_FIND || ""));
+    if (zwm) {
+      const ids = zeroIdList(zwm[1]), a0 = q(MW_ZERO_SQL), sq = zeroIdsSql(ids), b0 = sq ? q(sq) : { ok: true, rows: [] };
+      console.log("\n--- 8.222 MW 無在庫の数量0（mw zero why）---");
+      if (!a0.ok || !b0.ok) console.log("  読めなかった表があります：" + [a0.ok ? "" : ("数量0 " + maskNums(a0.err)), b0.ok ? "" : ("指定 " + maskNums(b0.err))].filter(Boolean).join("／"));
+      const rep = mwZeroWhyReport(a0.ok ? (a0.rows || []) : [], ids, b0.ok ? (b0.rows || []) : [], Date.now());
+      for (const line of rep.lines) console.log(clean(line, 400));
+      console.log("  英題・値段つきを社内用の Discord に送りました：" + discordSend(rep.discord));
     }
     /* 8.221「brand check」：スマホで出品した品の Brand と日本語名の食い違い（読むだけ・直さない）。 */
     if (/^\s*brand\s+check\s*$/i.test(String(process.env.CAT_FIND || ""))) {
