@@ -12068,6 +12068,15 @@ function dpConfirmPrice(o,v){
      出品の途中で通信が切れた品は、その下書きの番号を行に控え、次にまとめて出品するときは同じ下書きで送り直す（eBay が同じ UUID の2回目を断り、前の ItemID を返す）
    ・できなかった品は待ちに残し、理由を行に出す */
 var dpQ={ busy:false, ask:false, st:{}, note:'', chk:'', doneN:10 };
+/* 8.218（カジの依頼・12/13）出品待ちの表示は、待ちに入れた日時（dpQueuedAt）が新しい順（最新の品が一番上）。
+   表示だけ。まとめて出品する順（dpQueueRows のまま＝入れた順）は変えない。日時の無い前の版の行は下に、元の順のまま。 */
+function dpQueueView(list){
+  return (list||[]).map(function(r,i){ return { r:r, i:i, at:String(r.dpQueuedAt||'') }; })
+    .sort(function(a,b){
+      if(!!a.at!==!!b.at)return a.at?-1:1;
+      return (b.at>a.at?1:(b.at<a.at?-1:0))||(a.i-b.i);
+    }).map(function(x){ return x.r; });
+}
 function dpQueueRows(){
   return csvList.filter(function(r){ return r&&r.src==='direct'&&r.dpQueued&&!String(r.itemId||'').trim(); });
 }
@@ -12412,7 +12421,7 @@ function dpQueueRender(){
   dpOffDoneRender();
   if(!list.length&&!dpQ.note){ el.innerHTML='<div class="note2" style="margin:2px 0">出品待ちはありません。1品ごとに「出品待ちに入れる」で入れて、あとでまとめて出品します。</div>'; return; }
   var auc=list.filter(function(r){ return r.dpFmt==='auction'; }).length;
-  var h=list.map(function(r){ return dpCardHtml(r,'q'); }).join('');
+  var h=dpQueueView(list).map(function(r){ return dpCardHtml(r,'q'); }).join('');
   if(list.length){
     if(dpQ.ask&&!dpQ.busy){
       h+='<div style="border:2px solid var(--good);border-radius:6px;padding:8px;margin-top:8px">'
@@ -40309,7 +40318,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v468';   // sw.js の const V と必ず同じ値にする
+var APP_V='v469';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
