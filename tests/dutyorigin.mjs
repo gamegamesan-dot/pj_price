@@ -96,6 +96,13 @@ ok(last.rows.every((x)=>x.rec<x.old&&x.now===99.99),'★新しい推奨売値＜
 const txt=posts.join('\n');
 ok(posts.length>=1&&/300000000001/.test(txt)&&/Game JP/.test(txt)&&/\$99\.99/.test(txt),'★★社内の Discord に ItemID・英題・今の売値・新しい推奨売値');
 ok(calls.every((c)=>c==='GetSellerList'),'★★★eBay には読むだけ（売値は変えない）');
+{
+  const { dutyLookText }=await import('../proxy-sync/d1-diag.mjs');
+  const lv=(await env.DB.prepare(`SELECT v FROM sync_state WHERE k=?1`).bind(W.DUTY_LOOK_LAST).first()).v;
+  const dt=dutyLookText('',lv).join('\n');
+  console.log('   '+dt);
+  ok(/下がる品 2件/.test(dt)&&!/3000000000|Game JP|99\.99/.test(dt),'★★Actions のログには件数だけ（ItemID・英題・売値は出さない）');
+}
 
 console.log('\n=== ④ 発送記録の実際の関税と見込みの突き合わせ ===');
 const dj=W.dutyRealJudge(PR.usDutyEst(S,16036,'JP'),2800);

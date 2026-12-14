@@ -1326,6 +1326,23 @@ export function preDiscordMsgs(o) {
   return msgs;
 }
 export const Q_CAT_FIND = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('cat.find.kick','cat.find.last')";
+/* 8.225「duty look」の結果は件数だけ（品名・ItemID・売値は Actions のログに出さない。一覧は社内の Discord）。 */
+export const Q_DUTY_LOOK = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('duty.look.kick','duty.look.last')";
+export function dutyLookText(kick, last) {
+  const out = [];
+  if (kick) {
+    let k = {}; try { k = JSON.parse(String(kick || "{}")) || {}; } catch (e) { k = {}; }
+    out.push("読んでいるところ：" + (Number(k.page) || 1) + "ページ目" + (k.pages ? "／" + (Number(k.pages) || 0) + "ページ" : "")
+      + (k.err ? "　止まった理由：" + clean(k.err, 120) : ""));
+  }
+  if (!last) { out.push("（まだ一覧を作っていません）"); return out; }
+  let o = {}; try { o = JSON.parse(String(last || "{}")) || {}; } catch (e) { out.push("（読めませんでした）"); return out; }
+  const n = (x) => Number(x) || 0;
+  out.push("作った時刻 " + clean(o.at, 30) + "　出ている品 " + n(o.n) + "件：Japan " + n(o.jp) + "・China " + n(o.cn) + "・ほかの国 " + n(o.other)
+    + "・原産国なし " + n(o.none) + "　→ 推奨売値が下がる品 " + n(o.down) + "件（変わらない " + n(o.same) + "件・関税の高い種類 " + n(o.rule)
+    + "件・手で直した出品 " + n(o.held) + "件は除く）" + (o.on ? "" : "　※⚙ 原産国で分ける は切"));
+  return out;
+}
 export function catFindText(v) {
   let o = {};
   try { o = JSON.parse(String(v || "{}")) || {}; } catch (e) { return ["（読めませんでした）"]; }
@@ -1509,6 +1526,12 @@ async function main() {
       if (wait) console.log("（前に頼んだぶんを、まだ調べていません：" + clean(wait.updated_at, 30) + "）");
       if (!last) console.log("（まだ調べていません）");
       else for (const line of catFindText(last.v)) console.log(line);
+    }
+    const dl = q(Q_DUTY_LOOK);
+    if (dl.ok && (dl.rows || []).length) {
+      console.log("\n--- 8.225 関税を原産国で分けたときの推奨売値（duty look・件数だけ）---");
+      const dk = (dl.rows || []).filter((r) => r.k === "duty.look.kick")[0], dz = (dl.rows || []).filter((r) => r.k === "duty.look.last")[0];
+      for (const line of dutyLookText(dk ? dk.v : "", dz ? dz.v : "")) console.log(line);
     }
     /* 8.197 日本版でない W- の Region Code（region look／region fix の結果）。 */
     const rgq = q(Q_REGION);
