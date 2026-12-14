@@ -191,13 +191,14 @@ let calc=await p.evaluate(()=>{
            profit:rec.profit, target:rec.target,
            costF:mwCost(f), wF:mwWeight(f), priceF:recF.price,
            /* 同じ仕入値を出品CSVの式に入れたときと一致するか */
-           same:csvPriceFor(mwCost(r),150).price };
+           /* 8.225 ゲームソフトは原産国 Japan（関税 0%）で出品CSV と同じ計算 */
+           same:csvPriceFor(mwCost(r),150,0,mwOriginOf(r)).price, jp:mwOriginOf(r) };
 });
 console.log('   '+JSON.stringify(calc));
 ok(calc.cost===Math.round(2888*1.1)+176,'★★仕入値＝卸値×1.1＋¥176');
 ok(calc.w===150&&calc.wF===400,'★★重量はゲーム150g・ホビー400g（⚙設定）');
 ok(calc.price>0&&calc.floor>0&&calc.price>=calc.floor,'★推奨売値と最低売値が出る');
-ok(calc.price===calc.same,
+ok(calc.price===calc.same&&calc.jp==='JP',
    '★★出品CSV・販売連携と同じ式（shared/pricing.js）で1円もずれない');
 ok(Math.abs(calc.target-(1000+calc.cost*0.3))<0.01,
    '★★下限利益＝下限利益＋仕入値×連動率');

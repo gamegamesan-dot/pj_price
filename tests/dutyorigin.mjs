@@ -127,4 +127,14 @@ ok(g&&g.n===2&&g.by['4902370554410']===80,'★★pj-sync が mw.prio を読む')
 ok((await W.mwPrioGet(env,Date.parse('2026-12-29T00:00:00.000Z')))===null,'★★期限を過ぎたら使わない（古い相手の売値で出さない）');
 ok(MW_PRIO_KEY===W.MW_PRIO_KEY,'D1 の鍵の名前はそろえる');
 
+console.log('\n=== ⑥ 古い画面には出品用の写真を渡さない（8.226）===');
+{
+  const J='4902370550467';
+  await env.DB.prepare(`INSERT INTO mw_img (jan,pos,mw_id,src,url,w,h,long_px,bytes,ct,ok,err,at) VALUES (?1,0,'1','s','https://img/1.jpg',600,600,600,1,'image/jpeg',1,'','x')`).bind(J).run();
+  const u=(q)=>new URL('https://x/mw/img?jan='+J+q);
+  const o=await W.mwImgGet(env,u('')), o2=await W.mwImgGet(env,u('&app=473')), n=await W.mwImgGet(env,u('&app='+W.MW_IMG_APP_MIN));
+  ok(o.error==='old_app'&&o.rows.length===0&&o2.error==='old_app','★★★版の印が無い・古い版（直しの前）の画面には写真を渡さない（出品リストに入らない）');
+  ok(n.ok&&n.rows.length===1&&W.MW_IMG_APP_MIN===474,'★★新しい版（v474）なら今までどおり');
+}
+
 T.done();

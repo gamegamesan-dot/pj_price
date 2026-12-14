@@ -205,7 +205,7 @@ r=await put('/mw/img',{ jan:'4902370550467', saved:[
   { pos:1, url:'http://evil.example.com/x.jpg' }] });
 ok(r.body.ok===true&&r.body.n===1,'★★pj-img の形のURLだけ控える');
 let g=(await asJson(await worker.fetch(
-  get('/mw/img?jan=4902370550467'),env))).body;
+  get('/mw/img?jan=4902370550467&app=474'),env))).body;
 ok(g.ok===true&&g.rows[0].url&&/\/i\/20261026\//.test(g.rows[0].url),
    '★★控えた公開URLを返す（二度は取りに行かない）');
 ok(g.rows.length===12,'★控えは12枚ぶん');

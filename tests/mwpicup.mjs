@@ -83,21 +83,21 @@ console.log('=== ④ 拡大して上げた控え・GET で印を返す・取り�
   await call('/mw/img',{ jan:J, ids:['1001','1002','1003','1004'] });
   const s=await call('/mw/img',{ jan:J, saved:[{ pos:0, url:url(0) },{ pos:1, url:url(1), up:1, w:1000, h:1000 },{ pos:3, url:url(3), up:1, w:1000, h:667 }] });
   ok(s.ok&&s.n===3&&s.up_n===2,'控えた 3枚（拡大 2枚）');
-  const g=await call('/mw/img?jan='+J);
+  const g=await call('/mw/img?jan='+J+'&app=474');
   const by={}; g.rows.forEach((x)=>{ by[x.pos]=x; });
   console.log('   '+JSON.stringify(g.rows.map((x)=>[x.pos,x.ok,x.up,x.up_from,x.w,x.h,x.long_px])));
   ok(by[1].up===1&&by[1].up_from===400&&by[1].w===1000&&by[1].long_px===1000&&by[1].url===url(1),'★★拡大した写真は up=1・元の長辺（400）・上げた大きさ（1000px）を控える');
   ok(by[0].up===0&&by[0].long_px===800,'拡大していない写真はそのまま');
   ok(by[3].up===1&&by[3].up_from===300&&by[3].h===667,'もう1枚も控える');
   const bad=await call('/mw/img',{ jan:J, saved:[{ pos:2, url:url(2), up:1, w:1000, h:1000 }] });
-  const g2=await call('/mw/img?jan='+J);
+  const g2=await call('/mw/img?jan='+J+'&app=474');
   ok(g2.rows.filter((x)=>x.pos===2)[0].up===0,'使えない写真（300px 未満）には拡大の印を付けない');
   await call('/mw/img',{ jan:J, ids:['1001','1001'] });
-  const g3=await call('/mw/img?jan='+J);
+  const g3=await call('/mw/img?jan='+J+'&app=474');
   ok(g3.rows.filter((x)=>x.pos===1)[0].up===0,'取り直したら拡大の印を消す');
   await setCfg({});
   await call('/mw/img',{ jan:J, ids:['1002'] });
-  const g4=await call('/mw/img?jan='+J);
+  const g4=await call('/mw/img?jan='+J+'&app=474');
   ok(g4.rows.filter((x)=>x.pos===0)[0].up===0&&!g4.rows.filter((x)=>x.pos===0)[0].ok,'⚙を切にして取り直すと、今までどおり使わない');
 }
 

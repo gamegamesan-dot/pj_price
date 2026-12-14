@@ -9932,11 +9932,12 @@ function csvPriceFor(cost,weight,flat,origin){
 /* 8.225 関税を原産国で分ける（⚙ dutyOrigin・既定は入）。Japan の品だけ米国あての関税 0%・Zonos の手数料 ¥799。 */
 function csvDutyOriginOn(){ var el=$('dutyOrigin'); return !el||String(el.value||'on')!=='off'; }
 function csvOriginS(S,origin){ return (origin==='JP'&&csvDutyOriginOn())?PJP.forOrigin(S,'JP'):S; }
-/* 出品リストの行の原産国。ゲームソフト（139973）は CSV でも Country of Origin を Japan にしている。 */
+/* 出品リストの行の原産国。ゲームソフト（139973）は CSV でも Country of Origin を Japan にしている
+   （8.226 パッケージが別の国の表記と分かっていて手で選んだ品は、その国）。 */
 function csvOriginOf(r){
   if(!r)return '';
   var cat=String(r.cat||'');
-  if(cat==='139973')return 'JP';
+  if(cat==='139973')return PJP.originCode(csvGameOrigin(r))||'JP';
   return PJP.originOf(((r.specs||{}).origin)||'',cat);
 }
 /* MW の行（出品前の候補）の原産国。出品リストに入れたときのカテゴリ（mwCatOf）がゲームソフト（139973）なら Japan
@@ -15554,7 +15555,8 @@ var CSV_ORIGINS=['China','Japan','Vietnam'];
    まだ選んでいない行（既定値のまま）は「原産国：既定値」と出し、
    黄色いバッジと同じ色にして目立たせる（バッジ自体も今までどおり出る）。 */
 function csvOriginSelect(r){
-  if(r.cat==='139973')return '';
+  /* 8.226 ゲームソフトは既定で Japan。パッケージが別の国の表記と分かっている品だけ、ここで国を選ぶ。 */
+  if(r.cat==='139973')return csvGameOriginSelect(r);
   var sp=r.specs||{}, cur=String(sp.origin||'').trim();
   /* 8.70 メーカーの表から入れた値も「まだ人が選んでいない」扱いにして、
      「原産国：メーカーの既定（Japan）」と出す。 */
@@ -15574,6 +15576,23 @@ function csvOriginSelect(r){
   return '<select data-origsel="'+r.id+'" style="flex:0 0 auto;max-width:100%;padding:5px;'
     +'font-size:12px;border:1px solid '+(def?'#8a6d00':'var(--line)')+';border-radius:2px;'
     +'background:'+(def?'#fff6d6':'#fcfbf8')+(def?';color:#8a6d00':'')+'">'+h+'</select>';
+}
+/* 8.226 ゲームソフトの Country of Origin：既定 Japan。手で選んだ国（パッケージが別の国の表記と分かっている品）があればその国。 */
+function csvGameOrigin(r){
+  var sp=(r&&r.specs)||{}, v=String(sp.origin||'').trim();
+  return (sp.originManual&&v)?v:'Japan';
+}
+function csvGameOriginSelect(r){
+  var sp=r.specs||{}, man=!!sp.originManual&&!!String(sp.origin||'').trim(), cur=csvGameOrigin(r);
+  var h='<option value=""'+(man?'':' selected')+'>原産国：Japan（ゲームソフトの既定）</option>';
+  CSV_ORIGINS.forEach(function(v){
+    if(v==='Japan')return;
+    h+='<option value="'+esc(v)+'"'+((man&&cur===v)?' selected':'')+'>原産国：'+esc(v)+'</option>';
+  });
+  var other=(man&&CSV_ORIGINS.indexOf(cur)<0);
+  h+='<option value="*"'+(other?' selected':'')+'>原産国：'+(other?esc(cur):'その他')+'…</option>';
+  return '<select data-origsel="'+r.id+'" title="パッケージが別の国の表記と分かっている品だけ選びます" style="flex:0 0 auto;max-width:100%;padding:5px;'
+    +'font-size:12px;border:1px solid var(--line);border-radius:2px;background:#fcfbf8">'+h+'</select>';
 }
 // テキストエリアの高さを中身に合わせる（最低の高さは min-height が決める）
 function csvTaFit(el){
@@ -16859,6 +16878,8 @@ $('csvList').addEventListener('change',function(e){
     // 手で確定した印。以後どの処理でも上書きしない（英題の再生成でも残る）
     sp.origin=ov; sp.originDefault=false; sp.originManual=true;
     sp.originGenre=false; sp.originMaker=false;
+    /* 8.225 原産国で米国あての関税が変わるので、売値を計算し直す。 */
+    try{ csvRecalc(ro); }catch(e){}
     csvSaveList(); csvRender(); return;
   }
   var cid=t.getAttribute('data-cat');
@@ -18052,7 +18073,7 @@ function csvRowFor(r,raw){
     if(String(sp.gSubGenre||'').trim())o['C:Sub-Genre']=sp.gSubGenre;
     if(String(sp.gRating||'').trim())o['C:Rating']=sp.gRating;
     if(String(sp.gSeries||'').trim())o['C:Video Game Series']=sp.gSeries;
-    o['C:Country of Origin']='Japan';
+    o['C:Country of Origin']=csvGameOrigin(r);   // 8.226 既定 Japan・手で選んだ国があればその国
     o['C:MPN']=csvMpnOf(r);               // 8.68 型番（無ければ Does not apply）
   }else if(csvCatD1(r.cat)){
     /* pj-sync に登録したカテゴリ（8.65）。列は eBay から取った項目で作るので、
@@ -21788,6 +21809,9 @@ function mwPushWhy(r){
      （MW の行は新品。区分が違う行は止めない）。 */
   var lv=csvJanLive({ jan:jan },'new');
   if(lv)return 'eBay に同じ JAN が出品中（新品・ItemID '+lv.itemId+'）';
+  /* 8.226 pj-sync の出品（販売連携の「状況を取り込む」）に W-<JAN> がある（数量0も段取り D が戻すので新しく出さない）。 */
+  var wl=mwSyncLive(jan);
+  if(wl)return 'eBay に同じ JAN の無在庫が出品済み（W-・ItemID '+wl+'）';
   return '';
 }
 /* 入れられる行（①②で写真があり、ポリシーも間に合う行）。 */
@@ -21799,6 +21823,8 @@ function mwPushPick(){
   });
   return { take:take, skip:skip };
 }
+/* 8.226 この画面の版の数字（pj-sync が古い画面に出品用の写真を渡さないための印）。 */
+function mwAppNum(){ return String(APP_V||'').replace(/\D/g,''); }
 function mwPushRun(one){
   var note=$('csvMwPushNote');
   /* 1件だけ入れるときの JAN。13桁の数字でなければ「まとめて」。 */
@@ -21887,7 +21913,7 @@ function mwPushRun(one){
     }
     var r=todo[i++];
     note.textContent='写真を読み込んでいます… '+i+'／'+todo.length;
-    fetch(syncUrl()+'/mw/img?jan='+encodeURIComponent(String(r.jan)),
+    fetch(syncUrl()+'/mw/img?jan='+encodeURIComponent(String(r.jan))+'&app='+mwAppNum(),
       {headers:{'X-PJ-Key':syncApiKey()}})
       .then(function(res){ return res.ok?res.json():null; })
       .then(function(d){
@@ -28967,7 +28993,7 @@ function mwOsWorkRow(r,pics,n){
   return w;
 }
 function mwOsPics(jan){
-  return fetch(syncUrl()+'/mw/img?jan='+encodeURIComponent(String(jan)),{headers:{'X-PJ-Key':syncApiKey()}})
+  return fetch(syncUrl()+'/mw/img?jan='+encodeURIComponent(String(jan))+'&app='+mwAppNum(),{headers:{'X-PJ-Key':syncApiKey()}})
     .then(function(res){ return res.ok?res.json():null; })
     .then(function(d){
       var pics=[];
@@ -31424,13 +31450,44 @@ var MW_LIST_PAGE=500, MW_LIST_ALL=3000;
 var mwPrio={}, mwPrioUntil='';
 function mwPrioN(){ return Object.keys(mwPrio||{}).length; }
 function mwPrioOf(jan){ var v=+(mwPrio||{})[String(jan||'')]; return (v>0)?v:0; }
+/* 8.226（カジの決定・12/14）まだ出品していないゲームソフト（Switch／Switch 2／PS5／PS4 のソフト）を先に出す。
+   ソフトかどうかは出品リストに入れたときのカテゴリ（mwCatOf が 139973）で見る（周辺機器・本体は入れない）。
+   出品済み＝この端末の出品リストにある JAN か、pj-sync の出品（W-<JAN>）にある JAN。候補が尽きたら今までの順。 */
+var MW_GAME_FIRST={ NS:1, NS2:1, P5:1, P4:1 };
+function mwGameFirstOf(r){
+  if(!r||!MW_GAME_FIRST[String(r.kishu||'').trim().toUpperCase()])return false;
+  try{ return mwCatOf(r)==='139973'; }catch(e){ return false; }
+}
+/* 出品済みの JAN（この端末の出品リスト・pj-sync の W- の出品）。 */
+function mwListedJans(){
+  var by={};
+  try{ (csvList||[]).forEach(function(x){ var j=String((x&&x.jan)||'').replace(/\D/g,''); if(j)by[j]=1; }); }catch(e){}
+  try{ ((typeof syncData!=='undefined'&&syncData&&syncData.items)||[]).forEach(function(x){
+    var m=/^W-(\d{8,13})$/.exec(String((x&&x.ebay_sku)||'')); if(m)by[m[1]]=1; }); }catch(e){}
+  return by;
+}
+/* pj-sync の出品に W-<JAN> があれば ItemID（無ければ ''）。 */
+function mwSyncLive(jan){
+  var j=String(jan||''), hit='';
+  if(!j)return '';
+  try{ ((typeof syncData!=='undefined'&&syncData&&syncData.items)||[]).forEach(function(x){
+    if(!hit&&String((x&&x.ebay_sku)||'')==='W-'+j)hit=String(x.ebay_item_id||'').trim()||'—'; }); }catch(e){}
+  return hit;
+}
+/* 並び：①先に出す品（mw.prio）②まだ出品していないゲームソフト ③今までの順（それぞれの中は今までの並び＝卸値の安い順）。 */
 function mwPrioSort(rows,pr){
   mwPrio=(pr&&pr.by)||{}; mwPrioUntil=(pr&&pr.until)||'';
-  if(!mwPrioN())return rows;
-  var a=[], b=[];
-  (rows||[]).forEach(function(r){ (mwPrioOf(r&&r.jan)?a:b).push(r); });
-  return a.concat(b);
+  var listed=mwListedJans();
+  var a=[], g=[], b=[];
+  (rows||[]).forEach(function(r){
+    if(mwPrioOf(r&&r.jan))a.push(r);
+    else if(mwGameFirstOf(r)&&!listed[String(r.jan||'')])g.push(r);
+    else b.push(r);
+  });
+  mwGameFirstN=g.length;
+  return a.concat(g,b);
 }
+var mwGameFirstN=0;
 /* 先に出す品の利益の下限（⚙の目標利益・既定 ¥600）。 */
 function mwPrioMin(){ var v=+((pricingSettings()||{}).baseProfit); return (isFinite(v)&&v>0)?v:600; }
 /* 出品リストの行に、先に出す品の売値の決まりを当てる（mwListRow の続き）。 */
@@ -31513,6 +31570,7 @@ function mwListRun(){
           +'（足した '+mwLast.added+'／変わった '+mwLast.changed
           +'／今回 新しく欠品 '+mwLast.gone+'行）'):'')
         +(mwPrioN()?('　／　先に出す品 '+mwPrioN()+'件（'+String(mwPrioUntil).slice(0,10)+' まで・一覧の先頭）'):'')
+        +(mwGameFirstN?('　／　まだ出品していないゲームソフト '+mwGameFirstN+'件を先に'):'')
         +(partErr?('　⚠ 続きを読めませんでした（'+partErr
           +'）。もう一度押してください'):'');
       mwListRender();
@@ -40498,7 +40556,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v473';   // sw.js の const V と必ず同じ値にする
+var APP_V='v474';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
