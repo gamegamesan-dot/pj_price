@@ -64,9 +64,31 @@ export function competeWhySql(tail) {
   };
 }
 
+/* 8.230（カジの依頼・12/14）「compete sales <公開鍵>」：LP の「リストから仕入れた品の販売結果」の材料（読むだけ）。
+   MW で仕入れた品（SKU が mwgame／mwhobby）の SKU・出品・注文・発送（国・送料）・MW の行（卸値）・画像の在りか・会員リストの値段・⚙。
+   ログに出るのは件数と暗号文だけ。 */
+export function competeSalesSql() {
+  const sk = "(SELECT seller_sku FROM skus WHERE seller_sku LIKE 'mw%')";
+  const as = "(SELECT asin FROM skus WHERE seller_sku LIKE 'mw%' UNION SELECT asin FROM items WHERE ebay_sku LIKE 'mw%')";
+  const jn = "(SELECT jan FROM skus WHERE seller_sku LIKE 'mw%' AND COALESCE(jan,'')<>'')";
+  return {
+    skus: "SELECT seller_sku, asin, cond, cond_code, prefix, buy_src, mw_sha, jan, cost_src, purchased_on, cost, title, active, updated_at FROM skus WHERE seller_sku LIKE 'mw%' OR prefix LIKE 'mw%' LIMIT 3000",
+    items: "SELECT asin, cond, title, ebay_item_id, ebay_sku, ebay_price, ebay_qty, cost_yen, weight_g, mode, updated_at FROM items WHERE ebay_sku LIKE 'mw%' OR asin IN " + as + " LIMIT 3000",
+    orders: "SELECT * FROM orders WHERE sku LIKE 'mw%' OR sku IN " + sk + " OR asin IN " + as + " LIMIT 5000",
+    ship: "SELECT order_id, weight_g, state, carrier, cost, duty, country, usd, done_at, at FROM ship WHERE order_id IN (SELECT order_id FROM orders WHERE sku LIKE 'mw%' OR asin IN " + as + ") LIMIT 5000",
+    mw: "SELECT jan, sha, kishu, name, cond, wholesale, list_price, release, pick, seen_at, gone_at FROM mw_stock WHERE jan IN " + jn + " LIMIT 5000",
+    img: "SELECT jan, pos, mw_id, src, url, w, h, ok FROM mw_img WHERE pos=0 AND jan IN " + jn + " LIMIT 3000",
+    buy: "SELECT jan, qty, name, wholesale, snap_at, ordered_at, reg_sku, reg_at FROM mw_buy WHERE jan IN " + jn + " LIMIT 3000",
+    sub: "SELECT jan, on_sale, max_qty, price, put_at, loaded_at, px_hand, at FROM mw_sub WHERE jan IN " + jn + " LIMIT 3000",
+    post: "SELECT jan, plan, price, qty, sold, at, off_at FROM sub_post WHERE jan IN " + jn + " ORDER BY id LIMIT 5000",
+    draft: "SELECT jan, plan, name, price, qty, gross, at, taken FROM sub_draft WHERE jan IN " + jn + " ORDER BY id LIMIT 5000",
+    set: "SELECT k, v, updated_at FROM sync_state WHERE k IN ('ui.settings','fx.usdjpy')",
+  };
+}
+
 /* 鍵の文字だけ通す（公開鍵は base64 の SPKI DER）。 */
 export function competeArg(v) {
-  const m = /^\s*compete\s+(dump|send|apply|prio)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
+  const m = /^\s*compete\s+(dump|send|apply|prio|sales)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
   return m ? { op: m[1].toLowerCase(), arg: m[2] } : null;
 }
 /* 送るときの鍵。秘密の値から一方向に作る（元の値は戻せない）。 */

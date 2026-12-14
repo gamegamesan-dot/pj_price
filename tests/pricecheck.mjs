@@ -7,7 +7,7 @@
 import { harness, loadWorker, makeEnv } from './lib.mjs';
 import PR from '../shared/pricing.js';
 import { dutyApplyText } from '../proxy-sync/d1-diag.mjs';
-import { competeWhyArg, competeWhySql, competeArg } from '../proxy-sync/compete-diag.mjs';
+import { competeWhyArg, competeWhySql, competeArg, competeSalesSql } from '../proxy-sync/compete-diag.mjs';
 const T=harness('Worker：推奨売値より高い出品・送料を下げたときの影響（8.228）');
 const ok=T.ok;
 const { T:W }=await loadWorker('pricecheck');
@@ -101,6 +101,16 @@ for(const k of Object.keys(sq)){
   let e='';
   try { await env.DB.prepare(sq[k]).all(); } catch(x){ e=String(x&&x.message||x); }
   ok(!e,'問い合わせが通る：'+k+(e?' '+e:''));
+}
+
+console.log('\n=== ④の2 compete sales（MW で仕入れた品の販売の記録・読むだけ）===');
+ok(competeArg('compete sales '+pub).op==='sales','★「compete sales <公開鍵>」を受け付ける');
+const ss=competeSalesSql();
+ok(Object.values(ss).every((x)=>/^SELECT /.test(x)&&!/\b(UPDATE|DELETE|INSERT|DROP|ALTER)\b/i.test(x))&&!/tracking|buyer|address/i.test(Object.values(ss).join(' ')),'★★読むだけ・追跡番号や購入者の情報は引かない');
+for(const k of Object.keys(ss)){
+  let e='';
+  try { await env.DB.prepare(ss[k]).all(); } catch(x){ e=String(x&&x.message||x); }
+  ok(!e,'問い合わせが通る：sales '+k+(e?' '+e:''));
 }
 
 console.log('\n=== ⑤ 再調達中なのに在庫がありそうなゲームソフト（数えるだけ）===');
