@@ -84,7 +84,8 @@ console.log('\n=== ⑦ 15分ごとの回の最初に呼ぶ・ほかの試験は�
 const fs=await import('node:fs');
 const src=fs.readFileSync(new URL('../proxy-sync/worker.js',import.meta.url),'utf8');
 const i15=src.indexOf('if (cron.indexOf("*/15") === 0)');
-ok(i15>0&&src.indexOf('await jobAdSwitch(env)',i15)>i15&&src.indexOf('await jobAdSwitch(env)',i15)<src.indexOf('await jobSubKick(env',i15),'★★15分ごとの回の最初（ほかの処理より先）に切り替えを見る');
+const iA=src.indexOf('await jobAdSwitch(env)',i15);
+ok(i15>0&&iA>i15&&iA<src.indexOf('await jobMwAmzNow(env)',i15)&&iA<src.indexOf('mwAmzApplyTick(env, false)',i15)&&iA<src.indexOf('await jobOrders(env, 0)',i15)&&iA<src.indexOf('return;',i15),'★★15分ごとの回で、値付けの処理（Amazon の値段・適用・注文・段取り）より先に切り替えを見る');
 const lib=fs.readFileSync(new URL('./lib.mjs',import.meta.url),'utf8'), run=fs.readFileSync(new URL('./run.sh',import.meta.url),'utf8');
 ok(/PJ_AD_SWITCH_AT='9999/.test(lib)&&/PJ_AD_SWITCH_AT='9999/.test(run),'★年が明けても今までの試験は 6% のまま通る（試験だけ時刻を遠い先に）');
 await T.done();

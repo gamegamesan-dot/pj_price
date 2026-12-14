@@ -32284,8 +32284,6 @@ export default {
     if (cron.indexOf("*/15") === 0) {
       ctx.waitUntil((async () => {
         /* 8.116 Actions の「いますぐ配る」の印があれば（無ければ何もしない）。 */
-        /* 8.224 2027-01-01 0:00（日本時間）に自動処理の広告料率を 8% に切り替える（1回だけ・ほかの処理より先に）。 */
-        try { await jobAdSwitch(env); } catch (e) { /* 止めない */ }
         try { await jobSubKick(env, {}); } catch (e) { /* 止めない */ }
         /* 8.121 Actions の「半額コードの試し」の印があれば（無ければ何もしない）。 */
         try { await jobShopDiscountKick(env); } catch (e) { /* 止めない */ }
@@ -32321,6 +32319,8 @@ export default {
         try { await jobMonRoleWatch(env, {}); } catch (e) { /* 止めない */ }
         /* 8.125 モニターの見回り（終わる人のロールを外す・知らせ）。対象がいなければ何もしない。 */
         try { await jobMonTick(env, {}); } catch (e) { /* 止めない */ }
+        /* 8.224 2027-01-01 0:00（日本時間）に自動処理の広告料率を 8% に切り替える（1回だけ・値付けの処理より先に）。 */
+        try { await jobAdSwitch(env); } catch (e) { /* 止めない */ }
         /* 8.222 MW で買えない出品中の W- の Amazon（本体・すぐ発送）の値段を少しずつ取り直す（表が無ければ何もしない）・
            Actions の「mw amz apply」を少しずつ進める（無ければ何もしない）。 */
         try { await jobMwAmzNow(env); } catch (e) { /* 止めない */ }
