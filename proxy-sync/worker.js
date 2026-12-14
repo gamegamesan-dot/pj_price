@@ -14274,6 +14274,116 @@ function dutyLookBlocks(L) {
   if (L.rows.length > DUTY_LOOK_LIST_MAX) blocks.push(["", "…ほか " + (L.rows.length - DUTY_LOOK_LIST_MAX) + "件"]);
   return { head, blocks };
 }
+/* ===== 8.228「price check」（カジの依頼・12/14・読むだけ）=====
+   ・今の推奨売値（pj の今の計算：関税の直しを適用した品は Japan の計算）より高いままの出品を数える（ゲームソフトとそれ以外・差の大きい上位10件）。
+   ・米国あての請求送料を $15 → $13 にしたとき、今の売値で米国あての利益が下限利益（⚙）を割る出品を数える。設定は変えない。
+   ・eBay にも D1 の出品にも書かない。一覧（ItemID・英題・売値）は社内の Discord だけ。件数は price.check.last。 */
+const PRICE_CHECK_LAST = "price.check.last", PRICE_CHECK_TOP = 10, PRICE_CHECK_SHIP = 13;
+async function priceCheckList(env, run, nowMs, shipTo) {
+  const ps = await pricingSettings(env, run);
+  const S = ps.S, st = ps.st;
+  S.mwShipFee = Number(st.mwShipFee) || 176;
+  const g2 = Number(shipTo) > 0 ? Number(shipTo) : PRICE_CHECK_SHIP;
+  const q = await env.DB.prepare(`SELECT ${ITEM_COLS},
+      (SELECT s.prefix FROM skus s WHERE s.asin=items.asin AND s.cond=items.cond LIMIT 1) AS prefix
+     FROM items WHERE scope='ebay' AND COALESCE(ebay_item_id,'')<>'' AND COALESCE(ebay_qty,0)>=1`).all();
+  const rows = (q && q.results) || [];
+  const info = await itemOrigins(env, rows.map((r) => r.ebay_item_id));
+  const jans = [];
+  for (const r of rows) { const j = /^W-/.test(String(r.ebay_sku || "")) ? mwJanOfSku(r.ebay_sku) : ""; if (j && jans.indexOf(j) < 0) jans.push(j); }
+  const ctx = await mwPlanCtx(env, jans, st);
+  const held = await holdSet(env);
+  const base = Number(S.baseProfit) || 0;
+  const out = { at: new Date(nowMs || Date.now()).toISOString(), n: rows.length, held: 0, norec: 0, ship_from: Number(S.shipCharge) || 0, ship_to: g2, base: base,
+                game: { n: 0, above: 0, gap: 0, top: [] }, other: { n: 0, above: 0, gap: 0, top: [] },
+                us: { n: 0, below_now: 0, below_new: 0, newly: 0, newly_game: 0, newly_other: 0, rec_up: 0, top: [] } };
+  for (const r of rows) {
+    const id = String(r.ebay_item_id), inf = info[id] || null;
+    if (held[id]) { out.held++; continue; }
+    const SR = PRICING.rowS(S, r);
+    const j = /^W-/.test(String(r.ebay_sku || "")) ? mwJanOfSku(r.ebay_sku) : "";
+    const mw = j ? (ctx.mwBy[j] || ctx.mwAny[j] || null) : null;
+    const cat = String((inf && inf.cat) || "");
+    const plat = (cat === DUTY_GAME_CAT || (!cat && mw)) ? dutyGamePlat(inf && inf.platform, (mw && mw.kishu) || "", (inf && inf.title) || r.title) : "";
+    const isGame = cat === DUTY_GAME_CAT || (!cat && ((!!plat && plat !== "OT") || String(r.prefix || "").toLowerCase() === "game"));
+    const now = Number(r.ebay_price) || 0;
+    const title = String((inf && inf.title) || r.title || "").slice(0, 80);
+    let rec = 0, cost = 0, w = 0;
+    try {
+      if (j) {
+        const opt = { preCut: "", amzNow: ctx.nowOk ? (ctx.nowBy[j] || null) : undefined, nowMs: nowMs };
+        const pl = mwDropPlan(SR, r, ctx.mwBy[j], ctx.mkBy[j], null, ctx.azBy[j], st, null, opt);
+        rec = Number(pl.pr || pl.p0) || 0;
+        cost = Number(pl.cost) || 0;
+      } else {
+        const ro = PRICING.recOf(SR, r);
+        rec = Number(ro && ro.price) || 0;
+      }
+      if (!(cost > 0)) cost = Number(PRICING.costOf(SR, r).v) || Number(PRICING.basis(SR, r).low) || Number(r.amazon_lowest) || 0;
+      w = Number(PRICING.weightOf(SR, r).v) || 0;
+    } catch (e) { rec = 0; }
+    const grp = isGame ? out.game : out.other;
+    grp.n++;
+    if (!(rec > 0)) out.norec++;
+    else if (now > rec + 0.009) {
+      grp.above++; grp.gap += now - rec;
+      grp.top.push({ item_id: id, title: title, now: now, rec: rec, gap: Math.round((now - rec) * 100) / 100, jp: String(r.duty_o || "") === "JP" ? 1 : 0, w: j ? 1 : 0 });
+    }
+    /* 米国あて：今の売値のまま、請求送料だけ変えたときの利益（円）。 */
+    if (!(now > 0 && cost > 0)) continue;
+    try {
+      const flat = PRICING.flatOf(SR, r);
+      const m1 = PRICING.model(SR, { cost: cost, weight: w, flat: flat });
+      const S2 = Object.assign({}, SR, { shipCharge: g2 });
+      const m2 = PRICING.model(S2, { cost: cost, weight: w, flat: flat });
+      const p1 = m1.zoneProfit(now, PRICING.C.USA_ZONE).profit, p2 = m2.zoneProfit(now, PRICING.C.USA_ZONE).profit;
+      out.us.n++;
+      if (p1 < base) out.us.below_now++;
+      if (p2 < base) out.us.below_new++;
+      if (p2 < base && !(p1 < base)) {
+        out.us.newly++; if (isGame) out.us.newly_game++; else out.us.newly_other++;
+        out.us.top.push({ item_id: id, title: title, now: now, p1: Math.round(p1), p2: Math.round(p2), game: isGame ? 1 : 0 });
+      }
+      const r1 = PRICING.priceFor(SR, cost, w, flat).price, r2 = PRICING.priceFor(S2, cost, w, flat).price;
+      if (r2 > r1 + 0.009) out.us.rec_up++;
+    } catch (e) { /* 計算できない行は数えない */ }
+  }
+  for (const g of [out.game, out.other]) { g.top.sort((a, b) => b.gap - a.gap); g.top = g.top.slice(0, PRICE_CHECK_TOP); g.gap = Math.round(g.gap * 100) / 100; }
+  out.us.top.sort((a, b) => a.p2 - b.p2); out.us.top = out.us.top.slice(0, PRICE_CHECK_TOP);
+  return out;
+}
+function priceCheckBlocks(L) {
+  const head = ["💲 **今の推奨売値より高い出品と、米国あての送料を下げたときの影響**（price check・読むだけ・売値も設定も変えていません）",
+    "出ている品 " + L.n + "件（手で直した出品 " + L.held + "件は除く・推奨売値を出せない " + L.norec + "件）",
+    "・ゲームソフト " + L.game.n + "件のうち **推奨売値より高い " + L.game.above + "件**（差の合計 $" + L.game.gap.toFixed(2) + "）",
+    "・ゲーム以外 " + L.other.n + "件のうち **推奨売値より高い " + L.other.above + "件**（差の合計 $" + L.other.gap.toFixed(2) + "）",
+    "・米国あての請求送料 $" + L.ship_from + " → $" + L.ship_to + "：今の売値で米国あての利益が下限利益 " + L.base + "円を割る出品 " + L.us.below_now + "件 → **" + L.us.below_new
+      + "件**（新しく割る " + L.us.newly + "件：ゲームソフト " + L.us.newly_game + "・それ以外 " + L.us.newly_other + "）・推奨売値が上がる " + L.us.rec_up + "件（計算できた " + L.us.n + "件）"];
+  const line = (x) => "・ItemID " + x.item_id + "　" + x.title + "　$" + x.now.toFixed(2) + " → 推奨 **$" + x.rec.toFixed(2) + "**（差 $" + x.gap.toFixed(2) + "）"
+    + (x.jp ? "　Japan の計算" : "") + (x.w ? "　W-" : "");
+  const blocks = [];
+  if (L.game.top.length) blocks.push(["", "🎮 ゲームソフト：差の大きい上位" + L.game.top.length + "件"].concat(L.game.top.map(line)));
+  if (L.other.top.length) blocks.push(["", "📦 ゲーム以外：差の大きい上位" + L.other.top.length + "件"].concat(L.other.top.map(line)));
+  if (L.us.top.length) blocks.push(["", "🇺🇸 送料 $" + L.ship_to + " で新しく下限を割る出品（利益の低い順・上位" + L.us.top.length + "件）"].concat(L.us.top.map((x) =>
+    "・ItemID " + x.item_id + "　" + x.title + "　$" + x.now.toFixed(2) + "　米国あての利益 " + x.p1 + "円 → **" + x.p2 + "円**" + (x.game ? "　ゲームソフト" : ""))));
+  return { head, blocks };
+}
+async function jobPriceCheck(env, nowMs, shipTo) {
+  const run = newRun("price-check");
+  try {
+    const L = await priceCheckList(env, run, nowMs, shipTo);
+    const keep = JSON.parse(JSON.stringify(L));
+    for (const g of [keep.game, keep.other, keep.us]) g.top = g.top.length;
+    await stateSet(env, PRICE_CHECK_LAST, JSON.stringify(keep)).run();
+    const m = priceCheckBlocks(L);
+    try { await notifyBlocks(env, run, m.head, m.blocks); } catch (e) { run.notes.push("通知：" + String((e && e.message) || e).slice(0, 120)); }
+    return { ok: true, L: L };
+  } catch (e) {
+    return { ok: false, err: String((e && e.message) || e).slice(0, 200) };
+  } finally {
+    try { await saveRun(env, run); } catch (e) {}
+  }
+}
 /* ===== 8.227 ゲームソフトの売値を新しい推奨売値に下げる（「duty apply game」・カジの依頼 12/14）=====
    出品の読み直し（GetSellerList）が終わったら、ゲームソフト（カテゴリ 139973 の Switch／Switch 2／PS5／PS4・原産国 Japan）の出品を
    ・今の売値 ＞ 新しい推奨売値 … 新しい推奨売値に下げる（15分ごとに DUTY_APPLY_STEP 件ずつ。書く直前に今の売値を読み直す）
@@ -21555,6 +21665,13 @@ async function jobCatFindKick(env) {
     if (/^duty\s+look$/i.test(q)) {
       const r = await jobDutyLookTick(env, true);
       out.rows.push({ q: "duty look", ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
+      continue;
+    }
+    /* 8.228「price check [送料]」：推奨売値より高い出品の数と、米国あての送料を下げたときの影響（読むだけ・一覧は社内の Discord）。 */
+    const pcm = /^price\s+check(?:\s+(\d{1,2}(?:\.\d{1,2})?))?$/i.exec(q);
+    if (pcm) {
+      const r = await jobPriceCheck(env, Date.now(), pcm[1] ? Number(pcm[1]) : PRICE_CHECK_SHIP);
+      out.rows.push({ q: "price check", ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
       continue;
     }
     /* 8.227「duty apply game」（カジの OK・12/14）：出品を読み直して、ゲームソフト（Switch／Switch 2／PS5／PS4）だけ新しい推奨売値に下げる。 */
@@ -33186,7 +33303,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

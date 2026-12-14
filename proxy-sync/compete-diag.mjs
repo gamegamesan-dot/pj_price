@@ -38,6 +38,32 @@ export const COMPETE_AMZ_SQL = "SELECT jan, asin, name, price, basis, low, amz, 
   + " FROM mw_amz LIMIT 80000";
 export const COMPETE_SET_SQL = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('ui.settings','fx.usdjpy')";
 
+/* 8.228（カジの依頼・12/14）「compete why <ItemID の下4桁> <公開鍵>」：1件の売値がいつ・どの処理で決まったかを調べる材料（読むだけ）。
+   出品の行（全部の欄）・SKU・原産国の印・カテゴリ・値上げ／値下げ／再調達／相場追従の記録・⚙と書き込みの履歴。
+   ログに出るのは下4桁と件数だけ。中身は暗号文の中。 */
+export function competeWhyArg(v) {
+  const m = /^\s*compete\s+why\s+(\d{4})\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
+  return m ? { tail: m[1], arg: m[2] } : null;
+}
+export function competeWhySql(tail) {
+  const t = String(tail || "").replace(/\D/g, "").slice(-4);
+  const like = "'%" + t + "'";
+  const pair = "(SELECT asin FROM items WHERE ebay_item_id LIKE " + like + ")";
+  const logOf = (tb) => "SELECT * FROM " + tb + " WHERE item_id LIKE " + like + " OR asin IN " + pair + " ORDER BY id DESC LIMIT 300";
+  return {
+    items: "SELECT * FROM items WHERE ebay_item_id LIKE " + like + " OR asin IN " + pair + " LIMIT 50",
+    skus: "SELECT * FROM skus WHERE asin IN " + pair + " LIMIT 50",
+    duty_o: "SELECT * FROM duty_o WHERE item_id LIKE " + like + " OR asin IN " + pair + " LIMIT 50",
+    ship_cat: "SELECT * FROM ship_cat WHERE item_id LIKE " + like + " LIMIT 10",
+    rv: logOf("rv_log"), rk: logOf("rk_log"), sk: logOf("sk_log"), pb: logOf("pb_log"),
+    drop: "SELECT * FROM mw_drop_log WHERE item_id LIKE " + like + " ORDER BY id DESC LIMIT 300",
+    settings_log: "SELECT * FROM settings_log ORDER BY id DESC LIMIT 40",
+    state: "SELECT k, v, updated_at FROM sync_state WHERE k IN ('ui.settings','fx.usdjpy','duty.apply.last','duty.apply.kick')",
+    md: "SELECT * FROM md_runs ORDER BY id DESC LIMIT 30",
+    hold: "SELECT * FROM auto_hold WHERE item_id LIKE " + like + " LIMIT 10",
+  };
+}
+
 /* 鍵の文字だけ通す（公開鍵は base64 の SPKI DER）。 */
 export function competeArg(v) {
   const m = /^\s*compete\s+(dump|send|apply|prio)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
