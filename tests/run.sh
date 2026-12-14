@@ -7,6 +7,8 @@
 # 「RESULT <✅の数> <❌の数> <題>」を出すので、それを読んで集計する。
 cd "$(dirname "$0")/.." || exit 1
 FILTER="$1"
+# 8.224 年明けの広告料率の切り替えは、今までの試験では起こさない（tests/adswitch.mjs は自分で時刻を戻す）。
+PJ_AD_SWITCH_AT='9999-01-01T00:00:00.000Z'; export PJ_AD_SWITCH_AT
 fail=0
 run() {
   name=$(basename "$1")

@@ -1780,13 +1780,12 @@ async function fxGet(env, run, force) {
    広告料率は**「自動処理の広告料率」（autoAdRate・既定6%）**を使う。
    eBayタブの adRate はその場の計算用なので送られてこない（6.74）。 */
 /* 8.192 ⚙と為替から値付けの設定を作る（診断の d1-diag からも同じものを使う）。 */
-function pricingS(st, fxRate) {
+function pricingS(st, fxRate, nowMs) {
   st = st || {};
   return PRICING.settings({
     fx: fxRate || st.fx,
     fxc: st.fxc, fee: st.fee, intlFee: st.intlFee,
-    adRate: (st.autoAdRate === undefined || st.autoAdRate === null || st.autoAdRate === "")
-      ? AUTO_AD_DEFAULT : st.autoAdRate,
+    adRate: autoAdOf(st, nowMs),
     feeTax: st.feeTax, fixed: st.fixed, pack: st.pack, shipCharge: st.shipCharge,
     usTaxRate: st.usTaxRate, baseProfit: st.baseProfit, linkRate: st.linkRate,
     saleRate: st.saleRate, targetMode: st.targetMode,
@@ -1802,6 +1801,69 @@ async function pricingSettings(env, run) {
   return { S: S, st: st, fx: fx };
 }
 const AUTO_AD_DEFAULT = 6;         // 自動処理の広告料率の既定（画面と同じ）
+/* 8.224 年明けの広告料率の切り替え（カジの依頼・12/14）。
+   12月末までは eBay のキャンペーンで広告費が半額なので 6%（12% の半額）。12/30 に広告率を 8% に戻し、
+   キャンペーンも12月末で終わるので、**2027-01-01 0:00（日本時間）から自動処理の広告料率を 8%** にする。
+   ・その時刻を過ぎていて、⚙ がまだ切り替え前の 6%（または空）で、切り替え済みの印（autoAdSwitch）が無ければ 8% として計算する
+     （15分ごとの回が来るまでの間も、値付けはもう 8%）。
+   ・15分ごとの回（jobAdSwitch）が ⚙（D1 の ui.settings）を 8% に書き替えて印を付ける。画面はほかの端末の設定として取り込む。
+   ・印が付いたあとに人が ⚙ を変えたら、その値を使う（6% に戻しても上書きしない）。
+   ・切り替えの時刻に ⚙ が 6% 以外なら（人が先に変えていたら）変えない（印だけ付ける）。 */
+const AD_SWITCH = { at: "2026-12-31T15:00:00.000Z", from: 6, to: 8, key: "20270101" };
+/* 試験（Node）は PJ_AD_SWITCH_AT で時刻をずらす（tests/lib.mjs が遠い先にする＝年が明けても今までの試験が 6% のまま通る）。 */
+function adSwitchAtMs() {
+  let v = AD_SWITCH.at;
+  try { if (typeof process !== "undefined" && process.env && process.env.PJ_AD_SWITCH_AT) v = String(process.env.PJ_AD_SWITCH_AT); } catch (e) { /* 本番には無い */ }
+  return Date.parse(v);
+}
+function autoAdBase(st) {
+  st = st || {};
+  return (st.autoAdRate === undefined || st.autoAdRate === null || st.autoAdRate === "")
+    ? AUTO_AD_DEFAULT : st.autoAdRate;
+}
+/* 切り替えの時刻を過ぎていて、まだ切り替えていない（⚙ が 6% のまま・印が無い）。 */
+function adSwitchDue(st, nowMs) {
+  st = st || {};
+  const t = (nowMs === undefined || nowMs === null) ? Date.now() : Number(nowMs);
+  if (!(t >= adSwitchAtMs())) return false;
+  if (String(st.autoAdSwitch || "") === AD_SWITCH.key) return false;
+  return Number(autoAdBase(st)) === AD_SWITCH.from;
+}
+function autoAdOf(st, nowMs) {
+  return adSwitchDue(st, nowMs) ? AD_SWITCH.to : autoAdBase(st);
+}
+/* 15分ごとの回の最初：時刻を過ぎていて印が無ければ ⚙ を書き替える（1回だけ・内部の Discord に結果）。 */
+async function jobAdSwitch(env, nowMs) {
+  const t = (nowMs === undefined || nowMs === null) ? Date.now() : Number(nowMs);
+  if (!(t >= adSwitchAtMs())) return { ok: true, done: false, why: "not_yet" };
+  const cur = await settingsGet(env);
+  const st = cur.settings || {};
+  if (String(st.autoAdSwitch || "") === AD_SWITCH.key) return { ok: true, done: false, why: "already" };
+  const due = adSwitchDue(st, t);
+  const was = autoAdBase(st);
+  const next = Object.assign({}, st, { autoAdSwitch: AD_SWITCH.key });
+  if (due) next.autoAdRate = String(AD_SWITCH.to);
+  const at = new Date(t).toISOString();
+  /* 画面より新しい時刻で保存する（ほかの端末で変えた設定として取り込まれる）。 */
+  const atSave = (cur.at && cur.at > at) ? cur.at : at;
+  await stateSet(env, SETTINGS_KEY, JSON.stringify({ at: atSave, settings: next })).run();
+  try {
+    const before = { autoAdSwitch: (st.autoAdSwitch === undefined) ? null : st.autoAdSwitch };
+    const after = { autoAdSwitch: AD_SWITCH.key };
+    if (due) { before.autoAdRate = (st.autoAdRate === undefined) ? null : st.autoAdRate; after.autoAdRate = String(AD_SWITCH.to); }
+    const keys = Object.keys(after);
+    await env.DB.prepare(
+      `INSERT INTO settings_log (at,role,keys_n,keys,before_json,after_json,created_at)
+       VALUES (?1,?2,?3,?4,?5,?6,?1)`)
+      .bind(at, "pj-sync", keys.length, keys.join(","), JSON.stringify(before), JSON.stringify(after)).run();
+  } catch (e) { /* 履歴が残らなくても設定は保存する */ }
+  try {
+    await notify(env, newRun("adswitch"), due
+      ? ("📣 **広告料率の切り替え**：自動処理の広告料率を **" + was + "% → " + AD_SWITCH.to + "%** にしました（2027-01-01 0:00 日本時間から・eBay の半額キャンペーンの終わり）。推奨売値・下限は次の回から 8% で計算します。")
+      : ("📣 **広告料率の切り替え**：⚙ の自動処理の広告料率が " + was + "% だったので（切り替え前の " + AD_SWITCH.from + "% ではない）、変えていません。"));
+  } catch (e) { /* 知らせが送れなくても切り替えは済み */ }
+  return { ok: true, done: true, changed: due, was: was };
+}
 
 /* ---- D1 ---- */
 async function stateGet(env, k) {
@@ -32222,6 +32284,8 @@ export default {
     if (cron.indexOf("*/15") === 0) {
       ctx.waitUntil((async () => {
         /* 8.116 Actions の「いますぐ配る」の印があれば（無ければ何もしない）。 */
+        /* 8.224 2027-01-01 0:00（日本時間）に自動処理の広告料率を 8% に切り替える（1回だけ・ほかの処理より先に）。 */
+        try { await jobAdSwitch(env); } catch (e) { /* 止めない */ }
         try { await jobSubKick(env, {}); } catch (e) { /* 止めない */ }
         /* 8.121 Actions の「半額コードの試し」の印があれば（無ければ何もしない）。 */
         try { await jobShopDiscountKick(env); } catch (e) { /* 止めない */ }
@@ -32411,7 +32475,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

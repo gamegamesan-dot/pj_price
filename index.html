@@ -3824,7 +3824,8 @@ var PJ_KEY_JA={
   'pj:boxopen:v1':'箱の開閉','pj:syncmore:v1':'もっと見るの開閉',
   'pj:role:v1':'キーの種類','pj:staffhide:v1':'作業者の端末の既定',
   'pj:rkseen:v1':'再調達の知らせの既読','pj:picsok:v1':'写真の確認済み',
-  'pj:tipdone':'ホーム画面の案内'
+  'pj:tipdone':'ホーム画面の案内',
+  'pj:adswitch:v1':'広告料率の年明けの切り替え（済みの印）'
 };
 var PJ_DB='pj-store', PJ_DB_ST='kv';
 var pjBigMem={};          // 大きいものの「いまの中身」（文字のまま）
@@ -5180,8 +5181,41 @@ function csvWithFlat(yen,fn){
    自動の処理と一覧の推奨売値は、切り替えに引っぱられないようこちらを使う。
    pj-sync に送るのもこちらだけ（6.74）。 */
 var AUTO_AD_DEFAULT=6;
+/* 8.224 年明けの広告料率の切り替え（カジの依頼・12/14）。2027-01-01 0:00（日本時間）を過ぎて、
+   この端末の⚙がまだ 6% なら 8% に書き替える（端末ごとに1回だけ。印は localStorage）。
+   D1 の⚙は pj-sync の15分ごとの回が書き替える（jobAdSwitch）。書き替えたあとに人が変えた値はそのまま使う。 */
+/* 試験（実ブラウザ）は window.PJ_AD_SWITCH_AT で時刻をずらす（tests/lib.js が遠い先にする）。 */
+var AD_SWITCH={at:Date.parse((typeof window!=='undefined'&&window.PJ_AD_SWITCH_AT)||'2026-12-31T15:00:00.000Z'),from:6,to:8,key:'20270101'};
+var AD_SWITCH_LS='pj:adswitch:v1';
+function adSwitchUi(nowMs){
+  var t=(nowMs===undefined)?Date.now():nowMs;
+  if(!(t>=AD_SWITCH.at))return false;
+  var el=$('autoAdRate'); if(!el)return false;
+  try{
+    if(localStorage.getItem(AD_SWITCH_LS)===AD_SWITCH.key)return false;
+    localStorage.setItem(AD_SWITCH_LS,AD_SWITCH.key);
+  }catch(e){
+    /* 印を残せない端末でも、6% のままなら 8% で計算する（書き替えはしない）。 */
+    return false;
+  }
+  if(+el.value!==AD_SWITCH.from)return false;
+  el.value=String(AD_SWITCH.to);
+  try{ csvSaveCfg(); }catch(e){}
+  /* 一覧の推奨売値・下限を 8% で引き直す（いまの描画が終わってから）。 */
+  setTimeout(function(){
+    try{ if(typeof syncMemoClear==='function')syncMemoClear(); }catch(e){}
+    try{ if(typeof csvRender==='function')csvRender(); }catch(e){}
+    try{ if(typeof syncRender==='function'&&syncData)syncRender(); }catch(e){}
+  },0);
+  return true;
+}
 function autoAdRate(){
+  adSwitchUi();
   var n=+(($('autoAdRate')||{}).value);
+  /* 印を残せない端末：時刻を過ぎて 6% のままなら 8%。 */
+  if(Date.now()>=AD_SWITCH.at&&n===AD_SWITCH.from){
+    try{ if(localStorage.getItem(AD_SWITCH_LS)!==AD_SWITCH.key)n=AD_SWITCH.to; }catch(e){ n=AD_SWITCH.to; }
+  }
   return (isFinite(n)&&n>=0&&n<=100)?n:AUTO_AD_DEFAULT;
 }
 function pricingBase(){
@@ -40408,7 +40442,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v471';   // sw.js の const V と必ず同じ値にする
+var APP_V='v472';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

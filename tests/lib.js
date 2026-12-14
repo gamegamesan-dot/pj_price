@@ -65,6 +65,9 @@ function harness(title){
     const ctx=await browser.newContext(Object.assign({viewport:{width:390,height:900}},
       (opt&&opt.context)||{}));
     if(SHIFT_MS)await ctx.addInitScript(SHIFT_SRC+'(window,'+SHIFT_MS+');');
+    /* 8.224 年明けの広告料率の切り替え（2027-01-01 0:00 日本時間）。今までの試験は 6% のまま見るので遠い先にずらす
+       （opt.adSwitchAt を渡した試験だけ、その時刻で切り替える）。 */
+    await ctx.addInitScript('window.PJ_AD_SWITCH_AT='+JSON.stringify(String((opt&&opt.adSwitchAt)||'9999-01-01T00:00:00.000Z'))+';');
     /* 8.124：⚙は「ふだん使う」が既定で、固定の設定の欄は隠れている。
        今までの確認は**欄そのものの動き**を見るものなので、既定は「すべて」にして開く
        （まだ何も控えていないときだけ入れる＝試験が自分で入れた値は消さない）。
