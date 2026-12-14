@@ -86,6 +86,10 @@ export function competeSalesSql() {
     fin: "SELECT k, v, updated_at FROM sync_state WHERE k IN ('amz.fin.last','amz.fin.kick')",
     /* 10/15 以降に仕入れた品（SKU の頭を問わない）と、その注文。mw で始まらない SKU で仕入れた品を探すため。 */
     recent: "SELECT seller_sku, asin, cond, prefix, buy_src, jan, purchased_on, cost, title, active FROM skus WHERE purchased_on >= '2026-10-15' LIMIT 5000",
+    /* 10/15 以降に仕入れた品の JAN（mw_amz・jan_map から）と、その MW の行・画像の在りか（SKU に JAN が無い品のため）。 */
+    recent_jan: "SELECT jan, asin, name FROM mw_amz WHERE asin IN (SELECT asin FROM skus WHERE purchased_on >= '2026-10-15') UNION SELECT jan, asin, name FROM jan_map WHERE asin IN (SELECT asin FROM skus WHERE purchased_on >= '2026-10-15') LIMIT 5000",
+    recent_mw: "SELECT jan, sha, kishu, name, cond, wholesale, list_price, release, pick, seen_at, gone_at FROM mw_stock WHERE jan IN (SELECT jan FROM mw_amz WHERE asin IN (SELECT asin FROM skus WHERE purchased_on >= '2026-10-15') UNION SELECT jan FROM jan_map WHERE asin IN (SELECT asin FROM skus WHERE purchased_on >= '2026-10-15')) LIMIT 5000",
+    recent_img: "SELECT jan, pos, mw_id, src, url, w, h, ok FROM mw_img WHERE jan IN (SELECT jan FROM mw_amz WHERE asin IN (SELECT asin FROM skus WHERE purchased_on >= '2026-10-15') UNION SELECT jan FROM jan_map WHERE asin IN (SELECT asin FROM skus WHERE purchased_on >= '2026-10-15')) LIMIT 5000",
     recent_orders: "SELECT channel, order_id, sku, asin, cond, qty, amount, currency, ordered_at, status, sales_channel, kind FROM orders WHERE ordered_at >= '2026-10-15' AND asin IN (SELECT asin FROM skus WHERE purchased_on >= '2026-10-15') LIMIT 5000",
   };
 }
