@@ -9943,9 +9943,22 @@ function csvOriginOf(r){
 /* 8.225 値付けに使う原産国。**この版より前に出品した行（ItemID があって印が無い行）は今までの計算のまま**
    （今出ている品の売値はカジが一覧を見てから決める）。ItemID が付く前に値付けした行に印（dutyO）を付け、
    出品したあとも同じ計算を続ける（あとで今までの計算に戻って値上げの対象にならないように）。 */
+/* 8.227 関税の直しを適用した出品（pj-sync の duty_o＝'JP'・ゲームソフトの値下げ）。出品CSV タブの見直しも Japan の計算にする。 */
+var csvDutyAppSrc=null, csvDutyAppBy={};
+function csvDutyApplied(itemId){
+  var id=String(itemId||'').trim();
+  if(!id)return false;
+  var items=(typeof syncData!=='undefined'&&syncData&&syncData.items)||null;
+  if(items!==csvDutyAppSrc){            // pj-sync の一覧が変わったときだけ作り直す（行ごとに全件を見ない）
+    csvDutyAppSrc=items; csvDutyAppBy={};
+    try{ (items||[]).forEach(function(x){
+      var k=String((x&&x.ebay_item_id)||'').trim(); if(k&&String((x&&x.duty_o)||'')==='JP')csvDutyAppBy[k]=1; }); }catch(e){}
+  }
+  return !!csvDutyAppBy[id];
+}
 function csvPriceOrigin(r){
   if(!r)return '';
-  if(String(r.itemId||'').trim()&&!r.dutyO)return '';
+  if(String(r.itemId||'').trim()&&!r.dutyO&&!csvDutyApplied(r.itemId))return '';
   if(!String(r.itemId||'').trim())r.dutyO=1;
   return csvOriginOf(r);
 }
@@ -40565,7 +40578,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v474';   // sw.js の const V と必ず同じ値にする
+var APP_V='v475';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

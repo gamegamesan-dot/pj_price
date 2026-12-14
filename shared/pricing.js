@@ -396,6 +396,7 @@
   }
   // Amazon最安値を仕入値とみなした推奨売値
   function recommend(S, r, over) {
+    S = rowS(S, r);
     var low = basis(S, r).low || Number(r.amazon_lowest) || 0;
     if (!low) return null;
     var wo = weightOf(S, r, over);
@@ -405,6 +406,7 @@
   }
   // 分かっている仕入値から出した推奨売値
   function recCost(S, r, over) {
+    S = rowS(S, r);
     var c = costOf(S, r, over);
     if (!(c.v > 0)) return null;
     var w = weightOf(S, r, over);
@@ -427,6 +429,7 @@
   /* Amazon同等ライン（Amazonで売ったときと同じ利益になる eBay の売値）。
      「eBay優先」の行と、箱なし（Amazonでは売れない）の行では使わない。 */
   function amzLine(S, r, over) {
+    S = rowS(S, r);
     if (Number(r.ebay_first || 0)) return null;
     if (String(r.cond || "") === "loose") return null;
     var p = amzProfit(S, r, over);
@@ -438,6 +441,7 @@
   }
   /* 最低売値（下限利益のライン）。from … 'list'/'d1'/'sku'/'amazon' */
   function floorOf(S, r, over) {
+    S = rowS(S, r);
     var rc = recCost(S, r, over), o;
     if (rc) o = { v: rc.floor, from: rc.costFrom };
     else {
@@ -450,6 +454,7 @@
   }
   /* 相場（総額$）→ 商品代（$）。請求送料を引く。 */
   function soldItem(S, r, over, soldUsd) {
+    S = rowS(S, r);
     var v = (soldUsd === undefined || soldUsd === null)
       ? Number(r.sold_usd || 0) : Number(soldUsd || 0);
     if (!(v > 0)) return null;
@@ -483,6 +488,7 @@
   }
   /* いまの設定で出すべき売値。見送り（利益不足・赤字）の行は 0。 */
   function wantPrice(S, r, over, soldUsd) {
+    S = rowS(S, r);
     var rec = recOf(S, r, over);
     if (!rec) return 0;
     var v = soldVerdict(rec, soldItem(S, r, over, soldUsd), S.syncSoldCut);
@@ -505,6 +511,7 @@
   }
   /* 売値の見直しの自動反映に渡す目標（rv_*）。 */
   function rvTarget(S, r, over, soldUsd) {
+    S = rowS(S, r);
     var rec = recOf(S, r, over);
     var v = soldVerdict(rec, soldItem(S, r, over, soldUsd), S.syncSoldCut);
     var kind = (v.kind === "low" || v.kind === "loss") ? "skip"
@@ -518,6 +525,7 @@
   }
   /* 自動値下げに渡す設定（md_*）。決められない行は null。 */
   function mdPlan(S, r, over) {
+    S = rowS(S, r);
     var now = Number(r.ebay_price) || 0, fl = floorOf(S, r, over).v;
     if (!(now > 0) || !(fl > 0) || !(now > fl)) return null;
     return { md_start: Math.round(now * 100) / 100,
@@ -539,6 +547,7 @@
   }
   /* 再調達で出す売値。出せないときは ok:false と理由を返す。 */
   function pbWant(S, r, now) {
+    S = rowS(S, r);
     var lo = lowOf(S, r, now);
     if (!lo.has) return { ok: false, why: "Amazon最安値が未取得", low: lo };
     if (!lo.fresh) return { ok: false, why: "Amazon最安値が古い（24時間超）", low: lo };
@@ -557,6 +566,7 @@
   }
   /* 再調達中の売値の追従に渡す目標（rk_*）。最安値が取れていない行は null。 */
   function rkWant(S, r) {
+    S = rowS(S, r);
     var lo = lowOf(S, r);
     if (!lo.has) return null;
     var rec = recommend(S, r);
@@ -642,6 +652,7 @@
     return "";
   }
   function skRelist(S, r, now) {
+    S = rowS(S, r);
     var no = function (why) { return { act: "", why: why }; };
     if (!Number(r.sold_keep || 0)) return no("売れた値段で保つ印がありません");
     if (!String(r.ebay_item_id || "").trim()) return no("出品していません");
@@ -711,6 +722,12 @@
     if (c) return c;
     return GAME_SOFT_CATS[String(cat === null || cat === undefined ? "" : cat).replace(/\D/g, "")] ? "JP" : "";
   }
+  /* 8.227 関税の直しを適用した出品（r.duty_o === "JP"）は、自動処理も画面も Japan の計算（関税0%＋Zonos の手数料）で見る。
+     ほかの出品は S のまま（今までの計算）。 */
+  function rowS(S, r) {
+    if (!S || S.origin === "JP" || !r || String(r.duty_o || "") !== "JP") return S;
+    return forOrigin(S, "JP");
+  }
   function forOrigin(S, origin) {
     if (!S || String(origin || "") !== "JP") return S;
     var o = {}, k;
@@ -733,7 +750,7 @@
   }
 
   var API = {
-    VERSION: "3.2.0",
+    VERSION: "3.3.0",
     C: C, DEFAULTS: DEFAULTS, ROW_DEFAULTS: ROW_DEFAULTS,
     settings: settings,
     ceil2: ceil2, round2: round2, feeBreak: feeBreak,
@@ -756,7 +773,7 @@
     buyAmazon: buyAmazon, buyMw: buyMw, buySource: buySource,
     skKeepOff: skKeepOff, skRelist: skRelist,
     /* 8.225 原産国 */
-    originCode: originCode, originOf: originOf, forOrigin: forOrigin, usDutyEst: usDutyEst
+    originCode: originCode, originOf: originOf, forOrigin: forOrigin, usDutyEst: usDutyEst, rowS: rowS
   };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   if (typeof globalThis !== "undefined") globalThis.PJ_PRICING = API;

@@ -1330,7 +1330,35 @@ CREATE TABLE IF NOT EXISTS ship_cat (
   cat        TEXT,                           -- eBay のカテゴリ番号
   at         TEXT,
   origin     TEXT,                           -- 8.225 Country of Origin の値（migrate-0097・NULL＝まだ読んでいない）
-  title      TEXT                            -- 8.225 eBay の英題（migrate-0097）
+  title      TEXT,                           -- 8.225 eBay の英題（migrate-0097）
+  platform   TEXT,                           -- 8.227 Item specifics の Platform（migrate-0098）
+  cat_path   TEXT                            -- 8.227 eBay のカテゴリの名前（migrate-0098）
+);
+
+/* ===== 8.227 関税の直しを適用した出品（migrate-0098）===== */
+CREATE TABLE IF NOT EXISTS duty_o (
+  asin       TEXT NOT NULL,
+  cond       TEXT NOT NULL,
+  origin     TEXT NOT NULL,
+  item_id    TEXT,
+  from_price REAL,
+  to_price   REAL,
+  at         TEXT,
+  PRIMARY KEY (asin, cond)
+);
+
+/* ===== 8.227 eBay で終わっていた出品（pj でも終了扱いにした・migrate-0098）===== */
+CREATE TABLE IF NOT EXISTS item_end (
+  item_id TEXT PRIMARY KEY,
+  asin    TEXT,
+  cond    TEXT,
+  sku     TEXT,
+  title   TEXT,
+  price   REAL,
+  status  TEXT,
+  src     TEXT,
+  why     TEXT,
+  at      TEXT
 );
 
 /* ===== 8.127 手で直した出品（自動で触らない・migrate-0083）=====

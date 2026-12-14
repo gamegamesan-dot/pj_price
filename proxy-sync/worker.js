@@ -2336,6 +2336,9 @@ const ITEM_COLS = `
     AS amz_drop,
   (SELECT d.why FROM amz_drop d WHERE d.asin=items.asin AND d.cond=items.cond)
     AS amz_drop_why,
+  /* 8.227 関税の直しを適用した出品（'JP'＝Japan の計算）。items は100列なので別表（duty_o・migrate-0098）。 */
+  (SELECT o.origin FROM duty_o o WHERE o.asin=items.asin AND o.cond=items.cond)
+    AS duty_o,
   hand_qty, weight_g, cost_yen, sold_usd,
   ebay_first, mark_at, mark_stop, md_step, md_start, md_floor, md_n, md_done,
   ebay_sale, pics_eps, pb_act, pb_at, pb_why, pb_fail, pb_skip, pb_want, pb_max_cost,
@@ -2362,6 +2365,9 @@ const STATUS_COLS = `
     AS amz_drop,
   (SELECT d.why FROM amz_drop d WHERE d.asin=items.asin AND d.cond=items.cond)
     AS amz_drop_why,
+  /* 8.227 関税の直しを適用した出品（'JP'＝Japan の計算）。items は100列なので別表（duty_o・migrate-0098）。 */
+  (SELECT o.origin FROM duty_o o WHERE o.asin=items.asin AND o.cond=items.cond)
+    AS duty_o,
   hand_qty,
   weight_g, cost_yen, sold_usd, ebay_first, mark_at, mark_stop, md_step,
   md_start, md_floor, md_n, md_done, ebay_sale, ebay_sale_orig, ebay_sale_end,
@@ -3845,6 +3851,43 @@ function reviseBody(itemId, price, bo, qty) {
     + (det.length ? ("<ListingDetails>" + det.join("") + "</ListingDetails>") : "")
     + "</Item></ReviseFixedPriceItemRequest>";
 }
+/* ================= 8.227 eBay で終わっていた出品（カジの依頼・12/14）=================
+   eBay では終わっているのに pj は ItemID を持ったまま（数量0）なので、段取り D などが「数量1に戻す」を
+   毎回失敗していた（21916750 FixedPrice item ended）。
+   ・書き換えで「終わった出品」と返ったら、その場で pj でも終了扱いにする（ItemID を外して item_end に残す）
+   ・出品の一覧（GetSellerList・20時間ごと）に無い出品は、GetItem で確かめて終わっていれば終了扱いにする
+   ItemID を外すと、売値・数量の自動処理（自動反映・自動値下げ・段取り D・再調達）はその出品に触らなくなる。
+   同じ SKU で出し直されれば、次の取り込み（GetMyeBaySelling）で新しい ItemID が入る。 */
+const ENDED_ERR = /item ended|revise an ended item|listing (?:has )?ended|item has ended|auction has ended/i;
+const ITEM_END_KICK = "item.end.kick", ITEM_END_LAST = "item.end.last", ITEM_END_STEP = 25, ITEM_END_MAX = 300;
+async function itemEndMark(env, run, itemId, src, why, status) {
+  const id = String(itemId || "").replace(/\D/g, "");
+  if (!id) return null;
+  if (!(await colOk(env, "item_end", "item_id"))) return null;
+  const q = await env.DB.prepare(`SELECT asin, cond, ebay_sku, title, ebay_price FROM items WHERE ebay_item_id=?1`).bind(id).all();
+  const rows = (q && q.results) || [];
+  if (!rows.length) return null;
+  const at = nowIso(), r = rows[0];
+  await runBatch(env, run, [
+    env.DB.prepare(`INSERT INTO item_end (item_id,asin,cond,sku,title,price,status,src,why,at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+       ON CONFLICT(item_id) DO UPDATE SET status=excluded.status, src=excluded.src, why=excluded.why, at=excluded.at`)
+      .bind(id, r.asin, r.cond, String(r.ebay_sku || ""), String(r.title || "").slice(0, 120), Number(r.ebay_price) || 0,
+            String(status || "").slice(0, 20), String(src || "").slice(0, 20), String(why || "").slice(0, 200), at),
+    env.DB.prepare(`UPDATE items SET ebay_item_id=NULL, ebay_qty=0, updated_at=?2 WHERE ebay_item_id=?1`).bind(id, at),
+  ]);
+  if (run && run.notes) run.notes.push("eBay で終わっていた出品を終了扱いにしました：…" + id.slice(-4) + "（" + String(src || "") + "）");
+  return { item_id: id, sku: String(r.ebay_sku || ""), title: String(r.title || ""), price: Number(r.ebay_price) || 0, src: String(src || "") };
+}
+/* 書き換えの答えが「終わった出品」なら終了扱いにして社内の Discord に知らせる（失敗しても書き換えの結果は変えない）。 */
+async function itemEndOnErr(env, run, itemId, why) {
+  if (!ENDED_ERR.test(String(why || ""))) return null;
+  try {
+    const m = await itemEndMark(env, run, itemId, "revise", why, "Ended");
+    if (m) await notify(env, run, "🔚 eBay で終わっていた出品を pj でも終了扱いにしました（書き換えで「終わった出品」と返ったため）\n"
+      + "・ItemID " + m.item_id + "　" + m.sku + "　" + m.title.slice(0, 80) + "　$" + m.price.toFixed(2));
+    return m;
+  } catch (e) { if (run && run.notes) run.notes.push("終了扱いにできません：" + String((e && e.message) || e).slice(0, 120)); return null; }
+}
 /* eBay に売値を書き込む（唯一の書き込み。write:true を付けた呼び出しだけ通る）。 */
 async function ebayRevise(env, run, token, itemId, price, bo, qty) {
   const resp = await net(run, EBAY_API + "/ws/api.dll", {
@@ -3864,6 +3907,7 @@ async function ebayRevise(env, run, token, itemId, price, bo, qty) {
   const why = [xmlTag(xml, "ErrorCode"), xmlTag(xml, "ShortMessage"),
                xmlTag(xml, "LongMessage")].filter(Boolean).join(" / ").slice(0, 200);
   const ok = resp.ok && /^(Success|Warning)$/i.test(ack);
+  if (!ok) await itemEndOnErr(env, run, itemId, why);
   return { ok, status: resp.status, ack: ack || ("HTTP" + resp.status),
            why: ok ? "" : (why || ("HTTP " + resp.status)) };
 }
@@ -4196,6 +4240,17 @@ async function ebayReviseInv(env, run, token, list) {
      Warning / Failure のときは「変えられた行の InventoryStatus」だけが返るので、
      その ItemID に無い行は失敗とみなす（1件だけ失敗した回も取りこぼさない）。 */
   const okAll = resp.ok && /^Success$/i.test(ack);
+  /* 8.227「終わった出品」と返った行は終了扱いにする。ItemID がエラーに付いていなければ文の中の番号・1件だけの回はその行。 */
+  if (!okAll) {
+    const sent = (list || []).map((x) => String(x.item_id || ""));
+    for (const e of errs) {
+      if (!ENDED_ERR.test(e.why)) continue;
+      let ids = e.ids.filter((id) => sent.indexOf(id) >= 0);
+      if (!ids.length) ids = sent.filter((id) => id && e.why.indexOf(id) >= 0);
+      if (!ids.length && sent.length === 1) ids = sent.slice();
+      for (const id of ids) if (!done[id]) await itemEndOnErr(env, run, id, e.why);
+    }
+  }
   return {
     ok: (id) => okAll || !!done[id],
     status: resp.status, ack: ack || ("HTTP" + resp.status),
@@ -5401,12 +5456,29 @@ function selfTargets(S, r, now) {
   return { r: out, diff: diff };
 }
 /* 行をまとめて埋める。書き戻しは呼ぶ側の run でまとめて流す。 */
+/* 8.227 関税の直しを適用した出品（duty_o='JP'）は、古い画面（今までの計算）から届いた目標でも
+   Japan の計算の目標より上げない（売値の自動反映・再調達の追従・フェイズBの再調達）。行の写しを直すだけで D1 には書かない。 */
+function dutyCapTargets(S, r) {
+  if (!r || String(r.duty_o || "") !== "JP") return r;
+  try {
+    const rv = PRICING.rvTarget(S, r);
+    if (rv && rv.rv_want > 0 && Number(r.rv_want) > rv.rv_want + 0.009) r.rv_want = rv.rv_want;
+    if (rv && rv.rv_floor > 0 && Number(r.rv_floor) > rv.rv_floor + 0.009) r.rv_floor = rv.rv_floor;
+    const rk = PRICING.rkWant(S, r);
+    if (rk && rk.rk_want > 0 && Number(r.rk_want) > rk.rk_want + 0.009) r.rk_want = rk.rk_want;
+    if (rk && rk.rk_floor > 0 && Number(r.rk_floor) > rk.rk_floor + 0.009) r.rk_floor = rk.rk_floor;
+    const pb = PRICING.pbWant(S, r);
+    if (pb && pb.ok && pb.price > 0 && Number(r.pb_want) > pb.price + 0.009) r.pb_want = pb.price;
+  } catch (e) { /* 計算できない行はそのまま */ }
+  return r;
+}
 async function selfFill(env, run, rows, now) {
   const ps = await pricingSettings(env, run);
   const out = [], stmts = [];
   const at = nowIso();
   for (const r of rows) {
     const t = selfTargets(ps.S, r, now);
+    dutyCapTargets(ps.S, t.r);
     out.push(t.r);
     const ks = Object.keys(t.diff);
     if (!ks.length || stmts.length >= SELF_WRITE_MAX) continue;
@@ -11025,6 +11097,13 @@ const MW_NG_JA = { gone: "MWで欠品", stock0: "MWの在庫0", ship99: "MW の�
 const MW_AMZ_NOW_MS = 24 * 3600000;       // Amazon（すぐ発送）の値段を使う鮮度
 /* 8.222 MW で買えない品の Amazon 基準の判定。返り null … 今までどおり（数量0）。
    nw … mw_amz_now の行 { low, self, fba, at }。 */
+function mwAmzMis(r, mw, amz, st) {
+  const mwName = String((mw && mw.name) || "").trim();
+  const j = mwMisOf({ mw_name: mwName || String((r && r.title) || ""), amz_name: amz.amz_name, list_price: mw && mw.list_price, amz_price: amz.amz_price,
+                      asin: amz.asin, same_asin: amz.same_asin, wholesale: mw && mw.wholesale }, st && st.mwMisX);
+  if (mwName) return !!j.bad;
+  return (j.why || []).indexOf("qty") >= 0;
+}
 function mwAmzAlt(S, r, mw, amz, nw, st, preCut, ng, nowMs) {
   const qty = Number(r.ebay_qty) || 0, now = Number(r.ebay_price) || 0;
   const o = { act: "", why: "", to: 0, qty: 0, kind: ng, amz_alt: 1 };
@@ -11038,9 +11117,9 @@ function mwAmzAlt(S, r, mw, amz, nw, st, preCut, ng, nowMs) {
   if (!(low > 0)) return keep("Amazon に本体・すぐ発送の新品がありません");
   const age = (Number(nowMs) || Date.now()) - t;
   if (age > MW_AMZ_NOW_MS) return keep("Amazon の値段が古い（" + Math.floor(age / 3600000) + "時間前）");
-  if (amz && mwMisOf({ mw_name: mw && mw.name, amz_name: amz.amz_name, list_price: mw && mw.list_price, amz_price: amz.amz_price,
-                       asin: amz.asin, same_asin: amz.same_asin, wholesale: mw && mw.wholesale }, st && st.mwMisX).bad)
-    return keep("Amazon は商品違いの疑い");
+  /* 8.227（カジの依頼・12/14）MW の商品名が無い（MW で買えない・行が無い）ときは、eBay の英題と Amazon の商品名で
+     入り数（BOX・8個・セットなど）だけを見比べる。英題と日本語の名前は言葉が重ならないので、名前の一致では見ない。 */
+  if (amz && mwAmzMis(r, mw, amz, st)) return keep("Amazon は商品違いの疑い");
   const w = Number(r.weight_g) || (Number(amz && amz.amz_g) > 0 ? Number(amz.amz_g) : 0) || (skuCatOf(r.prefix) === "game" ? 150 : 400);
   const p = PRICING.priceFor(S, low, w, 0);
   const who = Number(nw.self) ? "Amazon 本体" : (Number(nw.fba) ? "FBA" : "すぐ発送の出品者");
@@ -13966,6 +14045,30 @@ async function itemCats(env, run, itemIds, fetchNew) {
      「duty look」の一覧。ほかの自動処理（Amazon 無在庫・再調達の追従・自動値下げなど）は、カジが適用を決めるまで今までの計算のまま。
    ・関税の高い種類（⚙ dutyKinds・ポーチなど）は今までどおり。 */
 const DUTY_LOOK_KICK = "duty.look.kick", DUTY_LOOK_LAST = "duty.look.last", DUTY_SCAN_AT = "duty.scan.at";
+/* 8.227（カジの依頼・12/14）ゲームソフト（カテゴリ 139973 の Switch／Switch 2／PS5／PS4）だけ、新しい推奨売値に下げる。 */
+const DUTY_GAME_CAT = "139973", DUTY_GAME_PLATS = { NS: 1, NS2: 1, P5: 1, P4: 1 };
+const DUTY_APPLY_KICK = "duty.apply.kick", DUTY_APPLY_LAST = "duty.apply.last", DUTY_APPLY_STEP = 60;
+const DUTY_PLAT_JA = { NS: "Switch", NS2: "Switch 2", P5: "PS5", P4: "PS4" };
+/* ゲームソフトの機種。Item specifics の Platform → MW の機種 → 題 の順に見る。ほかの機種は "OT"・分からなければ ""。 */
+function dutyGamePlat(platform, kishu, title) {
+  const one = (t) => {
+    let x = String(t === null || t === undefined ? "" : t);
+    try { x = x.normalize("NFKC"); } catch (e) { /* そのまま */ }
+    x = x.toLowerCase();
+    if (!x.trim()) return "";
+    if (/switch\s*2|スイッチ\s*2/.test(x)) return "NS2";
+    if (/switch|スイッチ/.test(x)) return "NS";
+    if (/playstation\s*5|\bps5\b|プレイステーション\s*5/.test(x)) return "P5";
+    if (/playstation\s*4|\bps4\b|プレイステーション\s*4/.test(x)) return "P4";
+    return "OT";
+  };
+  const p = one(platform);
+  if (p) return p;
+  const k = String(kishu || "").trim().toUpperCase();
+  if (DUTY_GAME_PLATS[k]) return k;
+  if (k) return "OT";
+  return one(title);
+}
 const DUTY_SCAN_EVERY_MS = 20 * 3600000, DUTY_SCAN_PAGES_TICK = 5, DUTY_LOOK_LIST_MAX = 400;
 /* MW の機種のうちゲームソフト（本体・周辺機器・HD＝ハードは入れない）。 */
 const MW_GAME_SOFT_KISHU = /^(NS2|NS|P5|P4|P3|P2|PS|3DS|DS|PV|PP|WU|WII|X3|XB|GC|64|SF|FC|GB|GA|DC|SS|MD)$/;
@@ -13987,13 +14090,15 @@ async function itemOrigins(env, itemIds) {
   const by = {};
   if (!(await colOk(env, "ship_cat", "cat"))) return by;
   const oOk = await colOk(env, "ship_cat", "origin");
+  const pOk = oOk && await colOk(env, "ship_cat", "platform");
   const ids = Array.from(new Set((itemIds || []).map((x) => String(x || "")).filter(Boolean)));
   const step = d1Step(0);
   for (let i = 0; i < ids.length; i += step) {
     const part = ids.slice(i, i + step);
     const q = await env.DB.prepare(
-      `SELECT item_id, cat${oOk ? ", origin, title" : ""} FROM ship_cat WHERE item_id IN (${part.map(() => "?").join(",")})`).bind(...part).all();
-    for (const r of ((q && q.results) || [])) by[String(r.item_id)] = { cat: String(r.cat || ""), origin: oOk ? (r.origin === null ? null : String(r.origin || "")) : null, title: oOk ? String(r.title || "") : "" };
+      `SELECT item_id, cat${oOk ? ", origin, title" : ""}${pOk ? ", platform, cat_path, at" : ""} FROM ship_cat WHERE item_id IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+    for (const r of ((q && q.results) || [])) by[String(r.item_id)] = { cat: String(r.cat || ""), origin: oOk ? (r.origin === null ? null : String(r.origin || "")) : null, title: oOk ? String(r.title || "") : "",
+      platform: pOk ? String(r.platform || "") : "", cat_path: pOk ? String(r.cat_path || "") : "", at: pOk ? String(r.at || "") : "" };
   }
   return by;
 }
@@ -14002,9 +14107,17 @@ async function dutyScanPage(env, run, token, page) {
   const g = await ebaySellerPage(env, run, token, page);
   if (!g.ok) return g;
   const at = nowIso(), stmts = [];
+  /* 8.227 機種（Platform）とカテゴリの名前も控える（migrate-0098 の前は今までどおり）。 */
+  const pOk = await colOk(env, "ship_cat", "platform");
   for (const it of g.items) {
     if (!it.item_id) continue;
-    stmts.push(env.DB.prepare(
+    if (pOk) stmts.push(env.DB.prepare(
+      `INSERT INTO ship_cat (item_id,cat,origin,title,at,platform,cat_path) VALUES (?1,?2,?3,?4,?5,?6,?7)
+       ON CONFLICT(item_id) DO UPDATE SET cat=COALESCE(NULLIF(excluded.cat,''),ship_cat.cat), origin=excluded.origin, title=excluded.title, at=excluded.at,
+         platform=excluded.platform, cat_path=COALESCE(NULLIF(excluded.cat_path,''),ship_cat.cat_path)`)
+      .bind(String(it.item_id), String(it.cat || ""), String(it.origin || "").slice(0, 60), String(it.title || "").slice(0, 120), at,
+            String(it.platform || "").slice(0, 60), String(it.cat_path || "").slice(0, 200)));
+    else stmts.push(env.DB.prepare(
       `INSERT INTO ship_cat (item_id,cat,origin,title,at) VALUES (?1,?2,?3,?4,?5)
        ON CONFLICT(item_id) DO UPDATE SET cat=COALESCE(NULLIF(excluded.cat,''),ship_cat.cat), origin=excluded.origin, title=excluded.title, at=excluded.at`)
       .bind(String(it.item_id), String(it.cat || ""), String(it.origin || "").slice(0, 60), String(it.title || "").slice(0, 120), at));
@@ -14014,12 +14127,12 @@ async function dutyScanPage(env, run, token, page) {
 }
 /* 15分ごとの回：「duty look」の印があれば読み進めて、読み終わったら一覧を社内の Discord に送る。
    印が無くても、前に読み終えてから20時間たっていれば読み直す（一覧は送らない）。 */
-async function jobDutyLookTick(env, start, nowMs) {
+async function jobDutyLookTick(env, start, nowMs, opt) {
   if (!(await colOk(env, "ship_cat", "origin"))) return { ok: true, skip: "no_table" };
   let k = null;
   try { k = JSON.parse((await stateGet(env, DUTY_LOOK_KICK)) || "null"); } catch (e) { k = null; }
   const t = (nowMs === undefined || nowMs === null) ? Date.now() : Number(nowMs);
-  if (start) k = { at: new Date(t).toISOString(), page: 1, pages: 0, n: 0, list: true };
+  if (start) k = { at: new Date(t).toISOString(), page: 1, pages: 0, n: 0, list: true, apply: !!(opt && opt.apply) };
   if (!k) {
     const last = Date.parse((await stateGet(env, DUTY_SCAN_AT)) || "") || 0;
     if (t - last < DUTY_SCAN_EVERY_MS) return { ok: true, skip: "fresh" };
@@ -14041,10 +14154,21 @@ async function jobDutyLookTick(env, start, nowMs) {
     if (!(k.pages && k.page > k.pages)) { await save(); return { ok: true, phase: "scan", page: k.page, pages: k.pages }; }
     await stateSet(env, DUTY_SCAN_AT, new Date(t).toISOString()).run();
     await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(DUTY_LOOK_KICK).run();
-    if (!k.list) return { ok: true, phase: "scanned", n: k.n };
+    /* 8.227 読み直しで一覧に無かった出品（eBay で終わったかもしれない）を、GetItem で確かめる順番に入れる。 */
+    try { await itemEndQueue(env, run, k.at); } catch (e) { run.notes.push("終わった出品の確かめ：" + String((e && e.message) || e).slice(0, 120)); }
+    /* 8.227「duty apply game」：ゲームソフトの値下げの予定を作って、15分ごとの回で下げる。 */
+    if (k.apply) {
+      const ap = await dutyApplyStart(env, run, t, k);
+      return { ok: true, phase: "apply_plan", todo: ap.todo.length, keep: ap.keep.length };
+    }
+    if (!k.list) {
+      try { await dutyFlagNew(env, run, t); } catch (e) { run.notes.push("関税の直しの印：" + String((e && e.message) || e).slice(0, 120)); }
+      return { ok: true, phase: "scanned", n: k.n };
+    }
     const L = await dutyLookList(env, run, t);
     L.at = k.at; L.scanned = k.n;
-    await stateSet(env, DUTY_LOOK_LAST, JSON.stringify(Object.assign({}, L, { rows: L.rows.slice(0, DUTY_LOOK_LIST_MAX) }))).run();
+    await stateSet(env, DUTY_LOOK_LAST, JSON.stringify(Object.assign({}, L, { rows: L.rows.slice(0, DUTY_LOOK_LIST_MAX), game: undefined, jpOther: undefined, gameOther: undefined,
+      game_n: L.game.length, jp_other_n: L.jpOther.length, game_other_n: L.gameOther.length }))).run();
     const m = dutyLookBlocks(L);
     try { await notifyBlocks(env, run, m.head, m.blocks); } catch (e) { run.notes.push("通知：" + String((e && e.message) || e).slice(0, 120)); }
     return { ok: true, phase: "done", down: L.down, rows: L.rows.length };
@@ -14068,7 +14192,9 @@ async function dutyLookList(env, run, nowMs) {
   /* 関税の高い種類（今までの決まりのまま）と、手で直した出品（自動で触らない）は一覧に入れない。 */
   const dRules = DUTYRULE.parse(st.dutyKinds);
   const held = await holdSet(env);
-  const out = { n: rows.length, jp: 0, cn: 0, other: 0, none: 0, down: 0, same: 0, rule: 0, held: 0, rows: [], on: dutyOriginOn(st) };
+  const out = { n: rows.length, jp: 0, cn: 0, other: 0, none: 0, down: 0, same: 0, rule: 0, held: 0, rows: [], on: dutyOriginOn(st),
+                /* 8.227 適用のための一覧（ゲームソフト＝カテゴリ 139973 の Switch／Switch 2／PS5／PS4・ゲーム以外の Japan・ほかの機種のゲームソフト）。 */
+                game: [], jpOther: [], gameOther: [] };
   for (const r of rows) {
     const id = String(r.ebay_item_id), inf = info[id] || null;
     if (inf && inf.cat && DUTYRULE.ofCat(dRules, inf.cat)) { out.rule++; continue; }
@@ -14078,19 +14204,32 @@ async function dutyLookList(env, run, nowMs) {
     const code = originOfRow(inf, mw);
     if (code === "JP") out.jp++; else if (code === "CN") out.cn++; else if (code) out.other++; else out.none++;
     if (code !== "JP") continue;
+    const cat = String((inf && inf.cat) || "");
+    const plat = (cat === DUTY_GAME_CAT || (!cat && mw)) ? dutyGamePlat(inf && inf.platform, (mw && mw.kishu) || "", (inf && inf.title) || r.title) : "";
+    const isGame = cat === DUTY_GAME_CAT || (!cat && !!plat && plat !== "OT");
+    const titleOf = String((inf && inf.title) || r.title || "").slice(0, 80);
+    if (!isGame) {
+      out.jpOther.push({ item_id: id, title: titleOf, cat: cat, cat_path: String((inf && inf.cat_path) || "").slice(0, 120),
+        origin: String((inf && inf.origin) || "").slice(0, 40) });
+    } else if (!DUTY_GAME_PLATS[plat]) {
+      out.gameOther.push({ item_id: id, title: titleOf, platform: String((inf && inf.platform) || "").slice(0, 40) || (plat === "OT" ? "ほかの機種" : "分からない") });
+    }
     const SJ = PRICING.forOrigin(S, "JP");
-    let a = 0, b = 0;
+    let a = 0, b = 0, fb = 0;
     try {
       if (j) {
         const opt = { preCut: "", amzNow: ctx.nowOk ? (ctx.nowBy[j] || null) : undefined, nowMs: nowMs };
         a = Number(mwDropPlan(S, r, ctx.mwBy[j], ctx.mkBy[j], null, ctx.azBy[j], st, null, opt).p0) || 0;
-        b = Number(mwDropPlan(SJ, r, ctx.mwBy[j], ctx.mkBy[j], null, ctx.azBy[j], st, null, opt).p0) || 0;
+        const pb = mwDropPlan(SJ, r, ctx.mwBy[j], ctx.mkBy[j], null, ctx.azBy[j], st, null, opt);
+        b = Number(pb.p0) || 0; fb = Number(pb.f0 || pb.pf) || 0;
       } else {
         const ra = PRICING.recOf(S, r), rb = PRICING.recOf(SJ, r);
-        a = Number(ra && ra.price) || 0; b = Number(rb && rb.price) || 0;
+        a = Number(ra && ra.price) || 0; b = Number(rb && rb.price) || 0; fb = Number(rb && rb.floor) || 0;
       }
     } catch (e) { a = 0; b = 0; }
     if (!(a > 0 && b > 0)) continue;
+    if (isGame && DUTY_GAME_PLATS[plat] && !String(r.duty_o || ""))
+      out.game.push({ item_id: id, asin: r.asin, cond: r.cond, plat: plat, now: Number(r.ebay_price) || 0, old: a, rec: b, floor: fb, title: titleOf });
     if (b < a - 0.009) {
       out.down++;
       out.rows.push({ item_id: id, sku: String(r.ebay_sku || ""), title: String((inf && inf.title) || r.title || "").slice(0, 80),
@@ -14134,6 +14273,234 @@ function dutyLookBlocks(L) {
     "・ItemID " + x.item_id + "　" + x.title + "　$" + x.now.toFixed(2) + " → **$" + x.rec.toFixed(2) + "**（今の推奨 $" + x.old.toFixed(2) + "）")));
   if (L.rows.length > DUTY_LOOK_LIST_MAX) blocks.push(["", "…ほか " + (L.rows.length - DUTY_LOOK_LIST_MAX) + "件"]);
   return { head, blocks };
+}
+/* ===== 8.227 ゲームソフトの売値を新しい推奨売値に下げる（「duty apply game」・カジの依頼 12/14）=====
+   出品の読み直し（GetSellerList）が終わったら、ゲームソフト（カテゴリ 139973 の Switch／Switch 2／PS5／PS4・原産国 Japan）の出品を
+   ・今の売値 ＞ 新しい推奨売値 … 新しい推奨売値に下げる（15分ごとに DUTY_APPLY_STEP 件ずつ。書く直前に今の売値を読み直す）
+   ・それ以外（今の売値が新しい推奨売値以下・eBay のセール中）… 売値は変えない
+   どれも duty_o に 'JP' を控え、以後の自動処理（自動反映・自動値下げ・再調達の追従）も Japan の計算にする（今までの計算で上げ戻さない）。
+   ゲーム以外で原産国が Japan の品と、ほかの機種のゲームソフトは下げない（一覧を社内の Discord に送って、カジが確かめる）。 */
+function dutyApplyBo(r, to, floor) {
+  if (!Number(r.ebay_bo || 0)) return { min: 0, acc: 0 };
+  const cap = Math.round((Number(to) - 0.01) * 100) / 100;
+  if (!(cap > 0)) return { min: 0, acc: 0 };
+  const dec = Number(r.ebay_bo_decline || 0);
+  const fl = Math.round((Number(floor) || 0) * 100) / 100;
+  /* 自動拒否額が新しい売値より下なら、そのまま（送らない）。上か分からなければ下限（無ければ売値−0.01）にする。 */
+  const min = (dec > 0 && dec < Number(to)) ? 0 : ((fl > 0 && fl < cap) ? fl : cap);
+  const acc0 = Number(r.ebay_bo_accept || 0);
+  return { min: min > 0 ? min : 0, acc: (acc0 > 0 && acc0 >= Number(to)) ? cap : 0 };
+}
+function dutyPlatText(by) {
+  return ["NS", "NS2", "P5", "P4"].map((p) => DUTY_PLAT_JA[p] + " " + (Number((by || {})[p]) || 0)).join("・");
+}
+function dutyOtherBlocks(L) {
+  const blocks = [];
+  const byCat = {};
+  for (const x of (L.jpOther || [])) {
+    const c = x.cat || "（カテゴリ不明）";
+    if (!byCat[c]) byCat[c] = { path: x.cat_path || "", rows: [] };
+    if (!byCat[c].path && x.cat_path) byCat[c].path = x.cat_path;
+    byCat[c].rows.push(x);
+  }
+  const cats = Object.keys(byCat).sort((a, b) => (byCat[b].rows.length - byCat[a].rows.length) || (a < b ? -1 : 1));
+  if (cats.length) {
+    blocks.push(["", "⬇ ゲーム以外で原産国が Japan の品（下げていません）カテゴリごとの件数：", ].concat(
+      cats.map((c) => "・" + c + "　" + (byCat[c].path || "") + "　" + byCat[c].rows.length + "件")));
+    for (const c of cats)
+      blocks.push(["", "■ カテゴリ " + c + "　" + (byCat[c].path || "") + "（" + byCat[c].rows.length + "件）"].concat(
+        byCat[c].rows.map((x) => "・ItemID " + x.item_id + "　" + x.title + "　原産国 " + (x.origin || "（入っていない）"))));
+  }
+  if ((L.gameOther || []).length)
+    blocks.push(["", "⬇ ほかの機種のゲームソフト（Switch／Switch 2／PS5／PS4 でない・下げていません）" + L.gameOther.length + "件"].concat(
+      L.gameOther.map((x) => "・ItemID " + x.item_id + "　" + x.title + "　機種 " + x.platform)));
+  return blocks;
+}
+async function dutyApplyStart(env, run, nowMs, k) {
+  const L = await dutyLookList(env, run, nowMs);
+  const todo = [], keep = [], by = {};
+  for (const x of L.game) {
+    if (x.now > x.rec + 0.009) {
+      todo.push({ item_id: x.item_id, asin: x.asin, cond: x.cond, plat: x.plat, from: x.now, to: x.rec, floor: x.floor || 0, title: String(x.title || "").slice(0, 70) });
+      by[x.plat] = (by[x.plat] || 0) + 1;
+    } else keep.push({ item_id: x.item_id, asin: x.asin, cond: x.cond, now: x.now });
+  }
+  const st = { at: (k && k.at) || new Date(nowMs).toISOString(), plan_at: new Date(nowMs).toISOString(), game: L.game.length, todo, keep, i: 0,
+    plan_by: by, lowered: 0, low_by: {}, already: 0, sale: 0, ended: 0, gone: 0, failed: 0, fails: [], done_rows: [],
+    jp_other: L.jpOther.length, game_other: L.gameOther.length, on: L.on };
+  await stateSet(env, DUTY_APPLY_KICK, JSON.stringify(st)).run();
+  const head = ["🎮 **ゲームソフトの売値を新しい推奨売値に下げます**（duty apply game・Switch／Switch 2／PS5／PS4・原産国 Japan）",
+    "ゲームソフト " + L.game.length + "件：**下げる " + todo.length + "件**（" + dutyPlatText(by) + "）・今の売値が新しい推奨売値以下で下げない "
+      + keep.length + "件。15分ごとに " + DUTY_APPLY_STEP + "件ずつ下げて、終わったら件数を知らせます",
+    "ゲーム以外で原産国が Japan の品 " + L.jpOther.length + "件・ほかの機種のゲームソフト " + L.gameOther.length + "件は下げません（一覧は下）"];
+  try { await notifyBlocks(env, run, head, dutyOtherBlocks(L)); } catch (e) { run.notes.push("通知：" + String((e && e.message) || e).slice(0, 120)); }
+  return st;
+}
+function dutyOrow(env, r, from, to, at) {
+  return env.DB.prepare(`INSERT INTO duty_o (asin,cond,origin,item_id,from_price,to_price,at) VALUES (?1,?2,'JP',?3,?4,?5,?6)
+     ON CONFLICT(asin,cond) DO UPDATE SET origin='JP', item_id=excluded.item_id, from_price=excluded.from_price, to_price=excluded.to_price, at=excluded.at`)
+    .bind(r.asin, r.cond, String(r.ebay_item_id || r.item_id || ""), Number(from) || 0, Number(to) || 0, at);
+}
+async function jobDutyApplyTick(env, nowMs) {
+  let k = null;
+  try { k = JSON.parse((await stateGet(env, DUTY_APPLY_KICK)) || "null"); } catch (e) { k = null; }
+  if (!k || !Array.isArray(k.todo)) return { ok: true, skip: "none" };
+  if (!(await colOk(env, "duty_o", "origin"))) return { ok: true, skip: "no_table" };
+  const run = newRun("duty-apply");
+  const save = async () => { try { await stateSet(env, DUTY_APPLY_KICK, JSON.stringify(k)).run(); } catch (e) {} };
+  try {
+    const at = nowIso(), stmts = [];
+    if (k.i < k.todo.length) {
+      let token = "";
+      try { token = await ebayToken(env, run); } catch (e) { token = ""; }
+      if (!token) { k.err = "eBay の鍵がありません"; await save(); return { ok: false, err: k.err }; }
+      const part = k.todo.slice(k.i, k.i + DUTY_APPLY_STEP);
+      for (const x of part) {
+        k.i++;
+        const r = await env.DB.prepare(`SELECT ${ITEM_COLS} FROM items WHERE asin=?1 AND cond=?2`).bind(x.asin, x.cond).first();
+        if (!r || String(r.ebay_item_id || "") !== String(x.item_id)) { k.gone++; continue; }
+        const now = Number(r.ebay_price) || 0;
+        if (Number(r.ebay_sale || 0)) { k.sale++; stmts.push(dutyOrow(env, r, now, now, at)); continue; }
+        if (!(now > x.to + 0.009)) { k.already++; stmts.push(dutyOrow(env, r, now, now, at)); continue; }
+        const bo = dutyApplyBo(r, x.to, x.floor);
+        const fx = await reviseFix(env, run, token, r, x.to, bo, null, x.floor);
+        if (fx.stmt) stmts.push(fx.stmt);
+        const v = fx.v, ub = fx.bo || bo;
+        if (v.ok) {
+          k.lowered++; k.low_by[x.plat] = (k.low_by[x.plat] || 0) + 1;
+          stmts.push(env.DB.prepare(
+            `UPDATE items SET ebay_price=?3, ebay_bo_decline=CASE WHEN ?4>0 THEN ?4 ELSE ebay_bo_decline END,
+               ebay_bo_accept=CASE WHEN ?5>0 THEN ?5 ELSE ebay_bo_accept END, revise_err=NULL, revise_err_at=NULL,
+               rv_at=NULL, rk_want_at=NULL, pb_want_at=NULL, updated_at=?6 WHERE asin=?1 AND cond=?2`)
+            .bind(r.asin, r.cond, x.to, Number((ub && ub.min) || 0), Number((ub && ub.acc) || 0), at));
+          stmts.push(dutyOrow(env, r, now, x.to, at));
+          if (k.done_rows.length < DUTY_LOOK_LIST_MAX) k.done_rows.push({ item_id: x.item_id, title: x.title, plat: x.plat, from: now, to: x.to });
+        } else if (SALE_ERR.test(String(v.why || ""))) {
+          k.sale++;
+          stmts.push(env.DB.prepare(`UPDATE items SET ebay_sale=1, updated_at=?3 WHERE asin=?1 AND cond=?2`).bind(r.asin, r.cond, at));
+          stmts.push(dutyOrow(env, r, now, now, at));
+        } else if (ENDED_ERR.test(String(v.why || ""))) {
+          k.ended++;                                 // ebayRevise の中で終了扱いにした
+        } else {
+          k.failed++; run.errors++;
+          if (k.fails.length < 50) k.fails.push({ item_id: x.item_id, title: x.title, why: String(v.why || "").slice(0, 160) });
+          stmts.push(env.DB.prepare(`UPDATE items SET revise_err=?3, revise_err_at=?4, updated_at=?4 WHERE asin=?1 AND cond=?2`)
+            .bind(r.asin, r.cond, ("関税の直しの値下げ " + String(v.why || "")).slice(0, 300), at));
+          if (MD_SCOPE_ERR.test(String(v.why || ""))) { k.err = "権限が足りません：" + String(v.why || "").slice(0, 120); break; }
+        }
+      }
+      await runBatch(env, run, stmts.splice(0));
+      if (k.i < k.todo.length && !k.err) {
+        await save();
+        run.notes.push("関税の直しの値下げ：" + k.i + "／" + k.todo.length + "件まで（下げた " + k.lowered + "件）");
+        return { ok: true, phase: "apply", i: k.i, n: k.todo.length };
+      }
+    }
+    /* 下げない出品（今の売値が新しい推奨売値以下）にも印を付ける（以後の自動処理を Japan の計算に）。 */
+    for (const x of (k.keep || [])) {
+      const r = await env.DB.prepare(`SELECT asin, cond, ebay_item_id, ebay_price FROM items WHERE asin=?1 AND cond=?2`).bind(x.asin, x.cond).first();
+      if (!r || String(r.ebay_item_id || "") !== String(x.item_id)) continue;
+      stmts.push(dutyOrow(env, r, Number(r.ebay_price) || 0, Number(r.ebay_price) || 0, at));
+    }
+    await runBatch(env, run, stmts.splice(0));
+    const nq = await env.DB.prepare(`SELECT COUNT(*) AS n FROM duty_o WHERE origin='JP'`).first();
+    const last = { at: k.at, done_at: at, game: k.game, plan: k.todo.length, keep: (k.keep || []).length, plan_by: k.plan_by,
+      lowered: k.lowered, low_by: k.low_by, already: k.already, sale: k.sale, ended: k.ended, gone: k.gone, failed: k.failed,
+      fails: k.fails, err: k.err || "", flagged: Number((nq && nq.n) || 0), jp_other: k.jp_other, game_other: k.game_other };
+    await stateSet(env, DUTY_APPLY_LAST, JSON.stringify(last)).run();
+    await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(DUTY_APPLY_KICK).run();
+    const head = ["🎮 **ゲームソフトの売値を新しい推奨売値に下げました**（duty apply game・Switch／Switch 2／PS5／PS4）",
+      "**下げた " + k.lowered + "件**（" + dutyPlatText(k.low_by) + "）／予定 " + k.todo.length + "件"
+        + "　下げなかった：今の売値が新しい推奨売値以下 " + ((k.keep || []).length + k.already) + "件・eBay のセール中 " + k.sale + "件"
+        + "・eBay で終わっていた " + k.ended + "件・出品が変わった " + k.gone + "件・失敗 " + k.failed + "件",
+      "以後、この " + last.flagged + "件は自動処理（売値の自動反映・自動値下げ・再調達の追従）も新しい計算で見ます（今までの計算で上げ戻しません）"
+        + (k.err ? "\n⚠️ 途中で止めました：" + k.err : "")];
+    const blocks = [];
+    if (k.fails.length) blocks.push(["", "⬇ 失敗（ItemID・英題・理由）"].concat(k.fails.map((x) => "・ItemID " + x.item_id + "　" + x.title + "　" + x.why)));
+    if (k.done_rows.length) blocks.push(["", "⬇ 下げた品（ItemID・英題・機種・前の売値 → 新しい売値）"].concat(k.done_rows.map((x) =>
+      "・ItemID " + x.item_id + "　" + x.title + "　" + (DUTY_PLAT_JA[x.plat] || x.plat) + "　$" + Number(x.from).toFixed(2) + " → **$" + Number(x.to).toFixed(2) + "**")));
+    if (k.lowered > k.done_rows.length) blocks.push(["", "…ほか " + (k.lowered - k.done_rows.length) + "件"]);
+    try { await notifyBlocks(env, run, head, blocks); } catch (e) { run.notes.push("通知：" + String((e && e.message) || e).slice(0, 120)); }
+    return { ok: true, phase: "done", lowered: k.lowered };
+  } catch (e) {
+    run.errors++; run.notes.push("例外 " + String((e && e.message) || e).slice(0, 160));
+    await save();
+    return { ok: false, err: String((e && e.message) || e) };
+  } finally {
+    try { await saveRun(env, run); } catch (e) {}
+  }
+}
+/* 適用のあと（duty.apply.last がある）の読み直しでは、新しく出たゲームソフトにも印だけ付ける（売値は変えない。新しい出品は新しい計算で出している）。 */
+async function dutyFlagNew(env, run, nowMs) {
+  if (!(await colOk(env, "duty_o", "origin"))) return null;
+  if (!(await stateGet(env, DUTY_APPLY_LAST)) || (await stateGet(env, DUTY_APPLY_KICK))) return null;
+  const L = await dutyLookList(env, run, nowMs);
+  const at = nowIso(), stmts = [];
+  let above = 0;
+  for (const x of L.game) {
+    if (x.now > x.rec + 0.009) above++;
+    stmts.push(dutyOrow(env, { asin: x.asin, cond: x.cond, item_id: x.item_id }, x.now, x.now, at));
+  }
+  await runBatch(env, run, stmts);
+  if (stmts.length) run.notes.push("新しいゲームソフトの出品に関税の直しの印：" + stmts.length + "件（新しい推奨売値より高い " + above + "件）");
+  return { n: stmts.length, above };
+}
+
+/* ===== 8.227 出品の一覧（GetSellerList）に無かった出品を GetItem で確かめて、終わっていれば終了扱い ===== */
+async function itemEndQueue(env, run, scanAt) {
+  if (!(await colOk(env, "item_end", "item_id"))) return null;
+  const q = await env.DB.prepare(
+    `SELECT i.ebay_item_id AS item_id FROM items i LEFT JOIN ship_cat c ON c.item_id = i.ebay_item_id
+      WHERE COALESCE(i.ebay_item_id,'')<>'' AND (c.item_id IS NULL OR COALESCE(c.at,'') < ?1)`).bind(String(scanAt || "")).all();
+  const ids = Array.from(new Set(((q && q.results) || []).map((r) => String(r.item_id || "")).filter(Boolean)));
+  if (!ids.length) return { n: 0 };
+  const k = { at: scanAt, n: ids.length, ids: ids.slice(0, ITEM_END_MAX), i: 0, live: 0, err: 0, errs: [], ended: [] };
+  await stateSet(env, ITEM_END_KICK, JSON.stringify(k)).run();
+  run.notes.push("出品の一覧に無かった出品 " + ids.length + "件を GetItem で確かめます");
+  return k;
+}
+async function jobItemEndTick(env) {
+  let k = null;
+  try { k = JSON.parse((await stateGet(env, ITEM_END_KICK)) || "null"); } catch (e) { k = null; }
+  if (!k || !Array.isArray(k.ids)) return { ok: true, skip: "none" };
+  const run = newRun("item-end");
+  const save = async () => { try { await stateSet(env, ITEM_END_KICK, JSON.stringify(k)).run(); } catch (e) {} };
+  try {
+    let token = "";
+    try { token = await ebayToken(env, run); } catch (e) { token = ""; }
+    if (!token) { k.err_key = "eBay の鍵がありません"; await save(); return { ok: false, err: k.err_key }; }
+    for (const id of k.ids.slice(k.i, k.i + ITEM_END_STEP)) {
+      k.i++;
+      const g = await ebayGetOne(env, run, token, id);
+      if (!g.ok) { k.err++; if (k.errs.length < 20) k.errs.push({ item_id: id, why: String(g.why || "").slice(0, 120) }); continue; }
+      if (/^active$/i.test(String(g.status || ""))) { k.live++; continue; }
+      const m = await itemEndMark(env, run, id, "scan", "出品の一覧に無く、GetItem の状態が " + String(g.status || "（空）"), String(g.status || ""));
+      if (m) k.ended.push({ item_id: id, sku: m.sku, title: m.title.slice(0, 80), price: m.price, status: String(g.status || "") });
+    }
+    if (k.i < k.ids.length) { await save(); return { ok: true, phase: "check", i: k.i, n: k.ids.length }; }
+    await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(ITEM_END_KICK).run();
+    const last = { at: k.at, done_at: nowIso(), n: k.n, checked: k.ids.length, ended: k.ended.length, live: k.live, err: k.err,
+                   rows: k.ended.slice(0, 200), errs: k.errs };
+    await stateSet(env, ITEM_END_LAST, JSON.stringify(last)).run();
+    if (k.ended.length || k.err) {
+      const head = ["🔚 **eBay で終わっていたのに pj が出品中のままだった出品**（出品の一覧に無かった " + k.n + "件を GetItem で確かめました）",
+        "終了扱いにした " + k.ended.length + "件・出品中だった " + k.live + "件・確かめられなかった " + k.err + "件"
+          + (k.n > k.ids.length ? "（多いので " + k.ids.length + "件だけ見ました。残りは次の読み直しで）" : "")
+          + "　終了扱い＝pj から ItemID を外しました（売値・数量の自動処理が触らなくなります。eBay には書いていません）"];
+      const blocks = [];
+      if (k.ended.length) blocks.push(["", "⬇ 終了扱いにした出品（ItemID・SKU・題・pj の売値・eBay の状態）"].concat(k.ended.map((x) =>
+        "・ItemID " + x.item_id + "　" + x.sku + "　" + x.title + "　$" + Number(x.price || 0).toFixed(2) + "　" + x.status)));
+      if (k.errs.length) blocks.push(["", "⬇ 確かめられなかった出品（ItemID・理由）"].concat(k.errs.map((x) => "・ItemID " + x.item_id + "　" + x.why)));
+      try { await notifyBlocks(env, run, head, blocks); } catch (e) { run.notes.push("通知：" + String((e && e.message) || e).slice(0, 120)); }
+    }
+    return { ok: true, phase: "done", ended: k.ended.length };
+  } catch (e) {
+    run.errors++; run.notes.push("例外 " + String((e && e.message) || e).slice(0, 160));
+    await save();
+    return { ok: false, err: String((e && e.message) || e) };
+  } finally {
+    try { await saveRun(env, run); } catch (e) {}
+  }
 }
 /* ===== 8.225 の2（カジの依頼・12/14）実際に払った関税と pj の見込みの突き合わせ =====
    発送記録（/ship/done）の duty＝Zonos で払った額（関税＋手数料・円）を、pj の見込み
@@ -21186,6 +21553,12 @@ async function jobCatFindKick(env) {
     if (/^duty\s+look$/i.test(q)) {
       const r = await jobDutyLookTick(env, true);
       out.rows.push({ q: "duty look", ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
+      continue;
+    }
+    /* 8.227「duty apply game」（カジの OK・12/14）：出品を読み直して、ゲームソフト（Switch／Switch 2／PS5／PS4）だけ新しい推奨売値に下げる。 */
+    if (/^duty\s+apply\s+game$/i.test(q)) {
+      const r = await jobDutyLookTick(env, true, undefined, { apply: true });
+      out.rows.push({ q: "duty apply game", ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
       continue;
     }
     if (/^mw\s+amz\s+plan$/i.test(q)) {
@@ -32650,6 +33023,9 @@ export default {
         try { await jobAdSwitch(env); } catch (e) { /* 止めない */ }
         /* 8.225 出品の原産国を読む（20時間ごと・Actions の「duty look」なら読み終わったら一覧を Discord に）。 */
         try { await jobDutyLookTick(env, false); } catch (e) { /* 止めない */ }
+        /* 8.227 ゲームソフトの値下げ（「duty apply game」の予定を15分ごとに少しずつ）・一覧に無かった出品を GetItem で確かめる。 */
+        try { await jobDutyApplyTick(env); } catch (e) { /* 止めない */ }
+        try { await jobItemEndTick(env); } catch (e) { /* 止めない */ }
         /* 8.225 の2 発送記録の実際の関税と見込みの突き合わせ（ずれた注文だけ社内の Discord に）。 */
         try { await jobDutyRealTick(env); } catch (e) { /* 止めない */ }
         /* 8.222 MW で買えない出品中の W- の Amazon（本体・すぐ発送）の値段を少しずつ取り直す（表が無ければ何もしない）・
@@ -32806,7 +33182,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

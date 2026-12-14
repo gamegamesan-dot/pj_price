@@ -1327,7 +1327,23 @@ export function preDiscordMsgs(o) {
 }
 export const Q_CAT_FIND = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('cat.find.kick','cat.find.last')";
 /* 8.225「duty look」の結果は件数だけ（品名・ItemID・売値は Actions のログに出さない。一覧は社内の Discord）。 */
-export const Q_DUTY_LOOK = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('duty.look.kick','duty.look.last')";
+export const Q_DUTY_LOOK = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('duty.look.kick','duty.look.last','duty.apply.kick','duty.apply.last','item.end.kick','item.end.last')";
+/* 8.227 ゲームソフトの値下げ（duty apply game）と、終わっていた出品の確かめの進み具合（件数だけ）。 */
+export function dutyApplyText(by) {
+  const o = by || {}, out = [], n = (x) => Number(x) || 0;
+  const js = (k) => { try { return o[k] ? (JSON.parse(String(o[k])) || null) : null; } catch (e) { return null; } };
+  const plat = (b) => ["NS", "NS2", "P5", "P4"].map((p) => ({ NS: "Switch", NS2: "Switch 2", P5: "PS5", P4: "PS4" })[p] + " " + n((b || {})[p])).join("・");
+  const ak = js("duty.apply.kick"), al = js("duty.apply.last"), ek = js("item.end.kick"), el = js("item.end.last");
+  if (ak) out.push("ゲームソフトの値下げ：途中 " + n(ak.i) + "／" + n((ak.todo || []).length) + "件（下げた " + n(ak.lowered) + "件・失敗 " + n(ak.failed) + "件）"
+    + (ak.err ? "　止まった理由：" + clean(ak.err, 120) : ""));
+  if (al) out.push("ゲームソフトの値下げ（終わった時刻 " + clean(al.done_at, 30) + "）：下げた " + n(al.lowered) + "件（" + plat(al.low_by) + "）／予定 " + n(al.plan)
+    + "件・今の売値が新しい推奨以下 " + (n(al.keep) + n(al.already)) + "件・セール中 " + n(al.sale) + "件・終わっていた " + n(al.ended) + "件・出品が変わった " + n(al.gone)
+    + "件・失敗 " + n(al.failed) + "件　印を付けた " + n(al.flagged) + "件　ゲーム以外の Japan " + n(al.jp_other) + "件・ほかの機種 " + n(al.game_other) + "件（下げない）");
+  if (ek) out.push("終わった出品の確かめ：途中 " + n(ek.i) + "／" + n((ek.ids || []).length) + "件（終了扱い " + n((ek.ended || []).length) + "件）");
+  if (el) out.push("終わった出品の確かめ（" + clean(el.done_at, 30) + "）：一覧に無かった " + n(el.n) + "件 → 終了扱い " + n(el.ended) + "件・出品中 " + n(el.live)
+    + "件・確かめられなかった " + n(el.err) + "件");
+  return out;
+}
 export function dutyLookText(kick, last) {
   const out = [];
   if (kick) {
@@ -1532,6 +1548,9 @@ async function main() {
       console.log("\n--- 8.225 関税を原産国で分けたときの推奨売値（duty look・件数だけ）---");
       const dk = (dl.rows || []).filter((r) => r.k === "duty.look.kick")[0], dz = (dl.rows || []).filter((r) => r.k === "duty.look.last")[0];
       for (const line of dutyLookText(dk ? dk.v : "", dz ? dz.v : "")) console.log(line);
+      const by = {};
+      for (const r of (dl.rows || [])) by[r.k] = r.v;
+      for (const line of dutyApplyText(by)) console.log(line);
     }
     /* 8.197 日本版でない W- の Region Code（region look／region fix の結果）。 */
     const rgq = q(Q_REGION);
