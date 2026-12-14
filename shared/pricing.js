@@ -44,6 +44,15 @@
      → us_duty(円) = 申告額(円) × 0.1374 + 562（検算 5,000→1,249 / 10,000→1,936） */
   var US_DUTY_RATE = 0.1374;
   var US_DUTY_FIXED_JPY = 562;
+  /* 8.225（カジの依頼・12/14）米国あての関税を原産国で分ける。2026-12-14 に Zonos で2件のラベルを作った実測：
+       日本製（カルドセプト・Switch・HS 8523.51）… 関税 0円・Zonos の手数料 257円（1/20 までの割引後。通常 799円）
+       中国製（マイクロマシーン・HS 9503.00）… 関税 12.5%（Section 301）・手数料 493円
+     ・原産国が Japan の品 … 関税 0%・Zonos の手数料 799円（割引は見込まない）
+     ・China の品・ほかの国 … 今までどおり（申告額 × 13.74% ＋ 562円）
+     ・原産国が入っていない品 … ゲームソフトのカテゴリ（139973）は Japan、それ以外は今までどおり
+     ・関税の高い種類（shared/dutyrule.js・ポーチなど）は別の決まりのまま */
+  var ZONOS_JP_FEE_JPY = 799;
+  var GAME_SOFT_CATS = { "139973": true };
   /* 切手を額面より安く買って支払う場合の原価率（2026-09-11 実勢の12%引き）。
      バイヤーへの請求送料は額面のままで、この割引は自社の原価計算にだけ効く。 */
   var STAMP_DISCOUNT = 0.88;
@@ -52,6 +61,7 @@
     ZONES: ZONES, USA_ZONE: USA_ZONE, ASIA_ZONE: ASIA_ZONE,
     SHIP_ZONES: SHIP_ZONES, ZONE3_TAX: ZONE3_TAX,
     US_DUTY_RATE: US_DUTY_RATE, US_DUTY_FIXED_JPY: US_DUTY_FIXED_JPY,
+    ZONOS_JP_FEE_JPY: ZONOS_JP_FEE_JPY, GAME_SOFT_CATS: GAME_SOFT_CATS,
     STAMP_DISCOUNT: STAMP_DISCOUNT,
     STAMP_OFF_PCT: Math.round((1 - STAMP_DISCOUNT) * 100)
   };
@@ -180,6 +190,9 @@
     var adRate = (S.adRate || 0) / 100, fTax = (S.feeTax || 0) / 100;
     var F0 = S.fixed || 0;                        // 固定手数料（ドル）
     var dShip = !!S.dutyShip, refund = !!S.taxRefund;
+    /* 8.225 原産国で分けた関税（forOrigin が入れる）。無ければ今までの率。 */
+    var usDr = (S.usDutyRate !== undefined && S.usDutyRate !== null) ? Number(S.usDutyRate) : US_DUTY_RATE;
+    var usFix = (S.usDutyFixed !== undefined && S.usDutyFixed !== null) ? Number(S.usDutyFixed) : US_DUTY_FIXED_JPY;
     var Cc = refund ? C0 / 1.1 : C0;
     var stamp = !!S.stampDisc;
     var Gset = S.shipCharge || 0;                 // 請求送料（別建てする地帯で使う）
@@ -199,8 +212,8 @@
     // netUSD = (P+G)*u − (1+消費税)*固定手数料、入金は netUSD*R*(1−為替入金コスト)。
     function zoneCoef(z) {
       var t = zoneTax(z), u = 1 - (1 + fTax) * (1 + t) * (fRate + iRate + adRate);
-      var dr = (z === USA_ZONE) ? US_DUTY_RATE : 0;
-      var dFix = (z === USA_ZONE) ? US_DUTY_FIXED_JPY : 0;
+      var dr = (z === USA_ZONE) ? usDr : 0;
+      var dFix = (z === USA_ZONE) ? usFix : 0;
       var G = zoneShipCharge(z), net = R * (1 - x);
       return { den: net * u - R * dr,
                rest: (1 + fTax) * F0 * net - G * net * u + (dShip ? G * R * dr : 0)
@@ -213,7 +226,7 @@
       var fb = feeBreak(P, G, t, adRate, F0, fRate, iRate, fTax);
       var recv = (P + G - fb.total) * R;          // 正味入金（円）
       var duty = (z === USA_ZONE)
-        ? ((P * R + (dShip ? G * R : 0)) * US_DUTY_RATE + US_DUTY_FIXED_JPY) : 0;
+        ? ((P * R + (dShip ? G * R : 0)) * usDr + usFix) : 0;
       return { fb: fb, recv: recv, fx: recv * x, duty: duty, ship: zoneCost(z),
                profit: recv - recv * x - duty - Cc - K - zoneCost(z) };
     }
@@ -682,8 +695,45 @@
              hand: false, buy: b, max: max };
   }
 
+  /* ================= 8.225 原産国 =================
+     originCode … Item specifics の「Country of Origin」（Country/Region of Manufacture）の値を JP／CN／OT（ほか）にそろえる。空は ""。
+     originOf   … 値が無ければ、ゲームソフトのカテゴリ（139973）は JP、それ以外は ""（今までどおり）。
+     forOrigin  … JP の品だけ、米国あての関税を 0%・固定を Zonos の手数料にした設定の写しを返す（ほかは S をそのまま）。 */
+  function originCode(v) {
+    var t = String(v === null || v === undefined ? "" : v).trim().toLowerCase();
+    if (!t || t === "does not apply" || t === "unknown" || t === "n/a") return "";
+    if (/^(jp|jpn|japan|日本|nippon)$/.test(t)) return "JP";
+    if (/^(cn|chn|china|中国|people'?s republic of china|china mainland|mainland china)$/.test(t)) return "CN";
+    return "OT";
+  }
+  function originOf(spec, cat) {
+    var c = originCode(spec);
+    if (c) return c;
+    return GAME_SOFT_CATS[String(cat === null || cat === undefined ? "" : cat).replace(/\D/g, "")] ? "JP" : "";
+  }
+  function forOrigin(S, origin) {
+    if (!S || String(origin || "") !== "JP") return S;
+    var o = {}, k;
+    for (k in S) if (Object.prototype.hasOwnProperty.call(S, k)) o[k] = S[k];
+    var fee = Number(S.zonosJpFee);
+    o.usDutyRate = 0;
+    o.usDutyFixed = (isFinite(fee) && fee >= 0 && S.zonosJpFee !== "" && S.zonosJpFee !== null && S.zonosJpFee !== undefined) ? fee : ZONOS_JP_FEE_JPY;
+    o.origin = "JP";
+    return o;
+  }
+  /* 申告額（円）に対する関税・手数料の見込み（米国あて）。{ duty, fee, total, origin } */
+  function usDutyEst(S, declaredYen, origin) {
+    var y = Number(declaredYen) || 0;
+    if (String(origin || "") === "JP") {
+      var f = forOrigin(S || {}, "JP").usDutyFixed;
+      return { duty: 0, fee: Math.round(f), total: Math.round(f), origin: "JP" };
+    }
+    var duty = Math.round(y * 0.125), all = Math.round(y * US_DUTY_RATE + US_DUTY_FIXED_JPY);
+    return { duty: duty, fee: all - duty, total: all, origin: origin || "" };
+  }
+
   var API = {
-    VERSION: "3.1.0",
+    VERSION: "3.2.0",
     C: C, DEFAULTS: DEFAULTS, ROW_DEFAULTS: ROW_DEFAULTS,
     settings: settings,
     ceil2: ceil2, round2: round2, feeBreak: feeBreak,
@@ -704,7 +754,9 @@
     /* 仕入れ先と、売れた値段での在庫補充 */
     BUY_MS: BUY_MS, SK_FAIL_WARN: SK_FAIL_WARN,
     buyAmazon: buyAmazon, buyMw: buyMw, buySource: buySource,
-    skKeepOff: skKeepOff, skRelist: skRelist
+    skKeepOff: skKeepOff, skRelist: skRelist,
+    /* 8.225 原産国 */
+    originCode: originCode, originOf: originOf, forOrigin: forOrigin, usDutyEst: usDutyEst
   };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   if (typeof globalThis !== "undefined") globalThis.PJ_PRICING = API;

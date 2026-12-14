@@ -30,7 +30,9 @@ globalThis.fetch=async(u,i)=>{
   return new Response('{}',{status:200});
 };
 const ST={ fx:160, fxc:2, fee:13.6, intlFee:1.35, autoAdRate:6, feeTax:10, fixed:0.40, pack:150, shipCharge:15, usTaxRate:8,
-  baseProfit:1000, linkRate:30, saleRate:15, targetMode:'auto', mwShipFee:176 };
+  baseProfit:1000, linkRate:30, saleRate:15, targetMode:'auto', mwShipFee:176,
+  /* 8.225 原産国で関税を分けるのは tests/dutyorigin.mjs で見る（ここは相場の判定だけ）。 */
+  dutyOrigin:'off' };
 const setSt=async(extra)=>{ await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('ui.settings',?1,'x')
   ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(JSON.stringify({ at:new Date().toISOString(), settings:Object.assign({},ST,extra||{}) })).run(); };
 await setSt();                                    // mwNoGate は入れない＝既定（オン）

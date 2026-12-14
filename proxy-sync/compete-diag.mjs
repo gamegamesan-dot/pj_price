@@ -40,7 +40,7 @@ export const COMPETE_SET_SQL = "SELECT k, v, updated_at FROM sync_state WHERE k 
 
 /* 鍵の文字だけ通す（公開鍵は base64 の SPKI DER）。 */
 export function competeArg(v) {
-  const m = /^\s*compete\s+(dump|send|apply)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
+  const m = /^\s*compete\s+(dump|send|apply|prio)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
   return m ? { op: m[1].toLowerCase(), arg: m[2] } : null;
 }
 /* 送るときの鍵。秘密の値から一方向に作る（元の値は戻せない）。 */
@@ -88,4 +88,32 @@ export function competeLines(b64) {
 export function competeMsgs(o) {
   const ms = (o && Array.isArray(o.msgs)) ? o.msgs : [];
   return ms.slice(0, 60).map((m) => String(m || "").replace(/@(everyone|here)/g, "＠$1").slice(0, 1990)).filter(Boolean);
+}
+/* 8.225（カジの決定・12/14）「compete prio <暗号文>」：候補（MW で買える品）を作業 PC の無在庫出品で先に出す。
+   暗号文（send と同じ鍵）の中は { prio:[{ jan, total }] , days }。total は相手の売値（送料込みの総額$）。
+   D1 の sync_state「mw.prio」に置くだけ（eBay には書かない）。ログに出すのは件数だけ。
+   ・jan は8桁か13桁の数字だけ・total は 1〜5000 の数・500件まで・同じ JAN は後のほう
+   ・days（既定 14・1〜60）たったら画面は使わない（古い相手の売値で出さない） */
+export const MW_PRIO_KEY = "mw.prio";
+export function competePrioOf(o, nowIso) {
+  const rows = (o && Array.isArray(o.prio)) ? o.prio : [];
+  const by = {};
+  for (const x of rows) {
+    const jan = String((x && x.jan) || "").replace(/\D/g, "");
+    const total = Math.round(Number(x && x.total) * 100) / 100;
+    if (!/^(\d{8}|\d{13})$/.test(jan) || !(total >= 1 && total <= 5000)) continue;
+    by[jan] = total;
+  }
+  const jans = Object.keys(by).slice(0, 500);
+  let days = Math.floor(Number(o && o.days) || 14);
+  if (!(days >= 1 && days <= 60)) days = 14;
+  const at = String(nowIso || new Date().toISOString());
+  const until = new Date(Date.parse(at) + days * 86400000).toISOString();
+  return { at: at, until: until, rows: jans.map((j) => ({ jan: j, total: by[j] })) };
+}
+export function competePrioSql(v) {
+  const t = String(v.at).replace(/[^0-9TZ:.\-]/g, "");
+  return "INSERT INTO sync_state (k,v,updated_at) VALUES ('" + MW_PRIO_KEY + "','"
+    + JSON.stringify(v).replace(/'/g, "''") + "','" + t + "') "
+    + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
 }

@@ -26,7 +26,7 @@ import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ER
 import { ship99Report, janList, janSql, SHIP99_SQL, maskNums, itemFixReport, mwZeroReport } from "./mwship-diag.mjs";
 import { BRAND_CHECK_SQL, brandCheckReport } from "./brandcheck-diag.mjs";
 import { MW_ZERO_SQL, zeroIdList, zeroIdsSql, mwZeroWhyReport, mwAmzPlanReport, mwAmzApplyReport } from "./mwamz-diag.mjs";
-import { COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeApplySql, competeArg, competeKey, competeSeal, competeOpen, competeLines, competeMsgs } from "./compete-diag.mjs";
+import { COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeApplySql, competeArg, competeKey, competeSeal, competeOpen, competeLines, competeMsgs, competePrioOf, competePrioSql } from "./compete-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1671,6 +1671,22 @@ async function main() {
         catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
         console.log("  " + Object.keys(got).map((k) => k + " " + got[k].length + "行").join("・") + "を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）");
         if (box) for (const line of competeLines(box)) console.log(line);
+      } else if (cpa.op === "prio") {
+        /* 8.225「compete prio <暗号文>」：作業 PC の無在庫出品で先に出す品（D1 の mw.prio に置くだけ・ログは件数だけ）。 */
+        let o = null;
+        try { o = competeOpen(cpa.arg, key); } catch (e) { o = null; }
+        if (!o) console.log("  開けませんでした（鍵がちがうか、暗号文が途中で切れています）");
+        else {
+          const v = competePrioOf(o, new Date().toISOString());
+          if (!v.rows.length) console.log("  先に出す品がありません（JAN と相手の売値の形を確かめてください）");
+          else if (process.env.CAT_KICK === "false") console.log("  先に出す品 " + v.rows.length + "件（dry_run なので置きませんでした）");
+          else {
+            const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+              local ? "--local" : "--remote", "--command", competePrioSql(v)], { encoding: "utf8", windowsHide: true });
+            console.log(r.status === 0 ? ("  先に出す品 " + v.rows.length + "件を置きました（" + v.until.slice(0, 10) + " まで）。画面の「候補一覧を取り込む」で先頭に並びます。")
+              : ("  置けませんでした（終了コード " + r.status + "）"));
+          }
+        }
       } else {
         let o = null;
         try { o = competeOpen(cpa.arg, key); } catch (e) { o = null; }

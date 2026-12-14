@@ -2791,6 +2791,10 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="row"><label>為替・入金コスト</label><input type="number" id="fxc" value="2" step="0.1" inputmode="decimal"><span class="unit">%</span></div>
       <div class="row"><label>米国関税・通関手数料</label><input type="number" id="duty" value="13.74" step="0.5" inputmode="decimal" readonly><span class="unit">% + ¥562</span></div>
       <div class="chk"><input type="checkbox" id="dutyShip"><label for="dutyShip" style="flex:1">関税の課税ベースに送料を含む</label></div>
+      <!-- 8.225（カジの依頼）米国あての関税を原産国で分ける。決まりは shared/pricing.js（originOf・forOrigin）。 -->
+      <div class="row"><label for="dutyOrigin">関税を原産国で分ける</label>
+        <select id="dutyOrigin" style="flex:0 0 auto"><option value="on">入（Japan は関税0%＋Zonos ¥799）</option><option value="off">切（全部 13.74%＋¥562）</option></select></div>
+      <div class="note2" style="margin-top:0">出品の「Country of Origin」が <b>Japan</b> の品は米国あての関税 0%・Zonos の手数料 ¥799、<b>China・ほかの国</b>は上の 13.74%＋¥562。原産国が入っていない品は、ゲームソフト（カテゴリ 139973）なら Japan、それ以外は 13.74%＋¥562。使うのは<b>新しい出品の CSV と MW 無在庫（W-）の段取り D</b>で、ほかの自動処理（Amazon 無在庫・再調達の追従・自動値下げ）は今までの計算のままです。</div>
       <!-- 8.127（カジの依頼）アメリカの関税が高い種類（ポーチ類など）。決まりは shared/dutyrule.js の1か所。 -->
       <div class="rowv"><label for="dutyKinds">アメリカの関税が高い種類（専用の配送ポリシーと値上げ）</label><textarea id="dutyKinds" rows="3" placeholder="171831|W2000-MW-POUCH|25|55|3" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
       <div class="note2" style="margin-top:0">1行に <code>eBay のカテゴリ番号|配送ポリシー名|アメリカの送料($)|関税率(%)|手数料($)</code>。<b>初期値</b>は <code>171831|W2000-MW-POUCH|25|55|3</code>（ポーチ類・中国製の布製ケース）で、<b>ここに書いた行は初期値に重ねます</b>（同じカテゴリ番号の行はここが勝ち、書いていない初期値は残ります。関税率を 0 にした行は「その種類は決まりなし」）。この種類は、<b>（アメリカの送料＋値上げ分）×（1−eBay の手数料率）≧ 売値×関税率＋手数料</b>を満たす売値にします（値上げ分＝いつもの売値に足すぶん。eBay の手数料率は上の「落札手数料」＋「国際手数料」）。満たす売値が相場の上限を超える商品は出しません。pj-sync は、この種類の出品が<b>専用の配送ポリシーで出ているときだけ</b>、数量を戻す・売値を直すことをします（ほかのポリシーで出ている行は、自動では変えません）。</div>
@@ -4500,8 +4504,8 @@ var ADV_SUB=['subHour','subDomain',
              /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
              'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
-             /* 8.127 アメリカの関税が高い種類（pj-sync も読む）。 */
-             'dutyKinds',
+             /* 8.127 アメリカの関税が高い種類（pj-sync も読む）。8.225 関税を原産国で分ける。 */
+             'dutyKinds','dutyOrigin',
              /* 8.18 今日の配信の案（振り分けの決まり）。
                 8.21 通常版でない言葉（足す分）。pj-sync も同じ判定を使う。 */
              'subStockPct','subWantQty','subQtyDays','subNormalNg',
@@ -9224,8 +9228,8 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  /* 8.123 発送待ち（ラベル作成）の決まり（pj-sync も読む）。 */
                  'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
-                 /* 8.127 アメリカの関税が高い種類。 */
-                 'dutyKinds',
+                 /* 8.127 アメリカの関税が高い種類。8.225 関税を原産国で分ける。 */
+                 'dutyKinds','dutyOrigin',
                  /* 8.18 今日の配信の案（振り分けの決まり）。
                     8.21 通常版でない言葉（足す分）。 */
                  'subStockPct','subWantQty','subQtyDays','subNormalNg',
@@ -9921,10 +9925,23 @@ function csvCatFromLine(r){
    floor … 基準地帯の利益が「下限利益」（設定・既定1,000円）ちょうどになる売値
             ＝最低利益ライン。Best Offer の自動拒否ラインにも使っている
    be    … 基準地帯の利益が0になる売値 ＝ 損益分岐 */
-function csvPriceFor(cost,weight,flat){
-  try{ return PJP.priceFor(pricingSettings(),cost,weight,flat); }
+function csvPriceFor(cost,weight,flat,origin){
+  try{ return PJP.priceFor(csvOriginS(pricingSettings(),origin),cost,weight,flat); }
   catch(e){ return {price:0,floor:0,be:0,zone:0,profit:0}; }
 }
+/* 8.225 関税を原産国で分ける（⚙ dutyOrigin・既定は入）。Japan の品だけ米国あての関税 0%・Zonos の手数料 ¥799。 */
+function csvDutyOriginOn(){ var el=$('dutyOrigin'); return !el||String(el.value||'on')!=='off'; }
+function csvOriginS(S,origin){ return (origin==='JP'&&csvDutyOriginOn())?PJP.forOrigin(S,'JP'):S; }
+/* 出品リストの行の原産国。ゲームソフト（139973）は CSV でも Country of Origin を Japan にしている。 */
+function csvOriginOf(r){
+  if(!r)return '';
+  var cat=String(r.cat||'');
+  if(cat==='139973')return 'JP';
+  return PJP.originOf(((r.specs||{}).origin)||'',cat);
+}
+/* MW の行（出品前の候補）の原産国。出品リストに入れたときのカテゴリ（mwCatOf）がゲームソフト（139973）なら Japan
+   （ハード・周辺機器・グッズは今までの計算）。候補の推奨売値と出品リストの売値をそろえる。 */
+function mwOriginOf(r){ try{ return (r&&mwCatOf(r)==='139973')?'JP':''; }catch(e){ return ''; } }
 /* 封筒で送る行（フィギュアのみ）の送料。⚙設定で入れる。0 なら今までの送料表。 */
 function csvShipLoose(){ var n=+$('csvShipLoose').value; return (isFinite(n)&&n>0)?n:0; }
 // その行の送料の出し方（フィギュアのみは封筒の固定額）
@@ -9970,7 +9987,7 @@ function csvDutyRuleOf(r){
   catch(e){ return null; }
 }
 function csvRecalc(r){
-  var p=csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r));
+  var p=csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r),csvOriginOf(r));
   r.price=p.price; r.floor=p.floor; r.profit=p.profit; r.zone=p.zone;
   var dr=csvDutyRuleOf(r);
   if(dr){
@@ -9985,7 +10002,7 @@ function csvRecalc(r){
 function csvDutyP0(r){
   var p0=+(r||{}).dutyP0||0;
   if(p0>0)return p0;
-  try{ return +csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r)).price||0; }catch(e){ return 0; }
+  try{ return +csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r),csvOriginOf(r)).price||0; }catch(e){ return 0; }
 }
 /* 決まりを満たしているか。決まりの無い行は null。
    { rule, p0, price, ok, up, need, have, over（相場の上限を超える）, total, sold } */
@@ -15704,7 +15721,8 @@ function csvSoldMode(r){
 /* 8.96 その行を売値 P（商品代$）で出したときの利益（米国と基準の地帯の低いほう）。 */
 function csvMktProfitAt(r,P){
   try{
-    var m=priceModelFor(csvCostOf(r),(r||{}).weight,csvFlatOf(r));
+    /* 8.225 原産国で分けた関税（Japan の品は米国あての関税 0%）。 */
+    var m=PJP.model(csvOriginS(pricingSettings(),csvOriginOf(r)),{ cost:csvCostOf(r), weight:+(r||{}).weight||0, flat:csvFlatOf(r) });
     return Math.round(Math.min(m.zoneProfit(P,USA_ZONE).profit,m.zoneProfit(P,m.basisZone).profit));
   }catch(e){ return -1e9; }
 }
@@ -15717,7 +15735,8 @@ function csvSoldStart(r){
   /* 8.96「相場に合わせて出品」の行は、相場の売値で出しても利益が⚙の下限
      （既定 ¥700）以上なら、最低売値（下限利益の線）で止めずに相場の売値で出す
      （いまの設定で毎回確かめる。下限に届かなくなったら最低売値で止める）。 */
-  if(under&&r.mktAuto&&csvMktProfitAt(r,raw)>=mwMktOkMin())
+  /* 8.225 先に出す品は⚙の目標利益（既定 ¥600）を下限にする。 */
+  if(under&&r.mktAuto&&csvMktProfitAt(r,raw)>=(r.mwPrio?mwPrioMin():mwMktOkMin()))
     return { v:raw, raw:raw, floor:fl, under:false, mkt:true };
   return { v:(under?fl:raw), raw:raw, floor:fl, under:under };
 }
@@ -21201,7 +21220,7 @@ function mwMktAtOf(r,cost,weight){
   if(!(low>0)||!(+(r||{}).mkt_n>0)||(r||{}).mkt_err)return o;
   o.low=Math.round(low*100)/100;
   try{
-    var m=PJP.model(pricingSettings(),{ cost:+cost||0, weight:+weight||0, flat:0 });
+    var m=PJP.model(csvOriginS(pricingSettings(),mwOriginOf(r)),{ cost:+cost||0, weight:+weight||0, flat:0 });
     var item=Math.round((low-(+m.zoneShipCharge(USA_ZONE)||0))*100)/100;
     if(!(item>0))return o;
     o.item=item;
@@ -21230,7 +21249,7 @@ function mwRec(r){
   var c=cc.cost; if(!(c>0))return null;
   var wo=mwWeightOf(r);
   var w=wo.g;
-  var p=csvPriceFor(c,w);
+  var p=csvPriceFor(c,w,0,mwOriginOf(r));
   if(!(p.price>0))return null;
   /* 推奨売値（price）は**商品代**で、請求送料（ship）は別建て。
      eBay の相場は**総額**なので、比べるときは必ずどちらかにそろえる。
@@ -21622,7 +21641,8 @@ function mwDropNow(){
   return n;
 }
 /* 出品リストに入れる1行を作る。 */
-function mwListRow(r,pics,n){
+function mwListRow(r,pics,n){ return mwPrioApply(mwListRow0(r,pics,n),mwRec(r)); }
+function mwListRow0(r,pics,n){
   var rec=mwRec(r);
   var sl=rec?mwSell(r,rec):null;
   var cat=mwCatOf(r);
@@ -21750,7 +21770,8 @@ function mwPushWhy(r){
   if(!rec)return '値段を出せません（卸値が読めません）';
   var j=mwMktJudge(r,rec);
   /* 8.195 相場を見ずに出すときは、後回し・未調査・調べられなかったを理由に止めない。 */
-  if(!mwNoGateOn()){
+  /* 8.225 先に出す品（mw.prio）も相場で止めない（売値は相手の売値から決めてある）。 */
+  if(!mwNoGateOn()&&!mwPrioOf(r.jan)){
     if(j.k==='none')return '相場をまだ調べていません（「eBayの相場を調べる」）';
     if(j.k==='err')return '相場を調べられませんでした（次の調査でやり直します）';
     if(j.k==='high')return '後回し（相場の'+(j.pct||'')+'%）';
@@ -21891,7 +21912,7 @@ function mwPushBtn(r){
   var rec=mwRec(r);
   var k=rec?mwMktJudge(r,rec).k:'';
   /* ③後回しの行には出さない（入れない決まりなので・6.136）。8.195 相場を見ずに出すときは出す。 */
-  if(k==='high'&&!mwNoGateOn())return '';
+  if(k==='high'&&!mwNoGateOn()&&!mwPrioOf(jan))return '';
   var why=mwPushWhy(r);
   if(!why)
     return '<div style="display:flex;gap:6px;margin-top:4px">'
@@ -28314,7 +28335,7 @@ function memTagSay(sy){
 }
 /* 8.127 ⚙「アメリカの関税が高い種類」を変えたら、出品リストの売値を計算し直す。 */
 document.addEventListener('change',function(e){
-  var t=e.target; if(!t||t.id!=='dutyKinds')return;
+  var t=e.target; if(!t||(t.id!=='dutyKinds'&&t.id!=='dutyOrigin'))return;
   try{ csvList.forEach(csvRecalc); csvSaveList(); csvRender(); }catch(e2){}
 });
 /* ===== 8.132（段A・カジの依頼）無料のチャンネル（毎日10点）=====
@@ -31397,6 +31418,39 @@ function mwMktHtml(r,rec){
    古い pj-sync（offset を知らない版）は同じ 500件を返すので、新しい行が
    1つも増えなかったらそこでやめる（今までと同じ 500件で止まる）。 */
 var MW_LIST_PAGE=500, MW_LIST_ALL=3000;
+/* 8.225（カジの決定・12/14）作業 PC の無在庫出品で先に出す品（pj-sync の mw.prio）。
+   { JAN → 相手の売値（送料込みの総額$） }。候補一覧の先頭に並べ、出品リストにも先に入れる。
+   売値は「推奨売値。ただし相手の売値−$1 でも利益が⚙の目標利益（既定 ¥600）以上なら、その値段」。 */
+var mwPrio={}, mwPrioUntil='';
+function mwPrioN(){ return Object.keys(mwPrio||{}).length; }
+function mwPrioOf(jan){ var v=+(mwPrio||{})[String(jan||'')]; return (v>0)?v:0; }
+function mwPrioSort(rows,pr){
+  mwPrio=(pr&&pr.by)||{}; mwPrioUntil=(pr&&pr.until)||'';
+  if(!mwPrioN())return rows;
+  var a=[], b=[];
+  (rows||[]).forEach(function(r){ (mwPrioOf(r&&r.jan)?a:b).push(r); });
+  return a.concat(b);
+}
+/* 先に出す品の利益の下限（⚙の目標利益・既定 ¥600）。 */
+function mwPrioMin(){ var v=+((pricingSettings()||{}).baseProfit); return (isFinite(v)&&v>0)?v:600; }
+/* 出品リストの行に、先に出す品の売値の決まりを当てる（mwListRow の続き）。 */
+function mwPrioApply(row,rc){
+  var total=mwPrioOf(row&&row.jan);
+  if(!total)return row;
+  row.mwPrio=1; row.mwPrioTotal=total; row.mwSellUp=0;
+  /* 推奨売値（目標利益の売値）。相場の97%に上げた値（mwSell）は使わない。 */
+  if(rc&&+rc.price>0)row.price=Math.round(+rc.price*100)/100;
+  var rec=+row.price||0;
+  var t={}; for(var k in row)t[k]=row[k];
+  t.sold=Math.round((total-1)*100)/100; t.mktAuto=true; t.priceMode='sold';
+  var raw=csvSoldPrice(t);
+  if(raw>0&&(!(rec>0)||raw<rec-0.005)&&csvMktProfitAt(t,raw)>=mwPrioMin()){
+    row.sold=t.sold; row.mktAuto=true; row.priceMode='sold';
+  }else{
+    row.priceMode=''; row.mktAuto=false;
+  }
+  return row;
+}
 var mwListSeq=0;
 function mwListRun(){
   var note=$('csvMwListNote');
@@ -31449,7 +31503,7 @@ function mwListRun(){
     .then(function(){
       if(my!==mwListSeq)return;
       var d=first;
-      mwRows=rows; mwLast=d.last||null; mwMkt=d.mkt||null;
+      mwRows=mwPrioSort(rows,d.prio); mwLast=d.last||null; mwMkt=d.mkt||null;
       mwPicNgLoad();               // 8.90 写真が使えなかった JAN（あとから描き直す）
       if(mwPicEmptyWait)mwPicEmptyPut(mwPicEmptyWait);
       note.textContent='候補 '+(d.n||0)+'件'
@@ -31458,6 +31512,7 @@ function mwListRun(){
         +(mwLast?('　／　前回の取り込み '+esc(mwLast.at_jst||'')
           +'（足した '+mwLast.added+'／変わった '+mwLast.changed
           +'／今回 新しく欠品 '+mwLast.gone+'行）'):'')
+        +(mwPrioN()?('　／　先に出す品 '+mwPrioN()+'件（'+String(mwPrioUntil).slice(0,10)+' まで・一覧の先頭）'):'')
         +(partErr?('　⚠ 続きを読めませんでした（'+partErr
           +'）。もう一度押してください'):'');
       mwListRender();
@@ -31869,7 +31924,8 @@ function mwPicCand(){
       var k='';
       try{ k=mwMktJudge(r,mwRec(r)).k; }catch(e){ k=''; }
       /* 8.195 相場を見ずに出すときは、後回し・未調査・調べられなかった行も写真を取る候補にする。 */
-      mark(r,(k==='ok'||k==='mktok'||k==='nomkt'||(mwNoGateOn()&&(k==='high'||k==='none'||k==='err'))));
+      /* 8.225 先に出す品（mw.prio）は区分に関係なく写真を取る。 */
+      mark(r,(k==='ok'||k==='mktok'||k==='nomkt'||(mwNoGateOn()&&(k==='high'||k==='none'||k==='err'))||!!mwPrioOf(r&&r.jan)));
     });
   }catch(e){}
   /* 刈取（Amazon FBA）の「仕入れる」の印。 */
@@ -40442,7 +40498,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v472';   // sw.js の const V と必ず同じ値にする
+var APP_V='v473';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

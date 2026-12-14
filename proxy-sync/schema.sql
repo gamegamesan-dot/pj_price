@@ -1328,7 +1328,9 @@ CREATE INDEX IF NOT EXISTS idx_ship_state ON ship(state, at);
 CREATE TABLE IF NOT EXISTS ship_cat (
   item_id    TEXT PRIMARY KEY,               -- eBay の ItemID
   cat        TEXT,                           -- eBay のカテゴリ番号
-  at         TEXT
+  at         TEXT,
+  origin     TEXT,                           -- 8.225 Country of Origin の値（migrate-0097・NULL＝まだ読んでいない）
+  title      TEXT                            -- 8.225 eBay の英題（migrate-0097）
 );
 
 /* ===== 8.127 手で直した出品（自動で触らない・migrate-0083）=====

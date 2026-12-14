@@ -11309,6 +11309,22 @@ async function jobMwDrop(env, opt) {
        **欠品の数量0だけは続ける**（売れてから仕入れられない、を防ぐため）。 */
     const held = await holdSet(env);
     res.hold = 0;
+    /* 8.225 出品ごとの原産国（Japan の品は米国あての関税 0%・Zonos の手数料だけ）。段取り D は売値を上げることしかしないので、
+       下がるのは「上げる・直して戻す」の判断の下限だけ（今の売値は下げない）。MW の機種を見るため pick を問わない行も引く。 */
+    const oInfo = dutyOriginOn(ps.st) ? await itemOrigins(env, rows.map((r) => r.ebay_item_id)) : {};
+    const kishuBy = {};
+    if (dutyOriginOn(ps.st)) {
+      const stepK = d1Step(1);
+      for (let i = 0; i < jans.length; i += stepK) {
+        const part = jans.slice(i, i + stepK);
+        const kq = await env.DB.prepare(`SELECT jan, kishu FROM mw_stock WHERE jan IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+        for (const x of (kq && kq.results) || []) if (!kishuBy[x.jan]) kishuBy[x.jan] = x;
+      }
+    }
+    /* 機種は pick を問わない行から（mwBy の行は機種を引いていないことがある）。 */
+    const SO = (r, j) => originS(S, ps.st, oInfo[String(r.ebay_item_id)] || null,
+      { kishu: String((kishuBy[j] && kishuBy[j].kishu) || (mwBy[j] && mwBy[j].kishu) || "") });
+    res.origin_jp = 0;
     /* 8.192 数量0の出品の「0にした理由」（最後の記録）。戻すときの文言を分ける。 */
     const lastBy = await mwDropLastKinds(env, rows.filter((r) => (Number(r.ebay_qty) || 0) <= 0).map((r) => mwJanOfSku(r.ebay_sku)).filter(Boolean));
     /* 判定。 */
@@ -11316,7 +11332,9 @@ async function jobMwDrop(env, opt) {
     for (const r of rows) {
       const j = mwJanOfSku(r.ebay_sku);
       if (!j) { res.skipped++; continue; }
-      const pl = mwDropPlan(S, r, mwBy[j], mkBy[j], over, azBy[j], ps.st, null, { last: lastBy[j] || "", preCut: preCut, amzPre: preCut || mwPreCutOf(ps.st), amzNow: nowOk ? (nowBy[j] || null) : undefined });
+      const Sr = SO(r, j);
+      if (Sr !== S) res.origin_jp++;
+      const pl = mwDropPlan(Sr, r, mwBy[j], mkBy[j], over, azBy[j], ps.st, null, { last: lastBy[j] || "", preCut: preCut, amzPre: preCut || mwPreCutOf(ps.st), amzNow: nowOk ? (nowBy[j] || null) : undefined });
       if (pl.kind === "pre") res.pre++;
       if (!pl.act) {
         if (pl.why) res.plan.push({ jan: j, why: pl.why,
@@ -11365,6 +11383,7 @@ async function jobMwDrop(env, opt) {
         }
         const rule = DUTYRULE.ofCat(dRules, cat);
         if (!rule) return true;
+        /* 8.225 関税の高い種類は今までの決まりのまま（原産国で分けない）。 */
         const pl2 = mwDropPlan(S, x.row, mwBy[x.jan], mkBy[x.jan], over, azBy[x.jan], ps.st,
           { rule: rule, prof: String(x.row.prof || "") }, { last: lastBy[x.jan] || "", preCut: preCut, amzPre: preCut || mwPreCutOf(ps.st), amzNow: nowOk ? (nowBy[x.jan] || null) : undefined });
         if (!pl2.act) {
@@ -13937,6 +13956,281 @@ async function itemCats(env, run, itemIds, fetchNew) {
        ON CONFLICT(item_id) DO UPDATE SET cat=excluded.cat, at=excluded.at`).bind(id, got.cat, nowIso()).run();
   }
   return by;
+}
+/* ===== 8.225（カジの依頼・12/14）米国あての関税を原産国で分ける =====
+   ・出品の Item specifics「Country of Origin」（無ければ Country/Region of Manufacture）を ship_cat.origin に控える（migrate-0097）。
+     GetSellerList（出品中・100件ずつ）で読む。15分ごとに5ページ。20時間ごとに読み直す（新しい出品のぶん）。
+   ・値付け：Japan の品は米国あての関税 0%・Zonos の手数料 799円。China・ほかの国は今までどおり（13.74%＋562円）。
+     原産国が入っていない品は、ゲームソフトのカテゴリ（139973）なら Japan（カテゴリが分からないうちは MW の機種がゲームソフトなら Japan）。
+   ・使うところ（⚙ dutyOrigin が off でなければ）：MW 無在庫（W-）の段取り D（売値は上げることしかしない）・新しい出品の CSV（画面）・
+     「duty look」の一覧。ほかの自動処理（Amazon 無在庫・再調達の追従・自動値下げなど）は、カジが適用を決めるまで今までの計算のまま。
+   ・関税の高い種類（⚙ dutyKinds・ポーチなど）は今までどおり。 */
+const DUTY_LOOK_KICK = "duty.look.kick", DUTY_LOOK_LAST = "duty.look.last", DUTY_SCAN_AT = "duty.scan.at";
+const DUTY_SCAN_EVERY_MS = 20 * 3600000, DUTY_SCAN_PAGES_TICK = 5, DUTY_LOOK_LIST_MAX = 400;
+/* MW の機種のうちゲームソフト（本体・周辺機器・HD＝ハードは入れない）。 */
+const MW_GAME_SOFT_KISHU = /^(NS2|NS|P5|P4|P3|P2|PS|3DS|DS|PV|PP|WU|WII|X3|XB|GC|64|SF|FC|GB|GA|DC|SS|MD)$/;
+function dutyOriginOn(st) { return String((st && st.dutyOrigin) || "on") !== "off"; }
+/* 出品の原産国（JP／CN／OT／""）。info＝ship_cat の行（cat・origin）、mw＝MW の行（機種）。 */
+function originOfRow(info, mw) {
+  const c = PRICING.originOf(info && info.origin, info && info.cat);
+  if (c) return c;
+  if (!(info && String(info.cat || "")) && mw && MW_GAME_SOFT_KISHU.test(String(mw.kishu || ""))) return "JP";
+  return "";
+}
+/* この出品の値付けの設定（Japan の品だけ関税を 0% に）。 */
+function originS(S, st, info, mw) {
+  if (!dutyOriginOn(st)) return S;
+  return PRICING.forOrigin(S, originOfRow(info, mw));
+}
+/* ship_cat の控え（cat・origin・title）。列が無い（migrate-0097 の前）ときは cat だけ。 */
+async function itemOrigins(env, itemIds) {
+  const by = {};
+  if (!(await colOk(env, "ship_cat", "cat"))) return by;
+  const oOk = await colOk(env, "ship_cat", "origin");
+  const ids = Array.from(new Set((itemIds || []).map((x) => String(x || "")).filter(Boolean)));
+  const step = d1Step(0);
+  for (let i = 0; i < ids.length; i += step) {
+    const part = ids.slice(i, i + step);
+    const q = await env.DB.prepare(
+      `SELECT item_id, cat${oOk ? ", origin, title" : ""} FROM ship_cat WHERE item_id IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+    for (const r of ((q && q.results) || [])) by[String(r.item_id)] = { cat: String(r.cat || ""), origin: oOk ? (r.origin === null ? null : String(r.origin || "")) : null, title: oOk ? String(r.title || "") : "" };
+  }
+  return by;
+}
+/* GetSellerList の1ページを ship_cat に控える（カテゴリ・原産国・英題）。 */
+async function dutyScanPage(env, run, token, page) {
+  const g = await ebaySellerPage(env, run, token, page);
+  if (!g.ok) return g;
+  const at = nowIso(), stmts = [];
+  for (const it of g.items) {
+    if (!it.item_id) continue;
+    stmts.push(env.DB.prepare(
+      `INSERT INTO ship_cat (item_id,cat,origin,title,at) VALUES (?1,?2,?3,?4,?5)
+       ON CONFLICT(item_id) DO UPDATE SET cat=COALESCE(NULLIF(excluded.cat,''),ship_cat.cat), origin=excluded.origin, title=excluded.title, at=excluded.at`)
+      .bind(String(it.item_id), String(it.cat || ""), String(it.origin || "").slice(0, 60), String(it.title || "").slice(0, 120), at));
+  }
+  await runBatch(env, run, stmts);
+  return g;
+}
+/* 15分ごとの回：「duty look」の印があれば読み進めて、読み終わったら一覧を社内の Discord に送る。
+   印が無くても、前に読み終えてから20時間たっていれば読み直す（一覧は送らない）。 */
+async function jobDutyLookTick(env, start, nowMs) {
+  if (!(await colOk(env, "ship_cat", "origin"))) return { ok: true, skip: "no_table" };
+  let k = null;
+  try { k = JSON.parse((await stateGet(env, DUTY_LOOK_KICK)) || "null"); } catch (e) { k = null; }
+  const t = (nowMs === undefined || nowMs === null) ? Date.now() : Number(nowMs);
+  if (start) k = { at: new Date(t).toISOString(), page: 1, pages: 0, n: 0, list: true };
+  if (!k) {
+    const last = Date.parse((await stateGet(env, DUTY_SCAN_AT)) || "") || 0;
+    if (t - last < DUTY_SCAN_EVERY_MS) return { ok: true, skip: "fresh" };
+    k = { at: new Date(t).toISOString(), page: 1, pages: 0, n: 0, list: false };
+  }
+  const run = newRun("duty-look");
+  const save = async () => { try { await stateSet(env, DUTY_LOOK_KICK, JSON.stringify(k)).run(); } catch (e) {} };
+  try {
+    let token = "";
+    try { token = await ebayToken(env, run); } catch (e) { token = ""; }
+    if (!token) { k.err = "eBay の鍵がありません"; await save(); return { ok: false, err: k.err }; }
+    for (let i = 0; i < DUTY_SCAN_PAGES_TICK; i++) {
+      if (k.pages && k.page > k.pages) break;
+      const g = await dutyScanPage(env, run, token, k.page);
+      if (!g.ok) { k.err = String(g.error || "読めませんでした").slice(0, 120); break; }
+      k.pages = g.pages || k.pages || 1; k.n += g.items.length; k.page++;
+      if (!g.more && k.page > k.pages) break;
+    }
+    if (!(k.pages && k.page > k.pages)) { await save(); return { ok: true, phase: "scan", page: k.page, pages: k.pages }; }
+    await stateSet(env, DUTY_SCAN_AT, new Date(t).toISOString()).run();
+    await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(DUTY_LOOK_KICK).run();
+    if (!k.list) return { ok: true, phase: "scanned", n: k.n };
+    const L = await dutyLookList(env, run, t);
+    L.at = k.at; L.scanned = k.n;
+    await stateSet(env, DUTY_LOOK_LAST, JSON.stringify(Object.assign({}, L, { rows: L.rows.slice(0, DUTY_LOOK_LIST_MAX) }))).run();
+    const m = dutyLookBlocks(L);
+    try { await notifyBlocks(env, run, m.head, m.blocks); } catch (e) { run.notes.push("通知：" + String((e && e.message) || e).slice(0, 120)); }
+    return { ok: true, phase: "done", down: L.down, rows: L.rows.length };
+  } finally {
+    try { await saveRun(env, run); } catch (e) {}
+  }
+}
+/* 出ている品（数量1以上）の推奨売値を、今の計算と原産国で分けた計算で出して、下がる品の一覧を作る（eBay には書かない）。 */
+async function dutyLookList(env, run, nowMs) {
+  const ps = await pricingSettings(env, run);
+  const S = ps.S, st = ps.st;
+  S.mwShipFee = Number(st.mwShipFee) || 176;
+  const q = await env.DB.prepare(`SELECT ${ITEM_COLS},
+      (SELECT s.prefix FROM skus s WHERE s.asin=items.asin AND s.cond=items.cond LIMIT 1) AS prefix
+     FROM items WHERE scope='ebay' AND COALESCE(ebay_item_id,'')<>'' AND COALESCE(ebay_qty,0)>=1`).all();
+  const rows = (q && q.results) || [];
+  const info = await itemOrigins(env, rows.map((r) => r.ebay_item_id));
+  const jans = [];
+  for (const r of rows) { const j = /^W-/.test(String(r.ebay_sku || "")) ? mwJanOfSku(r.ebay_sku) : ""; if (j && jans.indexOf(j) < 0) jans.push(j); }
+  const ctx = await mwPlanCtx(env, jans, st);
+  /* 関税の高い種類（今までの決まりのまま）と、手で直した出品（自動で触らない）は一覧に入れない。 */
+  const dRules = DUTYRULE.parse(st.dutyKinds);
+  const held = await holdSet(env);
+  const out = { n: rows.length, jp: 0, cn: 0, other: 0, none: 0, down: 0, same: 0, rule: 0, held: 0, rows: [], on: dutyOriginOn(st) };
+  for (const r of rows) {
+    const id = String(r.ebay_item_id), inf = info[id] || null;
+    if (inf && inf.cat && DUTYRULE.ofCat(dRules, inf.cat)) { out.rule++; continue; }
+    if (held[id]) { out.held++; continue; }
+    const j = /^W-/.test(String(r.ebay_sku || "")) ? mwJanOfSku(r.ebay_sku) : "";
+    const mw = j ? (ctx.mwBy[j] || ctx.mwAny[j] || null) : null;
+    const code = originOfRow(inf, mw);
+    if (code === "JP") out.jp++; else if (code === "CN") out.cn++; else if (code) out.other++; else out.none++;
+    if (code !== "JP") continue;
+    const SJ = PRICING.forOrigin(S, "JP");
+    let a = 0, b = 0;
+    try {
+      if (j) {
+        const opt = { preCut: "", amzNow: ctx.nowOk ? (ctx.nowBy[j] || null) : undefined, nowMs: nowMs };
+        a = Number(mwDropPlan(S, r, ctx.mwBy[j], ctx.mkBy[j], null, ctx.azBy[j], st, null, opt).p0) || 0;
+        b = Number(mwDropPlan(SJ, r, ctx.mwBy[j], ctx.mkBy[j], null, ctx.azBy[j], st, null, opt).p0) || 0;
+      } else {
+        const ra = PRICING.recOf(S, r), rb = PRICING.recOf(SJ, r);
+        a = Number(ra && ra.price) || 0; b = Number(rb && rb.price) || 0;
+      }
+    } catch (e) { a = 0; b = 0; }
+    if (!(a > 0 && b > 0)) continue;
+    if (b < a - 0.009) {
+      out.down++;
+      out.rows.push({ item_id: id, sku: String(r.ebay_sku || ""), title: String((inf && inf.title) || r.title || "").slice(0, 80),
+        now: Number(r.ebay_price) || 0, old: a, rec: b, origin: (inf && inf.origin) ? "spec" : (inf && inf.cat ? "cat" : "kishu") });
+    } else out.same++;
+  }
+  out.rows.sort((x, y) => (y.now - y.rec) - (x.now - x.rec));
+  return out;
+}
+/* W- の判定に使う MW・相場・Amazon の控え（段取り D と同じ引き方）。mwAny は pick を問わない行（機種を見るため）。 */
+async function mwPlanCtx(env, jans, st) {
+  const mwBy = {}, mwAny = {}, mkBy = {}, azBy = {}, nowBy = {};
+  const nowOk = await colOk(env, "mw_amz_now", "low");
+  const sameCol = (await mwSameOk(env)) ? ", (SELECT ms.asin FROM mw_same ms WHERE ms.jan = mw_amz.jan) AS same_asin" : "";
+  const step = d1Step(1);
+  for (let i = 0; i < jans.length; i += step) {
+    const part = jans.slice(i, i + step), marks = part.map(() => "?").join(",");
+    const a = await env.DB.prepare(`SELECT jan, sha, kishu, pick, name, wholesale, stock, ship_days, ship_text, gone_at, list_price
+         FROM mw_stock WHERE sha <> '${MW_MANUAL_SHA}' AND jan IN (${marks})`).bind(...part).all();
+    for (const x of (a && a.results) || []) { if (Number(x.pick) === 1) mwBy[x.jan] = x; else if (!mwAny[x.jan]) mwAny[x.jan] = x; }
+    const b = await env.DB.prepare(`SELECT jan, low, low_any, n FROM mw_market WHERE jan IN (${marks})`).bind(...part).all();
+    for (const x of (b && b.results) || []) mkBy[x.jan] = x;
+    const c = await env.DB.prepare(`SELECT jan, asin, low AS amz_low, price_at AS amz_at, size_g AS amz_g, size_src AS amz_g_src,
+         name AS amz_name, price AS amz_price${sameCol} FROM mw_amz WHERE jan IN (${marks})`).bind(...part).all();
+    for (const x of (c && c.results) || []) azBy[x.jan] = x;
+    if (nowOk) {
+      const d = await env.DB.prepare(`SELECT jan, low, self, fba, at FROM mw_amz_now WHERE jan IN (${marks})`).bind(...part).all();
+      for (const x of (d && d.results) || []) nowBy[x.jan] = x;
+    }
+  }
+  return { mwBy, mwAny, mkBy, azBy, nowBy, nowOk };
+}
+function dutyLookBlocks(L) {
+  const head = ["🌏 **関税を原産国で分けたときの推奨売値**（duty look・読むだけ・eBay の売値は変えていません）",
+    "出ている品 " + L.n + "件：Japan " + L.jp + "・China " + L.cn + "・ほかの国 " + L.other + "・原産国なし（今までの計算）" + L.none
+      + "　→ **推奨売値が下がる品 " + L.down + "件**（Japan のうち変わらない " + L.same + "件）"
+      + ((L.rule || L.held) ? "　（関税の高い種類 " + (L.rule || 0) + "件・手で直した出品 " + (L.held || 0) + "件は除く）" : "")
+      + (L.on ? "" : "　※⚙「原産国で関税を分ける」は切です")];
+  const blocks = [];
+  if (L.rows.length) blocks.push(["", "⬇ 推奨売値が下がる品（ItemID・英題・今の売値 → 新しい推奨売値（今の推奨））"].concat(L.rows.slice(0, DUTY_LOOK_LIST_MAX).map((x) =>
+    "・ItemID " + x.item_id + "　" + x.title + "　$" + x.now.toFixed(2) + " → **$" + x.rec.toFixed(2) + "**（今の推奨 $" + x.old.toFixed(2) + "）")));
+  if (L.rows.length > DUTY_LOOK_LIST_MAX) blocks.push(["", "…ほか " + (L.rows.length - DUTY_LOOK_LIST_MAX) + "件"]);
+  return { head, blocks };
+}
+/* ===== 8.225 の2（カジの依頼・12/14）実際に払った関税と pj の見込みの突き合わせ =====
+   発送記録（/ship/done）の duty＝Zonos で払った額（関税＋手数料・円）を、pj の見込み
+   （原産国で分けた計算：Japan＝関税0%＋Zonos 手数料／それ以外＝今までの 12.5%＋通関手数料）と比べ、
+   ずれた注文を社内の Discord に知らせる（eBay にも売値にも触らない）。
+   ・対象：米国あて（country=US）・duty が入っている・発送から 14日以内・まだ見ていない注文
+   ・申告額＝usd（商品代金の合計）× 為替。usd が無ければ注文の金額の合計
+   ・ずれ：Japan 扱いで 見込み＋¥200 を超えた（＝関税がかかった）・見込み−¥400 を下回った／
+           それ以外は 差が ¥300 と見込みの25% の大きいほうを超えた
+   ・見た注文は sync_state の duty.real.seen に控える（同じ注文を二度知らせない・新しい 500件まで） */
+const DUTY_REAL_SEEN = "duty.real.seen", DUTY_REAL_DAYS = 14, DUTY_REAL_MAX = 60;
+function dutyRealJudge(est, actual) {
+  const a = Math.round(Number(actual) || 0), e = Math.round(Number(est && est.total) || 0);
+  const diff = a - e;
+  if (est && est.origin === "JP") {
+    if (diff > 200) return { bad: true, kind: "jp_duty", diff: diff };
+    if (diff < -400) return { bad: true, kind: "low", diff: diff };
+    return { bad: false, diff: diff };
+  }
+  if (Math.abs(diff) > Math.max(300, e * 0.25)) return { bad: true, kind: diff > 0 ? "high" : "low", diff: diff };
+  return { bad: false, diff: diff };
+}
+async function jobDutyRealTick(env, nowMs) {
+  if (!(await colOk(env, "ship", "duty"))) return { ok: true, skip: "no_table" };
+  const t = (nowMs === undefined || nowMs === null) ? Date.now() : Number(nowMs);
+  const since = new Date(t - DUTY_REAL_DAYS * 86400000).toISOString();
+  const q = await env.DB.prepare(
+    `SELECT order_id, duty, usd, done_at FROM ship
+      WHERE state='done' AND UPPER(COALESCE(country,''))='US' AND duty IS NOT NULL AND COALESCE(done_at,'') >= ?1
+      ORDER BY done_at LIMIT 300`).bind(since).all();
+  const all = (q && q.results) || [];
+  if (!all.length) return { ok: true, n: 0 };
+  let seen = [];
+  try { seen = JSON.parse((await stateGet(env, DUTY_REAL_SEEN)) || "[]"); } catch (e) { seen = []; }
+  if (!Array.isArray(seen)) seen = [];
+  const seenBy = {};
+  for (const x of seen) seenBy[String(x)] = 1;
+  const todo = all.filter((r) => !seenBy[String(r.order_id)]).slice(0, DUTY_REAL_MAX);
+  if (!todo.length) return { ok: true, n: 0 };
+  const run = newRun("duty-real");
+  const out = { ok: true, n: todo.length, bad: 0, rows: [] };
+  try {
+    const ps = await pricingSettings(env, run);
+    const S = ps.S, st = ps.st;
+    const fx = Number(S.fx) || 0;
+    const on = dutyOriginOn(st);
+    for (const r of todo) {
+      const oid = String(r.order_id);
+      const lq = await env.DB.prepare(
+        `SELECT o.sku AS sku, o.qty AS qty, o.amount AS amount, i.ebay_item_id AS item_id, i.title AS title
+           FROM orders o LEFT JOIN items i ON i.ebay_sku = o.sku AND COALESCE(i.ebay_item_id,'')<>''
+          WHERE o.channel='ebay' AND o.order_id=?1`).bind(oid).all();
+      const lines = (lq && lq.results) || [];
+      const info = await itemOrigins(env, lines.map((l) => l.item_id));
+      const codes = [];
+      for (const l of lines) {
+        const j = /^W-/.test(String(l.sku || "")) ? mwJanOfSku(l.sku) : "";
+        let mw = null;
+        if (j) { try { mw = await env.DB.prepare(`SELECT kishu FROM mw_stock WHERE jan=?1 LIMIT 1`).bind(j).first(); } catch (e) { mw = null; } }
+        codes.push(originOfRow(info[String(l.item_id || "")] || null, mw));
+      }
+      /* 注文の原産国：ぜんぶ Japan なら JP。ほかが混ざれば、その国（無ければ今までの計算）。 */
+      const origin = (codes.length && codes.every((c) => c === "JP")) ? "JP" : (codes.filter((c) => c && c !== "JP")[0] || "");
+      const usd = (r.usd !== null && r.usd !== undefined && Number(r.usd) > 0) ? Number(r.usd)
+        : lines.reduce((a, l) => a + (Number(l.amount) || 0), 0);
+      const est = PRICING.usDutyEst(S, usd * fx, on ? origin : "");
+      const jd = dutyRealJudge(est, r.duty);
+      const id0 = String((lines[0] && lines[0].item_id) || "");
+      const row = { order: oid, item_id: id0, lines: lines.length,
+        title: String((info[id0] || {}).title || (lines[0] && lines[0].title) || "").slice(0, 80),
+        origin: est.origin || "", usd: Math.round(usd * 100) / 100, actual: Math.round(Number(r.duty) || 0),
+        est: est.total, est_duty: est.duty, est_fee: est.fee, diff: jd.diff, kind: jd.kind || "" };
+      if (jd.bad) { out.bad++; out.rows.push(row); }
+      seen.push(oid);
+    }
+    await stateSet(env, DUTY_REAL_SEEN, JSON.stringify(seen.slice(-500))).run();
+    if (out.rows.length) {
+      const m = dutyRealBlocks(out);
+      try { await notifyBlocks(env, run, m.head, m.blocks); } catch (e) { run.notes.push("通知：" + String((e && e.message) || e).slice(0, 120)); }
+    }
+    return out;
+  } finally {
+    try { await saveRun(env, run); } catch (e) {}
+  }
+}
+function dutyRealBlocks(o) {
+  const why = { jp_duty: "Japan 扱いなのに関税がかかった", high: "見込みより高い", low: "見込みより安い" };
+  const oname = (c) => c === "JP" ? "Japan" : (c === "CN" ? "China" : (c ? "ほかの国" : "原産国なし（今までの計算）"));
+  const yen = (n) => "¥" + Math.round(Number(n) || 0).toLocaleString("en-US");
+  const head = ["🧾 **実際の関税（Zonos）と pj の見込みのずれ**（発送記録 " + o.n + "件のうち " + o.bad + "件・読むだけ）"];
+  const blocks = [["", "注文・ItemID・英題・原産国・申告額 → 払った額（関税＋手数料）／pj の見込み（関税＋手数料）"].concat(o.rows.map((x) =>
+    "・" + (why[x.kind] || "ずれ") + "：注文 " + x.order + "　ItemID " + (x.item_id || "—") + (x.lines > 1 ? "（ほか " + (x.lines - 1) + "点）" : "")
+      + "　" + (x.title || "") + "　" + oname(x.origin) + "　$" + x.usd.toFixed(2)
+      + " → **" + yen(x.actual) + "**／見込み " + yen(x.est)
+      + "（関税 " + yen(x.est_duty) + "＋手数料 " + yen(x.est_fee) + "）"
+      + "　差 " + (x.diff > 0 ? "+" : "−") + yen(Math.abs(x.diff))))];
+  return { head, blocks };
 }
 /* ===== 8.130（カジの依頼）出品の様子を見る（Actions から・読むだけ）=====
    d1-diag.mjs --item-check が sync_state の item.look.kick に ItemID を置くと、15分ごとの回が1回だけ拾って、
@@ -20888,6 +21182,12 @@ async function jobCatFindKick(env) {
       out.rows.push({ q: "mw amz apply", ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
       continue;
     }
+    /* 8.225「duty look」：出品の原産国を読み直して、関税を原産国で分けたときに推奨売値が下がる品の一覧を社内の Discord に（読むだけ）。 */
+    if (/^duty\s+look$/i.test(q)) {
+      const r = await jobDutyLookTick(env, true);
+      out.rows.push({ q: "duty look", ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
+      continue;
+    }
     if (/^mw\s+amz\s+plan$/i.test(q)) {
       const r = await mwAmzPlanTick(env, true);
       out.rows.push({ q: "mw amz plan", ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
@@ -21209,7 +21509,9 @@ async function ebaySellerPage(env, run, token, page) {
       cat: xmlTag(pc, "CategoryID"), cat_path: storeUnesc(xmlTag(pc, "CategoryName")),
       cur: xmlTag(sf, "StoreCategoryID"), cur2: xmlTag(sf, "StoreCategory2ID"),
       fmt: xmlTag(it, "ListingType") || "FixedPriceItem", status: xmlTag(xmlTag(it, "SellingStatus"), "ListingStatus") || "Active",
-      platform: spec["Platform"] || "", brand: spec["Brand"] || "" });
+      platform: spec["Platform"] || "", brand: spec["Brand"] || "",
+      /* 8.225 原産国（Country of Origin・無ければ Country/Region of Manufacture）。 */
+      origin: spec["Country of Origin"] || spec["Country/Region of Manufacture"] || "" });
   }
   return { ok: true, items, pages: Number(xmlTag(pr, "TotalNumberOfPages") || 0), total: Number(xmlTag(pr, "TotalNumberOfEntries") || 0),
     more: /^true$/i.test(xmlTag(xml, "HasMoreItems")) };
@@ -28845,6 +29147,23 @@ async function mwMarketRun(env, body) {
   return Object.assign(await saveRun(env, run), res);
 }
 
+/* 8.225（カジの決定・12/14）作業 PC の無在庫出品で先に出す品（cat_find「compete prio <暗号文>」で D1 に置く）。
+   { jan → 相手の売値（送料込みの総額$） }。期限（until）を過ぎたら空（古い相手の売値で出さない）。 */
+const MW_PRIO_KEY = "mw.prio";
+async function mwPrioGet(env, nowMs) {
+  let v = null;
+  try { v = JSON.parse((await stateGet(env, MW_PRIO_KEY)) || "null"); } catch (e) { v = null; }
+  if (!v || !Array.isArray(v.rows)) return null;
+  const now = nowMs || Date.now();
+  if (!(Date.parse(v.until || "") > now)) return null;
+  const by = {};
+  for (const x of v.rows) {
+    const jan = String((x && x.jan) || "").replace(/\D/g, "");
+    const total = Number(x && x.total);
+    if (jan && total > 0) by[jan] = Math.round(total * 100) / 100;
+  }
+  return { at: String(v.at || ""), until: String(v.until || ""), by: by, n: Object.keys(by).length };
+}
 async function mwList(env, url) {
   const p = url.searchParams;
   const preCut = await mwPreOpt(env);              // 8.203 予約品を外す
@@ -28965,6 +29284,7 @@ async function mwList(env, url) {
            picked: Number((pick && pick.n) || 0),
            last: last ? Object.assign({}, last, { at_jst: jstText(last.at) }) : null,
            csv: csv, pre_cut: preCut, pre_n: preN, pre_days: preDays,
+           prio: await mwPrioGet(env).catch(() => null),
            limit: limit, offset: offset };
 }
 /* ===== MW の商品画像（6.1 の①・7.63）=====
@@ -32321,6 +32641,10 @@ export default {
         try { await jobMonTick(env, {}); } catch (e) { /* 止めない */ }
         /* 8.224 2027-01-01 0:00（日本時間）に自動処理の広告料率を 8% に切り替える（1回だけ・値付けの処理より先に）。 */
         try { await jobAdSwitch(env); } catch (e) { /* 止めない */ }
+        /* 8.225 出品の原産国を読む（20時間ごと・Actions の「duty look」なら読み終わったら一覧を Discord に）。 */
+        try { await jobDutyLookTick(env, false); } catch (e) { /* 止めない */ }
+        /* 8.225 の2 発送記録の実際の関税と見込みの突き合わせ（ずれた注文だけ社内の Discord に）。 */
+        try { await jobDutyRealTick(env); } catch (e) { /* 止めない */ }
         /* 8.222 MW で買えない出品中の W- の Amazon（本体・すぐ発送）の値段を少しずつ取り直す（表が無ければ何もしない）・
            Actions の「mw amz apply」を少しずつ進める（無ければ何もしない）。 */
         try { await jobMwAmzNow(env); } catch (e) { /* 止めない */ }
@@ -32475,7 +32799,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,
