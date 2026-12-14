@@ -12888,3 +12888,13 @@ pj-sync。画面は変わらない。
   - 15分ごとの回が6件ずつ、注文の状態（getOrder：状態・支払い方法）・明細（getOrderItems）・売上明細（Finances の listFinancialEventsByOrderId：売れた値段と手数料の内訳・返金）を読んで amz.fin.last に控える。
   - Amazon には GET だけ（許可の表に Finances の GET を1本足した）。購入者の情報は控えない。権限が無い（401/403）なら1件目で止めて理由を残す。
 - テスト：tests/amzfin.mjs
+
+## 8.231 LP の販売結果の材料その2（12/14・カジの依頼・読むだけ）
+
+「compete lp <公開鍵>」（cat_find・dry_run のままでよい）。10/15 以降に仕入れて**発送済みの注文がある**品について、
+
+- Amazon の手数料の控え（mw_amz の fee_ref・fee_fba・fee_tax・fee_base。pj が卸の品の値付けで使う見積もり。売値を変えたときは販売手数料を率に直して使う＝mwFeeAt と同じ）
+- リストの値段（mw_sub・sub_post・sub_draft）
+- MW の1枚目の画像（mw_img の pj-img 公開 URL。中身を取りに行き、暗号文の中にだけ入れる）
+
+を読み、渡された公開鍵で暗号化してログに出す。**卸値の列は読まない**。ログに出すのは表ごとの行数と、画像の取れた枚数だけ。D1 にも eBay にも Amazon にも書かない。

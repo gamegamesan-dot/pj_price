@@ -7,7 +7,7 @@
 import { harness, loadWorker, makeEnv } from './lib.mjs';
 import PR from '../shared/pricing.js';
 import { dutyApplyText } from '../proxy-sync/d1-diag.mjs';
-import { competeWhyArg, competeWhySql, competeArg, competeSalesSql } from '../proxy-sync/compete-diag.mjs';
+import { competeWhyArg, competeWhySql, competeArg, competeSalesSql, competeLpSql, lpImgUrlOk } from '../proxy-sync/compete-diag.mjs';
 const T=harness('Worker：推奨売値より高い出品・送料を下げたときの影響（8.228）');
 const ok=T.ok;
 const { T:W }=await loadWorker('pricecheck');
@@ -176,4 +176,11 @@ await env2.DB.prepare(`INSERT INTO auto_hold (item_id,note,at,created_at) VALUES
 ro=await W.jobRestockOff(env2,'0004',Date.now());
 ok(!ro.ok&&/手で直した/.test(ro.why),'★★手で直した出品は触らない');
 allowEbay=false;
+{
+  const lq=competeLpSql();
+  ok(competeArg('compete lp '+pub).op==='lp'&&competeArg('compete lpx '+pub)===null,'★ compete lp を受け付ける');
+  ok(Object.values(lq).every((x)=>/^SELECT /.test(x)&&!/\b(UPDATE|DELETE|INSERT|DROP|ALTER)\b/i.test(x))&&/status='Shipped'/.test(lq.fee)&&/fee_base/.test(lq.fee)&&/sub_post/.test(lq.post)&&/pos=0/.test(lq.img),'★★ LP の材料は読むだけ（発送済みの品の手数料・リストの値段・1枚目の画像）');
+  ok(!/wholesale/.test(JSON.stringify(lq)),'★★卸値の列は読まない');
+  ok(lpImgUrlOk('https://pj-img.x.workers.dev/i/12345678/0123abcd-0123-4567-89ab-0123456789ab.jpg')&&!lpImgUrlOk('https://example.com/products/1/2/3.jpg')&&!lpImgUrlOk('http://pj-img.x/i/12345678/0123abcd-0123-4567-89ab-0123456789ab.jpg'),'★★画像は pj-img の公開 URL の形だけ取りに行く');
+}
 T.done();

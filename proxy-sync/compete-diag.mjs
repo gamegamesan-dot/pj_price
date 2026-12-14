@@ -94,9 +94,29 @@ export function competeSalesSql() {
   };
 }
 
+/* 8.231「compete lp <公開鍵>」：LP の「リストから仕入れた品の販売結果」の材料（読むだけ）。
+   10/15 以降に仕入れて**発送済みの注文がある**品の手数料の控え（mw_amz）・リストの値段（mw_sub／sub_post／sub_draft）・
+   MW の1枚目の画像の在りか（pj-img）。画像の中身は d1-diag が取りに行き、暗号文の中にだけ入れる。 */
+const LP_ASIN = "(SELECT DISTINCT asin FROM orders WHERE status='Shipped' AND ordered_at >= '2026-10-15' AND asin IN (SELECT asin FROM skus WHERE purchased_on >= '2026-10-15'))";
+const LP_JAN = "(SELECT jan FROM mw_amz WHERE asin IN " + LP_ASIN + " UNION SELECT jan FROM jan_map WHERE asin IN " + LP_ASIN + ")";
+export const LP_IMG_MAX = 40;
+export function competeLpSql() {
+  return {
+    fee: "SELECT jan, asin, price, fee_ref, fee_fba, fee_tax, fee_total, fee_base, fee_at, fee_kind, size_tier FROM mw_amz WHERE asin IN " + LP_ASIN + " LIMIT 3000",
+    jan: "SELECT jan, asin FROM mw_amz WHERE asin IN " + LP_ASIN + " UNION SELECT jan, asin FROM jan_map WHERE asin IN " + LP_ASIN + " LIMIT 3000",
+    sub: "SELECT jan, on_sale, max_qty, price, put_at, loaded_at, px_hand, at FROM mw_sub WHERE jan IN " + LP_JAN + " LIMIT 3000",
+    post: "SELECT jan, plan, price, qty, sold, at, off_at FROM sub_post WHERE jan IN " + LP_JAN + " ORDER BY id LIMIT 5000",
+    draft: "SELECT jan, plan, price, qty, gross, at, taken FROM sub_draft WHERE jan IN " + LP_JAN + " ORDER BY id LIMIT 5000",
+    img: "SELECT jan, pos, url, w, h, ok FROM mw_img WHERE pos=0 AND ok=1 AND COALESCE(url,'')<>'' AND jan IN " + LP_JAN + " LIMIT " + LP_IMG_MAX,
+  };
+}
+/* 取りに行ってよい画像の URL（pj-img の公開 URL の形だけ）。 */
+export function lpImgUrlOk(u) {
+  return /^https:\/\/[A-Za-z0-9.-]+\/i\/\d{8}\/[0-9a-f-]{36}\.(jpg|png|webp)$/.test(String(u || ""));
+}
 /* 鍵の文字だけ通す（公開鍵は base64 の SPKI DER）。 */
 export function competeArg(v) {
-  const m = /^\s*compete\s+(dump|send|apply|prio|sales|fin)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
+  const m = /^\s*compete\s+(dump|send|apply|prio|sales|fin|lp)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
   return m ? { op: m[1].toLowerCase(), arg: m[2] } : null;
 }
 /* 送るときの鍵。秘密の値から一方向に作る（元の値は戻せない）。 */
