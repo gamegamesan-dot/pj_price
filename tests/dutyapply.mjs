@@ -32,15 +32,15 @@ const cap=W.dutyCapTargets(S,Object.assign({},r0,{ duty_o:'JP', rv_want:rvOld.rv
 ok(cap.rv_want===rvJ.rv_want&&cap.rv_floor===rvJ.rv_floor,'★★★古い画面から届いた目標（今までの計算）でも、印の出品は Japan の目標より上げない');
 const cap2=W.dutyCapTargets(S,Object.assign({},r0,{ rv_want:rvOld.rv_want }));
 ok(cap2.rv_want===rvOld.rv_want,'★印の無い出品の目標は変えない');
-ok(W.dutyApplyBo({ ebay_bo:1, ebay_bo_decline:80 },90,70).min===0&&W.dutyApplyBo({ ebay_bo:1, ebay_bo_decline:95 },90,70).min===70
-  &&W.dutyApplyBo({ ebay_bo:1, ebay_bo_decline:95, ebay_bo_accept:98 },90,70).acc===89.99&&W.dutyApplyBo({ ebay_bo:0 },90,70).min===0,
+ok(W.dutyApplyBo({ ebay_bo:1 },90,70,80).min===0&&W.dutyApplyBo({ ebay_bo:1 },90,70,95).min===70&&W.dutyApplyBo({ ebay_bo:1 },90,70,0).min===70
+  &&W.dutyApplyBo({ ebay_bo:1, ebay_bo_accept:98 },90,70,95).acc===89.99&&W.dutyApplyBo({ ebay_bo:0 },90,70,95).min===0,
   '★★ベストオファー：自動拒否額が新しい売値より下ならそのまま・上なら下限に・自動承諾額も売値の下に');
 
 console.log('\n=== ② duty apply game：読み直し → 予定 → 少しずつ下げる ===');
 let posts=[], calls=[], revised=[];
 const listings=[
   { id:'400000000001', cat:'139973', origin:'Japan', plat:'Nintendo Switch', title:'Game Switch JP', price:99.99 },
-  { id:'400000000002', cat:'139973', origin:'', plat:'Sony PlayStation 5', title:'Game PS5 NoOrigin', price:99.99, bo:1, dec:95 },
+  { id:'400000000002', cat:'139973', origin:'', plat:'Sony PlayStation 5', title:'Game PS5 NoOrigin', price:99.99, bo:1, dec:99 },
   { id:'400000000003', cat:'139973', origin:'Japan', plat:'Nintendo 3DS', title:'Game 3DS', price:99.99 },
   { id:'400000000004', cat:'261068', origin:'Japan', plat:'', title:'Figure Japan', price:99.99, path:'Toys & Hobbies:Action Figures' },
   { id:'400000000005', cat:'139973', origin:'Japan', plat:'Nintendo Switch 2', title:'Game Cheap', price:10.00 },

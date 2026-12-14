@@ -14280,11 +14280,11 @@ function dutyLookBlocks(L) {
    ・それ以外（今の売値が新しい推奨売値以下・eBay のセール中）… 売値は変えない
    どれも duty_o に 'JP' を控え、以後の自動処理（自動反映・自動値下げ・再調達の追従）も Japan の計算にする（今までの計算で上げ戻さない）。
    ゲーム以外で原産国が Japan の品と、ほかの機種のゲームソフトは下げない（一覧を社内の Discord に送って、カジが確かめる）。 */
-function dutyApplyBo(r, to, floor) {
+function dutyApplyBo(r, to, floor, decline) {
   if (!Number(r.ebay_bo || 0)) return { min: 0, acc: 0 };
   const cap = Math.round((Number(to) - 0.01) * 100) / 100;
   if (!(cap > 0)) return { min: 0, acc: 0 };
-  const dec = Number(r.ebay_bo_decline || 0);
+  const dec = Number(decline || 0);
   const fl = Math.round((Number(floor) || 0) * 100) / 100;
   /* 自動拒否額が新しい売値より下なら、そのまま（送らない）。上か分からなければ下限（無ければ売値−0.01）にする。 */
   const min = (dec > 0 && dec < Number(to)) ? 0 : ((fl > 0 && fl < cap) ? fl : cap);
@@ -14362,7 +14362,9 @@ async function jobDutyApplyTick(env, nowMs) {
         const now = Number(r.ebay_price) || 0;
         if (Number(r.ebay_sale || 0)) { k.sale++; stmts.push(dutyOrow(env, r, now, now, at)); continue; }
         if (!(now > x.to + 0.009)) { k.already++; stmts.push(dutyOrow(env, r, now, now, at)); continue; }
-        const bo = dutyApplyBo(r, x.to, x.floor);
+        /* 自動拒否額（ITEM_COLS には入れない列なので、ここだけ別に引く）。 */
+        const dq = await env.DB.prepare(`SELECT ebay_bo_decline AS dec FROM items WHERE asin=?1 AND cond=?2`).bind(x.asin, x.cond).first();
+        const bo = dutyApplyBo(r, x.to, x.floor, dq && dq.dec);
         const fx = await reviseFix(env, run, token, r, x.to, bo, null, x.floor);
         if (fx.stmt) stmts.push(fx.stmt);
         const v = fx.v, ub = fx.bo || bo;
@@ -31388,7 +31390,9 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   /* 8.222 MW で買えない W- の Amazon（本体・すぐ発送）の新品の最安値。 */
   "mw_amz_now",
   /* 8.214 ストアカテゴリの振り分け（出品ごと）。 */
-  "store_cat"];
+  "store_cat",
+  /* 8.227 関税の直しを適用した出品・eBay で終わっていた出品。 */
+  "duty_o", "item_end"];
 const SCHEMA_ITEM_COLS = ["asin", "cond", "scope", "title", "ebay_item_id",
   "ebay_sku", "ebay_qty", "ebay_price", "ebay_currency", "ebay_seen_at",
   "ebay_start", "ebay_ship_profile", "ebay_bo", "ebay_bo_accept",
