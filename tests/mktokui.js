@@ -82,7 +82,8 @@ ok(by('8').k==='mktok'&&by('8').low>0,'★相場が mkt_low_any だけの商品�
 {
   const t=await p.evaluate((rows)=>{
     const r=rows[1], rec=mwRec(r);
-    const m=PJP.model(pricingSettings(),{ cost:rec.cost, weight:rec.weight, flat:0 });
+    /* 8.225 原産国で分けた関税（ゲームソフトは Japan）。 */
+    const m=PJP.model(csvOriginS(pricingSettings(),mwOriginOf(r)),{ cost:rec.cost, weight:rec.weight, flat:0 });
     const a=m.zoneProfit(rec.mktItem,USA_ZONE).profit, b=m.zoneProfit(rec.mktItem,m.basisZone).profit;
     return { p:rec.profitAtMkt, want:Math.round(Math.min(a,b)) };
   },rows);
