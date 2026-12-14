@@ -17,7 +17,7 @@ const { worker, T:W }=await loadWorker('auction');
 
 const PIC=(n)=>'https://pj-img.example.workers.dev/i/20261207/0123abcd-4567-89ab-cdef-01234567890'+n+'.jpg';
 const ITEM_A='256700000001', ITEM_F='256700000099';
-let trading=[], getItem={}, active=[], eOrders=[], endTime='2026-12-14T04:20:00.000Z';
+let trading=[], getItem={}, active=[], eOrders=[], endTime=new Date(Date.now()+7*86400000).toISOString().replace(/\.\d+Z$/,'.000Z');
 const xmlR=(call,ack,body)=>'<?xml version="1.0"?><'+call+'Response xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>'+(ack||'Success')+'</Ack>'+(body||'')+'</'+call+'Response>';
 const FEES='<Fees><Fee><Name>InsertionFee</Name><Fee currencyID="USD">0.00</Fee></Fee>'
   +'<Fee><Name>BuyItNowFee</Name><Fee currencyID="USD">0.10</Fee></Fee><Fee><Name>ListingFee</Name><Fee currencyID="USD">0.10</Fee></Fee></Fees>';
