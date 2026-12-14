@@ -9940,6 +9940,15 @@ function csvOriginOf(r){
   if(cat==='139973')return PJP.originCode(csvGameOrigin(r))||'JP';
   return PJP.originOf(((r.specs||{}).origin)||'',cat);
 }
+/* 8.225 値付けに使う原産国。**この版より前に出品した行（ItemID があって印が無い行）は今までの計算のまま**
+   （今出ている品の売値はカジが一覧を見てから決める）。ItemID が付く前に値付けした行に印（dutyO）を付け、
+   出品したあとも同じ計算を続ける（あとで今までの計算に戻って値上げの対象にならないように）。 */
+function csvPriceOrigin(r){
+  if(!r)return '';
+  if(String(r.itemId||'').trim()&&!r.dutyO)return '';
+  if(!String(r.itemId||'').trim())r.dutyO=1;
+  return csvOriginOf(r);
+}
 /* MW の行（出品前の候補）の原産国。出品リストに入れたときのカテゴリ（mwCatOf）がゲームソフト（139973）なら Japan
    （ハード・周辺機器・グッズは今までの計算）。候補の推奨売値と出品リストの売値をそろえる。 */
 function mwOriginOf(r){ try{ return (r&&mwCatOf(r)==='139973')?'JP':''; }catch(e){ return ''; } }
@@ -9988,7 +9997,7 @@ function csvDutyRuleOf(r){
   catch(e){ return null; }
 }
 function csvRecalc(r){
-  var p=csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r),csvOriginOf(r));
+  var p=csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r),csvPriceOrigin(r));
   r.price=p.price; r.floor=p.floor; r.profit=p.profit; r.zone=p.zone;
   var dr=csvDutyRuleOf(r);
   if(dr){
@@ -10003,7 +10012,7 @@ function csvRecalc(r){
 function csvDutyP0(r){
   var p0=+(r||{}).dutyP0||0;
   if(p0>0)return p0;
-  try{ return +csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r),csvOriginOf(r)).price||0; }catch(e){ return 0; }
+  try{ return +csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r),csvPriceOrigin(r)).price||0; }catch(e){ return 0; }
 }
 /* 決まりを満たしているか。決まりの無い行は null。
    { rule, p0, price, ok, up, need, have, over（相場の上限を超える）, total, sold } */
@@ -15019,7 +15028,7 @@ function csvNotes(r){
    数量0の出品 … 既定で対象外（復活のときに売値を直すため。設定で入れられる） */
 // いまの設定での推奨売値（この行の仕入値と重量で引き直す）
 function csvRecOf(r){
-  var p=csvPriceFor(+r.cost||0,+r.weight||0);
+  var p=csvPriceFor(+r.cost||0,+r.weight||0,0,csvPriceOrigin(r));
   return (p&&p.price>0)?p:null;
 }
 // 相場（総額$）→ 商品代（$）。販売連携・無在庫（新品）と同じ決まり
@@ -15741,7 +15750,7 @@ function csvSoldMode(r){
 function csvMktProfitAt(r,P){
   try{
     /* 8.225 原産国で分けた関税（Japan の品は米国あての関税 0%）。 */
-    var m=PJP.model(csvOriginS(pricingSettings(),csvOriginOf(r)),{ cost:csvCostOf(r), weight:+(r||{}).weight||0, flat:csvFlatOf(r) });
+    var m=PJP.model(csvOriginS(pricingSettings(),csvPriceOrigin(r)),{ cost:csvCostOf(r), weight:+(r||{}).weight||0, flat:csvFlatOf(r) });
     return Math.round(Math.min(m.zoneProfit(P,USA_ZONE).profit,m.zoneProfit(P,m.basisZone).profit));
   }catch(e){ return -1e9; }
 }
@@ -18365,7 +18374,7 @@ function csvNewLowAt(r){
 function csvNewRec(r){
   var low=csvNewLow(r); if(!low)return null;
   var w=+r.weight||0; if(!w)return null;
-  var p=csvPriceFor(low,w);
+  var p=csvPriceFor(low,w,0,csvPriceOrigin(r));
   return { price:p.price, floor:p.floor, be:p.be, profit:p.profit, weight:w, low:low };
 }
 // 相場（総額$）→ 商品代（$）。販売連携タブの syncSoldItem と同じ決まり

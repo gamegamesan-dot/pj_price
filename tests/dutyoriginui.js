@@ -29,6 +29,14 @@ ok(v.jp<v.no&&v.off===v.no,'★★★Japan の推奨売値は下がる・切な�
 ok(v.g==='JP'&&v.gc==='JP'&&v.f==='CN'&&v.fj==='JP'&&v.fn==='','★★出品リストの行：ゲームソフトは Japan（CSV も Japan で出す）・ほかは Country of Origin の値');
 ok(v.mw==='JP'&&v.mh===''&&v.ma==='','★MW の候補：機種がソフトなら Japan・ハード・周辺機器は今までの計算');
 ok(v.keys===2,'⚙の値は端末の保存・pj-sync との同期の両方に入る');
+v=await p.evaluate(()=>{
+  const old={ cat:'139973', specs:{}, itemId:'123456789012' };
+  const nw={ cat:'139973', specs:{} };
+  const a=csvPriceOrigin(old), b=csvPriceOrigin(nw); nw.itemId='223456789012';
+  return { a, b, c:csvPriceOrigin(nw), stamp:nw.dutyO, oldStamp:!!old.dutyO };
+});
+ok(v.a===''&&!v.oldStamp,'★★★この版より前に出品した行（ItemID あり・印なし）は今までの計算（今出ている品の売値は変えない）');
+ok(v.b==='JP'&&v.stamp===1&&v.c==='JP','★★出品前に値付けした行は印を付け、出品したあとも同じ計算（今までの計算に戻って値上げしない）');
 
 console.log('\n=== ② 先に出す品（mw.prio）：並びと売値 ===');
 v=await p.evaluate(()=>{
