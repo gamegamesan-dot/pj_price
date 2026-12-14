@@ -83,6 +83,9 @@ export function competeSalesSql() {
     post: "SELECT jan, plan, price, qty, sold, at, off_at FROM sub_post WHERE jan IN " + jn + " ORDER BY id LIMIT 5000",
     draft: "SELECT jan, plan, name, price, qty, gross, at, taken FROM sub_draft WHERE jan IN " + jn + " ORDER BY id LIMIT 5000",
     set: "SELECT k, v, updated_at FROM sync_state WHERE k IN ('ui.settings','fx.usdjpy')",
+    /* 10/15 以降に仕入れた品（SKU の頭を問わない）と、その注文。mw で始まらない SKU で仕入れた品を探すため。 */
+    recent: "SELECT seller_sku, asin, cond, prefix, buy_src, jan, purchased_on, cost, title, active FROM skus WHERE purchased_on >= '2026-10-15' LIMIT 5000",
+    recent_orders: "SELECT channel, order_id, sku, asin, cond, qty, amount, currency, ordered_at, status, sales_channel, kind FROM orders WHERE ordered_at >= '2026-10-15' AND asin IN (SELECT asin FROM skus WHERE purchased_on >= '2026-10-15') LIMIT 5000",
   };
 }
 
