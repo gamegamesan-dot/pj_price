@@ -91,7 +91,8 @@ const org=await p.evaluate(()=>{
              -kids.findIndex(k=>k.hasAttribute('data-cat')),
     oldBtns:Array.from(btns.querySelectorAll('[data-orig]')).length,
     badge:d.querySelector('[data-badge]').innerText,
-    game:!!document.querySelector('#csvList [data-row="c2"] [data-origsel]') };
+    game:!!document.querySelector('#csvList [data-row="c2"] [data-origsel]'),
+    gameTxt:(document.querySelector('#csvList [data-row="c2"] [data-origsel] option')||{}).textContent||'' };
 });
 console.log('   '+JSON.stringify(org));
 ok(org.exists&&org.oldBtns===0,'★★原産国はボタンでなくプルダウンにする');
@@ -104,7 +105,8 @@ ok(org.value===''&&/原産国：既定値/.test(org.opts[0]),
 /* 既定値のままは問題ないので、バッジは出さない（6.84）。
    プルダウンの選択肢の文字で「既定値のまま」と分かる。 */
 ok(!/原産国：既定値/.test(org.badge),'★★既定値のままでもバッジは出さない（6.84）');
-ok(org.game===false,'★ゲームの行には出さない（今までと同じ）');
+/* 8.226 ゲームの行は既定 Japan。パッケージが別の国の表記と分かっている品だけ選べるように出す。 */
+ok(org.game===true&&/Japan（ゲームソフトの既定）/.test(org.gameTxt),'★ゲームの行は「原産国：Japan（ゲームソフトの既定）」（8.226・別の国の表記の品だけ選ぶ）');
 const pick=async(v)=>await p.evaluate((v)=>{
   const sel=document.querySelector('#csvList [data-row="c1"] [data-origsel]');
   sel.value=v; sel.dispatchEvent(new Event('change',{bubbles:true}));
