@@ -67,4 +67,20 @@ for (const k of ['COMPETE_ITEMS_SQL','COMPETE_MW_SQL','COMPETE_AMZ_SQL','COMPETE
   ok(!C[k].includes('?'),k+' に ? が無い');
   ok(/^SELECT /.test(C[k]) && !/\b(INSERT|UPDATE|DELETE|DROP|ALTER)\b/i.test(C[k]),k+' は読むだけ');
 }
+/* 6. 8.222 の続き「compete apply <公開鍵>」（適用の失敗・残り・手で直した出品の材料・読むだけ） */
+ok(C.competeArg('compete apply '+pub).op==='apply','apply を読む');
+ok(C.competeArg('compete apply')===null,'apply も鍵が無ければ何もしない');
+ok(D.catFindKickSql('compete apply '+pub,'2026-12-14T00:00:00Z')==='','apply も D1 に印を置かない');
+const asq=C.competeApplySql('2026-12-12T00:00:00.000Z');
+ok(['log','items','hold','state','now'].every((k)=>typeof asq[k]==='string'),'5つの表を読む');
+for (const k of Object.keys(asq)) {
+  ok(/^SELECT /.test(asq[k]) && !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|REPLACE)\b/i.test(asq[k]) && !asq[k].includes('?'),'apply の '+k+' は読むだけ');
+}
+ok(asq.log.includes("at >= '2026-12-12T00:00:00.000Z'"),'記録は指定の時刻から');
+const evil=C.competeApplySql("2026-12-12'; DROP TABLE items; --");
+ok(!evil.log.includes("'; DROP") && !/;/.test(evil.log),'時刻に変な字が入っても SQL を壊さない');
+ok(asq.items.includes("LIKE 'W-%'") && asq.items.includes('revise_err'),'W- の出品と eBay のエラーの控え');
+ok(asq.state.includes('mw.amz.plan') && asq.state.includes('mw.amz.apply.last'),'下見と適用の控え');
+const abox=C.competeSeal({ items:[{ item_id:'123456789012', title:'Zelda Ocarina', revise_err:'Error 21919' }] },pub);
+ok(!abox.includes('Zelda') && C.competeUnseal(abox,priv).items[0].revise_err==='Error 21919','apply の材料も暗号文の中だけ');
 T.done();

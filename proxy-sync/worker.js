@@ -1222,6 +1222,12 @@ function amzNowOf(offers, cond) {
   }
   return best ? { low: best.v, self: best.self ? 1 : 0, fba: best.fba ? 1 : 0, n } : { low: 0, self: 0, fba: 0, n: 0 };
 }
+/* 8.223 の続き：amazonLowest の1件から「すぐ発送」の最安値と、だれから買うか（本体／FBA／出品者）。無ければ null。 */
+function soldAmzWho(z) {
+  const v = Math.round(Number((z && z.nowLow) || 0));
+  if (!(v > 0)) return null;
+  return { who: Number(z.nowSelf) ? "本体" : (Number(z.nowFba) ? "FBA" : "出品者"), now_low: v };
+}
 function amzSelf(p) {
   for (const o of (p && p.Offers) || []) {
     if (String(pick(o, "SellerId") || "") === AMZ_SELF_ID) return 1;
@@ -2047,9 +2053,14 @@ const EV_TEXT = {
              + "以上）")
           : "")
        + "。Amazonで注文して発送してください"
+       /* 8.223 の続き（カジの依頼・12/14）：だれから買うか（本体／FBA／出品者）を「仕入れ先」として出す。
+          売れた時点で取った「すぐ発送」の最安値（syncOrders で取る）。取れなかったときはそう書く。 */
+       + (d.asin ? ("\n　仕入れ先：" + (d.who
+            ? ("**Amazon（" + d.who + "）**" + (Number(d.now_low) > 0 ? ("　すぐ発送の最安値 ¥" + Math.round(Number(d.now_low))) : ""))
+            : "**Amazon**（本体／FBA／出品者は取れませんでした）")) : "")
        /* 8.126（カジの報告）URL は**行の最後**に置く（すぐ後ろに「。Amazonで…」を続けていたので、
-          Discord がそこまでをリンクにして開けなかった）。 */
-       + (d.amz_drop ? ("\n　https://www.amazon.co.jp/dp/" + d.asin) : ""))
+          Discord がそこまでをリンクにして開けなかった）。8.223 の続き：無在庫（M-）の行も ASIN があれば商品ページを出す。 */
+       + (d.asin ? ("\n　https://www.amazon.co.jp/dp/" + d.asin) : ""))
     : ("eBayで売れた：" + d.title + " / FBA販売可能 " + d.fba_available
        + "。MCFでの取り寄せが必要です")),
   EBAY_SOLD_UNMATCHED: (d) => "eBayで売れた（対応付けなし・自己発送）："
@@ -2585,6 +2596,24 @@ async function syncOrders(env, run, days, maxItems) {
     ev.push(evStmt(env, "FBA_REMOVAL", "FBA_REMOVAL|" + s2.orderId + "|" + s2.sku, it,
       { title: it.title || s2.sku, qty: s2.qty, ebay_qty: it.ebay_qty || 0 }));
   }
+  /* 8.223 の続き（カジの依頼・12/14）：Amazon で仕入れる行（無在庫・Amazon 無在庫）が初めて売れたら、
+     「すぐ発送」（本体・FBA・48時間以内に発送の出品者）の最安値と、だれから買うかをその場で取る（1回だけ・20件まで）。
+     取れなくても売れた知らせは止めない（「取れませんでした」と出す）。 */
+  const soldWho = {};
+  try {
+    const keysW = [];
+    for (const s2 of soldE) {
+      if (!fresh[s2.orderId + "|" + s2.line]) continue;
+      const it = map[s2.asin + "|" + s2.cond] || {};
+      if (!(Number(it.dropship || 0) || s2.dropship || Number(it.amz_drop || 0))) continue;
+      const a = String(it.asin || s2.asin || ""), c = String(it.cond || s2.cond || "") === "new" ? "new" : "used";
+      if (/^B[0-9A-Z]{9}$/.test(a) && !keysW.some((k) => k.asin === a && k.cond === c)) keysW.push({ asin: a, cond: c });
+    }
+    if (keysW.length) {
+      const g = await amazonLowest(env, run, keysW.slice(0, PRICING_BATCH), {}, 1);
+      for (const k of keysW) { const w = soldAmzWho(g[k.asin + "|" + k.cond]); if (w) soldWho[k.asin + "|" + k.cond] = w; }
+    }
+  } catch (e) { run.notes.push("sold-amz-who: " + String((e && e.message) || e).slice(0, 120)); }
   for (const s2 of soldE) {
     const it = map[s2.asin + "|" + s2.cond] || { asin: s2.asin, cond: s2.cond, scope: "ebay" };
     /* 無在庫の行は売れた時点で仕入れが必要。Amazonの最安値（送料込み）と
@@ -2600,7 +2629,8 @@ async function syncOrders(env, run, days, maxItems) {
         (drop || amzd) ? { dropship: drop ? 1 : 0, amz_drop: amzd ? 1 : 0,
                  asin: String(it.asin || s2.asin), cond: String(it.cond || s2.cond || ""),
                  low: Math.round(Number(it.amazon_lowest || 0)),
-                 ship_by: s2.shipBy || "", days: daysLeft(s2.shipBy) } : {})));
+                 ship_by: s2.shipBy || "", days: daysLeft(s2.shipBy) } : {},
+        (drop || amzd) ? (soldWho[String(it.asin || s2.asin) + "|" + (String(it.cond || s2.cond || "") === "new" ? "new" : "used")] || {}) : {})));
   }
   /* 売れた行に MW の無在庫（W-<JAN>）があれば、注文の材料を出す（7.72）。
      商品名・JAN・社・卸値・出荷日・注文の期限。 */
@@ -32589,7 +32619,7 @@ export const __test = { MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mw
                         jobAmzDrop, amzDropWhy, amzDropSettings, AMZD_SQL,
                         amzDropSet, amzDropDel,
                         isDropship, isRestock, stateEvents, pbNoteFor, pbRisky, PB_SQL_RISKY,
-                        PB_PICK_LIMIT, EV_TEXT, daysLeft, dueText,
+                        PB_PICK_LIMIT, EV_TEXT, soldAmzWho, daysLeft, dueText,
                         resBreak, resCust, resSold, resUnknown, resHold, resWarn, isFcProcessing, resMoveOnly,
                         invRow, writeInventory,
                         gtinJp, catFromCatalog, catFromBrowse, isCart, cartMismatch,

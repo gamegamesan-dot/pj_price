@@ -15,6 +15,23 @@ export const COMPETE_ITEMS_SQL = "SELECT COALESCE(ebay_sku,'') AS sku, COALESCE(
   + " COALESCE(ebay_seen_at,'') AS seen, COALESCE(mode,'') AS mode, COALESCE(asin,'') AS asin,"
   + " COALESCE(cond,'') AS cond, COALESCE(scope,'') AS scope"
   + " FROM items WHERE COALESCE(ebay_item_id,'')<>'' OR COALESCE(ebay_sku,'')<>'' LIMIT 30000";
+/* 8.222 の続き（カジの依頼・12/14）「compete apply <公開鍵>」：mw amz apply の失敗・残り・手で直した出品を調べる材料（読むだけ）。
+   段取り D の品ごとの記録（直近 since から）・W- の出品（eBay のエラーの控えつき）・自動で触らない登録・下見と適用の控え・
+   Amazon（すぐ発送）の値段。英題・値段・ItemID は暗号文の中だけ。 */
+export function competeApplySql(since) {
+  const t = String(since || "").replace(/[^0-9T:.Z-]/g, "");
+  return {
+    log: "SELECT id, at, jan, item_id, act, why_kind, why, src, cost_src, amz_age_h, price, floor, cap, to_price, ok"
+      + " FROM mw_drop_log WHERE at >= '" + t + "' ORDER BY id LIMIT 20000",
+    items: "SELECT COALESCE(ebay_item_id,'') AS item_id, COALESCE(ebay_sku,'') AS sku, COALESCE(title,'') AS title,"
+      + " ebay_qty AS qty, COALESCE(ebay_price,0) AS price, COALESCE(revise_err,'') AS revise_err,"
+      + " COALESCE(revise_err_at,'') AS revise_err_at, COALESCE(updated_at,'') AS updated_at"
+      + " FROM items WHERE ebay_sku LIKE 'W-%' LIMIT 30000",
+    hold: "SELECT item_id, COALESCE(note,'') AS note, COALESCE(at,'') AS at FROM auto_hold LIMIT 5000",
+    state: "SELECT k, v, updated_at FROM sync_state WHERE k IN ('mw.amz.plan','mw.amz.apply.last','mw.amz.apply.kick')",
+    now: "SELECT jan, asin, low, self, fba, n, any_low, at FROM mw_amz_now LIMIT 20000",
+  };
+}
 export const COMPETE_MW_SQL = "SELECT jan, sha, kishu, name, cond, wholesale, stock, ship_days, pick,"
   + " gone_at, rel_ymd, release FROM mw_stock LIMIT 80000";
 export const COMPETE_AMZ_SQL = "SELECT jan, asin, name, price, basis, low, amz, fba_n, new_n, price_at"
@@ -23,7 +40,7 @@ export const COMPETE_SET_SQL = "SELECT k, v, updated_at FROM sync_state WHERE k 
 
 /* 鍵の文字だけ通す（公開鍵は base64 の SPKI DER）。 */
 export function competeArg(v) {
-  const m = /^\s*compete\s+(dump|send)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
+  const m = /^\s*compete\s+(dump|send|apply)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
   return m ? { op: m[1].toLowerCase(), arg: m[2] } : null;
 }
 /* 送るときの鍵。秘密の値から一方向に作る（元の値は戻せない）。 */
