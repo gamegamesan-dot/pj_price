@@ -14278,7 +14278,7 @@ function dutyLookBlocks(L) {
    ・今の推奨売値（pj の今の計算：関税の直しを適用した品は Japan の計算）より高いままの出品を数える（ゲームソフトとそれ以外・差の大きい上位10件）。
    ・米国あての請求送料を $15 → $13 にしたとき、今の売値で米国あての利益が下限利益（⚙）を割る出品を数える。設定は変えない。
    ・eBay にも D1 の出品にも書かない。一覧（ItemID・英題・売値）は社内の Discord だけ。件数は price.check.last。 */
-const PRICE_CHECK_LAST = "price.check.last", PRICE_CHECK_TOP = 10, PRICE_CHECK_SHIP = 13;
+const PRICE_CHECK_LAST = "price.check.last", PRICE_CHECK_TOP = 10, PRICE_CHECK_SHIP = 13, PRICE_CHECK_RS_MAX = 80;
 async function priceCheckList(env, run, nowMs, shipTo) {
   const ps = await pricingSettings(env, run);
   const S = ps.S, st = ps.st;
@@ -14296,7 +14296,8 @@ async function priceCheckList(env, run, nowMs, shipTo) {
   const base = Number(S.baseProfit) || 0;
   const out = { at: new Date(nowMs || Date.now()).toISOString(), n: rows.length, held: 0, norec: 0, ship_from: Number(S.shipCharge) || 0, ship_to: g2, base: base,
                 game: { n: 0, above: 0, gap: 0, top: [] }, other: { n: 0, above: 0, gap: 0, top: [] },
-                us: { n: 0, below_now: 0, below_new: 0, newly: 0, newly_game: 0, newly_other: 0, rec_up: 0, top: [] } };
+                us: { n: 0, below_now: 0, below_new: 0, newly: 0, newly_game: 0, newly_other: 0, rec_up: 0, top: [] },
+                rs: { n: 0, hit: 0, above: 0, lower: 0, fba: 0, hand: 0, mw: 0, other: 0, rows: [] } };
   for (const r of rows) {
     const id = String(r.ebay_item_id), inf = info[id] || null;
     if (held[id]) { out.held++; continue; }
@@ -14324,6 +14325,19 @@ async function priceCheckList(env, run, nowMs, shipTo) {
     } catch (e) { rec = 0; }
     const grp = isGame ? out.game : out.other;
     grp.n++;
+    /* 8.229 再調達中なのに在庫がありそうな出品（ゲームソフトだけ）。仕入値（SKU の5番目か D1 の仕入値）で計算した推奨売値も出す。 */
+    if (isGame && Number(r.restocking || 0)) {
+      const ev = restockEvidence(r);
+      out.rs.n++;
+      if (ev.kind) {
+        const cr = restockCostRec(SR, r);
+        const above = rec > 0 && now > rec + 0.009;
+        out.rs.hit++; out.rs[ev.kind]++; if (above) out.rs.above++;
+        if (cr && cr.price < now - 0.009) out.rs.lower++;
+        out.rs.rows.push({ item_id: id, sku: String(r.ebay_sku || ""), title: title, qty: Number(r.ebay_qty) || 0, fba: ev.fba, hand: ev.hand,
+          kind: ev.kind, amzd: Number(r.amz_drop || 0) ? 1 : 0, now: now, rec: rec, cost: cr ? cr.cost : 0, crec: cr ? cr.price : 0, above: above ? 1 : 0 });
+      } else out.rs.other++;
+    }
     if (!(rec > 0)) out.norec++;
     else if (now > rec + 0.009) {
       grp.above++; grp.gap += now - rec;
@@ -14350,7 +14364,34 @@ async function priceCheckList(env, run, nowMs, shipTo) {
   }
   for (const g of [out.game, out.other]) { g.top.sort((a, b) => b.gap - a.gap); g.top = g.top.slice(0, PRICE_CHECK_TOP); g.gap = Math.round(g.gap * 100) / 100; }
   out.us.top.sort((a, b) => a.p2 - b.p2); out.us.top = out.us.top.slice(0, PRICE_CHECK_TOP);
+  out.rs.rows.sort((a, b) => (b.above - a.above) || ((b.now - b.crec) - (a.now - a.crec)));
   return out;
+}
+/* 8.229 再調達中（restocking=1）の出品に在庫がありそうか。
+   fba … FBA に在庫（販売可能・入庫・予約）がある／hand … 手元在庫の印か手元の数がある／
+   mw … MW で仕入れた品の SKU（mwgame- など・仕入値つき）＝手元に届いている品（FBA に入れない）。
+   どれでもなければ ''（FBA で仕入れて売り切れた品など・再調達中が正しいことが多い）。 */
+const RESTOCK_SKU_RE = /^(mw)?[a-z]+-\d{8}-[A-Z0-9]+-[A-Z0-9]{10}-(\d+)$/;
+function restockSkuCost(sku) {
+  const m = RESTOCK_SKU_RE.exec(String(sku || ""));
+  return m ? (Number(m[2]) || 0) : 0;
+}
+function restockEvidence(r) {
+  const fba = (Number(r.fba_available) || 0) + (Number(r.fba_inbound) || 0) + (Number(r.fba_reserved) || 0);
+  const hand = Number(r.hand_qty) || 0;
+  const m = RESTOCK_SKU_RE.exec(String(r.ebay_sku || ""));
+  let kind = "";
+  if (fba > 0) kind = "fba";
+  else if (Number(r.on_hand || 0) || hand > 0) kind = "hand";
+  else if (m && m[1] && (Number(m[2]) || 0) > 0) kind = "mw";
+  return { kind: kind, fba: fba, hand: hand };
+}
+/* 再調達中を外したときの推奨売値（仕入値＝D1 の仕入値か SKU の5番目）。仕入値が分からなければ null。 */
+function restockCostRec(S, r) {
+  const cost = (Number(r.cost_yen) || 0) > 0 ? Number(r.cost_yen) : restockSkuCost(r.ebay_sku);
+  if (!(cost > 0)) return null;
+  const r2 = Object.assign({}, r, { restocking: 0, dropship: 0, cost_yen: cost });
+  return PRICING.recCost(S, r2);
 }
 function priceCheckBlocks(L) {
   const head = ["💲 **今の推奨売値より高い出品と、米国あての送料を下げたときの影響**（price check・読むだけ・売値も設定も変えていません）",
@@ -14364,6 +14405,16 @@ function priceCheckBlocks(L) {
   const blocks = [];
   if (L.game.top.length) blocks.push(["", "🎮 ゲームソフト：差の大きい上位" + L.game.top.length + "件"].concat(L.game.top.map(line)));
   if (L.other.top.length) blocks.push(["", "📦 ゲーム以外：差の大きい上位" + L.other.top.length + "件"].concat(L.other.top.map(line)));
+  const rs = L.rs || { rows: [] };
+  if (rs.hit) {
+    const kj = { fba: "FBA に在庫", hand: "手元在庫の印", mw: "MW で仕入れた品（手元）" };
+    blocks.push(["", "📦 **ゲームソフトで再調達中なのに在庫がありそうな出品 " + rs.hit + "件**（再調達中のゲームソフト " + rs.n + "件のうち・推奨売値より高い " + rs.above
+      + "件・仕入値で計算すると今より下がる " + rs.lower + "件／FBA " + rs.fba + "・手元の印 " + rs.hand + "・MW の仕入れ " + rs.mw + "）　※直していません"]
+      .concat(rs.rows.slice(0, PRICE_CHECK_RS_MAX).map((x) => "・ItemID " + x.item_id + "　SKU " + x.sku + "　数量 " + x.qty
+        + (x.fba ? "・FBA " + x.fba : "") + (x.hand ? "・手元 " + x.hand : "") + "　" + kj[x.kind] + (x.amzd ? "（Amazon 無在庫の印）" : "")
+        + "　$" + x.now.toFixed(2) + " → 仕入 " + x.cost + "円で **$" + (x.crec || 0).toFixed(2) + "**（今の推奨 $" + (x.rec || 0).toFixed(2) + (x.above ? "・推奨より高い" : "") + "）")));
+    if (rs.rows.length > PRICE_CHECK_RS_MAX) blocks.push(["…ほか " + (rs.rows.length - PRICE_CHECK_RS_MAX) + "件"]);
+  }
   if (L.us.top.length) blocks.push(["", "🇺🇸 送料 $" + L.ship_to + " で新しく下限を割る出品（利益の低い順・上位" + L.us.top.length + "件）"].concat(L.us.top.map((x) =>
     "・ItemID " + x.item_id + "　" + x.title + "　$" + x.now.toFixed(2) + "　米国あての利益 " + x.p1 + "円 → **" + x.p2 + "円**" + (x.game ? "　ゲームソフト" : ""))));
   return { head, blocks };
@@ -14374,12 +14425,96 @@ async function jobPriceCheck(env, nowMs, shipTo) {
     const L = await priceCheckList(env, run, nowMs, shipTo);
     const keep = JSON.parse(JSON.stringify(L));
     for (const g of [keep.game, keep.other, keep.us]) g.top = g.top.length;
+    keep.rs.rows = keep.rs.rows.length;
     await stateSet(env, PRICE_CHECK_LAST, JSON.stringify(keep)).run();
     const m = priceCheckBlocks(L);
     try { await notifyBlocks(env, run, m.head, m.blocks); } catch (e) { run.notes.push("通知：" + String((e && e.message) || e).slice(0, 120)); }
     return { ok: true, L: L };
   } catch (e) {
     return { ok: false, err: String((e && e.message) || e).slice(0, 200) };
+  } finally {
+    try { await saveRun(env, run); } catch (e) {}
+  }
+}
+/* ===== 8.229「restock off <ItemID の下4桁>」（カジの OK・12/14）=====
+   手元に在庫があるのに再調達中（Amazon 最安値を仕入値とみなして追従）になっていた出品を1件だけ直す。
+   ・再調達中を外し（restocking=0・Amazon 無在庫の印も外す）、手元在庫の印を付ける（Amazon 無在庫への切り替えが付け直さないように）
+   ・売値は仕入値（D1 の仕入値か SKU の5番目）で計算した推奨売値に下げる（今より高くはしない）。⚙ の設定のまま・関税の直しの印があれば Japan の計算
+   ・ベストオファーの自動拒否額は最低利益の線（推奨売値の floor）に直す
+   ・下4桁で1件に決まらないとき・再調達中でないとき・手で直した出品・セール中は何もしない
+   ・結果は restock.off.last（ログには下4桁だけ）と社内の Discord（ItemID・英題・売値）。 */
+const RESTOCK_OFF_LAST = "restock.off.last";
+function restockOffBo(r, to, floor) {
+  if (!Number(r.ebay_bo || 0)) return { min: 0, acc: 0 };
+  const cap = Math.round((Number(to) - 0.01) * 100) / 100;
+  const fl = Math.round((Number(floor) || 0) * 100) / 100;
+  const min = (fl > 0 && fl < cap) ? fl : cap;
+  const acc0 = Number(r.ebay_bo_accept || 0);
+  return { min: min > 0 ? min : 0, acc: (acc0 > 0 && acc0 >= Number(to)) ? cap : 0 };
+}
+async function jobRestockOff(env, tail, nowMs) {
+  const run = newRun("restock-off");
+  const t = String(tail || "").replace(/\D/g, "").slice(-4);
+  const res = { at: new Date(nowMs || Date.now()).toISOString(), tail: t, ok: false, done: false, why: "" };
+  const fin = async () => { try { await stateSet(env, RESTOCK_OFF_LAST, JSON.stringify(res)).run(); } catch (e) {} };
+  try {
+    if (t.length !== 4) { res.why = "下4桁がありません"; await fin(); return res; }
+    const q = await env.DB.prepare(`SELECT ${ITEM_COLS} FROM items WHERE scope='ebay' AND ebay_item_id LIKE ?1 AND COALESCE(ebay_qty,0)>=1`).bind("%" + t).all();
+    const rows = (q && q.results) || [];
+    if (rows.length !== 1) { res.why = rows.length ? ("下4桁が同じ出品が " + rows.length + "件あります") : "出品が見つかりません"; await fin(); return res; }
+    const r = rows[0];
+    res.item_id = String(r.ebay_item_id);
+    if (!Number(r.restocking || 0)) { res.why = "再調達中ではありません"; await fin(); return res; }
+    const held = await holdSet(env);
+    if (held[res.item_id]) { res.why = "手で直した出品です（自動で触らない）"; await fin(); return res; }
+    if (Number(r.ebay_sale || 0)) { res.why = "eBay のセール中です"; await fin(); return res; }
+    const ps = await pricingSettings(env, run);
+    const S = ps.S;
+    const cr = restockCostRec(S, r);
+    if (!cr || !(cr.price > 0)) { res.why = "仕入値が分かりません"; await fin(); return res; }
+    const now = Number(r.ebay_price) || 0, to = cr.price, floor = cr.floor;
+    Object.assign(res, { from: now, to: to, floor: floor, cost: cr.cost, weight: cr.weight, jp: String(r.duty_o || "") === "JP" ? 1 : 0, title: String(r.title || "").slice(0, 80) });
+    const at = nowIso(), stmts = [];
+    let bo = { min: 0, acc: 0 }, lowered = false;
+    if (now > to + 0.009) {
+      bo = restockOffBo(r, to, floor);
+      const token = await ebayToken(env, run);
+      const fx = await reviseFix(env, run, token, r, to, bo, null, floor);
+      if (fx.stmt) stmts.push(fx.stmt);
+      if (!fx.v.ok) {
+        res.why = "eBay が断りました：" + String(fx.v.why || "").slice(0, 160);
+        await runBatch(env, run, stmts);
+        await fin();
+        try { await notifyBlocks(env, run, ["⚠️ **再調達中を外して値下げ**（restock off）：ItemID " + res.item_id + "　" + res.title + "　" + res.why], []); } catch (e) {}
+        return res;
+      }
+      bo = fx.bo || bo; lowered = true;
+    } else res.note = "今の売値が仕入値で計算した推奨売値以下なので、売値は変えません";
+    stmts.push(env.DB.prepare(
+      `UPDATE items SET ebay_price=CASE WHEN ?3=1 THEN ?4 ELSE ebay_price END,
+         ebay_bo_decline=CASE WHEN ?5>0 THEN ?5 ELSE ebay_bo_decline END,
+         ebay_bo_accept=CASE WHEN ?6>0 THEN ?6 ELSE ebay_bo_accept END,
+         restocking=0, restock_at=NULL, restock_price=NULL, restock_max_cost=NULL, restock_skip_acc=NULL,
+         on_hand=1, cost_yen=COALESCE(cost_yen, ?8), revise_err=NULL, revise_err_at=NULL,
+         rv_at=NULL, rk_want_at=NULL, pb_want_at=NULL, updated_at=?7
+       WHERE asin=?1 AND cond=?2`)
+      .bind(r.asin, r.cond, lowered ? 1 : 0, to, Number((bo && bo.min) || 0), Number((bo && bo.acc) || 0), at, cr.cost));
+    stmts.push(amzDropDel(env, r.asin, r.cond));
+    await runBatch(env, run, stmts);
+    Object.assign(res, { ok: true, done: true, lowered: lowered, bo_min: Number((bo && bo.min) || 0) });
+    await fin();
+    const head = ["🔧 **再調達中を外して、仕入値の推奨売値にしました**（restock off）",
+      "ItemID " + res.item_id + "　" + res.title,
+      (lowered ? ("売値 $" + now.toFixed(2) + " → **$" + to.toFixed(2) + "**") : ("売値 $" + now.toFixed(2) + " のまま（" + res.note + "）"))
+        + "　仕入 " + cr.cost + "円・" + cr.weight + "g" + (res.jp ? "・日本製の計算" : "")
+        + (res.bo_min ? ("　ベストオファーの自動拒否額 **$" + res.bo_min.toFixed(2) + "**（最低利益の線）") : ""),
+      "再調達中・Amazon 無在庫の印を外し、手元在庫の印を付けました（再調達の追従で Amazon の値段に戻りません）"];
+    try { await notifyBlocks(env, run, head, []); } catch (e) { run.notes.push("通知：" + String((e && e.message) || e).slice(0, 120)); }
+    return res;
+  } catch (e) {
+    res.why = String((e && e.message) || e).slice(0, 200);
+    await fin();
+    return res;
   } finally {
     try { await saveRun(env, run); } catch (e) {}
   }
@@ -21665,6 +21800,13 @@ async function jobCatFindKick(env) {
     if (/^duty\s+look$/i.test(q)) {
       const r = await jobDutyLookTick(env, true);
       out.rows.push({ q: "duty look", ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
+      continue;
+    }
+    /* 8.229「restock off <ItemID の下4桁>」（カジの OK）：手元に在庫があるのに再調達中の出品を1件、仕入値の推奨売値に。 */
+    const rom = /^restock\s+off\s+(\d{4})$/i.exec(q);
+    if (rom) {
+      const r = await jobRestockOff(env, rom[1], Date.now());
+      out.rows.push({ q: "restock off", ok: !!r.ok, err: String(r.why || "").slice(0, 120) });
       continue;
     }
     /* 8.228「price check [送料]」：推奨売値より高い出品の数と、米国あての送料を下げたときの影響（読むだけ・一覧は社内の Discord）。 */
@@ -33303,7 +33445,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

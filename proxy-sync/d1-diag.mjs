@@ -1327,7 +1327,7 @@ export function preDiscordMsgs(o) {
 }
 export const Q_CAT_FIND = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('cat.find.kick','cat.find.last')";
 /* 8.225「duty look」の結果は件数だけ（品名・ItemID・売値は Actions のログに出さない。一覧は社内の Discord）。 */
-export const Q_DUTY_LOOK = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('duty.look.kick','duty.look.last','duty.apply.kick','duty.apply.last','item.end.kick','item.end.last','price.check.last')";
+export const Q_DUTY_LOOK = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('duty.look.kick','duty.look.last','duty.apply.kick','duty.apply.last','item.end.kick','item.end.last','price.check.last','restock.off.last')";
 /* 8.227 ゲームソフトの値下げ（duty apply game）と、終わっていた出品の確かめの進み具合（件数だけ）。 */
 export function dutyApplyText(by) {
   const o = by || {}, out = [], n = (x) => Number(x) || 0;
@@ -1347,6 +1347,12 @@ export function dutyApplyText(by) {
       + "件（手で直した " + n(pc.held) + "件は除く）　米国あての送料 $" + n(pc.ship_from) + "→$" + n(pc.ship_to) + "：下限利益を割る " + n(u.below_now) + "→" + n(u.below_new)
       + "件（新しく " + n(u.newly) + "件：ゲーム " + n(u.newly_game) + "・それ以外 " + n(u.newly_other) + "）・推奨売値が上がる " + n(u.rec_up) + "件");
   }
+  const rsc = pc && pc.rs;
+  if (rsc) out.push("再調達中のゲームソフト " + n(rsc.n) + "件のうち在庫がありそうな出品 " + n(rsc.hit) + "件（推奨売値より高い " + n(rsc.above)
+    + "件・仕入値で計算すると下がる " + n(rsc.lower) + "件／FBA " + n(rsc.fba) + "・手元の印 " + n(rsc.hand) + "・MW の仕入れ " + n(rsc.mw) + "）");
+  const ro = js("restock.off.last");
+  if (ro) out.push("再調達中を外して値下げ（restock off …" + clean(ro.tail, 4) + "・" + clean(ro.at, 30) + "）："
+    + (ro.ok ? ((ro.lowered ? "下げました" : "売値はそのまま") + "・再調達中を外して手元在庫の印" + (ro.bo_min ? "・自動拒否額も直しました" : "")) : ("していません（" + clean(ro.why, 120) + "）")));
   if (el) out.push("終わった出品の確かめ（" + clean(el.done_at, 30) + "）：一覧に無かった " + n(el.n) + "件 → 終了扱い " + n(el.ended) + "件・出品中 " + n(el.live)
     + "件・確かめられなかった " + n(el.err) + "件");
   return out;
