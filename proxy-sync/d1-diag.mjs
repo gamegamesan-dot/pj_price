@@ -26,7 +26,7 @@ import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ER
 import { ship99Report, janList, janSql, SHIP99_SQL, maskNums, itemFixReport, mwZeroReport } from "./mwship-diag.mjs";
 import { BRAND_CHECK_SQL, brandCheckReport } from "./brandcheck-diag.mjs";
 import { MW_ZERO_SQL, zeroIdList, zeroIdsSql, mwZeroWhyReport, mwAmzPlanReport, mwAmzApplyReport } from "./mwamz-diag.mjs";
-import { COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeApplySql, competeArg, competeWhyArg, competeWhySql, competeSalesSql, competeKey, competeSeal, competeOpen, competeLines, competeMsgs, competePrioOf, competePrioSql } from "./compete-diag.mjs";
+import { COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeApplySql, competeArg, competeWhyArg, competeWhySql, competeSalesSql, competeFinOf, competeFinSql, competeKey, competeSeal, competeOpen, competeLines, competeMsgs, competePrioOf, competePrioSql } from "./compete-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1327,7 +1327,7 @@ export function preDiscordMsgs(o) {
 }
 export const Q_CAT_FIND = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('cat.find.kick','cat.find.last')";
 /* 8.225「duty look」の結果は件数だけ（品名・ItemID・売値は Actions のログに出さない。一覧は社内の Discord）。 */
-export const Q_DUTY_LOOK = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('duty.look.kick','duty.look.last','duty.apply.kick','duty.apply.last','item.end.kick','item.end.last','price.check.last','restock.off.last')";
+export const Q_DUTY_LOOK = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('duty.look.kick','duty.look.last','duty.apply.kick','duty.apply.last','item.end.kick','item.end.last','price.check.last','restock.off.last','amz.fin.kick','amz.fin.last')";
 /* 8.227 ゲームソフトの値下げ（duty apply game）と、終わっていた出品の確かめの進み具合（件数だけ）。 */
 export function dutyApplyText(by) {
   const o = by || {}, out = [], n = (x) => Number(x) || 0;
@@ -1353,6 +1353,10 @@ export function dutyApplyText(by) {
   const ro = js("restock.off.last");
   if (ro) out.push("再調達中を外して値下げ（restock off …" + clean(ro.tail, 4) + "・" + clean(ro.at, 30) + "）："
     + (ro.ok ? ((ro.lowered ? "下げました" : "売値はそのまま") + "・再調達中を外して手元在庫の印" + (ro.bo_min ? "・自動拒否額も直しました" : "")) : ("していません（" + clean(ro.why, 120) + "）")));
+  const fk = js("amz.fin.kick"), fl = js("amz.fin.last");
+  if (fk) out.push("Amazon の売上明細を読む：途中 " + n(fk.i) + "／" + n((fk.ids || []).length) + "件" + (fk.err ? "　止まった理由：" + clean(maskNums(fk.err), 160) : ""));
+  if (fl) out.push("Amazon の売上明細（" + clean(fl.done_at, 30) + "）：" + n(fl.read) + "／" + n(fl.n) + "件を読んだ・売上明細が取れた " + n(fl.fin_ok) + "件"
+    + (fl.err ? "　止まった理由：" + clean(maskNums(fl.err), 160) : ""));
   if (el) out.push("終わった出品の確かめ（" + clean(el.done_at, 30) + "）：一覧に無かった " + n(el.n) + "件 → 終了扱い " + n(el.ended) + "件・出品中 " + n(el.live)
     + "件・確かめられなかった " + n(el.err) + "件");
   return out;
@@ -1751,6 +1755,22 @@ async function main() {
         catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
         console.log("  " + Object.keys(got).map((k) => k + " " + got[k].length + "行").join("・") + "を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）");
         if (box) for (const line of competeLines(box)) console.log(line);
+      } else if (cpa.op === "fin") {
+        /* 8.230「compete fin <暗号文>」：売上明細を読む Amazon の注文を D1 に置くだけ（注文番号はログに出さない）。 */
+        let o = null;
+        try { o = competeOpen(cpa.arg, key); } catch (e) { o = null; }
+        if (!o) console.log("  開けませんでした（鍵がちがうか、暗号文が途中で切れています）");
+        else {
+          const v = competeFinOf(o, new Date().toISOString());
+          if (!v.ids.length) console.log("  注文番号がありません（形を確かめてください）");
+          else if (process.env.CAT_KICK === "false") console.log("  売上明細を読む注文 " + v.ids.length + "件（dry_run なので置きませんでした）");
+          else {
+            const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+              local ? "--local" : "--remote", "--command", competeFinSql(v)], { encoding: "utf8", windowsHide: true });
+            console.log(r.status === 0 ? ("  売上明細を読む注文 " + v.ids.length + "件を置きました。pj-sync の15分ごとの回が " + 6 + "件ずつ読みます。")
+              : ("  置けませんでした（終了コード " + r.status + "）"));
+          }
+        }
       } else if (cpa.op === "prio") {
         /* 8.225「compete prio <暗号文>」：作業 PC の無在庫出品で先に出す品（D1 の mw.prio に置くだけ・ログは件数だけ）。 */
         let o = null;

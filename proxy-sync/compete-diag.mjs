@@ -83,6 +83,7 @@ export function competeSalesSql() {
     post: "SELECT jan, plan, price, qty, sold, at, off_at FROM sub_post WHERE jan IN " + jn + " ORDER BY id LIMIT 5000",
     draft: "SELECT jan, plan, name, price, qty, gross, at, taken FROM sub_draft WHERE jan IN " + jn + " ORDER BY id LIMIT 5000",
     set: "SELECT k, v, updated_at FROM sync_state WHERE k IN ('ui.settings','fx.usdjpy')",
+    fin: "SELECT k, v, updated_at FROM sync_state WHERE k IN ('amz.fin.last','amz.fin.kick')",
     /* 10/15 以降に仕入れた品（SKU の頭を問わない）と、その注文。mw で始まらない SKU で仕入れた品を探すため。 */
     recent: "SELECT seller_sku, asin, cond, prefix, buy_src, jan, purchased_on, cost, title, active FROM skus WHERE purchased_on >= '2026-10-15' LIMIT 5000",
     recent_orders: "SELECT channel, order_id, sku, asin, cond, qty, amount, currency, ordered_at, status, sales_channel, kind FROM orders WHERE ordered_at >= '2026-10-15' AND asin IN (SELECT asin FROM skus WHERE purchased_on >= '2026-10-15') LIMIT 5000",
@@ -91,7 +92,7 @@ export function competeSalesSql() {
 
 /* 鍵の文字だけ通す（公開鍵は base64 の SPKI DER）。 */
 export function competeArg(v) {
-  const m = /^\s*compete\s+(dump|send|apply|prio|sales)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
+  const m = /^\s*compete\s+(dump|send|apply|prio|sales|fin)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
   return m ? { op: m[1].toLowerCase(), arg: m[2] } : null;
 }
 /* 送るときの鍵。秘密の値から一方向に作る（元の値は戻せない）。 */
@@ -161,6 +162,22 @@ export function competePrioOf(o, nowIso) {
   const at = String(nowIso || new Date().toISOString());
   const until = new Date(Date.parse(at) + days * 86400000).toISOString();
   return { at: at, until: until, rows: jans.map((j) => ({ jan: j, total: by[j] })) };
+}
+/* 8.230「compete fin <暗号文>」：売上明細を読む Amazon の注文番号（暗号文の中だけ・ログには件数だけ）。 */
+export const AMZ_FIN_KICK = "amz.fin.kick";
+export function competeFinOf(o, nowIso) {
+  const ids = [];
+  for (const x of ((o && Array.isArray(o.orders)) ? o.orders : [])) {
+    const id = String(x || "").trim();
+    if (/^\d{3}-\d{7}-\d{7}$/.test(id) && ids.indexOf(id) < 0) ids.push(id);
+  }
+  return { at: String(nowIso || new Date().toISOString()), ids: ids.slice(0, 60), i: 0, rows: [] };
+}
+export function competeFinSql(v) {
+  const t = String(v.at).replace(/[^0-9TZ:.\-]/g, "");
+  return "INSERT INTO sync_state (k,v,updated_at) VALUES ('" + AMZ_FIN_KICK + "','"
+    + JSON.stringify(v).replace(/'/g, "''") + "','" + t + "') "
+    + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
 }
 export function competePrioSql(v) {
   const t = String(v.at).replace(/[^0-9TZ:.\-]/g, "");

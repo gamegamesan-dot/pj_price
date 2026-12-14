@@ -12881,3 +12881,10 @@ pj-sync。画面は変わらない。
   - 下4桁で1件に決まらない・再調達中でない・手で直した出品・セール中なら何もしない。結果は restock.off.last（ログは下4桁だけ）と社内の Discord。
 - **「price check」に再調達中のゲームソフトの点検を追加**（数えるだけ・直さない）：再調達中のゲームソフトのうち、FBA に在庫がある／手元在庫の印がある／MW で仕入れた品（SKU が mwgame- などで仕入値つき）を数え、ItemID・SKU・数量・今の売値 → 仕入値で計算した推奨売値を社内の Discord に。ログは件数だけ。
 - テスト：tests/pricecheck.mjs
+
+## 8.230 LP の販売結果の材料（12/14・カジの依頼・読むだけ）
+- **「compete sales <公開鍵>」**：MW で仕入れた品（SKU が mw…）と10/15以降に仕入れた品の SKU・出品・注文・MW の行・画像の在りか・会員リストの値段・⚙・Amazon の売上明細の控えを暗号化してログに出す（ログは件数だけ）。
+- **「compete fin <暗号文>」**：売上明細を読む Amazon の注文番号を amz.fin.kick に置く（注文番号は暗号文の中だけ・ログは件数だけ）。
+  - 15分ごとの回が6件ずつ、注文の状態（getOrder：状態・支払い方法）・明細（getOrderItems）・売上明細（Finances の listFinancialEventsByOrderId：売れた値段と手数料の内訳・返金）を読んで amz.fin.last に控える。
+  - Amazon には GET だけ（許可の表に Finances の GET を1本足した）。購入者の情報は控えない。権限が無い（401/403）なら1件目で止めて理由を残す。
+- テスト：tests/amzfin.mjs
