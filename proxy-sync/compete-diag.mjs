@@ -114,6 +114,39 @@ export function competeLpSql() {
 export function lpImgUrlOk(u) {
   return /^https:\/\/[A-Za-z0-9.-]+\/i\/\d{8}\/[0-9a-f-]{36}\.(jpg|png|webp)$/.test(String(u || ""));
 }
+/* 8.233「card stale」：出ている会員カードのうち、Amazon の値段の日時（mw_amz.price_at）が
+   ⚙「データが古いとみなす日数」（gdOldDays）より古く、値動き・ライバル・赤字にならない売値・総合の札が消えている枚数（読むだけ・件数だけ）。
+   カードの行は**組み立てたとき**（送った・書き換えた日時＝ at と edited_at の新しい方）の古さで決まる。 */
+export function cardStaleArg(v) {
+  return /^\s*card\s+stale\s*$/i.test(String(v || ""));
+}
+export function cardStaleSql(days) {
+  const d = Math.max(0, Number(days) || 14);
+  const rend = "(CASE WHEN COALESCE(p.edited_at,'') > p.at THEN p.edited_at ELSE p.at END)";
+  const pa = "NULLIF(a.price_at,'')";
+  const ageR = "(julianday(" + rend + ") - julianday(" + pa + "))";
+  const ageN = "(julianday('now') - julianday(" + pa + "))";
+  const live = "FROM sub_post p LEFT JOIN mw_amz a ON a.jan = p.jan WHERE COALESCE(p.msg_id,'') <> '' AND p.off_at IS NULL";
+  return {
+    sum: "SELECT COUNT(*) AS n, SUM(CASE WHEN p.sold_out=1 THEN 1 ELSE 0 END) AS sold_out, "
+      + "SUM(CASE WHEN " + pa + " IS NULL THEN 1 ELSE 0 END) AS no_at, "
+      + "SUM(CASE WHEN " + pa + " IS NULL OR " + ageR + " > " + d + " THEN 1 ELSE 0 END) AS gone_now, "
+      + "SUM(CASE WHEN (" + pa + " IS NULL OR " + ageR + " > " + d + ") AND p.sold_out=0 THEN 1 ELSE 0 END) AS gone_sale, "
+      + "SUM(CASE WHEN " + pa + " IS NULL OR " + ageN + " > " + d + " THEN 1 ELSE 0 END) AS gone_next, "
+      + "SUM(CASE WHEN " + pa + " IS NOT NULL AND " + ageN + " > " + (d - 3) + " AND " + ageN + " <= " + d + " THEN 1 ELSE 0 END) AS soon3, "
+      + "COUNT(DISTINCT p.jan) AS jans, "
+      + "COUNT(DISTINCT CASE WHEN " + pa + " IS NULL OR " + ageN + " > " + d + " THEN p.jan END) AS jans_old, "
+      + "COUNT(DISTINCT CASE WHEN (" + pa + " IS NULL OR " + ageN + " > " + d + ") AND COALESCE(a.asin,'') = '' THEN p.jan END) AS jans_no_asin "
+      + live,
+    plan: "SELECT p.plan AS plan, COUNT(*) AS n, SUM(CASE WHEN " + pa + " IS NULL OR " + ageR + " > " + d + " THEN 1 ELSE 0 END) AS gone "
+      + live + " GROUP BY p.plan ORDER BY p.plan",
+    age: "SELECT CASE WHEN " + pa + " IS NULL THEN 'z_none' WHEN " + ageN + " <= 1 THEN 'a_1' WHEN " + ageN + " <= 3 THEN 'b_3' WHEN " + ageN + " <= 7 THEN 'c_7' "
+      + "WHEN " + ageN + " <= " + d + " THEN 'd_" + d + "' WHEN " + ageN + " <= 30 THEN 'e_30' WHEN " + ageN + " <= 60 THEN 'f_60' ELSE 'g_more' END AS b, "
+      + "COUNT(DISTINCT p.jan) AS jans, COUNT(*) AS cards " + live + " GROUP BY b ORDER BY b",
+    rend: "SELECT CASE WHEN julianday('now') - julianday(" + rend + ") <= 1 THEN 'a_1' WHEN julianday('now') - julianday(" + rend + ") <= 7 THEN 'b_7' "
+      + "WHEN julianday('now') - julianday(" + rend + ") <= 30 THEN 'c_30' ELSE 'd_more' END AS b, COUNT(*) AS cards " + live + " GROUP BY b ORDER BY b",
+  };
+}
 /* 鍵の文字だけ通す（公開鍵は base64 の SPKI DER）。 */
 export function competeArg(v) {
   const m = /^\s*compete\s+(dump|send|apply|prio|sales|fin|lp)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));

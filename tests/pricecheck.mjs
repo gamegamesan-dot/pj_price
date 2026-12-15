@@ -7,7 +7,7 @@
 import { harness, loadWorker, makeEnv } from './lib.mjs';
 import PR from '../shared/pricing.js';
 import { dutyApplyText } from '../proxy-sync/d1-diag.mjs';
-import { competeWhyArg, competeWhySql, competeArg, competeSalesSql, competeLpSql, lpImgUrlOk } from '../proxy-sync/compete-diag.mjs';
+import { competeWhyArg, competeWhySql, competeArg, competeSalesSql, competeLpSql, lpImgUrlOk, cardStaleArg, cardStaleSql } from '../proxy-sync/compete-diag.mjs';
 const T=harness('Worker：推奨売値より高い出品・送料を下げたときの影響（8.228）');
 const ok=T.ok;
 const { T:W }=await loadWorker('pricecheck');
@@ -182,5 +182,31 @@ allowEbay=false;
   ok(Object.values(lq).every((x)=>/^SELECT /.test(x)&&!/\b(UPDATE|DELETE|INSERT|DROP|ALTER)\b/i.test(x))&&/status='Shipped'/.test(lq.fee)&&/fee_base/.test(lq.fee)&&/sub_post/.test(lq.post)&&/pos=0/.test(lq.img),'★★ LP の材料は読むだけ（発送済みの品の手数料・リストの値段・1枚目の画像）');
   ok(!/wholesale/.test(JSON.stringify(lq)),'★★卸値の列は読まない');
   ok(lpImgUrlOk('https://pj-img.x.workers.dev/i/12345678/0123abcd-0123-4567-89ab-0123456789ab.jpg')&&!lpImgUrlOk('https://example.com/products/1/2/3.jpg')&&!lpImgUrlOk('http://pj-img.x/i/12345678/0123abcd-0123-4567-89ab-0123456789ab.jpg'),'★★画像は pj-img の公開 URL の形だけ取りに行く');
+}
+{
+  /* 8.233 card stale：Amazon の値段の日時が14日より古いカードを数える（組み立てた日時で見る）。 */
+  const e=await makeEnv();
+  const D=(n)=>new Date(Date.now()-n*86400000).toISOString();
+  const amz=async(jan,at,asin)=>e.DB.prepare(`INSERT INTO mw_amz (jan,asin,price_at,created_at) VALUES (?1,?2,?3,?4)`).bind(jan,asin===undefined?'B0X'+jan.slice(-4):asin,at,D(0)).run();
+  const post=async(jan,plan,at,ed,o)=>e.DB.prepare(`INSERT INTO sub_post (jan,ch,plan,msg_id,at,edited_at,sold_out,off_at,created_at) VALUES (?1,'c-'||?2,?2,?3,?4,?5,?6,?7,?4)`)
+    .bind(jan,plan,(o&&o.gone)?'':'m'+jan+plan,at,ed||null,(o&&o.so)?1:0,(o&&o.off)||null).run();
+  await amz('4900000000001',D(1)); await amz('4900000000002',D(20)); await amz('4900000000003',null,''); await amz('4900000000004',D(12));
+  await post('4900000000001','light',D(2),D(0.5));          // 新しい
+  await post('4900000000002','light',D(2),D(0.2));          // 20日前の値段で書き換えた → 消えている
+  await post('4900000000002','premium',D(30),null);         // 20日前の値段で30日前に送った → いまは出ている（次の書き換えで消える）
+  await post('4900000000003','light',D(1),null);            // 値段の日時なし → 消えている
+  await post('4900000000004','light',D(1),null);            // 12日 → あと3日以内
+  await post('4900000000002','standard',D(1),null,{ so:1 });// 完売
+  await post('4900000000002','monitor',D(1),null,{ off:D(1) });  // 受付終了（数えない）
+  await post('4900000000004','monitor',D(1),null,{ gone:1 });    // 消したカード（数えない）
+  const sq=cardStaleSql(14), rs={};
+  for(const k of Object.keys(sq))rs[k]=(await e.DB.prepare(sq[k]).all()).results;
+  const m=rs.sum[0];
+  console.log('   '+JSON.stringify(m));
+  ok(cardStaleArg('card stale')&&!cardStaleArg('card stale x')&&competeArg('card stale')===null,'★ card stale を受け付ける（ほかの指示とまじらない）');
+  ok(m.n===6&&m.sold_out===1&&m.gone_now===3&&m.gone_sale===2&&m.no_at===1,'★★★出ているカード6枚のうち、組み立てたときに14日を過ぎていた（か日時なしの）3枚（完売を除くと2枚）');
+  ok(m.gone_next===4&&m.soon3===1&&m.jans_old===2&&m.jans_no_asin===1,'★★次に書き換えると消える枚数・あと3日で消える枚数・ASIN の無い品');
+  ok(rs.plan.find((x)=>x.plan==='premium').gone===0&&rs.plan.find((x)=>x.plan==='light').gone===2,'★プランごとの枚数');
+  ok(Object.values(sq).every((x)=>/^SELECT /.test(x)&&!/\b(UPDATE|DELETE|INSERT|DROP|ALTER)\b/i.test(x)),'★★読むだけ');
 }
 T.done();

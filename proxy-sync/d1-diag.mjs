@@ -26,7 +26,7 @@ import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ER
 import { ship99Report, janList, janSql, SHIP99_SQL, maskNums, itemFixReport, mwZeroReport } from "./mwship-diag.mjs";
 import { BRAND_CHECK_SQL, brandCheckReport } from "./brandcheck-diag.mjs";
 import { MW_ZERO_SQL, zeroIdList, zeroIdsSql, mwZeroWhyReport, mwAmzPlanReport, mwAmzApplyReport } from "./mwamz-diag.mjs";
-import { COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeApplySql, competeArg, competeWhyArg, competeWhySql, competeSalesSql, competeLpSql, lpImgUrlOk, competeFinOf, competeFinSql, competeKey, competeSeal, competeOpen, competeLines, competeMsgs, competePrioOf, competePrioSql } from "./compete-diag.mjs";
+import { COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeApplySql, competeArg, competeWhyArg, competeWhySql, competeSalesSql, cardStaleArg, cardStaleSql, competeLpSql, lpImgUrlOk, competeFinOf, competeFinSql, competeKey, competeSeal, competeOpen, competeLines, competeMsgs, competePrioOf, competePrioSql } from "./compete-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -1704,6 +1704,33 @@ async function main() {
     /* 8.223「compete dump <公開鍵>」「compete send <暗号文>」：よそのセラーとの突き合わせ（読むだけ）。
        ログには件数と暗号文だけ。英題・値段は暗号文の中か、社内の Discord にだけ。 */
     /* 8.228「compete why <下4桁> <公開鍵>」：1件の売値の決まり方を調べる材料（読むだけ・ログは件数だけ）。 */
+    /* 8.233「card stale」：出ている会員カードで、Amazon の値段が古くて値動きなどの行が消えている枚数（読むだけ・件数だけ）。 */
+    if (cardStaleArg(process.env.CAT_FIND)) {
+      console.log("\n--- 8.233 会員カードの値動き・ライバル・赤字にならない売値・総合の札が消えている枚数（card stale）---");
+      let days = 14;
+      try {
+        const sr = q("SELECT v FROM sync_state WHERE k='ui.settings'");
+        const sv = JSON.parse(String(((sr.rows || [])[0] || {}).v || "{}"));
+        const n0 = Number(((sv && sv.settings) || {}).gdOldDays);
+        if (isFinite(n0) && n0 > 0) days = n0;
+      } catch (e) { /* 既定の14日 */ }
+      const sq = cardStaleSql(days);
+      const r = {};
+      for (const k of Object.keys(sq)) { const x = q(sq[k]); r[k] = x.ok ? (x.rows || []) : null; if (!x.ok) console.log("  読めませんでした：" + k + " " + maskNums(x.err)); }
+      const m = (r.sum && r.sum[0]) || {};
+      const nn = (v) => Number(v) || 0;
+      console.log("  ⚙「データが古いとみなす日数」：" + days + "日（Amazon の値段の日時からこの日数を過ぎると、カードを組み立てるときに4つの行を出さない）");
+      console.log("  出ているカード " + nn(m.n) + "枚（品 " + nn(m.jans) + "件・うち完売 " + nn(m.sold_out) + "枚）");
+      console.log("  ★いま行が消えているカード " + nn(m.gone_now) + "枚（完売を除くと " + nn(m.gone_sale) + "枚）・うち値段の日時が無い " + nn(m.no_at) + "枚");
+      console.log("  次に書き換えると消えるカード " + nn(m.gone_next) + "枚（いまの時点で " + days + "日を過ぎている品 " + nn(m.jans_old) + "件・うち ASIN が無い品 " + nn(m.jans_no_asin) + "件）");
+      console.log("  あと3日以内に " + days + "日を過ぎるカード " + nn(m.soon3) + "枚");
+      const lab = { a_1: "1日以内", b_3: "1〜3日", c_7: "3〜7日", z_none: "日時なし", e_30: days + "〜30日", f_60: "30〜60日", g_more: "60日より前" };
+      lab["d_" + days] = "7〜" + days + "日";
+      if (r.age) console.log("  値段の日時の古さ（いま）：" + r.age.map((x) => (lab[x.b] || x.b) + " 品" + nn(x.jans) + "件・" + nn(x.cards) + "枚").join("／"));
+      const lr = { a_1: "1日以内", b_7: "1〜7日", c_30: "7〜30日", d_more: "30日より前" };
+      if (r.rend) console.log("  カードを最後に組み立てた日：" + r.rend.map((x) => (lr[x.b] || x.b) + " " + nn(x.cards) + "枚").join("／"));
+      if (r.plan) console.log("  プランごと：" + r.plan.map((x) => String(x.plan).replace(/[^a-z_]/g, "") + " " + nn(x.gone) + "／" + nn(x.n) + "枚").join("・"));
+    }
     const cwa = competeWhyArg(process.env.CAT_FIND);
     if (cwa) {
       console.log("\n--- 8.228 売値の決まり方（compete why …" + cwa.tail + "）---");
