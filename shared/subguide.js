@@ -372,6 +372,20 @@
     return Object.assign({}, mark, { ok: true, score: sc, why: why,
       note: NOTE_JA, stale: false });
   }
+  /* 8.234（カジの依頼）Amazon の値段が⚙「データが古いとみなす日数」を過ぎた品は、
+     4つの行（値動き・ライバル・赤字にならない売値・総合の札）と手残りの目安を消し、
+     代わりにこの1行だけを出す（札 ◎○△ は出さない）。
+     プランでそれらの項目を1つも出さないときは、消える行が無いので出さない（""）。 */
+  var STALE_JA = "値段の確認中（次の取り直しで更新します）";
+  var STALE_KEYS = ["badge", "px", "rival", "floor", "net"];
+  function staleLine(r, opt, planKey, now) {
+    var o = opt || {}, x = r || {};
+    if (!badgeOf(x, o, now).stale) return "";
+    var want = itemsOf(planKey, o);
+    for (var i = 0; i < STALE_KEYS.length; i++)
+      if (want.indexOf(STALE_KEYS[i]) >= 0) return STALE_JA;
+    return "";
+  }
   /* ---- カードに出す行（プランごとに選んだ項目だけ）---- */
   /* 返り：{ badge, lines:[{name,value}], note }
      lines は **1項目1行**。取れていない項目は入れない。 */
@@ -386,8 +400,9 @@
       if (want.indexOf(key) < 0 || !t) return;
       out.lines.push({ name: ITEM_JA[key], value: t });
     };
-    /* 古い行は数字を出さない（札も「データ確認中」）。 */
-    if (b.stale) return out;
+    /* 古い行は数字を出さない。8.234（カジの依頼）札も出さず、
+       代わりに「値段の確認中（次の取り直しで更新します）」を1行（out.stale）。 */
+    if (b.stale) { out.badge = null; out.stale = staleLine(x, o, planKey, now); return out; }
     var sell = sellOf(x, o); if (sell.ok) add("sell", sell.text);
     var px = pxOf(x, o); if (px.ok) add("px", px.text);
     var rv = rivalOf(x, o); if (rv.ok) add("rival", rv.text);
@@ -717,6 +732,8 @@
               sellOf: sellOf, pxOf: pxOf, rivalOf: rivalOf, floorOf: floorOf,
               netOf: netOf,
               badgeOf: badgeOf, cardOf: cardOf, badgeText: badgeText,
+              /* 8.234 古い品の1行。 */
+              STALE_JA: STALE_JA, staleLine: staleLine,
               /* 8.141 短いカードの行。 */
               SHORT_JA: SHORT_JA, shortOf: shortOf, pxShort: pxShort, rivalShort: rivalShort,
               floorShort: floorShort, netShort: netShort, netMercari: netMercari,

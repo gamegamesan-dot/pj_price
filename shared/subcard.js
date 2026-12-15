@@ -320,6 +320,9 @@
     }
     var sl = (G && typeof G.shortOf === "function") ? G.shortOf(x, gopt, s(opt.planKey), opt.now) : [];
     for (var i = 0; i < sl.length; i++) L.push(sl[i].name + "：" + mdShort(sl[i].value).slice(0, 300));
+    /* 8.234 値段が古い品は、消した行の代わりに「値段の確認中」を1行。 */
+    var stl = (G && typeof G.staleLine === "function") ? G.staleLine(x, gopt, s(opt.planKey), opt.now) : "";
+    if (stl) L.push(stl);
     L.push("購入できる数：" + mdShort(leftText(left, x.qty, opt.maxQty, opt.maxText)));
     if (moqText(x)) L.push(moqText(x));
     L.push("送料：" + shipOne(x, opt));
@@ -432,6 +435,9 @@
     var sl = (G && typeof G.shortOf === "function") ? G.shortOf(x, gopt, s(opt.planKey), opt.now) : [];
     /* 手残りの目安は上の段に出したので、区切りの下には出さない（2回出さない）。 */
     for (var i = 0; i < sl.length; i++) if (s(sl[i].name) !== "手残りの目安") sub.push(sl[i].name + "：" + mdShort(sl[i].value).slice(0, 300));
+    /* 8.234 値段が古い品は、消した行（手残りの目安も）の代わりに「値段の確認中」を1行。 */
+    var stl = (stale && typeof G.staleLine === "function") ? G.staleLine(x, gopt, s(opt.planKey), opt.now) : "";
+    if (stl) sub.push(stl);
     sub.push("🚚 送料：" + mdShort(opt.compact ? shipOne(x, opt) : shipText(x, opt)).slice(0, 300));
     if (s(x.note).trim()) sub.push("メモ：" + mdShort(x.note).slice(0, 300));
     if (!opt.slim && pct !== null && G && typeof G.grossNote === "function")
@@ -586,7 +592,8 @@
       ? G.badgeText(gd.badge) : "";
     var e = {
       title: ((mark ? (mark + "｜") : "") + nameJa(x.name) || jan).slice(0, 200),
-      description: bt ? bt.slice(0, 400) : undefined,
+      /* 8.234 値段が古い品は札の代わりに「値段の確認中」の1行。 */
+      description: bt ? bt.slice(0, 400) : ((gd && gd.stale) ? s(gd.stale) : undefined),
       /* 8.132 無料の人に見せるカードは見出しのリンクも付けない（JAN が URL に入るため）。 */
       url: (!opt.free && (jan || x.asin)) ? amzUrl(jan, x.asin) : undefined,
       color: left ? (num(opt.color) || COLOR) : SOLD_COLOR,
