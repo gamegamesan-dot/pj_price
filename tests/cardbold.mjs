@@ -15,7 +15,7 @@ const T=harness('決まり＋Worker：強弱のあるカード（8.160）');
 const ok=T.ok;
 
 const base={ jan:'4902370550733', name:'ゲームソフト テスト', kishu:'NS', price:2000, gross:2506, amz_price:5800, amz_basis:'カート',
-  amz_at:'2026-12-03T05:00:00Z', qty:5, left:5, size_long:19, size_wid:13.5, size_hei:1.5, size_g:100 };
+  amz_at:new Date(Date.now()-2*86400000).toISOString(),   /* テストを動かした日から2日前（固定の日付だと14日を過ぎた日から値動きなどが出なくなる） */ qty:5, left:5, size_long:19, size_wid:13.5, size_hei:1.5, size_g:100 };
 const O={ domain:'example.myshopify.com', maxQty:2, genreJa:'ゲーム', slim:true, planKey:'all', compact:true };
 
 console.log('=== ① 既定は切（今までのまま）===');

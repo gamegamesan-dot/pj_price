@@ -13,7 +13,13 @@ import SHOP from '../shared/shopcsv.js';
 const T=harness('決まり＋Worker：短い会員カード（8.141）');
 const ok=T.ok;
 const { worker }=await loadWorker('cardshort');
-const X={ jan:'4902370551001', name:'テストゲーム', kishu:'ACCE', price:3283, amz_price:5703, amz_basis:'カート', amz_at:'2026-12-01T12:00:00Z',
+/* Amazon を確かめた日時はテストを動かした日からの相対（2日前の 12:00 UTC＝21時 JST）。
+   固定の日付だと、14日（⚙「データが古いとみなす日数」gdOldDays の既定）を過ぎた日から
+   値動き・ライバル・赤字にならない売値・総合の札が出なくなり、このテストが落ちていた（12/15）。 */
+const AMZ_D=new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),new Date().getUTCDate()-2,12,0,0));
+const AMZ_AT=AMZ_D.toISOString();
+const AMZ_JA=(()=>{ const d=new Date(AMZ_D.getTime()+9*3600000); return (d.getUTCMonth()+1)+'/'+d.getUTCDate()+' '+d.getUTCHours()+'時'; })();
+const X={ jan:'4902370551001', name:'テストゲーム', kishu:'ACCE', price:3283, amz_price:5703, amz_basis:'カート', amz_at:AMZ_AT,
   gross:1353, qty:5, left:5, fee_total:1067, fee_ref:855, px_min:5703, px_avg:5703, px_days:16, new_n:1, amz:0, rank:300, rank_cat:'ゲーム',
   size_tier:'s', size_g:100, size_long:17, size_wid:13, size_hei:1.5 };
 const OPT={ compact:true, genreJa:'ゲーム', domain:'omakase-ship.myshopify.com', maxText:'お一人 ライト1点・スタンダード2点・プレミアム5点まで',
@@ -25,7 +31,7 @@ console.log('=== ① 短いカードの形（shared/subcard.js）===');
   const L=String(e.description||'').split('\n');
   console.log(L.map((l)=>'   '+l).join('\n'));
   ok(e.title==='テストゲーム'&&(e.fields||[]).length===0,'★★★見出しは商品名・欄（fields）は使わず1項目1行');
-  ok(L[0]==='JAN `4902370551001`'&&L[1]==='ジャンル：ゲーム'&&L[2]==='仕入れ価格 ¥3,283'&&L[3]==='Amazon ¥5,703（カート・12/1 21時）'&&L[4]==='粗利の目安 ¥1,353（41%）',
+  ok(L[0]==='JAN `4902370551001`'&&L[1]==='ジャンル：ゲーム'&&L[2]==='仕入れ価格 ¥3,283'&&L[3]==='Amazon ¥5,703（カート・'+AMZ_JA+'）'&&L[4]==='粗利の目安 ¥1,353（41%）',
      '★★★JAN・ジャンル・仕入れ価格・Amazon（カート・日時）・粗利の目安（%）');
   ok(L.indexOf('値動き：平均どおり（16日の最安 ¥5,703・平均 ¥5,703）')>=0&&L.indexOf('ライバル：少ない（新品の出品者 1人）')>=0,'★★★値動き・ライバルは数字だけ');
   ok(L.some((l)=>/^赤字にならない売値：/.test(l)&&!/引いたあと|以上/.test(l)),'★★赤字にならない売値は額だけ（前提の説明は出さない）');
