@@ -3348,6 +3348,8 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="note2" style="margin-top:2px">カテゴリ番号を入れると、その番号をそのまま足せます。英語の商品名を入れると eBay のカテゴリ候補が出ます。足すときに<b>そのカテゴリで必須の Item specifics</b> も eBay から取って控え、列ヘッダと「不備」の判定に使います。はじめから入っている3つ（ゲーム・フィギュア2つ）は外せません。足したカテゴリは、行のカテゴリ選択と「出品文」の「eBayカテゴリ」にも出ます。</div>
       <!-- 8.70：メーカーごとの原産国と英語のブランド名。MW の「社」（メーカー名）で引く。 -->
       <div class="rowv"><label>メーカーごとの原産国</label><textarea id="csvMakerOrigin" rows="3" placeholder="キーズファクトリー,Japan,Keys Factory" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8">キーズファクトリー,Japan,Keys Factory</textarea><div class="note2" style="margin-top:2px">1行に「メーカー名,原産国,英語のブランド名（省略可）」。メーカー名は <b>MW の商品名の末尾の【 】</b>（例「…【キーズファクトリー 】」）から読みます（在庫CSVの「社」は売主のコードなので使いません）。読めない行は、行のカードの「メーカー」の欄に手で入れられます。行の原産国が空のとき、この表にあればその値を入れ、カードに「原産国：メーカーの既定」と出します。ブランド名を書いておくと、空の行の <b>C:Brand</b> にも入ります。<b>表に無いメーカーの無在庫の行は、原産国を空のままにして「不備」で止めます</b>（推測で入れません）。</div></div>
+      <!-- 8.232：発売元（Publisher）の英語名。Amazon の日本語の表記を英語に置き換える。直した名前は自動で足す。 -->
+      <div class="rowv"><label for="csvPubEn">発売元の英語名（Publisher）</label><textarea id="csvPubEn" rows="3" placeholder="テイクツー・インタラクティブ・ジャパン,Take-Two Interactive Japan" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea><div class="note2" style="margin-top:2px">1行に「日本語の発売元名,英語の名前」。ゲームの Publisher が Amazon の日本語の表記で入ったとき、この表（無ければ任天堂・カプコンなど既定の15社）で英語に置き換えます。表に無い名前は「英語に直してください」と出るので、Item specifics の欄で直すと<b>その組がここに自動で足され</b>、次からは自動で直ります。</div></div>
         <div class="note2" id="ebCatNote" style="margin-top:2px"></div>
         <div id="ebCatFoundBox" style="margin-top:4px"></div>
         <div id="ebCatListBox" style="margin-top:4px"></div>
@@ -4641,7 +4643,8 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 /* 8.176 手動追加の MW の品を配信候補に含める（既定 切・pj-sync も読む）。 */
                 'mwManualOn'];
 /* 8.179 MW の種類ごとの既定カテゴリ（端末と pj-sync に控える）。 */
-var ADV_CATRULE=['mwCatRules'];
+/* 8.232 発売元（Publisher）の英語名の表も、端末どうしでそろえるために送る。 */
+var ADV_CATRULE=['mwCatRules','csvPubEn'];
 var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 /* 8.179 MW の小さい写真を拡大して使う（既定 切・pj-sync が読む）。 */
                 'mwPicUpOn',
@@ -4827,6 +4830,7 @@ function advAdopt(d){
   /* 8.73 pj-sync から来た⚙の Vendor／Type が数字だけなら消す（送り返す）。 */
   try{ if(typeof osCfgClean==='function')osCfgClean(); }catch(e){}
   save(); applyTargetUnit();
+  try{ if(pubFixRows(csvList))csvSaveList(); }catch(e){}   // 8.232 pj-sync から来た発売元の英語名の表でも直す
   try{ calc(); buildListing(); buildShopee(); }catch(e){}
   try{ if(typeof csvRender==='function'&&typeof csvList!=='undefined')csvRender(); }catch(e){}
   /* ランキングの上限（6.124）が変わっていることがあるので、
@@ -9138,7 +9142,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'csvShipProfile','csvShipProfileRe','csvRetProfile','csvPayProfile','csvLocation',
                  'csvImgBase','csvImgToken','csvTitleApi','csvTitleKey',
                  'csvGenreOrigin','csvCostMin',
-                 'csvCatCustom','csvMakerOrigin','mwCatRules',
+                 'csvCatCustom','csvMakerOrigin','csvPubEn','mwCatRules',
                  'syncApi','syncKey','syncWeight','syncWeightGame','syncTol',
                  'syncSoldCut','syncDropMax','syncLimit','csvWeightCart','csvSort',
                  // フィギュアのみ（箱なし・封筒で送る）
@@ -9350,6 +9354,8 @@ function csvLoad(){
   try{ subOnTxt(); }catch(e){}
   /* 8.174 スマホで出品の欄を出す／隠す。 */
   try{ dpShow(); }catch(e){}
+  /* 8.232 まだ出していない行の日本語の Publisher を、発売元の英語名の表で直す。 */
+  try{ if(pubFixRows(csvList))csvSaveList(); }catch(e){}
 }
 function csvSaveList(){ try{ lsSet(CSV_LIST_KEY,JSON.stringify(csvList)); }catch(e){} }
 /* ---- ゴミ箱 ----
@@ -9613,6 +9619,8 @@ function cfgSaveNote(){
   return false;
 }
 var advLocalErr='';
+/* 8.232 ⚙「発売元の英語名」を足したら、まだ出していない行の日本語の Publisher も直す。 */
+$('csvPubEn').addEventListener('change',function(){ try{ if(pubFixRows(csvList))csvSaveList(); }catch(e){} });
 CSV_CFG_IDS.forEach(function(id){ $(id).addEventListener('input',function(e){
   /* キーの欄を空にできるのは、その欄を触っている本人だけ。
      画面に戻った直後にブラウザが空にしたときは消さない。 */
@@ -11516,10 +11524,89 @@ function gspecApply(r,gs){
 }
 /* 日本語のメーカー名 → 英語の名前（⚙の表の3列目・既定の表 MAKER_BRAND）。無ければ空。 */
 function gspecEnOf(v){
+  var p=pubEnOf(v); if(p)return p;                // 8.232 発売元の英語名の表（既定＋⚙）
   var k=makerKey(v), b='';
   try{ csvMakerRows().forEach(function(x){ if(!b&&x.key===k&&x.brand)b=x.brand; }); }catch(e){}
   Object.keys(MAKER_BRAND).forEach(function(m){ if(!b&&makerKey(m)===k)b=MAKER_BRAND[m]; });
   return b;
+}
+/* ===== 8.232（カジの依頼）発売元（Publisher）の英語名 =====
+   Amazon の Publisher は日本語の表記（例：テイクツー・インタラクティブ・ジャパン）で来る。eBay には英語で出したいので、
+     ・既定の表（PUB_EN）と⚙「発売元の英語名」（1行に「日本語,English」）で英語に置き換える（⚙が先）
+     ・表に無い日本語名は今までどおり「英語に直してください」の注意を出す
+     ・注意を見て英語に直したら（Item specifics の欄・カード）、その組を⚙の表に自動で足し、次からは自動で直る
+     ・出品待ちなど、まだ出していない行の日本語の Publisher も表で英語に直す（開いたとき・表が増えたとき） */
+var PUB_EN={
+  'テイクツー・インタラクティブ・ジャパン':'Take-Two Interactive Japan',
+  '任天堂':'Nintendo',
+  'スクウェア・エニックス':'Square Enix',
+  'カプコン':'Capcom',
+  'バンダイナムコエンターテインメント':'Bandai Namco Entertainment',
+  'セガ':'Sega',
+  'コナミデジタルエンタテインメント':'Konami',
+  'コーエーテクモゲームス':'Koei Tecmo',
+  'ソニー・インタラクティブエンタテインメント':'Sony Interactive Entertainment',
+  'アトラス':'Atlus',
+  'フロム・ソフトウェア':'FromSoftware',
+  '日本一ソフトウェア':'Nippon Ichi Software',
+  'スパイク・チュンソフト':'Spike Chunsoft',
+  'マーベラス':'Marvelous',
+  'アークシステムワークス':'Arc System Works'
+};
+/* 表記のゆれ（空白・中黒・長音・全角英数・「株式会社」など）を吸収する。 */
+function pubKey(v){
+  return makerKey(String(v||'').replace(/株式会社|有限会社|合同会社|[（(]株[）)]/g,''));
+}
+function pubJa(v){ return /[^\x00-\x7F]/.test(String(v||'')); }
+/* ⚙「発売元の英語名」（1行に「日本語,English」）。 */
+function csvPubRows(){
+  var el=$('csvPubEn'), out=[], seen={};
+  if(el)String(el.value||'').split(/\r?\n/).forEach(function(ln){
+    var a=String(ln).replace(/[\u3001\uff0c\t]/g,',').split(',');
+    var ja=String(a[0]||'').trim(), en=String(a.slice(1).join(',')||'').trim();
+    var k=pubKey(ja); if(!k||!en||seen[k])return;
+    seen[k]=1; out.push({ ja:ja, key:k, en:en });
+  });
+  return out;
+}
+/* 日本語の発売元名 → 英語（⚙の表 → 既定の表）。無ければ空。 */
+function pubEnOf(v){
+  var k=pubKey(v), b='';
+  if(!k)return '';
+  try{ csvPubRows().forEach(function(x){ if(!b&&x.key===k)b=x.en; }); }catch(e){}
+  if(!b)Object.keys(PUB_EN).forEach(function(m){ if(!b&&pubKey(m)===k)b=PUB_EN[m]; });
+  return b;
+}
+/* 手で英語に直した組を⚙の表に足す（同じ日本語名の行があれば置き換える）。足したら true。 */
+function pubLearn(ja,en){
+  ja=String(ja||'').trim(); en=String(en||'').trim();
+  if(!ja||!en||!pubJa(ja)||pubJa(en))return false;
+  if(pubEnOf(ja)===en)return false;
+  var el=$('csvPubEn'); if(!el)return false;
+  var k=pubKey(ja), lines=String(el.value||'').split(/\r?\n/).filter(function(ln){
+    var a=String(ln).replace(/[\u3001\uff0c\t]/g,',').split(',');
+    return String(ln).trim()&&pubKey(String(a[0]||'').trim())!==k;
+  });
+  lines.push(ja+','+en);
+  el.value=lines.join('\n');
+  try{ cfgSaveNote(); }catch(e){ try{ csvSaveCfg(); }catch(e2){} }
+  return true;
+}
+/* まだ出していない行の日本語の Publisher を表で英語に直す。直した行の数。 */
+function pubFixRows(list){
+  var n=0;
+  (list||[]).forEach(function(r){
+    if(!r||String(r.itemId||'').trim())return;
+    var sp=r.specs, hit=false;
+    if(sp&&pubJa(sp.publisher)){ var en=gspecEnOf(sp.publisher); if(en){ sp.publisher=en; hit=true; } }
+    if(sp&&sp.aspects&&pubJa(sp.aspects.Publisher)){ var ea=gspecEnOf(sp.aspects.Publisher); if(ea){ sp.aspects.Publisher=ea; hit=true; } }
+    var ds=r.dpSpec;
+    if(ds)['*C:Publisher','C:Publisher'].forEach(function(k){
+      if(pubJa(ds[k])){ var ed=gspecEnOf(ds[k]); if(ed){ ds[k]=ed; hit=true; } }
+    });
+    if(hit){ n++; try{ r.descHtml=csvDescFor(r); }catch(e){} }
+  });
+  return n;
 }
 /* その項目のいまの値が自動で入れたものなら、取った先（catalog／browse／amazon）。 */
 function gspecAutoOf(r,nm){
@@ -11538,6 +11625,8 @@ function gspecTag(r,nm){
 function gspecManual(r,nm,v){
   var f=gspecField(nm); if(!f||!r)return false;
   var sp=r.specs=r.specs||{};
+  /* 8.232 日本語の Publisher を英語に直したら、その組を⚙「発売元の英語名」に足し、ほかのまだ出していない行も直す。 */
+  if(nm==='Publisher'&&pubLearn(sp[f],v)){ try{ pubFixRows(csvList.filter(function(x){ return x!==r; })); }catch(e){} }
   sp[f]=String(v||'').trim();
   if(sp.gAuto)delete sp.gAuto[f];
   sp.gManual=sp.gManual||{}; sp.gManual[f]=true;
@@ -11964,7 +12053,7 @@ function dpIssuesOf(r,o){
     if(tp&&cur&&tp!==cur&&!csvPlatOff(r))iss.push('英題と Platform が食い違う（英題：'+tp+'／Platform：'+cur+'）');
     /* 8.193 Amazon から自動で入れた Publisher が日本語のまま（⚙の表に英語の名前が無い）。止めはしない。 */
     var pub=String(o['C:Publisher']||'').trim();
-    if(pub&&/[^\x00-\x7F]/.test(pub)&&gspecAutoOf(r,'Publisher'))warn.push('Publisher（'+pub+'）が日本語のままです（Amazon の表記）。Item specifics の欄で英語に直してください');
+    if(pub&&/[^\x00-\x7F]/.test(pub)&&gspecAutoOf(r,'Publisher'))warn.push('Publisher（'+pub+'）が日本語のままです（Amazon の表記）。Item specifics の欄で英語に直してください（直した名前は⚙「発売元の英語名」に入り、次からは自動で直ります）');
   }
   var dup=done?null:csvDupListing(r), jl=done?null:csvJanLive(r);
   if(dup)iss.push('同じ商品・同じ状態の出品が eBay にあります（ItemID '+dup.itemId+'・数量 '+dup.qty+'）。新しく出さずに数量を増やしてください');
@@ -12575,6 +12664,8 @@ function dpOpenRow(id){
 }
 function dpQueueRender(){
   var el=$('dpQueue'); if(!el)return;
+  /* 8.232 出品待ちの品の日本語の Publisher を、発売元の英語名の表で直す（⚙で表が増えたときも）。 */
+  try{ if(pubFixRows(dpQueueRows()))csvSaveList(); }catch(e){}
   var list=dpQueueRows(), top=$('dpQTop');
   if(top)top.innerHTML=list.length?('出品待ち <b>'+list.length+'件</b>（下の「⑤ 出品待ち」からまとめて出品）'):'';
   dpOffDoneRender();
@@ -40578,7 +40669,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v475';   // sw.js の const V と必ず同じ値にする
+var APP_V='v476';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

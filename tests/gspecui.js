@@ -110,20 +110,20 @@ console.log('=== ④ Amazon の Publisher が日本語：⚙の表に英語の�
 {
   const t=await p.evaluate(()=>{
     const mk=()=>({ id:'g'+Math.random().toString(36).slice(2,7), cat:'139973', jan:'4988601009980', specs:{ platform:'Sony PlayStation 4', publisher:'', genre:'', year:'' }, titleEn:'New PS4 Test Japan', pics:[] });
-    const gs={ vals:{ Publisher:'スクウェア・エニックス', 'Release Year':'2018' }, src:{ Publisher:'amazon', 'Release Year':'amazon' } };
-    $('csvMakerOrigin').value='スクウェア・エニックス,Japan,Square Enix';
+    const gs={ vals:{ Publisher:'テストソフトウェア', 'Release Year':'2018' }, src:{ Publisher:'amazon', 'Release Year':'amazon' } };
+    $('csvMakerOrigin').value='テストソフトウェア,Japan,Test Soft';
     const a=mk(); gspecApply(a,gs);
     $('csvMakerOrigin').value='';
     const b=mk(); gspecApply(b,gs);
     return { a:a.specs.publisher, aSrc:gspecAutoOf(a,'Publisher'), b:b.specs.publisher, genre:b.specs.genre };
   });
-  ok(t.a==='Square Enix'&&t.aSrc==='amazon','★⚙「メーカーごとの原産国」の表の英語の名前（Square Enix）にする');
-  ok(t.b==='スクウェア・エニックス'&&t.genre==='','表に無ければ日本語のまま（Genre は Amazon からは入れない）');
+  ok(t.a==='Test Soft'&&t.aSrc==='amazon','★⚙「メーカーごとの原産国」の表の英語の名前（Test Soft）にする');
+  ok(t.b==='テストソフトウェア'&&t.genre==='','表に無ければ日本語のまま（Genre は Amazon からは入れない）');
   /* スマホで出品の行で日本語のまま → 止めない注意（△）。 */
   await p.evaluate(()=>{ const r=dpRow(); r.specs.gManual={}; r.dpSpec={}; r.specs.publisher=''; delete r.specs.gAuto.publisher;
-    gspecApply(r,{ vals:{ Publisher:'スクウェア・エニックス' }, src:{ Publisher:'amazon' } }); csvSaveList(); dpEditRender(); });
+    gspecApply(r,{ vals:{ Publisher:'テストソフトウェア' }, src:{ Publisher:'amazon' } }); csvSaveList(); dpEditRender(); });
   const w=await dpSt();
-  ok(/Publisher（スクウェア・エニックス）が日本語のままです/.test(w.warn)&&/自動（Amazon）/.test(w.pub.label),'★日本語のままなら「英語に直してください」の注意（止めはしない）');
+  ok(/Publisher（テストソフトウェア）が日本語のままです/.test(w.warn)&&/自動（Amazon）/.test(w.pub.label),'★日本語のままなら「英語に直してください」の注意（止めはしない）');
 }
 
 console.log('=== ⑤ 出品CSVタブ：選んだゲームの行に JAN から入れる ===');
