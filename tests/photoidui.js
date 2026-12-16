@@ -1,14 +1,16 @@
 /* 画面：スマホで出品の「JAN なし（写真で探す）」（8.205・カジの依頼）
 
    JAN の無いプライズ品を、箱の写真から特定して有在庫で出品する。
-   ・①に「🖼 JAN なし（写真で探す）」。箱の正面（できれば側面も）を撮る／選ぶ → 長い辺 1024px の JPEG で pj-title の /photo-id
+   ・①に「🖼 JAN なし（写真で探す）」。8.235（カジの依頼）：押したらカメラが開き、撮ったらそのまま探す（確認は挟まない）。
+     側面の写真・説明の文・「この写真で探す」はやめた（写真は正面の1枚）→ 長い辺 1024px の JPEG で pj-title の /photo-id
+     探せなかったときだけ「もう一度探す」。撮り直したら、前の写真の答えは使わない
    ・読めた内容（直せる）と英題の5項目、eBay の似た出品（写真・タイトル・値段・カテゴリ・リンク）を並べる。自動では決めない
    ・カテゴリは似た出品に多いもの＋ getCategorySuggestions（pj-sync /ebay/cat/find）。登録していなければ /ebay/cat/add
    ・「これで決める」：商品名・英題（フィギュアの組み立て）・カテゴリ・プライズ品の注意書き（入）。SKU は D-NJ<14桁>-N-<日時>
    ・EAN／UPC は「Does not apply」。JAN を読んだら JAN ありの今の流れに戻る
    **出品はしない**。英題の API・pj-sync への通信はすべて作り物（Claude・eBay は呼ばない）。 */
 const { harness } = require('./lib');
-const T = harness('画面：JAN なし（写真で探す）（8.205）');
+const T = harness('画面：JAN なし（写真で探す）（8.205・8.235）');
 const ok = T.ok;
 const ARE='4902370550467';
 (async()=>{
@@ -28,8 +30,11 @@ await p.evaluate(({ ARE })=>{
     if(/\/whoami/.test(url))return res({ ok:true, role:'admin', staff_key_set:true });
     if(/\/settings/.test(url))return res({ ok:true, at:'', settings:{} });
     if(/title\.example\/photo-id/.test(url)){ window.__photo.push(body);
+      const nm=window.__pname||'呪術廻戦 Luminasta 五条悟', wait=+window.__pdelay||0;
+      if(wait)await new Promise((r)=>setTimeout(r,wait));
+      if(window.__pfail)return res({ error:'upstream', detail:'混み合っています' });
       return res({ status:'review', confidence:'medium', note:'読めた内容と似た出品から選んでください',
-        read:{ name_ja:'呪術廻戦 Luminasta 五条悟', maker:'セガ', series_ja:'呪術廻戦', chara_ja:'五条悟', kind:'figure', prize:true, size:'全高約18cm', texts:['呪術廻戦','Luminasta','五条悟','プライズ'] },
+        read:{ name_ja:nm, maker:'セガ', series_ja:'呪術廻戦', chara_ja:'五条悟', kind:'figure', prize:true, size:'全高約18cm', texts:['呪術廻戦','Luminasta','五条悟','プライズ'] },
         fields:{ brand:'SEGA', series:'Jujutsu Kaisen', series_short:'Jujutsu Kaisen', chara:'Satoru Gojo', chara_short:'Satoru Gojo', chara_alias:'', item_name:'', variant:'', line:'Luminasta', scale:'', origin:'', item_type:'figure' },
         similar:[
           { title:'Jujutsu Kaisen Luminasta Satoru Gojo Figure SEGA', price:24.99, currency:'USD', cat_id:'261068', cat_name:'Anime & Manga', image:'', url:'https://www.ebay.com/itm/1' },
@@ -59,26 +64,39 @@ const mkFile=async(w,h)=>p.evaluate(({ w, h })=>new Promise((ok)=>{
   c.toBlob((b)=>{ window.__file=new File([b],'box.png',{ type:'image/png' }); ok(true); },'image/png');
 }),{ w, h });
 
+const shoot=async(w,h)=>{ await mkFile(w,h); await p.evaluate(()=>{ const dt=new DataTransfer(); dt.items.add(window.__file);
+  const el=$('dpPhFileF'); el.files=dt.files; el.dispatchEvent(new Event('change')); }); };
+
 console.log('=== ① 「JAN なし（写真で探す）」の欄 ===');
 {
   const t=await p.evaluate(()=>({ btn:!!$('dpPhOpen'), box:$('dpPhBox').style.display, txt:$('dpPhOpen').textContent }));
-  ok(t.btn&&/JAN なし（写真で探す）/.test(t.txt)&&t.box==='none','★★①に「🖼 JAN なし（写真で探す）」（押すまで閉じている）');
-  await p.click('#dpPhOpen');
-  const g=await p.evaluate(()=>({ box:$('dpPhBox').style.display, f:!!$('dpPhFront'), s:!!$('dpPhSide'), acc:$('dpPhFileF').accept }));
-  ok(g.box===''&&g.f&&g.s&&g.acc==='image/*','★押すと開く：箱の正面・側面（任意）を撮る／選ぶ');
+  ok(t.btn&&/JAN なし（写真で探す）/.test(t.txt)&&t.box==='none','★★①に「🖼 JAN なし（写真で探す）」（撮るまで欄は閉じている）');
+  /* 8.235 押したらカメラ：写真を選ぶ口は背面のカメラ・閉じている欄の外（iPhone は隠れた親の中の口を開けない）。 */
+  const g=await p.evaluate(()=>{ const f=$('dpPhFileF'); let n=0; const keep=f.click; f.click=function(){ n++; };
+    $('dpPhOpen').click(); f.click=keep;
+    return { n, cap:f.getAttribute('capture'), acc:f.getAttribute('accept'), inBox:!!f.closest('#dpPhBox'), box:$('dpPhBox').style.display,
+      side:!!($('dpPhSide')||$('dpPhFileS')||$('dpPhFront')), files:document.querySelectorAll('#dpBox input[type=file][id^="dpPh"]').length,
+      txt:$('dpBox').textContent }; });
+  ok(g.n===1&&g.cap==='environment'&&g.acc==='image/*','★★★押すとカメラ（背面）を開く（8.235・PC は写真を選ぶ画面）');
+  ok(g.inBox===false&&g.box==='none','★★★写真を選ぶ口は閉じている欄の外（iPhone でも開く）・押しただけでは欄を開かない');
+  ok(g.side===false&&g.files===1&&!/側面/.test(g.txt)&&!/この写真で探す/.test(g.txt),'★★★側面の写真・「この写真で探す」は無い（写真の口は1つ）');
   await p.evaluate(()=>dpPhGo());
-  ok(/正面を撮るか選んで/.test(await p.textContent('#dpPhNote')),'正面の写真が無いうちは探さない');
+  ok(/先に箱の正面を撮ってください/.test(await p.textContent('#dpPhNote')),'写真が無いうちは探さない');
+  /* カメラをやめた（写真なし）ときは何も起きない。 */
+  const c=await p.evaluate(()=>{ $('dpPhFileF').dispatchEvent(new Event('change')); return { box:$('dpPhBox').style.display, n:window.__photo.length }; });
+  ok(c.box==='none'&&c.n===0,'★カメラをやめたら何も起きない（欄も開かない・探さない）');
 }
 
-console.log('=== ② 写真を縮めて /photo-id に送る ===');
+console.log('=== ② 撮ったらそのまま探す（確認は挟まない）===');
 {
-  await mkFile(2000,1500); await p.evaluate(()=>dpPhSet(0,window.__file));
-  await mkFile(900,1200);  await p.evaluate(()=>dpPhSet(1,window.__file));
-  await p.evaluate(()=>dpPhGo());
-  await p.waitForTimeout(200);
-  const t=await p.evaluate(()=>({ n:window.__photo.length, imgs:(window.__photo[0]||{}).images||[], w:dpPh.imgs[0].w, h:dpPh.imgs[0].h, w2:dpPh.imgs[1].w, h2:dpPh.imgs[1].h, find:window.__find.slice() }));
-  ok(t.n===1&&t.imgs.length===2&&t.imgs.every((x)=>x.slice(0,4)==='/9j/'),'★★★正面・側面の2枚を JPEG（base64）で /photo-id に送る');
-  ok(t.w===1024&&t.h===768&&t.h2===1024&&t.w2===768,'★★長い辺 1024px に縮める（2000×1500 → 1024×768・900×1200 → 768×1024）');
+  await shoot(2000,1500);
+  await p.waitForTimeout(400);
+  const t=await p.evaluate(()=>({ n:window.__photo.length, imgs:(window.__photo[0]||{}).images||[], w:dpPh.imgs[0].w, h:dpPh.imgs[0].h, find:window.__find.slice(),
+    box:$('dpPhBox').style.display, res:!!$('dpPhName'), retry:$('dpPhGo').style.display, thumb:$('dpPhThumbs').querySelectorAll('img').length, busy:dpPh.busy }));
+  ok(t.n===1&&t.box===''&&t.res===true&&t.busy===false,'★★★撮っただけで /photo-id に送り、結果まで出る（ボタンは押していない）');
+  ok(t.imgs.length===1&&t.imgs[0].slice(0,4)==='/9j/','★★★送る写真は正面の1枚（JPEG・base64）');
+  ok(t.w===1024&&t.h===768,'★★長い辺 1024px に縮める（2000×1500 → 1024×768）');
+  ok(t.thumb===1&&t.retry==='none','撮った写真を小さく見せる・「もう一度探す」は出さない（うまくいったとき）');
   ok(t.find.length===1&&/Jujutsu Kaisen/.test(t.find[0].q)&&/Satoru Gojo/.test(t.find[0].q)&&/Figure/.test(t.find[0].q),'★カテゴリ候補を getCategorySuggestions（pj-sync /ebay/cat/find）で聞く');
 }
 
@@ -153,6 +171,47 @@ console.log('=== ⑦ 「新しい品を始める」で写真で探す欄も空�
   await p.evaluate(()=>{ dpPh.imgs[0]={ url:'data:image/jpeg;base64,/9j/AA', b64:'/9j/AA', w:1, h:1 }; $('dpPhBox').style.display=''; dpReset(); });
   const t=await p.evaluate(()=>({ img:dpPh.imgs[0], box:$('dpPhBox').style.display, nj:dp.noJan||null }));
   ok(t.img===null&&t.box==='none'&&t.nj===null,'★新しい品を始めると、写真と JAN なしの印も空に');
+}
+
+console.log('=== ⑧ 探せなかったときだけ「もう一度探す」（同じ写真で）===');
+{
+  await p.evaluate(()=>{ window.__photo=[]; window.__pfail=true; });
+  await shoot(1200,900);
+  await p.waitForTimeout(400);
+  const a=await p.evaluate(()=>({ n:window.__photo.length, note:$('dpPhNote').textContent, retry:$('dpPhGo').style.display, txt:$('dpPhGo').textContent, res:$('dpPhRes').innerHTML, busy:dpPh.busy, img:!!dpPh.imgs[0] }));
+  ok(a.n===1&&/探せませんでした/.test(a.note)&&/混み合っています/.test(a.note)&&a.res===''&&a.busy===false,'★★探せなかったら理由を出す（結果は出さない）');
+  ok(a.retry===''&&/もう一度探す/.test(a.txt)&&a.img,'★★★そのときだけ「もう一度探す」を出す（写真は持ったまま）');
+  await p.evaluate(()=>{ window.__pfail=false; $('dpPhGo').click(); });
+  await p.waitForTimeout(400);
+  const b=await p.evaluate(()=>({ n:window.__photo.length, same:window.__photo[0].images[0]===window.__photo[1].images[0], res:!!$('dpPhName'), retry:$('dpPhGo').style.display }));
+  ok(b.n===2&&b.same&&b.res&&b.retry==='none','★★★押すと同じ写真でもう一度探し、結果が出たらボタンは消える');
+}
+
+console.log('=== ⑨ 撮り直したら、前の写真の答えは使わない ===');
+{
+  await p.evaluate(()=>{ window.__photo=[]; window.__pdelay=500; window.__pname='前の写真の品'; });
+  await shoot(1000,1000);
+  await p.waitForTimeout(150);                         // 1枚目を探している途中で撮り直す
+  await p.evaluate(()=>{ window.__pdelay=50; window.__pname='撮り直した品'; });
+  await shoot(800,1600);
+  await p.waitForTimeout(900);
+  const t=await p.evaluate(()=>({ n:window.__photo.length, name:($('dpPhName')||{}).value, w:dpPh.imgs[0].w, h:dpPh.imgs[0].h, busy:dpPh.busy, note:$('dpPhNote').textContent }));
+  console.log('   '+JSON.stringify(t));
+  ok(t.n===2&&t.name==='撮り直した品'&&t.busy===false,'★★★撮り直した写真の結果だけを出す（あとから届いた前の写真の答えは出さない）');
+  ok(t.w===512&&t.h===1024,'写真も撮り直した方（800×1600 → 512×1024）');
+  await p.evaluate(()=>{ window.__pdelay=0; window.__pname=''; });
+}
+
+console.log('=== ⑩ 探している途中で「新しい品を始める」→ 届いた答えは出さない ===');
+{
+  await p.evaluate(()=>{ window.__photo=[]; window.__pdelay=300; });
+  await shoot(1000,1000);
+  await p.waitForTimeout(100);
+  await p.evaluate(()=>dpReset(true));
+  await p.waitForTimeout(600);
+  const t=await p.evaluate(()=>({ box:$('dpPhBox').style.display, res:$('dpPhRes').innerHTML, img:dpPh.imgs[0], r:dpPh.res }));
+  ok(t.box==='none'&&t.res===''&&t.img===null&&t.r===null,'★空にしたあとに届いた答えは使わない（欄は閉じたまま）');
+  await p.evaluate(()=>{ window.__pdelay=0; });
 }
 
 T.done();

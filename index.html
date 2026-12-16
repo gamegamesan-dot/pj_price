@@ -480,11 +480,14 @@ body.staff #syncOnHandFix{display:none !important}
   <section id="dpBox" data-toc="スマホで出品" style="display:none">
     <div class="h">スマホで出品（eBay に直接）</div>
     <div class="body">
-      <div class="note2" style="margin-top:0">JAN を撮る → 仕入れ値 → 写真 → 「出品待ちに入れる」→ あとで「⑤ 出品待ち」からまとめて出品（eBay での確かめはそのとき1件ずつ）。せどりすとの取り込みと CSV はこれまでどおり使えます。</div>
+      <!-- 8.235（カジの依頼）使い方の文は毎回は読まないので「説明」に畳む（開けば今までの文・開閉は端末に覚える）。 -->
+      <details class="exp" data-exp="dpHow" style="border-top:0;margin-top:0"><summary>説明</summary>
+        <div class="note2" style="margin-top:0">JAN を撮る → 仕入れ値 → 写真 → 「出品待ちに入れる」→ あとで「⑤ 出品待ち」からまとめて出品（eBay での確かめはそのとき1件ずつ）。せどりすとの取り込みと CSV はこれまでどおり使えます。</div>
+      </details>
       <!-- 8.188 出品待ちの件数（下の ⑤ からまとめて出品）。 -->
       <div class="note2" id="dpQTop" style="margin:2px 0 0;color:var(--good)"></div>
-      <!-- 8.177 pj-sync 側の⚙の値（画面の⚙と食い違っていないか）。 -->
-      <div class="note2" id="dpSrvNote" style="margin-top:2px"></div>
+      <!-- 8.177 pj-sync 側の⚙の値（画面の⚙と食い違っていないか）。8.235 食い違っているときだけ出す（同じときは何も出さない）。 -->
+      <div class="note2" id="dpSrvNote" style="margin-top:2px;display:none"></div>
       <div class="cfgsub">① JAN</div>
       <!-- 8.189 1行に［📷 JANを撮る］［JANを手で入れる］［🔍］。🔍 の読み上げ名は「引く」。 -->
       <div id="dpJanRow" style="display:flex;gap:6px;flex-wrap:nowrap;align-items:stretch">
@@ -493,22 +496,19 @@ body.staff #syncOnHandFix{display:none !important}
         <button class="btn" id="dpJanGo" aria-label="引く" title="引く" style="flex:0 0 auto;min-width:48px;padding:9px 10px;font-size:18px;line-height:1">🔍</button>
       </div>
       <input type="file" id="dpJanFile" accept="image/*" capture="environment" style="display:none">
-      <!-- 8.205（カジの依頼）JAN の無いプライズ品：箱の写真から探す。読めた内容と eBay の似た出品を並べ、人が選ぶ（自動では決めない）。 -->
+      <!-- 8.205（カジの依頼）JAN の無いプライズ品：箱の写真から探す。読めた内容と eBay の似た出品を並べ、人が選ぶ（自動では決めない）。
+           8.235（カジの依頼）押したらカメラが開き、撮ったらそのまま探す。側面の写真・説明の文・「この写真で探す」はやめた。
+           ★写真を選ぶ口（dpPhFileF）は**閉じている欄（dpPhBox）の外**に置く。display:none の親の中にあると、iPhone ではカメラが開かない。 -->
       <button class="btn" id="dpPhOpen" style="margin-top:6px;width:100%">🖼 JAN なし（写真で探す）</button>
+      <input type="file" id="dpPhFileF" accept="image/*" capture="environment" style="display:none">
       <div id="dpPhBox" style="display:none;margin-top:6px;border:1px solid var(--line);border-radius:8px;padding:8px">
-        <div class="note2" style="margin-top:0">箱の<b>正面</b>を撮るか選んでください（できれば<b>側面</b>も）。読めた内容と eBay の似た出品を並べます。A賞／B賞・色違い・ver. 違いがあるので、<b>どれに決めるかは選んでください</b>（自動では決めません）。</div>
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn" id="dpPhFront" style="flex:1">📷 正面</button>
-          <button class="btn" id="dpPhSide" style="flex:1">📷 側面（任意）</button>
-        </div>
-        <input type="file" id="dpPhFileF" accept="image/*" style="display:none">
-        <input type="file" id="dpPhFileS" accept="image/*" style="display:none">
-        <div id="dpPhThumbs" style="display:flex;gap:6px;margin-top:6px"></div>
-        <div style="display:flex;gap:6px;margin-top:6px">
-          <button class="btn primary" id="dpPhGo" style="flex:1">この写真で探す</button>
+        <div id="dpPhThumbs" style="display:flex;gap:8px;align-items:center"></div>
+        <div class="note2" id="dpPhNote" style="margin-top:4px"></div>
+        <div style="display:flex;gap:6px;margin-top:6px;justify-content:flex-end">
+          <!-- 探せなかったときだけ出す（同じ写真でもう一度）。 -->
+          <button class="btn primary" id="dpPhGo" style="flex:1;display:none">もう一度探す</button>
           <button class="btn" id="dpPhClose" style="flex:0 0 auto">閉じる</button>
         </div>
-        <div class="note2" id="dpPhNote" style="margin-top:4px"></div>
         <div id="dpPhRes"></div>
       </div>
       <!-- 8.178 カメラを向けるだけで読む（映像はこの端末の中だけで読む・外へは送らない）。 -->
@@ -11016,7 +11016,9 @@ function dpSrvShow(st,at){
   var v=(st||{}).ebayDirectOn;
   dpSrv={ v:v, at:String(at||'') };
   var scr=!!($('ebayDirectOn')&&$('ebayDirectOn').checked);
-  if((v===true)===scr){ el.innerHTML='pj-sync の設定：<b>'+dpSrvText(v)+'</b>（画面の⚙と同じ）'; el.style.color=''; return; }
+  /* 8.235（カジの依頼）同じときは出さない（確かめ用の行だったので、ふだんは要らない）。食い違っているときだけ赤で出す。 */
+  if((v===true)===scr){ el.innerHTML=''; el.style.color=''; el.style.display='none'; return; }
+  el.style.display='';
   el.innerHTML='⚠ pj-sync の設定：<b>'+dpSrvText(v)+'</b>（画面の⚙は'+(scr?'入':'切')+'）'
     +(at?('・pj-sync の保存 '+esc(jstText(at))):'')+'。🔍（引く）を押すと送り直します。';
   el.style.color='var(--bad)';
@@ -11094,7 +11096,8 @@ function dpLookGo(code){
   })['catch'](function(e){ dpJanNote('⚠ 通信できませんでした（'+esc(e.message)+'）',1); });
 }
 /* ===== 8.205（カジの依頼）JAN の無いプライズ品を、箱の写真から探して有在庫で出品する =====
-   ①「🖼 JAN なし（写真で探す）」→ 箱の正面（できれば側面も）を撮る／選ぶ → 長い辺 1024px の JPEG にして pj-title の POST /photo-id
+   ①「🖼 JAN なし（写真で探す）」→ 箱の正面を撮る → 長い辺 1024px の JPEG にして pj-title の POST /photo-id
+     （8.235 カジの依頼：押したらカメラが開き、撮ったらそのまま探す。側面の写真と「この写真で探す」はやめた＝写真は1枚）
      → 読めた内容（日本語の商品名・メーカー・シリーズ・キャラ・種類・プライズか・大きさ・読めた文字）と英題の5項目、eBay の似た出品の上位10件
    ・どれに決めるかは人が選ぶ・直す（A賞／B賞・色違い・ver. 違いがあるので自動では決めない）
    ・カテゴリは、似た出品に多いもの＋ getCategorySuggestions の候補（pj-sync /ebay/cat/find）から選ぶ。
@@ -11102,7 +11105,9 @@ function dpLookGo(code){
    ・「これで決める」で今の流れにつなぐ：商品名（日本語）・英題（今のフィギュアの組み立て figTitleFrom）・カテゴリ・プライズ品の注意書き（bPrize）入
    ・SKU は D-NJ<14桁>-<N|U>-<日時>（JAN・ASIN の SKU とぶつからない番号）。EAN／UPC は「Does not apply」 */
 var DP_PH_LONG=1024, DP_PH_Q=0.85, DP_NJ_RE=/^NJ\d{14}$/;
-var dpPh={ imgs:[null,null], busy:false, res:null, sugs:[] };
+var dpPh={ imgs:[null], busy:false, res:null, sugs:[] };
+/* 8.235 探している回の番号（撮り直したあとに前の写真の答えが届いても、画面に出さない）。欄を空にしても戻さない通し番号。 */
+var dpPhSeq=0;
 function dpNjOn(){ return !!(dp&&dp.noJan&&!dp.jan&&DP_NJ_RE.test(String(dp.noJan.key||''))); }
 /* 重ならない番号（NJ＋日本時間の YYMMDDHHMMSS＋2桁）。出品リストの SKU と重なれば作り直す。 */
 function dpNjKey(){
@@ -11116,8 +11121,10 @@ function dpNjKey(){
 }
 function dpPhNote(t,bad){ var el=$('dpPhNote'); if(!el)return; el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; }
 function dpPhClear(){
-  dpPh={ imgs:[null,null], busy:false, res:null, sugs:[] };
+  dpPh={ imgs:[null], busy:false, res:null, sugs:[] };
+  dpPhSeq++;                                   // 8.235 探している途中で空にしたら、その答えは使わない
   if($('dpPhBox'))$('dpPhBox').style.display='none';
+  dpPhRetry(false);
   if($('dpPhRes'))$('dpPhRes').innerHTML='';
   dpPhNote(''); dpPhThumbs();
 }
@@ -11139,38 +11146,57 @@ function dpPhShrink(file){
 }
 function dpPhThumbs(){
   var el=$('dpPhThumbs'); if(!el)return;
-  el.innerHTML=dpPh.imgs.map(function(p,i){
-    return p?('<div style="flex:1;text-align:center"><img src="'+p.url+'" alt="'+(i?'側面':'正面')+'" style="max-width:100%;max-height:120px;border-radius:6px">'
-      +'<div class="note2" style="margin:0">'+(i?'側面':'正面')+'（'+p.w+'×'+p.h+'）</div></div>'):'';
-  }).join('');
+  var p=dpPh.imgs[0];
+  el.innerHTML=p?('<img src="'+p.url+'" alt="撮った写真" style="max-width:96px;max-height:96px;border-radius:6px;flex:0 0 auto">'
+    +'<span class="note2" style="margin:0">撮り直すときは、上の「JAN なし（写真で探す）」をもう一度押します。</span>'):'';
 }
+/* 8.235 「もう一度探す」は、探せなかったときだけ出す。 */
+function dpPhRetry(on){ var b=$('dpPhGo'); if(!b)return; b.style.display=on?'':'none'; b.disabled=false; }
 function dpPhSet(i,file){
   if(!file)return Promise.resolve();
-  return dpPhShrink(file).then(function(p){ dpPh.imgs[i]=p; dpPh.res=null; $('dpPhRes').innerHTML=''; dpPhThumbs(); dpPhNote(''); })
+  return dpPhShrink(file).then(function(p){ dpPh.imgs[0]=p; dpPh.res=null; $('dpPhRes').innerHTML=''; dpPhThumbs(); dpPhNote(''); })
     ['catch'](function(e){ dpPhNote('⚠ '+esc(e.message),1); });
+}
+/* 8.235（カジの依頼）撮った写真1枚で、そのまま探す（確認は挟まない）。カメラをやめた（写真なし）ときは何もしない。
+   撮り直したときは、前の写真を捨てて新しい写真で探し直す。 */
+function dpPhShot(file){
+  if(!file)return Promise.resolve(false);
+  $('dpPhBox').style.display='';
+  dpPhSeq++;                                   // 前の写真で探している途中なら、その答えは使わない
+  dpPh.busy=false; dpPh.imgs[0]=null; dpPh.res=null; dpPh.sugs=[];
+  $('dpPhRes').innerHTML=''; dpPhThumbs(); dpPhRetry(false);
+  dpPhNote('写真を読み込んでいます…');
+  return dpPhSet(0,file).then(function(){
+    if(!dpPh.imgs[0]){ return false; }          // 読めなかった（理由は dpPhSet が出している）
+    return dpPhGo().then(function(){ return true; });
+  });
 }
 /* 探す：pj-title の /photo-id（読めた内容・5項目・似た出品）→ pj-sync の /ebay/cat/find（カテゴリ候補）。 */
 function dpPhGo(){
   if(dpPh.busy)return Promise.resolve();
-  if(!dpPh.imgs[0]){ dpPhNote('先に箱の正面を撮るか選んでください。',1); return Promise.resolve(); }
+  if(!dpPh.imgs[0]){ dpPhNote('先に箱の正面を撮ってください（上の「JAN なし（写真で探す）」）。',1); return Promise.resolve(); }
   var api=String(($('csvTitleApi')||{}).value||'').trim().replace(/\/+$/,'');
   if(!api){ dpPhNote('⚠ ⚙の「英語タイトル生成のURL」が空です。',1); return Promise.resolve(); }
-  dpPh.busy=true; $('dpPhGo').disabled=true;
+  var my=++dpPhSeq, cur=function(){ return my===dpPhSeq; };
+  dpPh.busy=true; dpPhRetry(false);
   dpPhNote('写真を読んで、eBay の似た出品を探しています…');
-  var imgs=dpPh.imgs.filter(Boolean).map(function(p){ return p.b64; });
+  var imgs=[dpPh.imgs[0].b64];                 // 8.235 写真は1枚（正面）
   return fetch(api+'/photo-id',{ method:'POST', headers:{'content-type':'application/json','X-PJ-Key':csvTitleKeyVal()},
     body:JSON.stringify({ images:imgs }) })
     .then(function(r){ return r.json()['catch'](function(){ return { error:'HTTP '+r.status }; }); })
     .then(function(d){
+      if(!cur())return;                        // 撮り直した・欄を空にした
       if(!d||d.error){ throw new Error((d&&(d.detail||d.error))||'読めませんでした'); }
       dpPh.res=d; dpPh.sugs=[];
-      return dpPhSug(d).then(function(){ dpPhRender(); });
+      return dpPhSug(d).then(function(){ if(cur())dpPhRender(); });
     }).then(function(){
-      dpPh.busy=false; $('dpPhGo').disabled=false;
+      if(!cur())return;
+      dpPh.busy=false;
       dpPhNote(dpPh.res.note?esc(dpPh.res.note):'');
     })['catch'](function(e){
-      dpPh.busy=false; $('dpPhGo').disabled=false;
-      dpPhNote('⚠ 探せませんでした（'+esc(e.message)+'）。商品名を手で入れて進めることもできます。',1);
+      if(!cur())return;
+      dpPh.busy=false; dpPhRetry(true);
+      dpPhNote('⚠ 探せませんでした（'+esc(e.message)+'）。「もう一度探す」を押すか、撮り直してください。商品名を手で入れて進めることもできます。',1);
     });
 }
 /* getCategorySuggestions（pj-sync /ebay/cat/find）。言葉は読めた英語の5項目から。取れなくても止めない。 */
@@ -12968,12 +12994,10 @@ $('dpJanFile').addEventListener('change',function(){
 });
 $('dpJanGo').onclick=function(){ dpLookGo(); return false; };
 /* 8.205 JAN なし（写真で探す）。 */
-$('dpPhOpen').onclick=function(){ var b=$('dpPhBox'); b.style.display=(b.style.display==='none')?'':'none'; return false; };
+/* 8.235（カジの依頼）押したらカメラ（スマホは背面のカメラ・PC は写真を選ぶ画面）→ 撮ったらそのまま探す。 */
+$('dpPhOpen').onclick=function(){ $('dpPhFileF').click(); return false; };
 $('dpPhClose').onclick=function(){ $('dpPhBox').style.display='none'; return false; };
-$('dpPhFront').onclick=function(){ $('dpPhFileF').click(); return false; };
-$('dpPhSide').onclick=function(){ $('dpPhFileS').click(); return false; };
-$('dpPhFileF').onchange=function(){ var f=(this.files||[])[0]; this.value=''; dpPhSet(0,f); };
-$('dpPhFileS').onchange=function(){ var f=(this.files||[])[0]; this.value=''; dpPhSet(1,f); };
+$('dpPhFileF').onchange=function(){ var f=(this.files||[])[0]; this.value=''; dpPhShot(f); };
 $('dpPhGo').onclick=function(){ dpPhGo(); return false; };
 /* 8.180 JAN が13桁そろったら（チェックデジットが合えば）「引く」を押さなくても引く。 */
 $('dpJan').addEventListener('input',function(){
@@ -40669,7 +40693,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v477';   // sw.js の const V と必ず同じ値にする
+var APP_V='v478';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

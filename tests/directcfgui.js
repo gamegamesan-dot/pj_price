@@ -71,7 +71,9 @@ console.log('=== ② ⚙を入にする（保存ボタンなし）→ pj-sync �
   console.log('   '+JSON.stringify({ post:t.post, note:t.note }));
   ok(t.post&&t.post.user===true&&t.post.settings.ebayDirectOn===true,'★★★⚙を入にすると、保存ボタンなしで「人がいま変えた」として送る（user:true）');
   ok(t.srv===true,'★★★pj-sync の保存時刻が新しくても、pj-sync に入る');
-  ok(t.box===''&&/pj-sync の設定：入（画面の⚙と同じ）/.test(t.note),'★「スマホで出品」の欄に pj-sync 側の値（入・画面と同じ）');
+  /* 8.235 同じときは行を出さない（食い違っているときだけ赤で出す）。 */
+  const sn=await p.evaluate(()=>({ shown:$('dpSrvNote').style.display, v:dpSrv&&dpSrv.v }));
+  ok(t.box===''&&t.note===''&&sn.shown==='none'&&sn.v===true,'★「スマホで出品」の欄：pj-sync 側の値が画面と同じ（入）なら、行は出さない（8.235）');
   ok(/pj-sync にも保存しました/.test(t.adv),'⚙の知らせも「pj-sync にも保存しました」');
 }
 
