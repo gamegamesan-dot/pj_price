@@ -7,7 +7,7 @@
 import { harness, loadWorker, makeEnv } from './lib.mjs';
 import PR from '../shared/pricing.js';
 import { dutyApplyText } from '../proxy-sync/d1-diag.mjs';
-import { competeWhyArg, competeWhySql, competeArg, competeSalesSql, competeLpSql, lpImgUrlOk, cardStaleArg, cardStaleSql } from '../proxy-sync/compete-diag.mjs';
+import { competeWhyArg, competeWhySql, competeArg, competeSalesSql, competeLpSql, competeMwCostSql, lpImgUrlOk, cardStaleArg, cardStaleSql } from '../proxy-sync/compete-diag.mjs';
 const T=harness('Worker：推奨売値より高い出品・送料を下げたときの影響（8.228）');
 const ok=T.ok;
 const { T:W }=await loadWorker('pricecheck');
@@ -182,6 +182,20 @@ allowEbay=false;
   ok(Object.values(lq).every((x)=>/^SELECT /.test(x)&&!/\b(UPDATE|DELETE|INSERT|DROP|ALTER)\b/i.test(x))&&/status='Shipped'/.test(lq.fee)&&/fee_base/.test(lq.fee)&&/sub_post/.test(lq.post)&&/pos=0/.test(lq.img),'★★ LP の材料は読むだけ（発送済みの品の手数料・リストの値段・1枚目の画像）');
   ok(!/wholesale/.test(JSON.stringify(lq)),'★★卸値の列は読まない');
   ok(lpImgUrlOk('https://pj-img.x.workers.dev/i/12345678/0123abcd-0123-4567-89ab-0123456789ab.jpg')&&!lpImgUrlOk('https://example.com/products/1/2/3.jpg')&&!lpImgUrlOk('http://pj-img.x/i/12345678/0123abcd-0123-4567-89ab-0123456789ab.jpg'),'★★画像は pj-img の公開 URL の形だけ取りに行く');
+}
+{
+  /* 8.235 compete mwcost：出品中の W- の仕入値の見直しの材料（読むだけ・同じ JAN の MW の行は全部）。 */
+  const e=await makeEnv();
+  await e.DB.prepare(`INSERT INTO items (asin,cond,scope,title,ebay_item_id,ebay_sku,ebay_qty,ebay_price,updated_at) VALUES ('B0MWC1','new','ebay','t','800000000001','W-4528272010344',1,28.68,'x')`).run();
+  const mwr=(sha,idx,w,stk,pick)=>e.DB.prepare(`INSERT INTO mw_stock (jan,sha,idx,wholesale,stock,ship_days,row_hash,pick,seen_at,created_at) VALUES ('4528272010344',?1,?2,?3,?4,1,'h',?5,'x','x')`).bind(sha,idx,w,stk,pick).run();
+  await mwr('A1',0,1443,0,1); await mwr('B2',0,2521,7,0);
+  await e.DB.prepare(`INSERT INTO mw_stock (jan,sha,idx,wholesale,stock,ship_days,row_hash,pick,seen_at,created_at) VALUES ('4900000000999','A1',0,100,5,1,'h',1,'x','x')`).run();
+  const sq=competeMwCostSql(), rs={};
+  let allOk=true;
+  for(const k of Object.keys(sq)){ try{ rs[k]=(await e.DB.prepare(sq[k]).all()).results; }catch(err){ allOk=false; console.log('   ',k,err.message); } }
+  ok(competeArg('compete mwcost '+pub).op==='mwcost','★ compete mwcost を受け付ける');
+  ok(allOk&&Object.values(sq).every((x)=>/^SELECT /.test(x)&&!/\b(UPDATE|DELETE|INSERT|DROP|ALTER)\b/i.test(x)),'★★★読むだけ（どの文も今の表で読める）');
+  ok(rs.items.length===1&&rs.mw.length===2&&rs.mw.some((r)=>r.stock===7&&r.pick===0),'★★★出品中の W- の JAN だけ・同じ JAN の MW の行は在庫0・選ばれていない行も全部');
 }
 {
   /* 8.233 card stale：Amazon の値段の日時が14日より古いカードを数える（組み立てた日時で見る）。 */

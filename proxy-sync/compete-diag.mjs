@@ -110,6 +110,28 @@ export function competeLpSql() {
     img: "SELECT jan, pos, url, w, h, ok FROM mw_img WHERE pos=0 AND ok=1 AND COALESCE(url,'')<>'' AND jan IN " + LP_JAN + " LIMIT " + LP_IMG_MAX,
   };
 }
+/* 8.235「compete mwcost <公開鍵>」：出品中の MW 無在庫（W-）の仕入値の見直しの材料（読むだけ）。
+   同じ JAN の MW の行は**全部**（掛率違い・在庫0・欠品も）。値付けの式は手元で worker.js の関数で計算する。 */
+const MWC_JAN = "(SELECT substr(ebay_sku,3) FROM items WHERE ebay_sku LIKE 'W-%' AND COALESCE(ebay_item_id,'')<>'')";
+export function competeMwCostSql() {
+  return {
+    items: "SELECT i.asin AS asin, i.cond AS cond, i.title AS title, i.ebay_item_id AS ebay_item_id, i.ebay_sku AS ebay_sku, "
+      + "i.ebay_qty AS ebay_qty, i.ebay_price AS ebay_price, i.weight_g AS weight_g, i.ebay_ship_profile AS prof, i.cost_yen AS cost_yen, "
+      + "i.ebay_start AS start_at, (SELECT s.prefix FROM skus s WHERE s.asin=i.asin AND s.cond=i.cond LIMIT 1) AS prefix "
+      + "FROM items i WHERE COALESCE(i.ebay_item_id,'')<>'' AND i.ebay_sku LIKE 'W-%'",
+    mw: "SELECT id, jan, sha, idx, kishu, name, list_price, release, cond, wholesale, stock, note, ship_text, ship_days, pick, seen_at, gone_at, created_at, rel_ymd "
+      + "FROM mw_stock WHERE jan IN " + MWC_JAN,
+    market: "SELECT jan, low, low_any, n, checked_at FROM mw_market WHERE jan IN " + MWC_JAN,
+    amz: "SELECT jan, asin, low AS amz_low, price_at AS amz_at, size_g AS amz_g, name AS amz_name, price AS amz_price, "
+      + "(SELECT ms.asin FROM mw_same ms WHERE ms.jan = mw_amz.jan) AS same_asin FROM mw_amz WHERE jan IN " + MWC_JAN,
+    now: "SELECT jan, low, self, fba, at FROM mw_amz_now WHERE jan IN " + MWC_JAN,
+    cat: "SELECT item_id, cat, origin, platform FROM ship_cat WHERE item_id IN (SELECT ebay_item_id FROM items WHERE ebay_sku LIKE 'W-%')",
+    hold: "SELECT item_id FROM auto_hold",
+    log: "SELECT jan, at, act, why_kind, why, src, cost_src, price, floor, to_price, ok FROM mw_drop_log WHERE jan IN " + MWC_JAN + " ORDER BY id DESC LIMIT 4000",
+    settings: "SELECT v FROM sync_state WHERE k = 'ui.settings'",
+    runs: "SELECT at, rows_in, picked FROM mw_runs ORDER BY id DESC LIMIT 3",
+  };
+}
 /* 取りに行ってよい画像の URL（pj-img の公開 URL の形だけ）。 */
 export function lpImgUrlOk(u) {
   return /^https:\/\/[A-Za-z0-9.-]+\/i\/\d{8}\/[0-9a-f-]{36}\.(jpg|png|webp)$/.test(String(u || ""));
@@ -149,7 +171,7 @@ export function cardStaleSql(days) {
 }
 /* 鍵の文字だけ通す（公開鍵は base64 の SPKI DER）。 */
 export function competeArg(v) {
-  const m = /^\s*compete\s+(dump|send|apply|prio|sales|fin|lp)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
+  const m = /^\s*compete\s+(dump|send|apply|prio|sales|fin|lp|mwcost)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
   return m ? { op: m[1].toLowerCase(), arg: m[2] } : null;
 }
 /* 送るときの鍵。秘密の値から一方向に作る（元の値は戻せない）。 */
