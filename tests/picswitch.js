@@ -12,7 +12,7 @@ const { harness } = require('./lib');
 const T = harness('写真を eBay 保管に切り替え（画面）');
 const ok = T.ok;
 (async()=>{
-const p=await T.open();
+const p=await T.open({ rare:true });   // 8.237 ふだんは隠してある欄を出して見る
 /* 確認（confirm）が開いているあいだ evaluate は返ってこないので、
    出た文と「いいえ」の切り替えは Node 側だけで持ち、
    確認が出るボタンは p.click で押す。 */

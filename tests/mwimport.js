@@ -81,8 +81,15 @@ console.log('   '+JSON.stringify(where));
 ok(where.inTop===true,'★★★ファイル選択はタブの上にある（どのタブでも生きている）');
 ok(where.inTabCsv===false,
    '★★★隠れるタブの中には置かない（iPhone でファイルを選べなくなる）');
-ok(['D','E','A','F','G'].every((k)=>where.topVisible[k]),
-   '★★どのタブでもボタンが出ている');
+/* 8.237 帯のボタンは MW を扱うタブ（仕入れ）で出す。ほかのタブではしまう（帯そのものは残る＝下で見る）。 */
+ok(where.topVisible.F===true&&['D','E','A','G'].every((k)=>where.topVisible[k]===false),
+   '★★帯のボタンは仕入れタブで出る・ほかのタブではしまう（8.237）');
+const alive=await p.evaluate(()=>{ const out={};
+  ['D','E','A','F','G','W'].forEach((t)=>{ switchTab(t); let okv=true, el=document.getElementById('csvMwFile').parentElement;
+    while(el){ if(getComputedStyle(el).display==='none')okv=false; el=el.parentElement; } out[t]=okv; });
+  return out; });
+ok(Object.keys(alive).every((k)=>alive[k]===true),
+   '★★★どのタブでも、ファイル選択の親は隠れない（しまっても iPhone で開ける）');
 
 console.log('\n=== Amazon刈取タブから取り込める ===');
 await setup();

@@ -13,7 +13,7 @@ const T = harness('画面：スマホで出品の入力の入れ直し・自動�
 const ok = T.ok;
 const JOJO='4582224495559', ARE='4902370550467', NONE='4901234567894';
 (async()=>{
-const p=await T.open();
+const p=await T.open({ rare:true });   // 8.237 「英語タイトルを作る」はふだん隠してあるので、出して見る
 p.on('dialog',async d=>{ await d.accept(); });
 await p.evaluate(({ JOJO, ARE, NONE })=>{
   $('syncApi').value='https://sync.example'; $('syncKey').value='k';

@@ -185,6 +185,13 @@ td.ok{color:var(--good);font-weight:700;text-align:right;white-space:nowrap}
 /* 長い説明文は「説明 ▸」の1行に畳む（6.126）。
    ボタンの名前と、件数・進み具合・エラーの知らせは畳まない（いつも見える）。
    開いたかどうかは端末に覚える（data-exp のキーごと）。 */
+/* 8.237（カジの依頼）ふだん使わない道具（.rare）は出さない。⚙「画面」の「ふだん使わない道具も出す」（uiShowRare）で戻せる。
+   消してはいない（id も処理もそのまま）。目次（tocRender）は display:none の欄を並べないので、目次からも消える。 */
+body:not(.rare-on) .rare{display:none!important}
+/* 8.237 在庫CSVの帯をしまう（帯そのものは残す＝中のファイルを選ぶ口を生かす。中の「ふだんの中身」だけ消す）。 */
+#mwTopWrap.mwtopoff{margin-top:0!important;padding-top:0!important;border-top:0!important}
+#mwTopWrap.mwtopoff .mwtopnorm{display:none!important}
+#mwTopWrap.mwtopoff .mwtoprow{margin-top:0!important}
 details.exp{margin:4px 0}
 details.exp>summary{list-style:none;cursor:pointer;display:block;
         font-size:11.5px;color:var(--mute);padding:1px 0}
@@ -483,6 +490,8 @@ body.staff #syncOnHandFix{display:none !important}
       <!-- 8.235（カジの依頼）使い方の文は毎回は読まないので「説明」に畳む（開けば今までの文・開閉は端末に覚える）。 -->
       <details class="exp" data-exp="dpHow" style="border-top:0;margin-top:0"><summary>説明</summary>
         <div class="note2" style="margin-top:0">JAN を撮る → 仕入れ値 → 写真 → 「出品待ちに入れる」→ あとで「⑤ 出品待ち」からまとめて出品（eBay での確かめはそのとき1件ずつ）。せどりすとの取り込みと CSV はこれまでどおり使えます。</div>
+        <!-- 8.237 「英語タイトルを作る」のボタンはふだん出さないので、作り直し方をここに書く。 -->
+        <div class="note2" style="margin-top:4px">英語タイトルは、JAN を引いたときと④「英題・出品文・値段を作る」で自動で作ります。<b>作り直すときは、英語タイトルの欄を空にして④を押します。</b></div>
       </details>
       <!-- 8.188 出品待ちの件数（下の ⑤ からまとめて出品）。 -->
       <div class="note2" id="dpQTop" style="margin:2px 0 0;color:var(--good)"></div>
@@ -530,7 +539,8 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="rowv"><label for="dpTen">英語タイトル（eBay・<span id="dpTenN">0</span>/80字）</label><input type="text" id="dpTen" maxlength="80" autocomplete="off" placeholder="引けたら自動で作ります"></div>
       <div style="display:flex;gap:6px;align-items:center;margin-top:2px">
         <span class="note2" id="dpTenSrc" style="flex:1;margin:0"></span>
-        <button class="btn" id="dpTenGo" style="flex:0 0 auto;padding:6px 8px;font-size:12px">英語タイトルを作る</button>
+        <!-- 8.237 ふだんは出さない（④「英題・出品文・値段を作る」で作られる）。⚙「ふだん使わない道具も出す」で戻る。 -->
+        <button class="btn rare" id="dpTenGo" style="flex:0 0 auto;padding:6px 8px;font-size:12px">英語タイトルを作る</button>
       </div>
       <div class="cfgsub">② 仕入れ</div>
       <div class="row"><label for="dpCost">仕入れ値（税込）</label><input type="number" id="dpCost" inputmode="numeric" min="1" step="1"><span class="unit">円</span></div>
@@ -1034,6 +1044,9 @@ body.staff #syncOnHandFix{display:none !important}
         </div>
         <div class="note2" style="margin-top:2px" id="csvOsRedoNote"></div>
       </div>
+      <!-- 8.237（カジの依頼）出品済みの出品を直す道具（1回きりの直し用）は、毎回は使わないので「そのほかの操作」に畳む。
+           中身・id・処理は変えていない（管理者だけ＝ admcfg もそのまま）。行のカードの「英題を作り直す」を押したときは自動で開く。 -->
+      <details class="exp grp admcfg" id="csvFixBox" data-exp="csvFixTools"><summary>そのほかの操作（出品済みの直し：発送の文・英題の作り直し・横長の写真）<span id="csvFixN" style="color:var(--bad)"></span></summary>
       <!-- 8.79：出品済みの行の出品文の「Shipping」の文を直す Revise 用の CSV。 -->
       <div id="csvPackBox" class="admcfg" style="margin-top:8px;padding:7px;border:1px solid var(--line);border-radius:6px;background:#fbfaf6">
         <div class="note2" style="margin:0 0 4px"><b>出品文の発送の文を直す</b>　出品文の「Shipping」の文を、行ごとの入れ物（<b>封筒（クリックポスト）／段ボール</b>）で出し分けます。入れ物は行のカードの「発送：…」で確かめて、手で切り替えられます。<b>これから作る出品文は自動で合います</b>。ここは<b>すでに出品した行</b>の出品文を直すところです。</div>
@@ -1061,6 +1074,7 @@ body.staff #syncOnHandFix{display:none !important}
         <button class="btn" id="csvPicSqRun" style="width:100%;margin-top:6px">写真を正方形にして Revise 用 CSV を書き出す</button>
         <div class="note2" style="margin-top:2px" id="csvPicSqNote">「探す」のあと、絞り込み「写真が横長の出品」で一覧に出せます。行を選んでいればその行だけ、選んでいなければ横長の出品ぜんぶを書き出します。CSV に入れるのは <b>ItemID と PicURL だけ</b>です。</div>
       </div>
+      </details>
       <!-- 選んだ行の売値の決め方をまとめて入れ替える（6.54） -->
       <div style="display:flex;gap:8px;margin-top:8px">
         <button class="btn" id="csvSoldOn" style="flex:1 1 0;min-width:0;padding:9px 4px">選んだ行を相場で出す</button>
@@ -1509,6 +1523,8 @@ body.staff #syncOnHandFix{display:none !important}
           <button class="btn cfgprice" id="subRedoBtn" style="flex:1" onclick="subRedoGo();return false">送ったカードをすべて今の形で書き直す</button>
         </div>
         <div class="note2" style="margin:2px 0 0">⚙（送料の文など）を変えたときに押してください。<b>新しく送り直すのではなく、前のカードを書き換えます</b>。</div>
+        <!-- 8.237 ふだんは出さない（切り替えのときの1回きりの道具）。⚙「ふだん使わない道具も出す」で戻る。 -->
+        <div class="rare" id="subStackBox">
         <div class="note2" style="margin:6px 0 0"><b>出すプランを積み上げ型に直す</b>　下のプランの商品を上のプランにも出したいとき（1回だけ）。</div>
         <!-- 8.35（カジの依頼5）いま印が付いている商品の「出すプラン」を
              積み上げ型（下のプランの商品は上のプランにも出す）に直す。 -->
@@ -1516,6 +1532,7 @@ body.staff #syncOnHandFix{display:none !important}
           <button class="btn cfgprice" id="subStackBtn" style="flex:1" onclick="subStackGo();return false">出すプランを積み上げ型に直す</button>
         </div>
         <div class="note2" id="subStackNote" style="margin:2px 0 0">1つのプランだけに振り分けてある商品を、<b>そのプランから上のプランにも出す</b>形に直します（例 <code>monitor</code> → <code>monitor,light,standard,premium</code>）。<b>「◯◯だけ」にしたい行は直しません</b>（この画面では直せる行だけを数えて出します）。</div>
+        </div>
         <div class="note2" style="margin:6px 0 0"><b>案の記録／今日の配信の予定</b>　あとから見直すとき・何が送られるか確かめたいとき。</div>
         <div style="display:flex;gap:6px;margin-top:6px">
           <button class="btn cfgprice" id="subDraftLogBtn" onclick="subDraftLogGo();return false" style="flex:1">案の記録</button>
@@ -2027,7 +2044,8 @@ body.staff #syncOnHandFix{display:none !important}
       </details>
 
       <!-- 写真を eBay 保管（EPS）に切り替える（7.42・管理者だけ）。 -->
-      <details id="syncPicsBox" data-box="1" data-toc="写真の切り替え" style="margin-top:8px">
+      <!-- 8.237 ふだんは出さない（いまは pj-sync が新しい出品の写真を自動で入れ替える）。⚙「ふだん使わない道具も出す」で戻る。 -->
+      <details id="syncPicsBox" class="rare" data-box="1" data-toc="写真の切り替え" style="margin-top:8px">
         <summary class="note2" style="margin:0;cursor:pointer">写真を eBay 保管に切り替え</summary>
         <div style="padding:6px 0 0">
           <details class="exp" data-exp="syncPics"><summary>説明</summary>
@@ -2901,8 +2919,8 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="body">
       <div class="row"><label>取り込みの上限</label><input type="number" id="syncLimit" value="3000" step="100" min="100" inputmode="numeric"><span class="unit">件</span></div>
       <div class="note2" style="margin-top:0">「状況を取り込む」で一度に読む行数です。出品が増えてこの数に届くと一覧が途中で切れるため、切れたときは上に警告を出します（Worker 側の上限は5000件）。</div>
-      <div class="row"><label>無在庫の上限</label><input type="number" id="syncDropMax" value="20" step="1" min="0" inputmode="numeric"><span class="unit">件</span></div>
-      <div class="note2" style="margin-top:0">売れてから仕入れる出品（CustomLabel が M-、または行のボタンで印を付けた出品）の上限です。超えると警告を出します。0 で上限なし。</div>
+      <div class="row"><label>無在庫の上限</label><input type="number" id="syncDropMax" value="0" step="1" min="0" inputmode="numeric"><span class="unit">件</span></div>
+      <div class="note2" style="margin-top:0">無在庫の出品（MW の W- を含む）の上限です。超えると販売連携に警告を出し、「写真が付いた出品候補を出品リストに入れる」もそこで止めます。<b>0 で上限なし（既定）</b>。この端末だけの設定です。</div>
       <div class="chk" style="margin-top:8px"><input type="checkbox" id="syncOnHand" checked><label for="syncOnHand" style="flex:1">名簿を送るとき、FBA在庫が未確認の行に「手元在庫あり」を付ける</label></div>
       <div class="note2" style="margin-top:0">仕入れてすぐeBayに出し、FBA納品はその後になる運用のためです。印が付いた行はFBAが0でも売り越しの警告を出しません。</div>
       <!-- 8.127（カジの依頼）手で直した出品（自動で触らない）。eBay の側で数量0にした・値上げした出品を、
@@ -3457,6 +3475,9 @@ body.staff #syncOnHandFix{display:none !important}
         外すと今までどおり Shopee タブが出ます（中身は残してあります）。</div>
       <div class="chk"><input type="checkbox" id="uiHideEbay"><label for="uiHideEbay" style="flex:1">eBay タブ（値付け・出品文）を隠す</label></div>
       <div class="note2" style="margin-top:0">出品CSVと販売連携は隠せません（毎日使うため）。隠したタブの設定も、この画面から消えます。</div>
+      <!-- 8.237（カジの依頼）役目が終わった・ふだん使わない道具は出さない（消してはいない）。要るときだけここで戻す。この端末だけの設定。 -->
+      <div class="chk"><input type="checkbox" id="uiShowRare"><label for="uiShowRare" style="flex:1">ふだん使わない道具も出す</label></div>
+      <div class="note2" style="margin-top:0">既定では隠しています：販売連携の「写真を eBay 保管に切り替え」（いまは pj-sync が自動で入れ替えます）・仕入れの「出すプランを積み上げ型に直す」（切り替えのときの1回きり）・スマホで出品の「英語タイトルを作る」（④「英題・出品文・値段を作る」で作られます）。入れると、今までの場所に出ます。</div>
       <!-- 6.191（【1】〜【4】）この端末の保存。iPhone の Safari は
            1つのサイトに 5MB ほどしか置けないので、何がどれだけ入っているかを
            見られるようにする。大きいものは IndexedDB に置く。 -->
@@ -3620,20 +3641,24 @@ body.staff #syncOnHandFix{display:none !important}
      ボタンは仕入れタブの中のものと**同じ処理**（同じファイル選択を開く）。
      前回の取り込みと、24時間を過ぎたときの催促もここに出す。
      6.150：**仕入れ先を選べる形**にしてある（いまは MW だけなので選択欄は
-     出さない）。ほかの問屋を足すときは BUY_SRC に1行足す。 -->
+     出さない）。ほかの問屋を足すときは BUY_SRC に1行足す。
+     8.237（カジの依頼）この帯は **MW を扱うタブ（eBay → 無在庫・仕入れ）だけ**に出す。ほかのタブでは、
+     手を入れる必要があるとき（催促・自動が止まっている・取り込みの知らせ）だけ出す（mwTopTidy）。
+     ★しまうときも**帯そのものは消さない**（中の「ふだんの中身」＝ .mwtopnorm だけを消す）。
+       帯ごと display:none にすると、中のファイルを選ぶ口が「隠れた親の中」になり、iPhone で開かなくなる。 -->
 <div class="wrap" id="mwTopWrap" style="margin-top:14px;padding-top:8px;
      border-top:1px solid var(--line)">
   <div id="mwTopStale" class="warn" style="display:none;margin-top:8px"></div>
-  <div class="note2" style="margin:0">在庫CSVは <b>pj-sync が自動で取り込みます</b>
+  <div class="note2 mwtopnorm" style="margin:0">在庫CSVは <b>pj-sync が自動で取り込みます</b>
     （⚙「在庫CSVの自動取り込み」）。下のボタンは<b>自動が止まったとき用</b>です。</div>
-  <div style="display:flex;gap:6px;align-items:center;margin-top:6px">
+  <div class="mwtoprow" style="display:flex;gap:6px;align-items:center;margin-top:6px">
     <!-- ファイル選択はここに置く（6.123）。隠れたタブの中（display:none の親）に
          あると、iPhone ではファイルを選べず「押しても何も起きない」になる。
          ボタンは2つ（ここと出品CSVタブの中）だが、選ぶ口と処理は1つだけ。 -->
     <input type="file" id="csvMwFile" accept=".csv,text/csv" style="display:none">
     <select id="buySrcSel" style="flex:0 0 auto;display:none"></select>
-    <button class="btn primary" id="mwTopImport" style="flex:1 1 0;min-width:0;padding:9px 4px">MWの在庫CSVを取り込む</button>
-    <span class="note2" id="mwTopNote" style="flex:1 1 0;min-width:0;margin:0"></span>
+    <button class="btn primary mwtopnorm" id="mwTopImport" style="flex:1 1 0;min-width:0;padding:9px 4px">MWの在庫CSVを取り込む</button>
+    <span class="note2 mwtopnorm" id="mwTopNote" style="flex:1 1 0;min-width:0;margin:0"></span>
   </div>
   <!-- 取り込みの知らせ（6.123）。出品CSVタブの中と**同じ中身**を、
        どのタブからでも見えるこちらにも出す。 -->
@@ -3697,6 +3722,66 @@ body.staff #syncOnHandFix{display:none !important}
 <script src="./shared/subauto.js"></script>
 <!-- 海外向け Shopify の商品CSV（6.193・os-）。pj-sync も同じこれを読む。 -->
 <script src="./shared/osscsv.js"></script>
+<!-- 8.237（カジの報告・12/17）部品（shared/*.js）が1つでも読み込めていないときは、**1回だけ自分で読み込み直す**。
+     版が上がった直後の読み込みで、iPhone で shared/shopcsv.js だけが落ち、仕入れタブに
+     「Can't find variable: PJ_SHOPCSV」が出た（アプリを開き直すまで直らない・画面からは原因が分からない）。
+     ・部品の名前の決まり：shared/abc.js は読み込むと globalThis.PJ_ABC に入る（tests/partguard.js で全部を見張る）
+     ・1回目：落ちた部品を取り直して（キャッシュを通さずに）から、画面を読み込み直す
+     ・2回目も落ちていたら、もう読み込み直さず、上に赤い帯で知らせる（「読み込み直す」を押せばもう一度試す）
+     ★この <script> は、部品の <script src> より後・本体の <script> より前に置く（本体は部品がある前提で動く）。 -->
+<script>
+function pjPartGuard(o){
+  o=o||{};
+  var has=o.has||function(g){ return typeof window[g]!=='undefined'; };
+  var store=o.store||(function(){ try{ return window.sessionStorage; }catch(e){ return null; } })();
+  var reload=o.reload||function(){ location.reload(); };
+  var get=o.fetch||(window.fetch?function(u,i){ return window.fetch(u,i); }:null);
+  var KEY='pj:partretry';
+  var miss=[];
+  try{
+    Array.prototype.forEach.call(document.querySelectorAll('script[src^="./shared/"]'),function(s){
+      var f=String(s.getAttribute('src')||'').replace(/^.*\//,'');
+      if(!has('PJ_'+f.replace(/\.js$/,'').toUpperCase()))miss.push(f);
+    });
+  }catch(e){}
+  var old=document.getElementById('partMissBar');
+  if(old&&old.parentNode)old.parentNode.removeChild(old);
+  if(!miss.length){ try{ if(store)store.removeItem(KEY); }catch(e){} return { miss:miss, act:'' }; }
+  var tried=true;
+  try{ if(store)tried=(store.getItem(KEY)==='1'); }catch(e){ tried=true; }
+  if(!tried){
+    try{ store.setItem(KEY,'1'); }catch(e){}
+    /* 落ちた部品を取り直してから読み込み直す（取れなくても、4秒待ったら読み込み直す）。 */
+    var done=false, go=function(){ if(done)return; done=true; reload(); };
+    try{
+      if(get&&window.Promise){
+        Promise.all(miss.map(function(f){
+          return Promise.resolve(get('./shared/'+f,{ cache:'reload' }))['catch'](function(){});
+        })).then(go,go);
+        setTimeout(go,4000);
+      }else go();
+    }catch(e){ go(); }
+    return { miss:miss, act:'reload' };
+  }
+  /* 2回目も落ちている：赤い帯で知らせる（そのまま使うと一部が動かない）。 */
+  try{
+    var bar=document.createElement('div');
+    bar.id='partMissBar'; bar.setAttribute('role','alert');
+    bar.style.cssText='position:sticky;top:0;z-index:9999;background:#b00020;color:#fff;padding:10px 12px;font-size:14px;line-height:1.6';
+    bar.appendChild(document.createTextNode('⚠ アプリの部品を読み込めませんでした（'+miss.join('・')
+      +'）。このままだと一部が動きません。通信を確かめて、'));
+    var a=document.createElement('a');
+    a.href='#'; a.id='partMissGo'; a.textContent='読み込み直す';
+    a.style.cssText='color:#fff;font-weight:700;text-decoration:underline';
+    a.onclick=function(){ try{ if(store)store.removeItem(KEY); }catch(e){} reload(); return false; };
+    bar.appendChild(a);
+    bar.appendChild(document.createTextNode(' を押してください。'));
+    document.body.insertBefore(bar,document.body.firstChild);
+  }catch(e){}
+  return { miss:miss, act:'bar' };
+}
+var PJ_PART=pjPartGuard();
+</script>
 <script>
 /* ---- 値付けの式は shared/pricing.js に置いてある（C段・2026-10-20）----
    index.html と pj-sync（Worker）が同じファイルを読む。式はあちらだけにあり、
@@ -6622,6 +6707,8 @@ function switchTab(t){
     tocRender({ D:'tocCsv', E:'tocSync', F:'tocAmz', W:'tocEbMw',
                 B:'tocListing', G:'cfgToc' }[t]||'');
   }catch(e){}
+  /* 8.237 在庫CSVの帯は、MW を扱うタブだけに出す（ほかは手を入れる必要があるときだけ）。 */
+  try{ mwTopTidy(); }catch(e){}
   /* 最後に開いていたタブを覚える（6.118）。⚙は覚えない
      （次に開いたとき設定画面から始まると分かりにくいため）。 */
   if(t!=='G')tabSave(t);
@@ -9350,7 +9437,20 @@ function csvLoad(){
        if(typeof o.syncSkipAcc==='boolean')$('syncSkipAcc').checked=o.syncSkipAcc;
        if(typeof o.csvBoCols==='boolean')$('csvBoCols').checked=o.csvBoCols;
        if(typeof o.uiHideShopee==='boolean')$('uiHideShopee').checked=o.uiHideShopee;
-       if(typeof o.uiHideEbay==='boolean')$('uiHideEbay').checked=o.uiHideEbay; }catch(e){}
+       if(typeof o.uiHideEbay==='boolean')$('uiHideEbay').checked=o.uiHideEbay;
+       if(typeof o.uiShowRare==='boolean')$('uiShowRare').checked=o.uiShowRare;      // 8.237
+       /* 8.237（カジの依頼）「無在庫の上限」の既定を 20 → 0（上限なし）に変えた。MW の無在庫が 1,300件を超え、
+          前の既定のままの端末（iPhone）では販売連携に「上限 20件を超えています」が出続けていた。
+          前の既定 20 を控えている端末は、**1回だけ** 0 に直す。直したかどうかは印（dropMax0）で見分ける：
+          ・印が無い（＝この版で初めて開いた）端末だけが対象。20 以外（作業用PCの 200 など）は値を変えずに印だけ付ける
+          ・印が付いたあとに自分で 20 を入れたら、それはそのまま（csvSaveCfg も印を付ける）
+          ・まだ何も控えていない端末には書かない（欄の既定が 0 なので直すものが無い） */
+       if(!o.dropMax0&&lsGet(CSV_CFG_KEY)!=null){
+         if(String(o.syncDropMax)==='20'){ o.syncDropMax='0'; $('syncDropMax').value='0'; }
+         o.dropMax0=1;
+         try{ lsSet(CSV_CFG_KEY,JSON.stringify(o)); }catch(e2){}
+       } }catch(e){}
+  try{ rareApply(); }catch(e){}
   /* 8.109 URL が空なら「既定値を入れる」を出す。 */
   try{ cfgUrlDefRender(); }catch(e){}
   /* 8.23（【5】）⚙の「◯◯に配信する」の文を、いまの印にそろえる。 */
@@ -9602,6 +9702,8 @@ function csvSaveCfg(){
     o.csvBoCols=$('csvBoCols').checked;
     o.uiHideShopee=$('uiHideShopee').checked;
     o.uiHideEbay=$('uiHideEbay').checked;
+    o.uiShowRare=$('uiShowRare').checked;        // 8.237
+    o.dropMax0=1;                                // 8.237 「無在庫の上限」は新しい既定（0）で控えた印（読み込みの直しを二度としない）
     lsSet(CSV_CFG_KEY,JSON.stringify(o));
     return true;
   }catch(e){
@@ -9730,6 +9832,16 @@ $('syncOnHand').addEventListener('change',csvSaveCfg);
 ['uiHideShopee','uiHideEbay'].forEach(function(id){
   $(id).addEventListener('change',function(){ csvSaveCfg(); uiTabsApply(); });
 });
+/* 8.237 ふだん使わない道具（.rare）を出す／隠す。目次も作り直す（隠した欄は目次にも出さない）。 */
+function rareOn(){ var el=$('uiShowRare'); return !!(el&&el.checked); }
+function rareApply(){
+  document.body.classList.toggle('rare-on',rareOn());
+  try{
+    ['tocCsv','tocSync','tocAmz','tocEbMw'].forEach(function(id){ tocRender(id); });
+  }catch(e){}
+  try{ if(rareOn())syncPicsGate(); }catch(e){}     // 出したときに、まとめての可否と件数を出し直す
+}
+$('uiShowRare').addEventListener('change',function(){ csvSaveCfg(); rareApply(); });
 $('syncSkipAcc').addEventListener('change',function(){
   csvSaveCfg(); syncRender(); advTouch(); });    // 値付けに入るので送る（6.73）
 // 登録カテゴリを書き換えたら、出品文タブの選択肢も作り直す
@@ -11090,7 +11202,10 @@ function dpLookGo(code){
       /* 8.189 引けたら入力欄を空に戻す（JAN は ASIN の左に出す）。引いているあいだに別の JAN を打ち始めていたら消さない。 */
       if(String($('dpJan').value||'').replace(/\D/g,'')===d)$('dpJan').value='';
       var catP=dpCatAuto(L,d);                    // 8.187 カテゴリの初期値（Amazon の分類から）・8.206 決まらなければ自動で探す
-    }else dpJanNote('Amazon で見つかりませんでした。<b>商品名（日本語）を手で入れて「英語タイトルを作る」</b>を押してください。',1);
+    }else dpJanNote(rareOn()
+      ? 'Amazon で見つかりませんでした。<b>商品名（日本語）を手で入れて「英語タイトルを作る」</b>を押してください。'
+      /* 8.237 「英語タイトルを作る」はふだん出していない。④が、英題が空なら商品名から作る。 */
+      : 'Amazon で見つかりませんでした。<b>商品名（日本語）を手で入れてください</b>。英語タイトルは④「英題・出品文・値段を作る」で作ります。',1);
     dp.lookedJan=d;
     dpLookShow(); dpSave();
     /* 8.180 続けて英語タイトルを作る（手で直した題名があれば作り直さない）。 */
@@ -21495,8 +21610,19 @@ function mwDropAct(approve){
     .then(function(){ a.disabled=false; b.disabled=false; });
 }
 /* ---- MW の在庫CSVの取り込みが古いときの催促（6.97）----
-   欠品は CSV を取り込まないと分からないので、24時間を過ぎたら帯で出す。 */
+   欠品は CSV を取り込まないと分からないので、24時間を過ぎたら帯で出す。
+   8.237（カジの依頼）**自動の確かめ（pj-sync）が動いているあいだは出さない**。
+   pj-sync は1時間ごとに「変わったか」だけを見て、変わっていなければ取り込まない（＝「最後の取り込み」は古いまま）。
+   MW 側のファイルが夜のあいだ変わらないと、朝は毎回「取り込んでください」が出ていた（12/17・実際は 10:16 に確かめ済み）。 */
 var MW_STALE_H=24;
+/* 自動の確かめが動いているか：自動がオン・止めていない・取得先あり・最後に確かめてから「確かめる間隔＋1.5時間」以内。 */
+function mwCsvAlive(c,now){
+  if(!c||!c.on||c.stop||c.auto_off||!c.url_set)return false;
+  var t=Date.parse(String(c.checked_at||''));
+  if(!t)return false;
+  var every=(+c.every_h>0)?+c.every_h:1;
+  return ((+now||Date.now())-t)<(every+1.5)*3600000;
+}
 /* 販売連携タブを開いたときにも、取り込みの時刻だけ軽く引いておく。 */
 function mwStaleLoad(){
   csvSecretFill();
@@ -21525,13 +21651,15 @@ function mwStaleRender(){
   var lastRun=mwLast||mwStaleLast||null;
   var at=(lastRun&&lastRun.at)||mwStaleAt||'';
   var ms=at?(Date.now()-new Date(at).getTime()):NaN;
-  var old=at&&isFinite(ms)&&ms>=MW_STALE_H*3600000;
+  var stale=at&&isFinite(ms)&&ms>=MW_STALE_H*3600000;
+  /* 8.237 古くても、自動の確かめが動いているなら催促しない（MW 側が変わっていないだけ）。 */
+  var old=stale&&!mwCsvAlive(mwCsvState);
   var h=isFinite(ms)?Math.floor(ms/3600000):0;
   var msg=old
     ?('⏰ <b>MW の在庫CSVを取り込んでください</b>'
       +'　最後の取り込みは '+esc(jstShort(at))+'（'+h+'時間前）です。'
       +'<br>取り込まないと <b>MW の欠品が分からず、売り越し</b>になります。'
-      +'画面の上の「MWの在庫CSVを取り込む」から入れてください。')
+      +'このタブのいちばん下の「MWの在庫CSVを取り込む」か、⚙「在庫CSVの自動取り込み」の「いますぐ確かめる」から入れてください。')
     :'';
   /* 販売連携タブと、タブの上（6.117）の両方に出す。 */
   [ $('syncMwStale'), $('mwTopStale') ].forEach(function(el){
@@ -21559,6 +21687,26 @@ function mwStaleRender(){
       :'まだ取り込んでいません')
       +mwCsvWhenHtml(mwCsvState);
   }
+  try{ mwTopTidy(); }catch(e){}
+}
+/* 8.237（カジの依頼）在庫CSVの帯は、MW を扱うタブ（eBay → 無在庫・仕入れ）だけに出す。
+   ほかのタブでは、手を入れる必要があるときだけ出す：催促が出ている・自動が止まっている／オフ／取得先なし・
+   取り込みの知らせ（送る確認・読んだ中身・結果・注意）が出ている。
+   pj-sync の様子をまだ知らない（mwCsvState が無い）あいだは、ふだんどおり＝しまう。 */
+function mwTopNeed(){
+  var need=false;
+  ['mwTopStale','mwTopSendBar','mwTopRead','mwTopMsg','mwTopWarn'].forEach(function(id){
+    var el=$(id);
+    if(el&&el.style.display!=='none'&&String(el.textContent||'').trim())need=true;
+  });
+  var c=mwCsvState;
+  if(c&&(c.auto_off||c.stop||!c.on||!c.url_set))need=true;
+  return need;
+}
+function mwTopTidy(){
+  var w=$('mwTopWrap'); if(!w)return;
+  var on=(CUR_TAB==='W'||CUR_TAB==='F'||mwTopNeed());
+  if(w.classList.contains('mwtopoff')===on)w.classList.toggle('mwtopoff',!on);
 }
 /* 取り込みの時刻は候補一覧からも販売連携からも拾えるようにする。 */
 var mwStaleAt='', mwStaleLast=null;
@@ -33945,6 +34093,8 @@ function tfAddRow(id){
     tfRows.unshift(x);
   }
   x.st='wait'; tfSave(); tfRender();
+  /* 8.237 畳んである「そのほかの操作」を開いてから、一覧まで動かす。 */
+  var fx=$('csvFixBox'); if(fx&&!fx.open)fx.open=true;
   var box=$('tfBox'); if(box&&box.scrollIntoView)try{ box.scrollIntoView({block:'start'}); }catch(e){}
   tfRun([x]);
 }
@@ -33958,6 +34108,8 @@ function tfMinDays(){
 }
 function tfRender(){
   var el=$('tfList'); if(!el)return;
+  /* 8.237 一覧は畳んだ「そのほかの操作」の中にあるので、残っている件数を見出しに出す（畳んだままでも気づける）。 */
+  var fn=$('csvFixN'); if(fn)fn.textContent=tfRows.length?('　●英題の作り直しの一覧 '+tfRows.length+'件'):'';
   if(!tfRows.length){ el.innerHTML=''; return; }
   var ch=tfRows.filter(tfChanged).length;
   var h='<div class="note2" style="margin:0 0 4px">一覧 '+tfRows.length+'件・変わった行 <b>'+ch+'件</b>'
@@ -35463,6 +35615,8 @@ function syncPicsProve(){
 function syncPicsGate(){
   var b=$('syncPicsBulk'), n=$('syncPicsGate');
   if(!b)return;
+  /* 8.237 欄を隠しているあいだは数えない（一覧を全部なめるので）。出したときに rareApply が呼び直す。 */
+  if(!rareOn())return;
   var okd=syncPicsProven(), need=syncPicsNeedN();
   b.disabled=!okd;
   b.style.opacity=okd?'':'.5';
@@ -40644,6 +40798,13 @@ csvRender();
 advSyncInit();
 /* タブの上の「前回の取り込み」を出す（6.117）。キーが入っていれば見に行く。 */
 try{ mwStaleRender(); if(typeof mwStaleLoad==='function')mwStaleLoad(); }catch(e){}
+/* 8.237 帯の中の知らせ（送る確認・読んだ中身・結果・注意）が出入りしたら、帯を出す／しまうを見直す。 */
+try{
+  if(window.MutationObserver&&$('mwTopWrap')){
+    new MutationObserver(function(){ try{ mwTopTidy(); }catch(e){} })
+      .observe($('mwTopWrap'),{ subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['style'] });
+  }
+}catch(e){}
 /* 無在庫のポリシーの振り分けの案内（6.134）。 */
 try{ csvShipMwNote(); }catch(e){}
 /* MW の写真の取り込みの残り（6.135）。途中で閉じても続きから。 */
@@ -40696,7 +40857,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v479';   // sw.js の const V と必ず同じ値にする
+var APP_V='v480';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

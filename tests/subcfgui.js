@@ -245,6 +245,8 @@ console.log('\n=== ⑨ ⚙のほかの欄も残る（4）===');
          'mwMoveJan','mwFixSku','mwFixPrice',
          'syncOnHand','csvPriceChangedOnly','csvBoCols','csvAutoParse',
          'mwNewOnly','mwNoteAll','csvShowNew','uiHideShopee','uiHideEbay',
+         /* 8.237 ふだん使わない道具も出す（この端末だけに控える＝ pj:csvcfg:v1。控えて戻ることは tests/rareui.js で確かめる）。 */
+         'uiShowRare',
          'csvRevisePrice',
          /* 8.56 会員を「手でつなぐ」ときの入れ物（その回だけ）。
             つないだら空に戻すので、控える意味がない。 */

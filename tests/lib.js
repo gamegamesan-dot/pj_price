@@ -78,6 +78,12 @@ function harness(title){
       "document.addEventListener('DOMContentLoaded',function(){ try{"
       +" if(typeof cfgViewSet==='function'&&localStorage.getItem('pj:cfgview:v1')===null)cfgViewSet('"
       +String((opt&&opt.cfgView)||'all')+"'); }catch(e){} });");
+    /* 8.237：ふだん使わない道具（.rare）は既定で隠れている（⚙「ふだん使わない道具も出す」）。
+       試験も既定（隠した状態）で走らせる。**隠した欄そのものの動き**を見る試験だけ { rare:true } で出して開く。 */
+    if(opt&&opt.rare)await ctx.addInitScript(
+      "document.addEventListener('DOMContentLoaded',function(){ try{"
+      +" var el=document.getElementById('uiShowRare');"
+      +" if(el&&!el.checked){ el.checked=true; if(typeof rareApply==='function')rareApply(); } }catch(e){} });");
     page=await ctx.newPage();
     page.on('pageerror',(e)=>errs.push(e.message));
     await page.goto(PAGE);

@@ -1,6 +1,8 @@
 /* 画面：在庫CSVの帯を「そのタブのいちばん下」に移す（6.163・【R】）
    自動の取り込み（【P】）になってほぼ押さないので、タブの上から下へ移した。
-   ・どのタブを見ていても、そのタブの中身の**いちばん下**に出る
+   ・そのタブの中身の**いちばん下**に出る
+     8.237（カジの依頼）：出すのは **MW を扱うタブ（eBay → 無在庫・仕入れ）だけ**。ほかのタブでは、手を入れる必要が
+     あるとき（催促・自動が止まっている／オフ／取得先なし・取り込みの知らせ）だけ出す。しまうときも帯そのものは残す
    ・ファイル選択（csvMwFile）は**畳まれるタブの中に入れない**（v210）
      display:none の親の中にあると iPhone でファイルを選べない
    ・帯の文は⚙と同じ（最後に確かめた時刻・次に確かめる時刻） */
@@ -68,19 +70,72 @@ ok(pos.file_in_bar===true,
 ok(pos.after_panes===true,'★★★タブの中身より**後ろ**にある（いちばん下）');
 ok(pos.before_footer===true,'★★footer より前にある');
 ok(pos.tabs_before===true,'★★★タブの切り替えより後ろ（もう上には無い）');
-/* どのタブを開いても見えること（display:none の親が無いので当然だが見張る）。 */
-let vis=await p.evaluate(()=>{
+/* 8.237 帯は MW を扱うタブ（仕入れ・eBay → 無在庫）だけに出す。ほかのタブではしまう。
+   しまっても帯そのものは残す（ファイル選択の親に display:none を作らない＝iPhone でも開ける）。 */
+const look=()=>p.evaluate(()=>{
   const out={};
-  ['D','E','F','A','G'].forEach(function(t){
+  ['D','E','F','A','G','W','P'].forEach(function(t){
     try{ switchTab(t); }catch(e){}
-    out[t]=getComputedStyle($('mwTopWrap')).display!=='none'
-      &&getComputedStyle($('mwTopImport')).display!=='none';
+    let fileOk=true, el=$('csvMwFile').parentElement;
+    while(el){ if(getComputedStyle(el).display==='none')fileOk=false; el=el.parentElement; }
+    out[t]={ wrap:getComputedStyle($('mwTopWrap')).display!=='none',
+      btn:getComputedStyle($('mwTopImport')).display!=='none',
+      note:getComputedStyle($('mwTopNote')).display!=='none',
+      fileOk:fileOk, h:Math.round($('mwTopWrap').getBoundingClientRect().height) };
   });
   return out;
 });
+let vis=await look();
 console.log('   '+JSON.stringify(vis));
-ok(Object.keys(vis).every((k)=>vis[k]===true),
-   '★★★どのタブを見ていても帯が出る');
+ok(vis.F.btn&&vis.F.note&&vis.W.btn&&vis.W.note,
+   '★★★MW を扱うタブ（仕入れ・eBay → 無在庫）では帯が出る');
+ok(['D','E','A','G','P'].every((k)=>vis[k].btn===false&&vis[k].note===false&&vis[k].h<=2),
+   '★★★ほかのタブではしまう（8.237・ボタンも文も出さない・高さも取らない）');
+ok(Object.keys(vis).every((k)=>vis[k].wrap&&vis[k].fileOk),
+   '★★★しまっても帯そのものは残る＝ファイル選択の親は隠れない（iPhone でも開ける）');
+
+console.log('=== 手を入れる必要があるときは、どのタブでも出す（8.237）===');
+{
+  const NOW=Date.now(), iso=(ms)=>new Date(ms).toISOString();
+  const state=async(last,csv)=>{ await p.evaluate((o)=>{ mwLast=null; mwStaleLast=o.last; mwStaleAt=(o.last&&o.last.at)||''; mwCsvState=o.csv; MW_STALE_H=6; mwStaleRender(); },{ last, csv }); return await look(); };
+  const all=(v)=>['D','E','F','A','G','W','P'].every((k)=>v[k].btn===true);
+  const off=(v)=>['D','E','A','G','P'].every((k)=>v[k].btn===false)&&v.F.btn&&v.W.btn;
+  const oldLast={ at:iso(NOW-11*3600000), rows_in:12417, src:'auto' };
+  const live=Object.assign({},CSV,{ checked_at:iso(NOW-30*60000), checked_jst:'10:16', next_jst:'11:16' });
+  /* 最後の取り込みは11時間前だが、30分前に確かめている＝自動は動いている → 催促なし・ほかのタブではしまう。 */
+  let v=await state(oldLast,live);
+  const st1=await p.evaluate(()=>({ top:$('mwTopStale').style.display, sync:$('syncMwStale').style.display, note:$('mwTopNote').textContent }));
+  ok(st1.top==='none'&&st1.sync==='none','★★★最後の取り込みが古くても、自動の確かめが動いていれば催促しない（MW 側が変わっていないだけ）');
+  ok(off(v)&&!/時間前/.test(st1.note),'★★★そのときは、ほかのタブでは帯をしまう（赤い「◯時間前」も出さない）');
+  /* 確かめが止まっている（最後に確かめたのが5時間前）→ 催促を出し、どのタブでも帯を出す。 */
+  v=await state(oldLast,Object.assign({},live,{ checked_at:iso(NOW-5*3600000) }));
+  const st2=await p.evaluate(()=>({ top:$('mwTopStale').style.display, txt:$('mwTopStale').textContent, sync:$('syncMwStale').style.display }));
+  ok(st2.top===''&&st2.sync===''&&/MW の在庫CSVを取り込んでください/.test(st2.txt)&&/11時間前/.test(st2.txt),'★★★確かめが止まっていて古いときは、今までどおり催促する');
+  ok(/このタブのいちばん下の「MWの在庫CSVを取り込む」/.test(st2.txt)&&/「いますぐ確かめる」/.test(st2.txt)&&!/画面の上の/.test(st2.txt),'★★案内は今の置き場所（タブのいちばん下・⚙）で書く（「画面の上の」は使わない）');
+  ok(all(v),'★★★催促が出ているときは、どのタブでも帯を出す');
+  /* 自動がオフ・止めた・続けて失敗して止まった・取得先なし → どのタブでも出す（古くなくても）。 */
+  const fresh={ at:iso(NOW-3600000), rows_in:12417, src:'auto' };
+  ok(all(await state(fresh,Object.assign({},live,{ on:false }))),'★★自動がオフなら、どのタブでも帯を出す');
+  ok(all(await state(fresh,Object.assign({},live,{ stop:true }))),'★★「すぐ止める」が入っていても出す');
+  ok(all(await state(fresh,Object.assign({},live,{ auto_off:'2026-12-17 404' }))),'★★★続けて失敗して止まっていたら出す');
+  ok(all(await state(fresh,Object.assign({},live,{ url_set:false }))),'★★取得先が未設定でも出す');
+  /* 取り込みの知らせ（帯の中）が出たら出す・消えたらしまう。 */
+  await state(fresh,live);
+  const m=await p.evaluate(async()=>{ switchTab('D'); const a=getComputedStyle($('mwTopImport')).display!=='none';
+    $('mwTopMsg').textContent='取り込みました：12,417行'; $('mwTopMsg').style.display='';
+    await new Promise((r)=>setTimeout(r,60));
+    const b=getComputedStyle($('mwTopImport')).display!=='none';
+    $('mwTopMsg').textContent=''; $('mwTopMsg').style.display='none';
+    await new Promise((r)=>setTimeout(r,60));
+    return { a, b, c:getComputedStyle($('mwTopImport')).display!=='none' }; });
+  ok(m.a===false&&m.b===true&&m.c===false,'★★取り込みの知らせが帯に出たら帯を出し、消えたらしまう');
+  /* 自動の確かめが動いているかの判定そのもの。 */
+  const al=await p.evaluate((o)=>({ ok:mwCsvAlive(o.live), old:mwCsvAlive(Object.assign({},o.live,{ checked_at:new Date(Date.now()-3*3600000).toISOString() })),
+    every3:mwCsvAlive(Object.assign({},o.live,{ every_h:3, checked_at:new Date(Date.now()-4*3600000).toISOString() })),
+    none:mwCsvAlive(null), noAt:mwCsvAlive(Object.assign({},o.live,{ checked_at:'' })) }),{ live });
+  ok(al.ok===true&&al.old===false&&al.every3===true&&al.none===false&&al.noAt===false,'★「動いている」＝最後に確かめてから「確かめる間隔＋1.5時間」以内（様子が分からないときは動いていない扱い）');
+  await p.evaluate(()=>{ MW_STALE_H=24; });
+}
 
 console.log('=== 帯の文（⚙と同じ）===');
 let txt=await p.evaluate(async()=>{

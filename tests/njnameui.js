@@ -13,7 +13,7 @@ const ok = T.ok;
 const READ='怪獣8号 ナイトライト 8号';
 const HAND='サンライズポップ 怪獣8号 ナイトライト 8号 フィギュア';
 (async()=>{
-const p=await T.open();
+const p=await T.open({ rare:true });   // 8.237 ふだんは隠してある欄を出して見る
 await p.setViewportSize({ width:390, height:844 });
 p.on('dialog',async d=>{ await d.accept(); });
 await p.evaluate(()=>{
