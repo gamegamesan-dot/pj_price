@@ -8917,6 +8917,11 @@ async function mwStockPut(env, body) {
              SELECT id, ROW_NUMBER() OVER (PARTITION BY jan ORDER BY
                /* 8.176 在庫CSVの行があれば、手動追加の行より先（手動の行が無い JAN では順は変わらない）。 */
                CASE WHEN sha = '${MW_MANUAL_SHA}' THEN 1 ELSE 0 END,
+               /* 8.236（カジの報告・12/16）同じ JAN の掛率違いの行は、**在庫が1以上の行**の中で選ぶ。
+                  在庫0（「-」）の安い行を選ぶと、今は買えない卸値で値付けしてしまう（W-…0344：在庫0の ¥1,443 を選び、
+                  今買える ¥2,521 では赤字）。在庫のある行がひとつも無いときだけ在庫0の行が残り、
+                  段取り D（mwDropPlan）が「MW の在庫が0」で数量0にする。 */
+               CASE WHEN COALESCE(stock,0)>=1 THEN 0 ELSE 1 END,
                CASE WHEN COALESCE(ship_days,99)<=${MW_SHIP_OK} THEN 0 ELSE 1 END,
                COALESCE(wholesale,999999999) ASC,
                COALESCE(stock,0) DESC,
@@ -8976,8 +8981,12 @@ async function mwStockPut(env, body) {
         res.zero_on = mwNtOn(stZ, "mwZeroOnImport", true);
         if (res.zero_on && !res.warn) {
           /* 7.110：知らせは取り込みの1通にまとめるので、ここでは出さない。 */
-          const z = await jobMwDrop(env, { approve: true, only: "zero",
+          /* 8.236（カジの依頼・12/16）⚙「仕入値が上がった出品は取り込みのたびに売値を直す」（mwUpOnImport・既定オン）。
+             同じ回で、仕入値が上がって下限利益を割った出品を今の値付けの式の売値に上げる（赤字なら数量0は今までの決まり）。 */
+          res.up_on = mwNtOn(stZ, "mwUpOnImport", true);
+          const z = await jobMwDrop(env, { approve: true, only: res.up_on ? "zero_up" : "zero",
                                            quiet: true, guard: true, src: "import" });
+          res.upped = Number((z && z.mode === "auto" && !z.guard && z.up) || 0);
           res.zeroed = Number((z && z.mode === "auto" && !z.guard && z.zero) || 0);
           res.zero_need = Number((z && z.need) || 0);
           res.zero_left = Number((z && z.left) || 0);
@@ -8986,6 +8995,8 @@ async function mwStockPut(env, body) {
           res.ship99_zeroed = (z && z.mode === "auto" && !z.guard && Array.isArray(z.ship99)) ? z.ship99 : [];   // 8.220
           if (res.zeroed)
             run.notes.push("欠品した出品 " + res.zeroed + "件の数量を0にしました");
+          if (res.upped)
+            run.notes.push("仕入値が上がった出品 " + res.upped + "件の売値を直しました");
         }
       } catch (e) { run.notes.push("mw-zero: " + String((e && e.message) || e)); }
       /* 8.104 取り込みのあとの付け足し（配送ポリシーの見張り・海外向けの直し・
@@ -11426,6 +11437,10 @@ async function jobMwDrop(env, opt) {
         continue;
       }
       if (only === "zero" && pl.act !== "zero") continue;   // 7.73
+      /* 8.236 取り込みのたびの回（zero_up）：数量0と値上げ（仕入値が上がって下限利益を割った出品を、今の値付けの式の売値に）だけ。
+         数量1に戻す・売値を直して戻すは今までどおり日次・毎時。 */
+      if (only === "zero_up" && pl.act !== "zero" && pl.act !== "up") continue;
+      if (pl.act === "zero") res.need_zero = (Number(res.need_zero) || 0) + 1;
       if (pl.act !== "zero" && held[String(r.ebay_item_id)]) {
         res.hold++;
         res.plan.push({ jan: j, why: "手で直した出品（自動で触らない）：" + pl.why, hold: true });
@@ -11484,8 +11499,9 @@ async function jobMwDrop(env, opt) {
     /* 8.97 取り込みのたびの数量0（guard）：数量0にする出品が多すぎる回は、
        CSV の取得ミスなどで「ほとんどが欠品に見える」とみなし書き込まない。 */
     res.live = rows.filter((r) => (Number(r.ebay_qty) || 0) > 0).length;
-    if (o.guard && only === "zero") {
-      const need = Number(res.need) || 0;
+    if (o.guard && (only === "zero" || only === "zero_up")) {
+      /* 8.236 値上げも一緒に扱う回（zero_up）でも、歯止めは「数量0にする件数」で見る。 */
+      const need = (only === "zero_up") ? (Number(res.need_zero) || 0) : (Number(res.need) || 0);
       if (need >= MW_Z_GUARD_MIN && res.live > 0 && need >= res.live * MW_Z_GUARD_RATE) {
         res.guard = "数量0にする出品が " + need + "件（数量1以上の出品 " + res.live
           + "件の " + Math.round(need / res.live * 100) + "%）と多すぎるので、"
@@ -11667,6 +11683,8 @@ async function mwDropNotify(env, run, res, done) {
   if (!n && !res.failed && !(res.plan_rest || []).length) return;
   const head = [res.only === "zero"
     ? "🛑 MWで欠品した出品の数量を0にしました（取り込みのたびに自動）"
+    : res.only === "zero_up"
+    ? "🛑 MW の取り込みのたびの見直し（欠品の数量0・仕入値が上がった出品の値上げ）"
     : (done ? (res.exec === "relist" ? "🏷 MW無在庫の見直し（毎時：数量1に戻すだけ・⚙）" : "🏷 MW無在庫の見直し")
             : "🏷 MW無在庫の見直し（確認。まだ変えていません）")];
   if (!done) {
