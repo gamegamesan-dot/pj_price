@@ -34197,8 +34197,6 @@ export default {
         try { await mwAmzPlanTick(env, false); } catch (e) { /* 止めない */ }
         /* 8.214 Actions の「store look／store fix N」を少しずつ進める（写真の入れ替えのあとに順番に・同じ出品に同時に書かない）。 */
         try { await jobStoreKickTick(env); } catch (e) { /* 止めない */ }
-        /* 8.241 Actions の「ebay_fees YYYY-MM」の印があれば、その月の手数料を1回だけ読む（読むだけ）。 */
-        try { await jobFeesKick(env); } catch (e) { /* 止めない */ }
         /* 8.212 出してから3日以内の新しい出品の写真の紐づけ（ExternalPictureURL）を見て、残っていれば eBay 保管に入れ替える。 */
         try { await jobPicsNew(env); } catch (e) { /* 止めない */ }
         /* 8.176 Actions の「手動追加」の印があれば（判定を見るより先に足す）。 */
@@ -34220,6 +34218,8 @@ export default {
         try { await jobItemEndTick(env); } catch (e) { /* 止めない */ }
         /* 8.230 名指しした Amazon の注文の売上明細を読む（「compete fin」で置いたときだけ・読むだけ）。 */
         try { await jobAmzFinTick(env); } catch (e) { /* 止めない */ }
+        /* 8.241 Actions の「ebay_fees YYYY-MM」の印があれば、その月の手数料を1回だけ読む（読むだけ）。 */
+        try { await jobFeesKick(env); } catch (e) { /* 止めない */ }
         /* 8.225 の2 発送記録の実際の関税と見込みの突き合わせ（ずれた注文だけ社内の Discord に）。 */
         try { await jobDutyRealTick(env); } catch (e) { /* 止めない */ }
         /* 8.222 MW で買えない出品中の W- の Amazon（本体・すぐ発送）の値段を少しずつ取り直す（表が無ければ何もしない）・

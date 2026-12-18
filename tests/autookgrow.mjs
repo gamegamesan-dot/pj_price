@@ -80,7 +80,10 @@ console.log('=== ② 診断：増え方（数だけ）===');
   ok(/まだ控えがありません/.test(DIAG.autoOkGrowText(null).join(''))&&/前の回の控えはまだありません/.test(DIAG.autoOkGrowText(DIAG.autoOkGrow(cur,null,rows,'2026-12-03T03:42:26Z')).join('')),'★控えが無いとき');
   const wf=fs.readFileSync(new URL('../.github/workflows/deploy-pj-sync.yml',import.meta.url),'utf8');
   ok(/auto_since:\n\s+description:/.test(wf)&&/AUTO_SINCE: \$\{\{ inputs\.auto_since \}\}/.test(wf),'★★Actions の入力（基準の時刻）を env で渡す（run の中に直接書かない）');
-  ok((wf.match(/^      [a-z_]+:$/gm)||[]).length<=25,'★Actions の入力は 25 個まで');
+  /* 8.241 数えるのは workflow_dispatch の inputs の中だけ（jobs の defaults: の下の run: は入力ではない）。GitHub の上限は 25 個。 */
+  const inBlk=((/^    inputs:\n([\s\S]*?)(?=\n\S|\n  ?\S)/m.exec(wf))||[])[1]||'';
+  const nIn=(inBlk.match(/^      [a-z_]+:$/gm)||[]).length;
+  ok(nIn>=20&&nIn<=25,'★Actions の入力は 25 個まで（いま '+nIn+' 個）');
 }
 
 console.log('=== ③ 画面：入にしたら通る品の表 ===');
