@@ -75,6 +75,7 @@ ok(byA.B0BBBBBBB2&&byA.B0BBBBBBB2.orders.length===1&&byA.B0BBBBBBB2.bought_on===
 ok(!byA.B0CCCCCCC3,'印も MW の SKU も無い品は入れない');
 ok(r.counts.not_mw===3&&r.counts.cancel===1&&r.counts.removal===1&&r.counts.mcf===1&&r.counts.unshipped===1&&r.counts.ebay===1&&r.counts.old===1,'数え：MW 以外3・キャンセル1・返送1・MCF1・未発送1・eBay1・since より前1：'+JSON.stringify(r.counts));
 ok(byA.B0EEEEEEE5&&byA.B0EEEEEEE5.src==='mw_buy','JAN だけの印（ASIN 空）でも mw_amz の JAN から ASIN を引いて対象にする');
+ok(byA.B0AAAAAAA1.name==='MW の名前','商品名は MW の行（日本語）を Amazon の名前より先に');
 ok(byA.B0FFFFFFF6&&byA.B0FFFFFFF6.src==='mw_stock'&&byA.B0FFFFFFF6.orders[0].sold===6000,'印が消えた品：JAN が仕入日より前から MW の在庫CSV にあれば対象（src mw_stock・推定）');
 ok(!byA.B0GGGGGGG7,'在庫CSV に載る前の仕入日（前から持っていた在庫）は入れない');
 ok(byA.B0AAAAAAA1.src==='sku'&&byA.B0BBBBBBB2.src==='mw_buy','src：SKU の印は sku・「仕入れる」の印は mw_buy');

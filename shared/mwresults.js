@@ -155,7 +155,7 @@
     var opt = feeOptOf(d.settings);
     var fin = finMapOf(d.fin);
     /* ASIN → JAN（mw_buy・mw_amz・jan_map の順）。 */
-    var janOf = {}, buyAt = {}, nameOf = {}, kishuOf = {}, feeOf = {}, imgOf = {}, stockOf = {};
+    var janOf = {}, buyAt = {}, nameOf = {}, buyName = {}, kishuOf = {}, feeOf = {}, imgOf = {}, stockOf = {};
     (d.stock || []).forEach(function (s) {
       var j = str(s.jan); if (!j) return;
       var o = stockOf[j] || (stockOf[j] = {});
@@ -178,7 +178,7 @@
       janOf[a] = str(b.jan) || janOf[a];
       var t = str(b.created_at || b.at);
       if (!buyAt[a] || (t && t < buyAt[a])) buyAt[a] = t || "0";
-      if (b.name) nameOf[a] = str(b.name);
+      if (b.name) buyName[a] = str(b.name);
       if (b.kishu) kishuOf[a] = str(b.kishu);
     });
     (d.img || []).forEach(function (r) { var j = str(r.jan); if (j && r.url && !imgOf[j]) imgOf[j] = str(r.url); });
@@ -230,7 +230,8 @@
       var jan = str(s.jan) || janOf[asin] || "";
       var st = stockOf[jan] || {};
       var kishu = kishuOf[asin] || st.kishu || "";
-      var name = nameOf[asin] || st.name || str(s.title) || "";
+      /* 商品名は日本語を先に：印の控え → MW の行（日本語）→ Amazon（英語のこともある）→ SKU の題。 */
+      var name = buyName[asin] || st.name || nameOf[asin] || str(s.title) || "";
       var bought = str(s.purchased_on) || sp.day;
       var cost = Math.round(num(s.cost)) || sp.cost;
       var cond = str(s.cond) || sp.cond || "new";
