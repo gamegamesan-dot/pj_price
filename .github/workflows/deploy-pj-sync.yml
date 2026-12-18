@@ -146,6 +146,10 @@ on:
         description: '数量0の診断で詳しく見る JAN（空白区切り・ログには下4桁だけ）'
         type: string
         default: ''
+      ebay_fees:
+        description: 'eBay の手数料をこの月（YYYY-MM）で読む（GetAccount・読むだけ・合計だけ出す）'
+        type: string
+        default: ''
 
 # 同時に2本走らせない（同じ D1 と同じ Worker を触るので）。
 # 走っている途中のものは止めない（D1 の作業を中断させない）。
@@ -418,6 +422,16 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           MW_ZERO_JANS: ${{ inputs.mw_zero_jans }}
         run: node d1-diag.mjs --mw-zero
+
+      # 8.241 eBay の手数料（GetAccount・読むだけ）。前の回の合計を出し、dry_run でなければ読む印を置く。
+      - name: eBay の手数料を読む（読むだけ）
+        if: inputs.ebay_fees != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EBAY_FEES: ${{ inputs.ebay_fees }}
+          EBAY_FEES_KICK: ${{ !inputs.dry_run }}
+        run: node d1-diag.mjs --ebay-fees
 
       - name: デプロイしない理由を出す
         if: inputs.deploy && inputs.dry_run

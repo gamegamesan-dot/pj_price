@@ -205,7 +205,8 @@ const COND_CODES = { N: "new", UM: "used", UVG: "used", UG: "used", UA: "used", 
 /* 8.212 の続き：GetItemTransactions（その出品の eBay の販売・読むだけ）を足した（数量0の理由を調べる「pb why」）。 */
 /* 8.214：GetSellerList（出品中の一覧をカテゴリ・ストアカテゴリ・Item specifics つきで読む・読むだけ）を足した（store look）。 */
 /* 8.239：GeteBayDetails（eBay が受け付ける配送会社の一覧 ShippingCarrierDetails を読む・読むだけ）を足した（追跡番号を入れる前に確かめる）。 */
-const EBAY_READ_CALLS = ["GetMyeBaySelling", "GetItem", "GetItemTransactions", "GetSellerList", "GeteBayDetails"];
+/* 8.241：GetAccount（出品手数料・ストアの月額などの明細を読む・読むだけ）を足した（/ebay/fees）。書き込みは足していない。 */
+const EBAY_READ_CALLS = ["GetMyeBaySelling", "GetItem", "GetItemTransactions", "GetSellerList", "GeteBayDetails", "GetAccount"];
 /* 書き込みはこの2つだけ。
    ReviseFixedPriceItem   … 自動値下げ（売値とベストオファーの自動拒否額）
                             8.131 関税の高い種類の出品の配送ポリシー（Actions から手で頼んだときだけ）
@@ -16173,6 +16174,299 @@ async function shipTrackSend(env, body) {
     if (locked) { try { await shipTrackUnlock(env, oid); } catch (e) {} }
     try { await saveRun(env, run); } catch (e) {}
   }
+}
+/* ===== 8.241（カジの依頼・12/18）eBay の出品手数料と無料枠の残り =====
+   目的：eBay ストア（いまは Basic・月払い）を Premium に上げる時期を数字で決める。eBay のサイトは開かない。
+   Basic の無料枠（固定価格・月ごと）は2つ：全カテゴリ 1,000件（超えると1件 $0.25）／指定カテゴリ 10,000件。
+   期限なし（GTC）の出品は毎月の自動更新でも枠を使い、数量0の出品も数える。
+   ・GET /ebay/fees?month=YYYY-MM（管理者だけ）：Trading の GetAccount（**読むだけ**・EBAY_READ_CALLS）で、その月の明細を
+     種類ごと（出品手数料・ストアの月額・プロモーテッドリスティング・そのほか）に合計して返す。出品手数料は ItemID・英題・日時・金額の一覧も。
+     月の区切りは eBay の請求と同じ太平洋時間（America/Los_Angeles）の1日0時。
+     明細が1件も無いとき（マネージドペイメントの売り手は GetAccount に出ないことがある）は理由を返して止まる。
+     Finances API（getTransactions）は sell.finances の同意が要るので使わない。
+   ・GET /ebay/caps（管理者だけ）：出品中の固定価格の出品（数量0も）を、無料枠ごとに A（指定カテゴリ）・B（全カテゴリ）・C（分からない）に数える。
+     **eBay は呼ばない**。カテゴリは控え（store look の store_cat・ship_cat・API 出品の下書き direct_list・ebay_cat の道筋）だけで決める。
+   ・6時間ごとの回で B を数え、900件を超えたら社内の Discord に1回だけ知らせる（800件を下回ったら、また知らせられるように戻す）。
+   ・Actions の「ebay_fees YYYY-MM」で置いた印を15分ごとの回が拾い、その月を1回だけ読んで合計を控える（ebay.fees.last）。 */
+const FEE_CAP_A = 10000, FEE_CAP_B = 1000, FEE_B_WARN = 900, FEE_B_RESET = 800;
+const FEE_KICK = "ebay.fees.kick", FEE_LAST = "ebay.fees.last", FEE_B_FLAG = "ebay.fee.b900", FEE_CAPS_LAST = "ebay.caps.last";
+const FEE_SEEN_MARGIN_MS = 6 * 3600 * 1000;            // 最後の取り込みから6時間より前に見えた出品は、もう出品中でないとみなす
+const FEE_PAGES_MAX = 10, FEE_PER_PAGE = 2000;
+/* 指定カテゴリ（A）に入る一番上のカテゴリ。Video Games & Consoles は Video Games だけが A（本体・周辺機器などは B）。
+   Toys & Hobbies（フィギュア 261055・261068 など）は B。ここに無い一番上のカテゴリは C（分からない）として名前ごとに数える。 */
+const FEE_A_TOPS = ["Collectibles"];
+const FEE_A_LEAF = { "139973": 1 };                    // Video Games
+/* 道筋が分からないときの番号：フィギュア（261055・261068・262324）・本体（139971）・周辺機器（storecat の ACC_CATS）。 */
+const FEE_B_LEAF = { "261055": 1, "261068": 1, "262324": 1, "139971": 1,
+  "171831": 1, "117042": 1, "171837": 1, "171858": 1, "171814": 1, "171821": 1 };
+function feeGroupOf(path, leaf) {
+  const p = String(path || "").replace(/&amp;/g, "&").split(/\s*(?::|>)\s*/).map((x) => x.trim()).filter(Boolean);
+  if (p.length) {
+    if (p[0] === "Video Games & Consoles")
+      return p[1] === "Video Games" ? { g: "A", top: "Video Games & Consoles > Video Games" }
+        : { g: "B", top: "Video Games & Consoles > " + (p[1] || "（下の階層なし）") };
+    if (p[0] === "Toys & Hobbies") return { g: "B", top: "Toys & Hobbies" };
+    if (FEE_A_TOPS.indexOf(p[0]) >= 0) return { g: "A", top: p[0] };
+    return { g: "C", top: p[0] };
+  }
+  const l = String(leaf || "").trim();
+  if (FEE_A_LEAF[l]) return { g: "A", top: "Video Games & Consoles > Video Games" };
+  if (FEE_B_LEAF[l]) return { g: "B", top: "カテゴリ番号 " + l };
+  return { g: "C", top: l ? ("カテゴリ番号 " + l + "（道筋が分からない）") : "カテゴリが分からない" };
+}
+/* 月（YYYY-MM）の区切り：太平洋時間の1日0時。4〜11月の1日は夏時間（UTC−7）・12〜3月の1日は冬時間（UTC−8）。 */
+function feeMonthOk(m) { return /^20\d{2}-(0[1-9]|1[0-2])$/.test(String(m || "")); }
+function feePtStart(y, m) { return new Date(Date.UTC(y, m - 1, 1, (m >= 4 && m <= 11) ? 7 : 8)).toISOString(); }
+function feeMonthRange(month) {
+  const y = Number(month.slice(0, 4)), m = Number(month.slice(5, 7));
+  const from = feePtStart(y, m);
+  const to = m === 12 ? feePtStart(y + 1, 1) : feePtStart(y, m + 1);
+  return { from, to };
+}
+function feeMonthNow(nowMs) {
+  const d = new Date((nowMs || Date.now()) - 8 * 3600 * 1000);       // 太平洋時間のだいたいの日付（区切りの1時間のずれは気にしない）
+  return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0");
+}
+/* 明細の種類：出品手数料・ストアの月額・プロモーテッドリスティング・そのほか。 */
+function feeKindOf(type, desc) {
+  const t = String(type || ""), d = String(desc || "");
+  if (/insertion/i.test(t) || /insertion fee/i.test(d)) return "insertion";
+  if (/SubscriptioneBayStores|StoresSubscription/i.test(t) || /store.*subscription/i.test(d)) return "store";
+  if (/^(Fee|Credit)Ad$|Promoted/i.test(t) || /promoted/i.test(d)) return "promoted";
+  return "other";
+}
+const FEE_KIND_JA = { insertion: "出品手数料", store: "ストアの月額", promoted: "プロモーテッドリスティング", other: "そのほか" };
+function feeCents(v) { return Math.round((Number(v) || 0) * 100) / 100; }
+/* GetAccount の応答を読む。返り：{ ack, errors, entries:[{type, desc, at, usd, item_id, title, kind}], more, pages } */
+function feeParse(xml, status) {
+  const s = String(xml || "");
+  const out = { ack: xmlTag(s, "Ack") || ("HTTP" + (status || 0)), errors: [], entries: [], currency: xmlTag(s, "Currency") || "",
+    more: /^true$/i.test(xmlTag(s, "HasMoreEntries")),
+    pages: Number(xmlTag(xmlTag(s, "PaginationResult"), "TotalNumberOfPages") || 0) };
+  for (const e of storeXmlAll("Errors", s)) {
+    const sev = xmlTag(e, "SeverityCode");
+    if (/warning/i.test(sev)) continue;
+    out.errors.push({ code: xmlTag(e, "ErrorCode"), short: storeUnesc(xmlTag(e, "ShortMessage")).slice(0, 300),
+      long: storeUnesc(xmlTag(e, "LongMessage")).slice(0, 600) });
+  }
+  for (const e of storeXmlAll("AccountEntry", xmlTag(s, "AccountEntries"))) {
+    const type = xmlTag(e, "AccountDetailsEntryType").trim(), desc = storeUnesc(xmlTag(e, "Description")).trim();
+    let usd = Number(xmlTag(e, "GrossDetailAmount") || xmlTag(e, "NetDetailAmount") || 0) || 0;
+    /* 払い戻し（Credit…）が正の額で返ってきたら、差し引く向きにする。 */
+    if (usd > 0 && /^Credit|Credit$|Refund/i.test(type)) usd = -usd;
+    out.entries.push({ type: type.slice(0, 60), desc: desc.slice(0, 120), at: xmlTag(e, "Date").trim(), usd: feeCents(usd),
+      item_id: xmlTag(e, "ItemID").replace(/\D/g, ""), title: storeUnesc(xmlTag(e, "Title")).slice(0, 120),
+      kind: feeKindOf(type, desc) });
+  }
+  out.ok = /^(Success|Warning)$/i.test(out.ack) && !out.errors.length;
+  return out;
+}
+function feeReqXml(from, to, page) {
+  return '<?xml version="1.0" encoding="utf-8"?><GetAccountRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+    + "<ErrorLanguage>en_US</ErrorLanguage><WarningLevel>High</WarningLevel>"
+    + "<AccountHistorySelection>BetweenSpecifiedDates</AccountHistorySelection>"
+    + "<BeginDate>" + from + "</BeginDate><EndDate>" + to + "</EndDate>"
+    + "<ExcludeBalance>true</ExcludeBalance>"
+    + "<Pagination><EntriesPerPage>" + FEE_PER_PAGE + "</EntriesPerPage><PageNumber>" + page + "</PageNumber></Pagination>"
+    + "</GetAccountRequest>";
+}
+/* 明細を種類ごとに合計する。 */
+function feeSum(entries) {
+  const sums = { insertion: 0, store: 0, promoted: 0, other: 0, total: 0 }, counts = { insertion: 0, store: 0, promoted: 0, other: 0 };
+  const types = {};
+  for (const e of entries || []) {
+    sums[e.kind] = feeCents(sums[e.kind] + e.usd); counts[e.kind]++;
+    sums.total = feeCents(sums.total + e.usd);
+    const k = e.type || e.desc || "?";
+    types[k] = types[k] || { kind: e.kind, n: 0, usd: 0, desc: e.desc };
+    types[k].n++; types[k].usd = feeCents(types[k].usd + e.usd);
+  }
+  return { sums, counts, types };
+}
+/* その月の明細を GetAccount で読んで合計する（読むだけ）。 */
+async function ebayFeesMonth(env, run, month) {
+  const res = { ok: false, month: month };
+  if (!feeMonthOk(month)) { res.error = "bad_month"; res.detail = "月は YYYY-MM で入れてください（例 2026-12）"; return res; }
+  const r = feeMonthRange(month);
+  const nowIso0 = new Date().toISOString();
+  if (r.from > nowIso0) { res.error = "future"; res.detail = "まだ来ていない月です"; return res; }
+  const to = r.to > nowIso0 ? nowIso0 : r.to;
+  Object.assign(res, { from: r.from, to: to, tz: "America/Los_Angeles" });
+  const token = await ebayToken(env, run);
+  let entries = [], currency = "";
+  for (let page = 1; page <= FEE_PAGES_MAX; page++) {
+    const resp = await net(run, EBAY_API + "/ws/api.dll", { method: "POST",
+      headers: { "X-EBAY-API-CALL-NAME": "GetAccount", "X-EBAY-API-COMPATIBILITY-LEVEL": "1193", "X-EBAY-API-SITEID": "0",
+                 "X-EBAY-API-IAF-TOKEN": token, "content-type": "text/xml" },
+      body: feeReqXml(r.from, to, page) });
+    const p = feeParse(await resp.text(), resp.status);
+    if (!p.ok) {
+      res.error = "ebay"; res.ack = p.ack; res.errors = p.errors;
+      res.detail = "eBay が GetAccount を受け付けませんでした" + (p.errors.length ? "（" + p.errors.map((e) => e.code + " " + (e.long || e.short)).join(" / ").slice(0, 300) + "）" : "（" + p.ack + "）");
+      run.notes.push("ebay fees " + month + " -> " + p.ack + " " + p.errors.map((e) => e.code).join(","));
+      return res;
+    }
+    currency = currency || p.currency;
+    entries = entries.concat(p.entries);
+    if (!p.more || (p.pages && page >= p.pages)) break;
+  }
+  if (!entries.length) {
+    res.error = "no_entries";
+    res.detail = "GetAccount に、この月の明細が1件もありませんでした。マネージドペイメントの売り手は、手数料が GetAccount に出ないことがあります。"
+      + "Finances API（getTransactions）で読むには sell.finances の同意のやり直しが要るので、使う前に相談します。";
+    run.notes.push("ebay fees " + month + " -> 0 entries");
+    return res;
+  }
+  /* 英題が無い明細は、控え（items・store_cat）の英題で埋める。 */
+  const ids = Array.from(new Set(entries.filter((e) => e.item_id && !e.title).map((e) => e.item_id)));
+  const tmap = {};
+  for (let i = 0; i < ids.length; i += 50) {
+    const part = ids.slice(i, i + 50), ph = part.map(() => "?").join(",");
+    const q = await env.DB.prepare(`SELECT ebay_item_id AS id, title FROM items WHERE ebay_item_id IN (${ph})`).bind(...part).all();
+    for (const x of (q && q.results) || []) if (x.title) tmap[String(x.id)] = String(x.title);
+    if (await colOk(env, "store_cat", "title")) {
+      const q2 = await env.DB.prepare(`SELECT item_id AS id, title FROM store_cat WHERE item_id IN (${ph})`).bind(...part).all();
+      for (const x of (q2 && q2.results) || []) if (x.title && !tmap[String(x.id)]) tmap[String(x.id)] = String(x.title);
+    }
+  }
+  for (const e of entries) if (e.item_id && !e.title) e.title = (tmap[e.item_id] || "").slice(0, 120);
+  const s = feeSum(entries);
+  Object.assign(res, { ok: true, currency: currency || "USD", n: entries.length, sums: s.sums, counts: s.counts, types: s.types,
+    insertion: entries.filter((e) => e.kind === "insertion").map((e) => ({ item_id: e.item_id, title: e.title, at: e.at, at_jst: jstText(e.at), usd: e.usd, type: e.type })),
+    store: entries.filter((e) => e.kind === "store").map((e) => ({ at: e.at, at_jst: jstText(e.at), desc: e.desc, usd: e.usd })),
+    at: nowIso() });
+  /* 合計だけを控える（eBay タブの「今月の出品手数料」と Actions の確かめに使う）。 */
+  try {
+    await stateSet(env, "ebay.fees." + month, JSON.stringify({ at: res.at, month, from: res.from, to: res.to, n: res.n,
+      sums: res.sums, counts: res.counts })).run();
+  } catch (e) {}
+  run.notes.push("ebay fees " + month + " -> " + entries.length + " entries insertion=" + s.counts.insertion + " $" + s.sums.insertion
+    + " store=$" + s.sums.store + " promoted=$" + s.sums.promoted + " other=$" + s.sums.other);
+  return res;
+}
+/* GET /ebay/fees?month=YYYY-MM */
+async function ebayFees(env, month) {
+  const run = newRun("ebay_fees");
+  try {
+    return await ebayFeesMonth(env, run, String(month || "") || feeMonthNow());
+  } catch (e) {
+    run.errors++;
+    return { ok: false, error: "error", detail: String((e && e.message) || e).slice(0, 200) };
+  } finally { try { await saveRun(env, run); } catch (e) {} }
+}
+/* 無料枠ごとに数える（eBay は呼ばない）。 */
+async function feeCaps(env) {
+  const res = { ok: false, cap_a: FEE_CAP_A, cap_b: FEE_CAP_B, warn_b: FEE_B_WARN };
+  const mx = await env.DB.prepare(`SELECT MAX(ebay_seen_at) AS m FROM items WHERE COALESCE(ebay_item_id,'')<>''`).first();
+  const seenMax = String((mx && mx.m) || "");
+  if (!seenMax) { res.error = "no_items"; res.detail = "出品の取り込みがまだです"; return res; }
+  const cut = new Date(Date.parse(seenMax.replace(" ", "T") + (/[Zz]|[+-]\d\d:?\d\d$/.test(seenMax) ? "" : "Z")) - FEE_SEEN_MARGIN_MS).toISOString();
+  const all = (sql, ...b) => env.DB.prepare(sql).bind(...b).all().then((q) => (q && q.results) || []);
+  const live = await all(`SELECT DISTINCT ebay_item_id AS id FROM items WHERE COALESCE(ebay_item_id,'')<>'' AND ebay_seen_at >= ?1`, cut);
+  const anyIds = new Set((await all(`SELECT DISTINCT ebay_item_id AS id FROM items WHERE COALESCE(ebay_item_id,'')<>''`)).map((r) => String(r.id)));
+  const sc = {}, ship = {}, dl = {}, path = {}, ended = new Set();
+  let scan = "";
+  if (await colOk(env, "store_cat", "cat_path")) {
+    const s0 = await env.DB.prepare(`SELECT MAX(scan) AS s FROM store_cat`).first();
+    scan = String((s0 && s0.s) || "");
+    for (const r of await all(`SELECT item_id, scan, cat, cat_path, fmt FROM store_cat`)) sc[String(r.item_id)] = r;
+  }
+  if (await colOk(env, "ship_cat", "cat")) for (const r of await all(`SELECT item_id, cat FROM ship_cat`)) ship[String(r.item_id)] = String(r.cat || "");
+  if (await colOk(env, "direct_list", "cat"))
+    for (const r of await all(`SELECT item_id, cat FROM direct_list WHERE COALESCE(item_id,'')<>'' AND COALESCE(cat,'')<>''`)) dl[String(r.item_id)] = String(r.cat || "");
+  if (await colOk(env, "ebay_cat", "path")) for (const r of await all(`SELECT code, path FROM ebay_cat`)) path[String(r.code)] = String(r.path || "");
+  if (await colOk(env, "item_end", "item_id")) for (const r of await all(`SELECT item_id FROM item_end`)) ended.add(String(r.item_id));
+  const ids = live.map((r) => String(r.id));
+  /* pj の価格の元データに入らない出品（SKU の形が違うものなど）は、いちばん新しい store look の控えから足す。 */
+  let scanOnly = 0, aucScan = 0;
+  if (scan) for (const id of Object.keys(sc)) {
+    const r = sc[id];
+    if (r.scan !== scan || anyIds.has(id) || ended.has(id)) continue;
+    if (/^Chinese$/i.test(String(r.fmt || ""))) { aucScan++; continue; }            // オークションは数えない（固定価格の枠）
+    ids.push(id); scanOnly++;
+  }
+  const n = { A: 0, B: 0, C: 0 }, by = { A: {}, B: {}, C: {} }, src = { store_cat: 0, ship_cat: 0, direct_list: 0, none: 0 };
+  let auc = aucScan;
+  for (const id of ids) {
+    const s = sc[id];
+    if (s && /^Chinese$/i.test(String(s.fmt || ""))) { auc++; continue; }            // オークションは数えない（固定価格の枠）
+    const leaf = String((s && s.cat) || ship[id] || dl[id] || "");
+    const p = String((s && s.cat_path) || path[leaf] || "");
+    src[s && (s.cat_path || s.cat) ? "store_cat" : (ship[id] ? "ship_cat" : (dl[id] ? "direct_list" : "none"))]++;
+    const g = feeGroupOf(p, leaf);
+    n[g.g]++; by[g.g][g.top] = (by[g.g][g.top] || 0) + 1;
+  }
+  Object.assign(res, { ok: true, at: nowIso(), a: n.A, b: n.B, c: n.C, n: n.A + n.B + n.C, auc: auc, by: by, src: src,
+    items: live.length, scan_only: scanOnly, scan: scan, seen_max: seenMax,
+    b_left: FEE_CAP_B - n.B, a_left: FEE_CAP_A - n.A, b_over: n.B > FEE_B_WARN });
+  const unp = Number(await stateGet(env, "ebay.unparsed")) || 0;
+  res.unparsed = unp;
+  /* 今月の出品手数料（前に読んだ合計の控え）。 */
+  const mon = feeMonthNow();
+  try { const f = JSON.parse(await stateGet(env, "ebay.fees." + mon) || "null"); if (f) res.fee = { month: mon, at: f.at, insertion: f.sums.insertion, n_insertion: f.counts.insertion, total: f.sums.total }; } catch (e) {}
+  return res;
+}
+/* GET /ebay/caps */
+async function ebayCaps(env) {
+  try { return await feeCaps(env); }
+  catch (e) { return { ok: false, error: "error", detail: String((e && e.message) || e).slice(0, 200) }; }
+}
+/* 6時間ごと：B が 900件を超えたら社内の Discord に1回だけ知らせる（800件を下回ったら印を外す）。 */
+async function jobFeeCapWatch(env, force) {
+  const run = newRun("fee_cap_watch");
+  try {
+    const c = await feeCaps(env);
+    if (!c.ok) return { skip: c.error };
+    try { await stateSet(env, FEE_CAPS_LAST, JSON.stringify({ at: c.at, a: c.a, b: c.b, c: c.c, n: c.n, auc: c.auc, scan: c.scan, src: c.src })).run(); } catch (e) {}
+    let flag = null;
+    try { flag = JSON.parse(await stateGet(env, FEE_B_FLAG) || "null"); } catch (e) { flag = null; }
+    let told = false;
+    if (c.b > FEE_B_WARN && !flag) {
+      const cTop = Object.keys(c.by.C).sort((x, y) => c.by.C[y] - c.by.C[x]).slice(0, 8).map((k) => "・" + k + " " + c.by.C[k] + "件");
+      await notifyBlocks(env, run, ["📈 eBay の無料枠：全カテゴリの枠（B）が " + c.b + "件／" + FEE_CAP_B + "件になりました（" + FEE_B_WARN + "件を超えました）。Premium の検討の目安です。",
+        "指定カテゴリ（A）" + c.a + "件／" + FEE_CAP_A + "件・分からない（C）" + c.c + "件" + (c.fee ? "・今月（" + c.fee.month + "）の出品手数料 $" + c.fee.insertion.toFixed(2) : "")],
+        c.c ? [["分からない（C）のカテゴリ"].concat(cTop)] : []);
+      await stateSet(env, FEE_B_FLAG, JSON.stringify({ at: c.at, b: c.b })).run();
+      told = true;
+    } else if (flag && c.b < FEE_B_RESET) {
+      await stateSet(env, FEE_B_FLAG, "").run();
+    }
+    run.notes.push("fee caps A=" + c.a + " B=" + c.b + " C=" + c.c + (told ? " told" : ""));
+    return { ok: true, a: c.a, b: c.b, c: c.c, told: told };
+  } catch (e) {
+    run.errors++;
+    return { error: String((e && e.message) || e).slice(0, 200) };
+  } finally { try { await saveRun(env, run); } catch (e) {} }
+}
+/* 15分ごと：Actions の「ebay_fees YYYY-MM」の印があれば、その月を1回だけ読んで合計を控え、社内の Discord に送る。 */
+async function jobFeesKick(env) {
+  const v = String(await stateGet(env, FEE_KICK) || "").trim();
+  if (!v) return { skip: "no_kick" };
+  await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(FEE_KICK).run();
+  const month = feeMonthOk(v) ? v : feeMonthNow();
+  const run = newRun("ebay_fees_kick");
+  try {
+    const f = await ebayFeesMonth(env, run, month);
+    const caps = await feeCaps(env).catch(() => ({ ok: false }));
+    const last = f.ok ? { at: f.at, month, ok: true, n: f.n, sums: f.sums, counts: f.counts,
+        types: Object.keys(f.types).map((k) => ({ type: k, kind: f.types[k].kind, n: f.types[k].n, usd: f.types[k].usd })),
+        caps: caps.ok ? { a: caps.a, b: caps.b, c: caps.c, auc: caps.auc } : null }
+      : { at: nowIso(), month, ok: false, error: f.error, detail: f.detail };
+    await stateSet(env, FEE_LAST, JSON.stringify(last)).run();
+    const head = f.ok
+      ? ["🧾 eBay の手数料（" + month + "・GetAccount・読むだけ）：明細 " + f.n + "件・合計 $" + f.sums.total.toFixed(2),
+         Object.keys(FEE_KIND_JA).map((k) => FEE_KIND_JA[k] + " $" + f.sums[k].toFixed(2) + "（" + f.counts[k] + "件）").join("／")]
+        .concat(caps.ok ? ["無料枠：指定カテゴリ（A）" + caps.a + "件／" + FEE_CAP_A + "・全カテゴリ（B）" + caps.b + "件／" + FEE_CAP_B + "・分からない（C）" + caps.c + "件"] : [])
+      : ["🧾 eBay の手数料（" + month + "）が読めませんでした：" + String(f.detail || f.error || "")];
+    const blocks = f.ok && f.insertion.length
+      ? [["出品手数料の明細（" + f.insertion.length + "件）"].concat(f.insertion.slice(0, 100).map((x) => x.at_jst + "　" + x.item_id + "　$" + x.usd.toFixed(2) + "　" + x.title))] : [];
+    if (f.ok && f.store.length) blocks.push(["ストアの月額"].concat(f.store.map((x) => x.at_jst + "　" + x.desc + "　$" + x.usd.toFixed(2))));
+    await notifyBlocks(env, run, head, blocks);
+    return { ok: f.ok };
+  } catch (e) {
+    run.errors++;
+    return { error: String((e && e.message) || e).slice(0, 200) };
+  } finally { try { await saveRun(env, run); } catch (e) {} }
 }
 /* ===== 8.121（段2の最初・カジの依頼）半額コードを API で作れるかの試し =====
    モニターごとの使い捨ての割引コード（50%引き・**最初の3回の支払いだけ**・1回だけ使える・期限つき）を
@@ -32891,6 +33185,9 @@ export default {
        v374 では口の側に「管理者だけ」と書きながら、ここで止めていなかった（8.125 で直した）。 */
     if (role !== "admin" && url.pathname.indexOf("/ship/") === 0)
       return forbidStaff("発送待ちは管理者用のキーが必要です", [], origin);
+    /* 8.241 eBay の手数料と無料枠も**管理者だけ**（ストアの費用が出るため）。 */
+    if (role !== "admin" && (url.pathname === "/ebay/fees" || url.pathname === "/ebay/caps"))
+      return forbidStaff("eBay の手数料と無料枠は管理者用のキーが必要です", [], origin);
     /* 8.127 手で直した出品（自動で触らない）の登録も**管理者だけ**（自動の動きを変えるため）。 */
     if (role !== "admin" && (url.pathname === "/hold" || url.pathname.indexOf("/hold/") === 0))
       return forbidStaff("自動で触らない出品の登録は管理者用のキーが必要です", [], origin);
@@ -33291,6 +33588,11 @@ export default {
         const b = await request.json().catch(() => ({}));
         return json(await shipSet(env, url.pathname.slice(6), b), 200, origin);
       }
+      /* 8.241 eBay の出品手数料（GetAccount・読むだけ）と、無料枠ごとの出品数（eBay は呼ばない）。 */
+      if (request.method === "GET" && url.pathname === "/ebay/fees")
+        return json(await ebayFees(env, url.searchParams.get("month") || ""), 200, origin);
+      if (request.method === "GET" && url.pathname === "/ebay/caps")
+        return json(await ebayCaps(env), 200, origin);
       /* 8.239 追跡番号を eBay に入れる（確かめる・送る・控え）。 */
       if (request.method === "POST" && url.pathname === "/ship/track/check")
         return json(await shipTrackCheck(env, await request.json().catch(() => ({}))), 200, origin);
@@ -33895,6 +34197,8 @@ export default {
         try { await mwAmzPlanTick(env, false); } catch (e) { /* 止めない */ }
         /* 8.214 Actions の「store look／store fix N」を少しずつ進める（写真の入れ替えのあとに順番に・同じ出品に同時に書かない）。 */
         try { await jobStoreKickTick(env); } catch (e) { /* 止めない */ }
+        /* 8.241 Actions の「ebay_fees YYYY-MM」の印があれば、その月の手数料を1回だけ読む（読むだけ）。 */
+        try { await jobFeesKick(env); } catch (e) { /* 止めない */ }
         /* 8.212 出してから3日以内の新しい出品の写真の紐づけ（ExternalPictureURL）を見て、残っていれば eBay 保管に入れ替える。 */
         try { await jobPicsNew(env); } catch (e) { /* 止めない */ }
         /* 8.176 Actions の「手動追加」の印があれば（判定を見るより先に足す）。 */
@@ -33953,6 +34257,8 @@ export default {
     // 毎時。UTC 18時台（JST 3時台）の回で日次処理も回す。
     ctx.waitUntil((async () => {
       await jobHourly(env);
+      /* 8.241 6時間ごとに無料枠を数え、全カテゴリの枠（B）が 900件を超えたら社内の Discord に1回だけ（eBay は呼ばない）。 */
+      if (new Date().getUTCHours() % 6 === 1) { try { await jobFeeCapWatch(env, false); } catch (e) { /* 止めない */ } }
       /* 8.152（カジの依頼）採寸が足りない行を、毎時 MW_DIM_AUTO 件ずつ Amazon（SP-API の Catalog の寸法・重さ）に聞き直す。
          前は ⚙ から押したときだけだった。聞いた行は dim_at を進めるので、同じ行ばかり聞かない。 */
       try { await jobMwDim(env, { go: true, limit: MW_DIM_AUTO }); } catch (e) { /* 止めない */ }
@@ -34072,7 +34378,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { shipTrackOid, shipTrackNorm, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

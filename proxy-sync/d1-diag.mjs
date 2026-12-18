@@ -1397,6 +1397,39 @@ export function catFindText(v) {
   }
   return out;
 }
+/* 8.241 eBay の手数料（GetAccount）を読む印と、読んだ合計の控え。控えに ItemID・英題は入っていない（合計と件数だけ）。 */
+export const Q_EBAY_FEES = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('ebay.fees.kick','ebay.fees.last','ebay.caps.last')";
+export function feesMonthOf(v) { const m = String(v || "").trim(); return /^20\d{2}-(0[1-9]|1[0-2])$/.test(m) ? m : ""; }
+export function feesKickSql(month, now) {
+  const m = feesMonthOf(month), t = String(now).replace(/[^0-9TZ:.\-]/g, "");
+  if (!m) return "";
+  return "INSERT INTO sync_state (k,v,updated_at) VALUES ('ebay.fees.kick','" + m + "','" + t + "') "
+    + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
+}
+/* 控えを行にする（金額と件数・種類の名前だけ。ItemID・英題は出さない）。 */
+export function feesText(rows) {
+  const out = [], by = {};
+  for (const r of rows || []) by[r.k] = r;
+  const js = (v) => { try { return JSON.parse(String(v || "")); } catch (e) { return null; } };
+  const money = (v) => "$" + (Number(v) || 0).toFixed(2);
+  if (by["ebay.fees.kick"]) out.push("（前に頼んだ " + clean(by["ebay.fees.kick"].v, 7) + " を、まだ読んでいません：" + clean(by["ebay.fees.kick"].updated_at, 30) + "）");
+  const f = by["ebay.fees.last"] ? js(by["ebay.fees.last"].v) : null;
+  if (!f) out.push("（まだ読んでいません）");
+  else if (!f.ok) out.push(clean(f.month, 7) + " は読めませんでした：" + clean(f.error, 30) + " " + clean(f.detail, 300) + "（" + clean(f.at, 30) + "）");
+  else {
+    const s = f.sums || {}, c = f.counts || {};
+    out.push(clean(f.month, 7) + "（" + clean(f.at, 30) + " に読んだ）明細 " + (Number(f.n) || 0) + "件・合計 " + money(s.total));
+    out.push("  出品手数料 " + money(s.insertion) + "（" + (Number(c.insertion) || 0) + "件）");
+    out.push("  ストアの月額 " + money(s.store) + "（" + (Number(c.store) || 0) + "件）");
+    out.push("  プロモーテッドリスティング " + money(s.promoted) + "（" + (Number(c.promoted) || 0) + "件）");
+    out.push("  そのほか " + money(s.other) + "（" + (Number(c.other) || 0) + "件）");
+    for (const t of (f.types || []).slice(0, 30)) out.push("    " + clean(t.type, 60) + "（" + clean(t.kind, 12) + "）" + (Number(t.n) || 0) + "件 " + money(t.usd));
+    if (f.caps) out.push("  無料枠：指定カテゴリ（A）" + (Number(f.caps.a) || 0) + "件／10000・全カテゴリ（B）" + (Number(f.caps.b) || 0) + "件／1000・分からない（C）" + (Number(f.caps.c) || 0) + "件");
+  }
+  const k = by["ebay.caps.last"] ? js(by["ebay.caps.last"].v) : null;
+  if (k) out.push("6時間ごとの数え（" + clean(k.at, 30) + "）：A " + (Number(k.a) || 0) + "件・B " + (Number(k.b) || 0) + "件・C " + (Number(k.c) || 0) + "件・オークション " + (Number(k.auc) || 0) + "件");
+  return out;
+}
 export const Q_ITEM_LOOK = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('item.look.kick','item.look.last')";
 const ACT_JA = { "": "何もしない", zero: "数量0", up: "値上げ", relist: "数量1に戻す", restock: "売値を直して数量1に戻す",
                  hold: "手で直した出品なので触らない" };
@@ -1547,6 +1580,21 @@ async function main() {
         console.log(r.status === 0 ? "\n出品の様子を見る印を置きました。pj-sync の15分ごとの回が拾います（次に item_check を流すと出ます）。"
           : ("\n印を置けませんでした（終了コード " + r.status + "）"));
       }
+    }
+  }
+  if (args.includes("--ebay-fees")) {
+    /* 8.241 eBay の手数料（GetAccount・読むだけ）。前に読んだ合計を出し、dry_run でなければ「読む印」を置く。 */
+    console.log("\n=== 8.241 eBay の手数料と無料枠（読むだけ・合計と件数だけ）===");
+    const l = q(Q_EBAY_FEES);
+    if (!l.ok) console.log("読めませんでした：" + clean(l.err, 200));
+    else for (const line of feesText(l.rows)) console.log(line);
+    const m = feesMonthOf(process.env.EBAY_FEES || at("--ebay-fees"));
+    if (!m) console.log("月（YYYY-MM）がありません");
+    else if (process.env.EBAY_FEES_KICK === "true") {
+      const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+        local ? "--local" : "--remote", "--command", feesKickSql(m, new Date().toISOString())], { encoding: "utf8", windowsHide: true });
+      console.log(r.status === 0 ? ("\n" + m + " の手数料を読む印を置きました。pj-sync の15分ごとの回が1回だけ読みます（次に ebay_fees を流すと出ます）。")
+        : ("\n印を置けませんでした（終了コード " + r.status + "）"));
     }
   }
   if (args.includes("--cat-find")) {

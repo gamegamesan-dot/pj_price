@@ -435,6 +435,16 @@ body.staff #syncOnHandFix{display:none !important}
     <button id="ebTopStock" aria-pressed="true">有在庫</button>
     <button id="ebTopMw" aria-pressed="false">無在庫（MW）</button>
   </div>
+  <!-- 8.241（カジの依頼）eBay の無料枠と今月の出品手数料（管理者だけ・eBay のサイトを開かずに）。 -->
+  <div class="admcfg" id="ebFeeBar" style="display:none;margin:6px 0;padding:6px 8px;border:1px solid #ddd;border-radius:8px;font-size:13px;line-height:1.6">
+    <div id="ebFeeLine">無料枠：まだ数えていません</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
+      <button class="btn" style="padding:2px 8px" id="ebFeeCapsBtn" onclick="ebFeeCapsGo();return false">無料枠を数え直す</button>
+      <button class="btn" style="padding:2px 8px" id="ebFeeMonBtn" onclick="ebFeeMonthGo();return false">今月の手数料を eBay から読む</button>
+    </div>
+    <div class="note2" id="ebFeeNote"></div>
+    <div id="ebFeeDetail"></div>
+  </div>
   <!-- 有在庫の中の切り替え：スマホで出品（8.187 出品CSVタブから移した）｜値付け｜出品文。 -->
   <div class="tabs" id="ebSubBar" style="display:none">
     <button id="ebSubDirect" class="admcfg" aria-pressed="false">スマホで出品</button>
@@ -6678,6 +6688,9 @@ function switchTab(t){
   $('tabF').setAttribute('aria-pressed',bu);        // 仕入れ（6.150）
   /* 8.187 eBay タブ：上に「有在庫｜無在庫」、有在庫の中に「スマホで出品｜値付け｜出品文」。 */
   $('ebTopBar').style.display=eb?'flex':'none';
+  /* 8.241 eBay の無料枠と今月の出品手数料（管理者だけ・開いたとき10分に1回まで読む）。 */
+  $('ebFeeBar').style.display=eb?'block':'none';
+  if(eb){ try{ ebFeeAuto(); }catch(e){} }
   $('ebTopStock').setAttribute('aria-pressed',ebS);
   $('ebTopMw').setAttribute('aria-pressed',t==='W');
   $('ebSubBar').style.display=ebS?'flex':'none';
@@ -25839,6 +25852,88 @@ function mwAmzRender(){
    そこから Shopify の商品CSV を書き出す。
    CSV の列と作り方は shared/shopcsv.js の1か所だけに置いてある。 */
 /* pj-sync から GET して Promise で返す（mwPost と対にする）。 */
+/* ===== 8.241（カジの依頼・12/18）eBay の無料枠と今月の出品手数料 =====
+   eBay タブの上（有在庫｜無在庫の下）に1行：「A 指定カテゴリ ○件／10,000　B 全カテゴリ ○件／1,000　C 分からない ○件　今月の出品手数料 $○」。
+   ・無料枠は GET /ebay/caps（pj-sync の控えだけで数える・eBay は呼ばない）。eBay タブを開いたとき10分に1回まで自動で読む
+   ・今月の出品手数料は、前に読んだ合計の控え（/ebay/caps が一緒に返す）。［今月の手数料を eBay から読む］で GET /ebay/fees（GetAccount・読むだけ）
+   ・管理者だけ（作業者の端末には出さない・pj-sync も 403） */
+var EB_FEE={ at:0, caps:null, fees:null, busy:false };
+function ebFeeN(v){ return (+v||0).toLocaleString('en-US'); }
+function ebFeeMonth(){
+  var d=new Date(Date.now()-8*3600000);
+  return d.getUTCFullYear()+'-'+('0'+(d.getUTCMonth()+1)).slice(-2);
+}
+function ebFeeSay(t,bad){
+  var el=$('ebFeeNote'); if(!el)return;
+  el.innerHTML=(bad?'<b style="color:var(--bad)">':'')+(t||'')+(bad?'</b>':'');
+}
+function ebFeeLineHtml(c,f){
+  if(!c)return '無料枠：まだ数えていません';
+  var bBad=(+c.b||0)>(+c.warn_b||900);
+  var fee=f&&f.ok?('$'+(+f.sums.insertion||0).toFixed(2)+'（'+ebFeeN(f.counts.insertion)+'件）')
+    :(c.fee?('$'+(+c.fee.insertion||0).toFixed(2)+'（'+ebFeeN(c.fee.n_insertion)+'件・'+esc(String(c.fee.month||''))+'）'):'まだ読んでいません');
+  return '<b>A</b> 指定カテゴリ <b>'+ebFeeN(c.a)+'</b>件／'+ebFeeN(c.cap_a||10000)
+    +'　<b>B</b> 全カテゴリ <b'+(bBad?' style="color:var(--bad)"':'')+'>'+ebFeeN(c.b)+'</b>件／'+ebFeeN(c.cap_b||1000)
+    +'　<span style="color:#777">C 分からない '+ebFeeN(c.c)+'件</span>'
+    +'　今月の出品手数料 <b>'+fee+'</b>'
+    +(bBad?'<div style="color:var(--bad);font-weight:700">全カテゴリの枠（B）が '+ebFeeN(c.warn_b||900)+'件を超えています（Premium の検討の目安）</div>':'');
+}
+function ebFeeShow(){
+  var el=$('ebFeeLine'); if(el)el.innerHTML=ebFeeLineHtml(EB_FEE.caps,EB_FEE.fees);
+}
+function ebFeeCapsDetail(c){
+  if(!c)return '';
+  var top=function(o){ return Object.keys(o||{}).sort(function(x,y){ return o[y]-o[x]; }).slice(0,8)
+    .map(function(k){ return esc(k)+' '+ebFeeN(o[k]); }).join('・'); };
+  return '<div class="note2" style="margin:2px 0">A：'+(top(c.by&&c.by.A)||'—')+'</div>'
+    +'<div class="note2" style="margin:2px 0">B：'+(top(c.by&&c.by.B)||'—')+'</div>'
+    +(c.c?'<div class="note2" style="margin:2px 0">C（分からない）：'+top(c.by&&c.by.C)+'</div>':'')
+    +'<div class="note2" style="margin:2px 0;color:#777">固定価格の出品（数量0も）'+ebFeeN(c.n)+'件・オークション '+ebFeeN(c.auc)+'件は数えない。'
+    +'カテゴリは store look（'+esc(String(c.scan||'まだ').slice(0,10))+'）'+ebFeeN((c.src||{}).store_cat)+'件・発送の控え '+ebFeeN((c.src||{}).ship_cat)
+    +'件・API 出品の控え '+ebFeeN((c.src||{}).direct_list)+'件・分からない '+ebFeeN((c.src||{}).none)+'件</div>';
+}
+function ebFeeCapsGo(quiet){
+  if(isStaff())return Promise.resolve(null);
+  if(!syncUrl()||!syncApiKey()){ if(!quiet)ebFeeSay('pj-sync のURLとキーを⚙設定に入れてください。',1); return Promise.resolve(null); }
+  if(!quiet)ebFeeSay('数えています…');
+  return mwGet('/ebay/caps').then(function(d){
+    EB_FEE.at=Date.now();
+    if(!d||!d.ok){ ebFeeSay('⚠ 数えられませんでした：'+esc(String((d||{}).detail||(d||{}).error||'')),1); return d; }
+    EB_FEE.caps=d; ebFeeShow();
+    if(!quiet){ ebFeeSay(''); if($('ebFeeDetail'))$('ebFeeDetail').innerHTML=ebFeeCapsDetail(d); }
+    return d;
+  })['catch'](function(e){ EB_FEE.at=Date.now(); if(!quiet)ebFeeSay('⚠ '+esc(e.message),1); return null; });
+}
+function ebFeeMonthGo(month){
+  if(isStaff())return Promise.resolve(null);
+  if(EB_FEE.busy)return Promise.resolve(null);
+  if(!syncUrl()||!syncApiKey()){ ebFeeSay('pj-sync のURLとキーを⚙設定に入れてください。',1); return Promise.resolve(null); }
+  var m=month||ebFeeMonth();
+  EB_FEE.busy=true; if($('ebFeeMonBtn'))$('ebFeeMonBtn').disabled=true;
+  ebFeeSay('eBay から '+esc(m)+' の手数料を読んでいます…');
+  return mwGet('/ebay/fees?month='+encodeURIComponent(m)).then(function(d){
+    EB_FEE.busy=false; if($('ebFeeMonBtn'))$('ebFeeMonBtn').disabled=false;
+    if(!d||!d.ok){ ebFeeSay('⚠ 読めませんでした：'+esc(String((d||{}).detail||(d||{}).error||'')),1); return d; }
+    EB_FEE.fees=d; ebFeeShow();
+    var s=d.sums||{}, c=d.counts||{};
+    var h='<div class="note2" style="margin:4px 0"><b>'+esc(d.month)+'</b>（太平洋時間の月）明細 '+ebFeeN(d.n)+'件・合計 <b>$'+(+s.total||0).toFixed(2)+'</b><br>'
+      +'出品手数料 $'+(+s.insertion||0).toFixed(2)+'（'+ebFeeN(c.insertion)+'件）・ストアの月額 $'+(+s.store||0).toFixed(2)
+      +'・プロモーテッドリスティング $'+(+s.promoted||0).toFixed(2)+'・そのほか $'+(+s.other||0).toFixed(2)+'</div>';
+    h+=(d.insertion||[]).slice(0,200).map(function(x){
+      return '<div class="note2" style="margin:1px 0">'+esc(String(x.at_jst||''))+'　'+esc(String(x.item_id||''))+'　$'+(+x.usd||0).toFixed(2)+'　'+esc(String(x.title||''))+'</div>';
+    }).join('');
+    if($('ebFeeDetail'))$('ebFeeDetail').innerHTML=h+ebFeeCapsDetail(EB_FEE.caps);
+    ebFeeSay('');
+    return d;
+  })['catch'](function(e){ EB_FEE.busy=false; if($('ebFeeMonBtn'))$('ebFeeMonBtn').disabled=false; ebFeeSay('⚠ '+esc(e.message),1); return null; });
+}
+/* eBay タブを開いたとき（10分に1回まで・管理者だけ）。 */
+function ebFeeAuto(){
+  if(isStaff()||!syncUrl()||!syncApiKey())return;
+  if(Date.now()-EB_FEE.at<600000)return;
+  EB_FEE.at=Date.now();
+  ebFeeCapsGo(true);
+}
 function mwGet(path){
   csvSecretFill();
   return fetch(syncUrl()+path,{ headers:{'X-PJ-Key':syncApiKey()} })
@@ -41381,7 +41476,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v482';   // sw.js の const V と必ず同じ値にする
+var APP_V='v483';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

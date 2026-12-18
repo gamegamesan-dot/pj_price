@@ -13019,3 +13019,22 @@ MW の同じ JAN に掛率違いの行（在庫0の安い行と、在庫のあ�
 - 直し：`ADV_AMZCHK` の欄は変えたら `cfgSaveNote()`（端末に保存＋pj-sync に送る）。`mwApiMax`・`mwApiGap` を `ADV_AMZCOND` に足した（ほかの⚙と同じく 0.8秒後に変えた項目だけを `POST /settings`）。作業者のキーでは今までどおり送らない。
 - テスト：tests/advamzchk.js（8・新。直す前の画面では6件が落ちることも確かめた）。
 - 画面の版 v482（8.239 と一緒）。pj-sync は 8.239 の口を足した（配信の動きは変えていない）。
+
+## 8.241 eBay の出品手数料と無料枠の残り（12/18・カジの依頼）
+
+目的：eBay ストア（いまは Basic・月払い）を Premium に上げる時期を数字で決める。eBay のサイトは開かない。Basic の無料枠（固定価格・月ごと）は2つ：全カテゴリ 1,000件（超えると1件 $0.25）／指定カテゴリ 10,000件。期限なし（GTC）の出品は毎月の自動更新でも枠を使い、数量0の出品も数える。
+
+- **出品手数料を読む（読むだけ）**：Trading の **GetAccount** を読み取りの許可（`EBAY_READ_CALLS`）に足した。書き込みは足していない。
+  - `GET /ebay/fees?month=YYYY-MM`（管理者だけ）：`AccountHistorySelection=BetweenSpecifiedDates`・2000件ずつ（続きがあれば次のページも）。月は eBay の請求と同じ**太平洋時間の1日0時**から（12月は 2026-12-01T08:00Z 〜 2027-01-01T08:00Z）。今月は「いま」まで。
+  - 明細を種類ごとに合計：**出品手数料**（Insertion…）・**ストアの月額**（SubscriptioneBayStores・Store … Subscription Fee）・**プロモーテッドリスティング**（FeeAd・Promoted…）・**そのほか**。払い戻し（Credit…）は差し引く。出品手数料は ItemID・英題（明細に無ければ pj の控えの英題）・日時・金額の一覧も返す。種類の名前ごとの件数と合計（`types`）も返す。
+  - 明細が1件も無いとき（マネージドペイメントの売り手は GetAccount に手数料が出ないことがある）は `error:'no_entries'` と理由を返して止まる。**Finances API（getTransactions）は使わない**（sell.finances の同意が要るので、使う前に相談する）。
+  - 合計だけを `sync_state` の `ebay.fees.<YYYY-MM>` に控える（ItemID・英題は入れない）。
+- **無料枠ごとの出品数（eBay は呼ばない）**：`GET /ebay/caps`（管理者だけ）。
+  - 数える出品：最後の取り込み（GetMyeBaySelling）で見えた固定価格の出品（**数量0も**・最後の取り込みから6時間より前にしか見えていないものは終わったとみなす）＋ pj の価格の元データに入らない出品（SKU の形が違うものなど）をいちばん新しい store look の控えから。オークション・終わった出品（item_end）は数えない。
+  - カテゴリは控えだけで決める：store look（GetSellerList）の `store_cat.cat_path` → カテゴリ番号を `ebay_cat` の道筋で → 発送の控え `ship_cat` → API 出品の下書き `direct_list`。
+  - 振り分け：**A（指定カテゴリ）** Video Games & Consoles > Video Games・Collectibles／**B（全カテゴリ）** Toys & Hobbies（フィギュア 261055・261068 など）・Video Games & Consoles の Video Games 以外（本体・周辺機器など）／**C（分からない）** それ以外の一番上のカテゴリ（名前ごとに数える）とカテゴリが分からないもの。道筋が無いときは番号で（139973 → A、261055・261068・262324・139971・周辺機器の番号 → B）。
+  - 返り：`{ a, b, c, n, auc, cap_a:10000, cap_b:1000, warn_b:900, by:{A,B,C}（カテゴリごとの件数）, src（カテゴリをどこから取ったか）, scan, fee（今月の出品手数料の控え） }`。
+- **B が 900件を超えたら**：6時間ごとの回（UTC 1・7・13・19時台）で数え、社内の Discord に1回だけ知らせる（Premium の検討の目安）。印は `ebay.fee.b900`。800件を下回ったら印を外す（また超えたら知らせる）。数えた結果は `ebay.caps.last`。
+- **画面（eBay タブ・有在庫｜無在庫の下・管理者だけ）**：「A 指定カテゴリ ○件／10,000　B 全カテゴリ ○件／1,000　C 分からない ○件　今月の出品手数料 $○」。開いたときに `/ebay/caps` を読む（10分に1回まで）。［無料枠を数え直す］でカテゴリごとの内訳、［今月の手数料を eBay から読む］で `/ebay/fees`（種類ごとの合計と出品手数料の一覧）。B が 900件を超えたら赤で出す。作業者の端末には出さない・読みに行かない。
+- **Actions**：`ebay_fees`（YYYY-MM）。前に読んだ合計（種類ごとの金額と件数・種類の名前）と6時間ごとの数えを出し、dry_run でなければ「読む印」（`ebay.fees.kick`）を置く。15分ごとの回が1回だけ読み、合計を `ebay.fees.last` に控え、社内の Discord に合計と出品手数料の明細（ItemID・英題つき）を送る。Actions のログには ItemID・英題を出さない。ワークフローの入力はこれで 25個（GitHub の上限）。
+- テスト：tests/ebayfee.mjs（73・新）・tests/ebayfeeui.js（17・新）。画面の版 v483。
