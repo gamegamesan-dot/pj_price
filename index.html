@@ -25870,8 +25870,9 @@ function ebFeeSay(t,bad){
 function ebFeeLineHtml(c,f){
   if(!c)return '無料枠：まだ数えていません';
   var bBad=(+c.b||0)>(+c.warn_b||900);
-  var fee=f&&f.ok?('$'+(+f.sums.insertion||0).toFixed(2)+'（'+ebFeeN(f.counts.insertion)+'件）')
-    :(c.fee?('$'+(+c.fee.insertion||0).toFixed(2)+'（'+ebFeeN(c.fee.n_insertion)+'件・'+esc(String(c.fee.month||''))+'）'):'まだ読んでいません');
+  /* 8.241 の続き：出品手数料の明細は無料枠で出した分も $0 で返るので、お金がかかった件数と無料の件数を分けて出す。 */
+  var fee=f&&f.ok?('$'+(+f.sums.insertion||0).toFixed(2)+'（'+ebFeeN(f.counts.insertion)+'件・無料枠で出した '+ebFeeN(f.counts.insertion_free)+'件）')
+    :(c.fee?('$'+(+c.fee.insertion||0).toFixed(2)+'（'+ebFeeN(c.fee.n_insertion)+'件・無料枠で出した '+ebFeeN(c.fee.n_free)+'件・'+esc(String(c.fee.month||''))+'）'):'まだ読んでいません');
   return '<b>A</b> 指定カテゴリ <b>'+ebFeeN(c.a)+'</b>件／'+ebFeeN(c.cap_a||10000)
     +'　<b>B</b> 全カテゴリ <b'+(bBad?' style="color:var(--bad)"':'')+'>'+ebFeeN(c.b)+'</b>件／'+ebFeeN(c.cap_b||1000)
     +'　<span style="color:#777">C 分からない '+ebFeeN(c.c)+'件</span>'
@@ -25917,7 +25918,7 @@ function ebFeeMonthGo(month){
     EB_FEE.fees=d; ebFeeShow();
     var s=d.sums||{}, c=d.counts||{};
     var h='<div class="note2" style="margin:4px 0"><b>'+esc(d.month)+'</b>（太平洋時間の月）明細 '+ebFeeN(d.n)+'件・合計 <b>$'+(+s.total||0).toFixed(2)+'</b><br>'
-      +'出品手数料 $'+(+s.insertion||0).toFixed(2)+'（'+ebFeeN(c.insertion)+'件）・ストアの月額 $'+(+s.store||0).toFixed(2)
+      +'出品手数料 $'+(+s.insertion||0).toFixed(2)+'（'+ebFeeN(c.insertion)+'件・無料枠で出した '+ebFeeN(c.insertion_free)+'件）・ストアの月額 $'+(+s.store||0).toFixed(2)
       +'・プロモーテッドリスティング $'+(+s.promoted||0).toFixed(2)+'・そのほか $'+(+s.other||0).toFixed(2)+'</div>';
     h+=(d.insertion||[]).slice(0,200).map(function(x){
       return '<div class="note2" style="margin:1px 0">'+esc(String(x.at_jst||''))+'　'+esc(String(x.item_id||''))+'　$'+(+x.usd||0).toFixed(2)+'　'+esc(String(x.title||''))+'</div>';
@@ -41476,7 +41477,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v483';   // sw.js の const V と必ず同じ値にする
+var APP_V='v484';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

@@ -16228,10 +16228,12 @@ function feeMonthNow(nowMs) {
   return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0");
 }
 /* 明細の種類：出品手数料・ストアの月額・プロモーテッドリスティング・そのほか。 */
-function feeKindOf(type, desc) {
-  const t = String(type || ""), d = String(desc || "");
+/* 8.241 の続き（本番の12月）：ストアの月額は AccountDetailsEntryType が Unknown で返った（COMPATIBILITY-LEVEL 1193 の一覧に無い新しい種類）。
+   説明（Description）と Memo に Store・Subscription の語があればストアの月額にする。 */
+function feeKindOf(type, desc, memo) {
+  const t = String(type || ""), d = String(desc || "") + " " + String(memo || "");
   if (/insertion/i.test(t) || /insertion fee/i.test(d)) return "insertion";
-  if (/SubscriptioneBayStores|StoresSubscription/i.test(t) || /store.*subscription/i.test(d)) return "store";
+  if (/SubscriptioneBayStores|StoresSubscription/i.test(t) || (/store/i.test(d) && /subscri/i.test(d))) return "store";
   if (/^(Fee|Credit)Ad$|Promoted/i.test(t) || /promoted/i.test(d)) return "promoted";
   return "other";
 }
@@ -16254,9 +16256,10 @@ function feeParse(xml, status) {
     let usd = Number(xmlTag(e, "GrossDetailAmount") || xmlTag(e, "NetDetailAmount") || 0) || 0;
     /* 払い戻し（Credit…）が正の額で返ってきたら、差し引く向きにする。 */
     if (usd > 0 && /^Credit|Credit$|Refund/i.test(type)) usd = -usd;
-    out.entries.push({ type: type.slice(0, 60), desc: desc.slice(0, 120), at: xmlTag(e, "Date").trim(), usd: feeCents(usd),
+    const memo = storeUnesc(xmlTag(e, "Memo")).trim();
+    out.entries.push({ type: type.slice(0, 60), desc: desc.slice(0, 120), memo: memo.slice(0, 120), at: xmlTag(e, "Date").trim(), usd: feeCents(usd),
       item_id: xmlTag(e, "ItemID").replace(/\D/g, ""), title: storeUnesc(xmlTag(e, "Title")).slice(0, 120),
-      kind: feeKindOf(type, desc) });
+      kind: feeKindOf(type, desc, memo) });
   }
   out.ok = /^(Success|Warning)$/i.test(out.ack) && !out.errors.length;
   return out;
@@ -16272,13 +16275,17 @@ function feeReqXml(from, to, page) {
 }
 /* 明細を種類ごとに合計する。 */
 function feeSum(entries) {
-  const sums = { insertion: 0, store: 0, promoted: 0, other: 0, total: 0 }, counts = { insertion: 0, store: 0, promoted: 0, other: 0 };
+  /* 8.241 の続き：出品手数料の明細は、無料枠で出した分も $0 で1件ずつ返る（12月は 1,398件・お金がかかったのは2件）。
+     counts.insertion はお金がかかった件数、counts.insertion_free は $0 の件数（今月の無料枠の使い具合の目安）。 */
+  const sums = { insertion: 0, store: 0, promoted: 0, other: 0, total: 0 }, counts = { insertion: 0, insertion_free: 0, store: 0, promoted: 0, other: 0 };
   const types = {};
   for (const e of entries || []) {
-    sums[e.kind] = feeCents(sums[e.kind] + e.usd); counts[e.kind]++;
+    sums[e.kind] = feeCents(sums[e.kind] + e.usd);
+    if (e.kind === "insertion" && !e.usd) counts.insertion_free++; else counts[e.kind]++;
     sums.total = feeCents(sums.total + e.usd);
     const k = e.type || e.desc || "?";
-    types[k] = types[k] || { kind: e.kind, n: 0, usd: 0, desc: e.desc };
+    /* 説明と Memo（ItemID の無い明細だけ）も残す：種類が Unknown のときに何の費用か見分けるため。 */
+    types[k] = types[k] || { kind: e.kind, n: 0, usd: 0, desc: e.desc, memo: e.item_id ? "" : (e.memo || "") };
     types[k].n++; types[k].usd = feeCents(types[k].usd + e.usd);
   }
   return { sums, counts, types };
@@ -16332,7 +16339,7 @@ async function ebayFeesMonth(env, run, month) {
   for (const e of entries) if (e.item_id && !e.title) e.title = (tmap[e.item_id] || "").slice(0, 120);
   const s = feeSum(entries);
   Object.assign(res, { ok: true, currency: currency || "USD", n: entries.length, sums: s.sums, counts: s.counts, types: s.types,
-    insertion: entries.filter((e) => e.kind === "insertion").map((e) => ({ item_id: e.item_id, title: e.title, at: e.at, at_jst: jstText(e.at), usd: e.usd, type: e.type })),
+    insertion: entries.filter((e) => e.kind === "insertion" && e.usd).map((e) => ({ item_id: e.item_id, title: e.title, at: e.at, at_jst: jstText(e.at), usd: e.usd, type: e.type })),
     store: entries.filter((e) => e.kind === "store").map((e) => ({ at: e.at, at_jst: jstText(e.at), desc: e.desc, usd: e.usd })),
     at: nowIso() });
   /* 合計だけを控える（eBay タブの「今月の出品手数料」と Actions の確かめに使う）。 */
@@ -16340,7 +16347,7 @@ async function ebayFeesMonth(env, run, month) {
     await stateSet(env, "ebay.fees." + month, JSON.stringify({ at: res.at, month, from: res.from, to: res.to, n: res.n,
       sums: res.sums, counts: res.counts })).run();
   } catch (e) {}
-  run.notes.push("ebay fees " + month + " -> " + entries.length + " entries insertion=" + s.counts.insertion + " $" + s.sums.insertion
+  run.notes.push("ebay fees " + month + " -> " + entries.length + " entries insertion=" + s.counts.insertion + " free=" + s.counts.insertion_free + " $" + s.sums.insertion
     + " store=$" + s.sums.store + " promoted=$" + s.sums.promoted + " other=$" + s.sums.other);
   return res;
 }
@@ -16403,7 +16410,7 @@ async function feeCaps(env) {
   res.unparsed = unp;
   /* 今月の出品手数料（前に読んだ合計の控え）。 */
   const mon = feeMonthNow();
-  try { const f = JSON.parse(await stateGet(env, "ebay.fees." + mon) || "null"); if (f) res.fee = { month: mon, at: f.at, insertion: f.sums.insertion, n_insertion: f.counts.insertion, total: f.sums.total }; } catch (e) {}
+  try { const f = JSON.parse(await stateGet(env, "ebay.fees." + mon) || "null"); if (f) res.fee = { month: mon, at: f.at, insertion: f.sums.insertion, n_insertion: f.counts.insertion, n_free: Number(f.counts.insertion_free) || 0, total: f.sums.total }; } catch (e) {}
   return res;
 }
 /* GET /ebay/caps */
@@ -16449,13 +16456,15 @@ async function jobFeesKick(env) {
     const f = await ebayFeesMonth(env, run, month);
     const caps = await feeCaps(env).catch(() => ({ ok: false }));
     const last = f.ok ? { at: f.at, month, ok: true, n: f.n, sums: f.sums, counts: f.counts,
-        types: Object.keys(f.types).map((k) => ({ type: k, kind: f.types[k].kind, n: f.types[k].n, usd: f.types[k].usd })),
+        types: Object.keys(f.types).map((k) => ({ type: k, kind: f.types[k].kind, n: f.types[k].n, usd: f.types[k].usd,
+          desc: String(f.types[k].desc || "").slice(0, 60), memo: String(f.types[k].memo || "").slice(0, 60) })),
         caps: caps.ok ? { a: caps.a, b: caps.b, c: caps.c, auc: caps.auc } : null }
       : { at: nowIso(), month, ok: false, error: f.error, detail: f.detail };
     await stateSet(env, FEE_LAST, JSON.stringify(last)).run();
     const head = f.ok
       ? ["🧾 eBay の手数料（" + month + "・GetAccount・読むだけ）：明細 " + f.n + "件・合計 $" + f.sums.total.toFixed(2),
-         Object.keys(FEE_KIND_JA).map((k) => FEE_KIND_JA[k] + " $" + f.sums[k].toFixed(2) + "（" + f.counts[k] + "件）").join("／")]
+         Object.keys(FEE_KIND_JA).map((k) => FEE_KIND_JA[k] + " $" + f.sums[k].toFixed(2) + "（" + f.counts[k] + "件）").join("／"),
+         "無料枠で出した（出品手数料 $0）" + f.counts.insertion_free + "件"]
         .concat(caps.ok ? ["無料枠：指定カテゴリ（A）" + caps.a + "件／" + FEE_CAP_A + "・全カテゴリ（B）" + caps.b + "件／" + FEE_CAP_B + "・分からない（C）" + caps.c + "件"] : [])
       : ["🧾 eBay の手数料（" + month + "）が読めませんでした：" + String(f.detail || f.error || "")];
     const blocks = f.ok && f.insertion.length

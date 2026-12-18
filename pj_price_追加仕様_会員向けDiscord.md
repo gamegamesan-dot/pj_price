@@ -13037,4 +13037,8 @@ MW の同じ JAN に掛率違いの行（在庫0の安い行と、在庫のあ�
 - **B が 900件を超えたら**：6時間ごとの回（UTC 1・7・13・19時台）で数え、社内の Discord に1回だけ知らせる（Premium の検討の目安）。印は `ebay.fee.b900`。800件を下回ったら印を外す（また超えたら知らせる）。数えた結果は `ebay.caps.last`。
 - **画面（eBay タブ・有在庫｜無在庫の下・管理者だけ）**：「A 指定カテゴリ ○件／10,000　B 全カテゴリ ○件／1,000　C 分からない ○件　今月の出品手数料 $○」。開いたときに `/ebay/caps` を読む（10分に1回まで）。［無料枠を数え直す］でカテゴリごとの内訳、［今月の手数料を eBay から読む］で `/ebay/fees`（種類ごとの合計と出品手数料の一覧）。B が 900件を超えたら赤で出す。作業者の端末には出さない・読みに行かない。
 - **Actions**：`ebay_fees`（YYYY-MM）。前に読んだ合計（種類ごとの金額と件数・種類の名前）と6時間ごとの数えを出し、dry_run でなければ「読む印」（`ebay.fees.kick`）を置く。15分ごとの回が1回だけ読み、合計を `ebay.fees.last` に控え、社内の Discord に合計と出品手数料の明細（ItemID・英題つき）を送る。Actions のログには ItemID・英題を出さない。ワークフローの入力はこれで 25個（GitHub の上限）。
-- テスト：tests/ebayfee.mjs（73・新）・tests/ebayfeeui.js（17・新）。画面の版 v483。
+- **本番の12月で分かったこと（v484 で直した）**
+  - 出品手数料の明細は、**無料枠で出した分も $0 で1件ずつ返る**（12/18 の時点で 1,398件・お金がかかったのは 12/6 の2件 $0.56）。`counts.insertion` はお金がかかった件数、`counts.insertion_free` は $0 の件数（今月の無料枠の使い具合の目安）に分けた。出品手数料の一覧はお金がかかった分だけ。画面は「今月の出品手数料 $0.56（2件・無料枠で出した 1,396件）」の形。
+  - ストアの月額（$30.75）は AccountDetailsEntryType が **Unknown** で返った（COMPATIBILITY-LEVEL 1193 の一覧に無い新しい種類）。説明（Description）か Memo に Store と Subscription の語があればストアの月額にする。種類の名前ごとの控え（`types`）に説明と Memo（ItemID の無い明細だけ）も残し、Actions のログに出す。
+  - そのほかは FinalValueFee・FinalValueFeeFixedFeePerOrder・InternationalFee（売れた注文の手数料）。マネージドペイメントでも GetAccount に出ていた。
+- テスト：tests/ebayfee.mjs（75・新）・tests/ebayfeeui.js（17・新）。画面の版 v483 → v484。

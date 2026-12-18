@@ -1419,11 +1419,12 @@ export function feesText(rows) {
   else {
     const s = f.sums || {}, c = f.counts || {};
     out.push(clean(f.month, 7) + "（" + clean(f.at, 30) + " に読んだ）明細 " + (Number(f.n) || 0) + "件・合計 " + money(s.total));
-    out.push("  出品手数料 " + money(s.insertion) + "（" + (Number(c.insertion) || 0) + "件）");
+    out.push("  出品手数料 " + money(s.insertion) + "（" + (Number(c.insertion) || 0) + "件）・無料枠で出した（$0）" + (Number(c.insertion_free) || 0) + "件");
     out.push("  ストアの月額 " + money(s.store) + "（" + (Number(c.store) || 0) + "件）");
     out.push("  プロモーテッドリスティング " + money(s.promoted) + "（" + (Number(c.promoted) || 0) + "件）");
     out.push("  そのほか " + money(s.other) + "（" + (Number(c.other) || 0) + "件）");
-    for (const t of (f.types || []).slice(0, 30)) out.push("    " + clean(t.type, 60) + "（" + clean(t.kind, 12) + "）" + (Number(t.n) || 0) + "件 " + money(t.usd));
+    for (const t of (f.types || []).slice(0, 30)) out.push("    " + clean(t.type, 60) + "（" + clean(t.kind, 12) + "）" + (Number(t.n) || 0) + "件 " + money(t.usd)
+      + (t.desc ? "「" + clean(t.desc, 60) + "」" : "") + (t.memo ? "［" + clean(t.memo, 60) + "］" : ""));
     if (f.caps) out.push("  無料枠：指定カテゴリ（A）" + (Number(f.caps.a) || 0) + "件／10000・全カテゴリ（B）" + (Number(f.caps.b) || 0) + "件／1000・分からない（C）" + (Number(f.caps.c) || 0) + "件");
   }
   const k = by["ebay.caps.last"] ? js(by["ebay.caps.last"].v) : null;

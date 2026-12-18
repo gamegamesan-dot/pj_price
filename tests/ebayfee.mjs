@@ -17,7 +17,9 @@ const ENT=(type,desc,date,usd,item,title)=>'<AccountEntry><AccountDetailsEntryTy
   +'<Date>'+date+'</Date><GrossDetailAmount currencyID="USD">'+usd+'</GrossDetailAmount><NetDetailAmount currencyID="USD">'+usd+'</NetDetailAmount>'
   +(item?'<ItemID>'+item+'</ItemID>':'')+(title?'<Title>'+title+'</Title>':'')+'</AccountEntry>';
 /* 12月の答え：12/6 の Insertion Fee 2件（各 $0.28）・12/1 の Store (Basic) Subscription Fee $30.75 */
-const DEC=[ENT('SubscriptioneBayStores','Store (Basic) Subscription Fee','2026-12-01T10:12:00.000Z','30.75'),
+const DEC=[ENT('Unknown','Store (Basic) Subscription Fee','2026-12-01T10:12:00.000Z','30.75'),
+  ENT('FeeInsertion','Insertion Fee','2026-12-05T03:00:00.000Z','0.00','168900000009','Free Listing'),
+  ENT('FeeInsertion','Insertion Fee','2026-12-05T03:01:00.000Z','0.00','168900000010','Free Listing 2'),
   ENT('FeeInsertion','Insertion Fee','2026-12-06T03:00:00.000Z','0.28','168900000001','Pokemon Game Switch &amp; More'),
   ENT('FeeInsertion','Insertion Fee','2026-12-06T03:05:00.000Z','0.28','168900000002','')];
 const xmlAcct=(entries,more,total)=>'<?xml version="1.0"?><GetAccountResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Success</Ack>'
@@ -37,7 +39,7 @@ globalThis.fetch=async(u,i)=>{
       +'<LongMessage>You do not have permission to view this account.</LongMessage><ErrorCode>21917</ErrorCode><SeverityCode>Error</SeverityCode></Errors></GetAccountResponse>',{ status:200 });
     if(acctMode==='pages'){
       const pg=Number(/<PageNumber>(\d+)</.exec(String(o.body))[1]);
-      return new Response(pg===1?xmlAcct([DEC[0],DEC[1]],true,2):xmlAcct([DEC[2],
+      return new Response(pg===1?xmlAcct([DEC[0],DEC[3]],true,2):xmlAcct([DEC[4],
         ENT('FeeAd','Promoted Listings - General fee','2026-12-07T01:00:00.000Z','1.50','168900000003','Ad item'),
         ENT('FeeFinalValue','Final Value Fee','2026-12-08T01:00:00.000Z','3.10','168900000004','Sold item'),
         ENT('CreditInsertion','Insertion Fee Credit','2026-12-09T01:00:00.000Z','0.28','168900000001','')],false,2),{ status:200 });
@@ -71,17 +73,19 @@ ok(W.feeMonthNow(Date.parse('2026-12-01T05:00:00Z'))==='2026-11'&&W.feeMonthNow(
 
 console.log('=== 明細の種類 ===');
 ok(W.feeKindOf('FeeInsertion','Insertion Fee')==='insertion'&&W.feeKindOf('FeeInsertionFixedPrice','')==='insertion','出品手数料');
-ok(W.feeKindOf('SubscriptioneBayStores','Store (Basic) Subscription Fee')==='store','ストアの月額');
+ok(W.feeKindOf('SubscriptioneBayStores','Store (Basic) Subscription Fee')==='store'&&W.feeKindOf('Unknown','Store (Basic) Subscription Fee')==='store'&&W.feeKindOf('Unknown','','Basic Store subscription')==='store','ストアの月額（種類が Unknown でも説明・Memo で）');
+ok(W.feeKindOf('Unknown','eBay Plus subscription')==='other','Store の語が無いサブスクリプションはそのほか');
 ok(W.feeKindOf('FeeAd','Promoted Listings - General fee')==='promoted'&&W.feeKindOf('','Promoted listing fee')==='promoted','プロモーテッドリスティング');
 ok(W.feeKindOf('FeeFinalValue','Final Value Fee')==='other'&&W.feeKindOf('PromotionalCredit','Promotional credit')==='other','そのほか（落札手数料・販促のクレジットなど）');
 
 console.log('=== 応答の読み取りと合計 ===');
 let p=W.feeParse(xmlAcct(DEC),200);
-ok(p.ok&&p.entries.length===3,'3件の明細を読んだ');
-ok(p.entries[1].item_id==='168900000001'&&p.entries[1].title==='Pokemon Game Switch & More'&&p.entries[1].usd===0.28&&p.entries[1].at==='2026-12-06T03:00:00.000Z',
+ok(p.ok&&p.entries.length===5,'5件の明細を読んだ');
+ok(p.entries[3].item_id==='168900000001'&&p.entries[3].title==='Pokemon Game Switch & More'&&p.entries[3].usd===0.28&&p.entries[3].at==='2026-12-06T03:00:00.000Z',
   'ItemID・英題（記号を戻す）・金額・日時');
 let s=W.feeSum(p.entries);
-ok(s.sums.insertion===0.56&&s.counts.insertion===2,'★★★12月の答え：出品手数料 2件・$0.56（各 $0.28）');
+ok(s.sums.insertion===0.56&&s.counts.insertion===2&&s.counts.insertion_free===2,'★★★12月の答え：出品手数料 2件・$0.56（各 $0.28）。無料枠の $0 の明細は別に数える');
+ok(p.entries[0].kind==='store','★★★種類が Unknown でも、説明が Store … Subscription ならストアの月額（本番の12月と同じ）');
 ok(s.sums.store===30.75&&s.counts.store===1,'★★★12月の答え：ストアの月額 $30.75');
 ok(s.sums.total===31.31,'合計 $31.31');
 p=W.feeParse(xmlAcct([ENT('CreditInsertion','Insertion Fee Credit','2026-12-09T01:00:00.000Z','0.28','1','')]),200);
@@ -100,8 +104,8 @@ let r=await get(env,'/ebay/fees?month=2026-12');
 ok(r.body.ok===true&&r.body.month==='2026-12','12月を読めた');
 ok(r.body.sums.insertion===0.56&&r.body.counts.insertion===2&&r.body.sums.store===30.75&&r.body.sums.promoted===0&&r.body.sums.other===0,
   '★★★種類ごとの合計（出品手数料 $0.56・ストアの月額 $30.75・プロモーテッド $0・そのほか $0）');
-ok(r.body.insertion.length===2&&r.body.insertion[0].item_id==='168900000001'&&r.body.insertion[0].usd===0.28&&r.body.insertion[0].at_jst==='2026-12-06 12:00',
-  '★★★出品手数料の一覧：ItemID・金額・日時（日本時間）');
+ok(r.body.counts.insertion_free===2&&r.body.insertion.length===2&&r.body.insertion[0].item_id==='168900000001'&&r.body.insertion[0].usd===0.28&&r.body.insertion[0].at_jst==='2026-12-06 12:00',
+  '★★★出品手数料の一覧：ItemID・金額・日時（日本時間）。$0（無料枠）の明細は一覧に入れず件数だけ');
 ok(r.body.insertion[1].title==='Title From Items','明細に英題が無いときは pj の控えの英題で埋める');
 ok(r.body.store.length===1&&/Store \(Basic\) Subscription Fee/.test(r.body.store[0].desc)&&r.body.store[0].usd===30.75,'ストアの月額の明細');
 ok(r.body.from==='2026-12-01T08:00:00.000Z'&&r.body.tz==='America/Los_Angeles','期間は太平洋時間の月');
