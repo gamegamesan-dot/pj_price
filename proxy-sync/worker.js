@@ -18306,12 +18306,18 @@ const DIRECT_AUC_DAYS = [3, 5, 7, 10];
 const DIRECT_BIN_RATE = 1.3;
 function directBinMin(start) { return Math.ceil(Math.round(Number(start || 0) * DIRECT_BIN_RATE * 10000) / 100) / 100; }
 function directFmtOf(cols) { return /^auction$/i.test(String(((cols || {})["*Format"]) || "").trim()) ? "auction" : "fixed"; }
-function directCheck(b) {
+/* 8.238 kind='mw'：MW 無在庫の API 出品（/direct/mw/verify）。SKU は今の無在庫の形 W-<JAN13桁>（csvCustomLabel と同じ）・新品・写真は24枚まで。 */
+function directCheck(b, kind) {
   const d = b || {}, c = d.cols || {};
   const g = (k) => String(c[k] == null ? "" : c[k]).trim();
   const why = [];
   const sku = String(d.sku || "").trim();
-  if (!DIRECT_SKU_RE.test(sku)) why.push("SKU の形が違います（D-<ASIN か JAN か NJ＋14桁>-<N か U>-<日時10桁>）");
+  const mw = kind === "mw";
+  if (mw) {
+    const jw = String(d.jan || "").replace(/\D/g, "");
+    if (!MW_API_SKU_RE.test(sku)) why.push("SKU の形が違います（無在庫は W-<JAN 13桁>）");
+    else if (sku !== "W-" + jw) why.push("SKU と JAN が合いません");
+  } else if (!DIRECT_SKU_RE.test(sku)) why.push("SKU の形が違います（D-<ASIN か JAN か NJ＋14桁>-<N か U>-<日時10桁>）");
   if (g("CustomLabel") && g("CustomLabel") !== sku) why.push("SKU と CustomLabel が合いません");
   const title = g("*Title");
   if (!title) why.push("英題がありません"); else if (title.length > 80) why.push("英題が80字を超えています（" + title.length + "字）");
@@ -18321,6 +18327,7 @@ function directCheck(b) {
   else if (g("*Description").length > 400000) why.push("説明文が長すぎます");
   /* 8.181 形式。*Format が Auction ならオークション（*StartPrice＝開始価格・*Duration＝期間・BuyItNowPrice＝即決価格）。 */
   const fmt = directFmtOf(c);
+  if (mw && fmt === "auction") why.push("無在庫はオークションで出しません（固定価格だけ）");
   const price = directNum(g("*StartPrice"));
   if (!(price > 0 && price < 100000)) why.push(fmt === "auction" ? "開始価格がありません" : "売値がありません");
   const qty = Math.round(directNum(g("*Quantity")));
@@ -18338,7 +18345,8 @@ function directCheck(b) {
   if (!g("*Location")) why.push("⚙の「発送元（Location）」が空です");
   const pics = (Array.isArray(d.pics) ? d.pics : []).map((u) => String(u || "").trim()).filter(Boolean);
   if (!pics.length) why.push("写真がありません");
-  if (pics.length > DIRECT_PICS_MAX) why.push("写真は" + DIRECT_PICS_MAX + "枚までです");
+  const picMax = mw ? MW_API_PICS_MAX : DIRECT_PICS_MAX;
+  if (pics.length > picMax) why.push("写真は" + picMax + "枚までです");
   if (pics.some((u) => !picsUrlOk(u))) why.push("写真の URL の形が違います（画像サーバーに上げた写真だけ使えます）");
   const jan = String(d.jan || "").replace(/\D/g, "");
   if (jan && !directJanOk(jan)) why.push("JAN の形が違います");
@@ -18352,7 +18360,7 @@ function directCheck(b) {
            fmt: fmt, days: days, bin: bin,
            bought: bought || new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10),
            weight: Math.max(0, Math.round(directNum(d.weight_g))),
-           cond: /^D-[^-]+-N-/.test(sku) ? "new" : "used", cat: g("*Category"), title_ja: String(d.title_ja || "").slice(0, 200) };
+           cond: (mw || /^D-[^-]+-N-/.test(sku)) ? "new" : "used", cat: g("*Category"), title_ja: String(d.title_ja || "").slice(0, 200) };
 }
 function directItemXml(d, eps, uuid) {
   const c = d.cols || {};
@@ -18541,7 +18549,13 @@ async function directVerify(env, body) {
         + (ra.auc_end ? ("・終わる " + jstText(ra.auc_end)) : "") + "）", item_id: String(ra.item_id) };
     }
   }
-  const run = newRun("direct-verify");
+  return await directVerifyGo(env, body, k, aucCol, "direct");
+}
+/* 確かめの本体（写真を EPS に預ける → VerifyAdd → 下書きを控える）。8.238 無在庫（kind='mw'）も同じ。 */
+async function directVerifyGo(env, body, k, aucCol, kind) {
+  const mw = kind === "mw";
+  const auc = k.fmt === "auction";
+  const run = newRun(mw ? "mw-api-verify" : "direct-verify");
   const res = { ok: false, sku: k.sku };
   try {
     const token = await ebayToken(env, run);
@@ -18576,7 +18590,7 @@ async function directVerify(env, body) {
     res.expires_at = new Date(Date.now() + DIRECT_TTL_MS).toISOString();
     /* 8.181 オークションは「いま出品したら」終わる日時の見込み（本当の時刻は出品したときに eBay が返す）。 */
     if (auc) { res.start = k.price; res.end_est = new Date(Date.now() + k.days * 86400000).toISOString(); }
-    run.notes.push("スマホで出品：確かめ " + (auc ? "（オークション）" : "") + (v.ok ? "OK" : "NG") + "（写真 " + eps.length + "枚・警告 " + v.warnings.length + "・エラー " + v.errors.length + "）");
+    run.notes.push((mw ? "無在庫の API 出品" : "スマホで出品") + "：確かめ " + (auc ? "（オークション）" : "") + (v.ok ? "OK" : "NG") + "（写真 " + eps.length + "枚・警告 " + v.warnings.length + "・エラー " + v.errors.length + "）");
   } catch (e) {
     run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200);
   }
@@ -18678,19 +18692,29 @@ async function directRecord(env, run, row, itemId) {
             Number(r.cost_yen) || null, Number(r.weight_g) || null, now, directEpsN(r)),
   ]));
 }
-/* POST /direct/add { draft } */
-async function directAdd(env, body) {
-  const cfg = await directCfg(env);
-  if (!cfg.on) return directOffRes(cfg);
+/* POST /direct/add { draft }
+   8.238 kind='mw'：POST /direct/mw/add（MW 無在庫の API 出品）。流れ・二重出品の防ぎ方（下書きの状態・Item.UUID・同じ SKU）は同じ。
+   違うのは ⚙ の切り替え（mwApiOn）・SKU の形（W-<JAN>）・出品できたあとの控え（mwApiRecord）と、
+   同じ SKU の見方（W-<JAN> は出し直しで同じ SKU を使うので、出品中か最近出した下書きだけを「もう出品してある」とみる）。 */
+async function directAdd(env, body, kind) {
+  const mw = kind === "mw";
+  const cfg = mw ? await mwApiCfg(env) : await directCfg(env);
+  if (!cfg.on) return mw ? mwApiOffRes(cfg) : directOffRes(cfg);
   if (!(await directOk(env))) return { ok: false, error: "no_table", detail: "direct_list がありません（migrate-0088-direct-list.sql）" };
   const id = String((body || {}).draft || "").trim().toUpperCase();
   if (!/^[0-9A-F]{32}$/.test(id)) return { ok: false, error: "bad_draft", detail: "確かめた下書きの番号がありません（先に「確認」を押してください）" };
   let row = await env.DB.prepare(`SELECT * FROM direct_list WHERE id=?`).bind(id).first();
   if (!row) return { ok: false, error: "no_draft", detail: "確かめた下書きが見つかりません（もう一度「確認」を押してください）" };
+  /* 口と下書きの種類が合わない（D- の下書きを無在庫の口で・W- の下書きをスマホで出品の口で出さない）。 */
+  if (mw !== MW_API_SKU_RE.test(String(row.sku || "")))
+    return { ok: false, error: "bad_draft", detail: mw ? "無在庫（W-）の下書きではありません" : "スマホで出品の下書きではありません", draft: id };
   const st = String(row.state || "");
   if (st === "added") return Object.assign({ ok: true, same: true }, directPub(row));
   /* 同じ SKU を別の下書きでもう出品してある。 */
-  const other = await env.DB.prepare(`SELECT * FROM direct_list WHERE sku=? AND state='added' AND id<>? LIMIT 1`).bind(String(row.sku), id).first();
+  const other = mw ? await mwApiSameSku(env, String(row.sku), id)
+    : await env.DB.prepare(`SELECT * FROM direct_list WHERE sku=? AND state='added' AND id<>? LIMIT 1`).bind(String(row.sku), id).first();
+  if (other && String(other.state || "") === "adding")
+    return { ok: false, error: "busy", detail: "同じ SKU をいま別の下書きで出品しています。少し待ってから結果を確かめてください（二重には出品しません）", draft: id };
   if (other) return Object.assign({ ok: true, same: true, note: "この SKU はもう出品してあります" }, directPub(other));
   const now = Date.now();
   if (st === "adding" && now - Date.parse(String(row.at || "")) < DIRECT_ADDING_MS)
@@ -18732,15 +18756,17 @@ async function directAdd(env, body) {
         await env.DB.prepare(`UPDATE direct_list SET auc_end=?2 WHERE id=?1`).bind(id, end).run();
       }
       row = await env.DB.prepare(`SELECT * FROM direct_list WHERE id=?`).bind(id).first();
-      await directRecord(env, run, row, itemId);
+      if (mw) await mwApiRecord(env, run, row, itemId);
+      else await directRecord(env, run, row, itemId);
       Object.assign(res, directPub(row), { ok: true, warnings: a.warnings, same: !a.ok });
-      run.notes.push("スマホで出品：出品しました（" + (auc ? "オークション・" : "") + "ItemID " + itemId + "）");
+      /* ItemID は下4桁だけ（Actions のログに出る run.notes には全部を書かない）。 */
+      run.notes.push((mw ? "無在庫の API 出品" : "スマホで出品") + "：出品しました（" + (auc ? "オークション・" : "") + "ItemID …" + String(itemId).slice(-4) + "）");
     } else {
       await env.DB.prepare(`UPDATE direct_list SET state='add_ng', at=?2, errs_json=?3 WHERE id=?1`)
         .bind(id, t, JSON.stringify({ errors: a.errors, warnings: a.warnings })).run();
       res.error = "add_ng"; res.errors = a.errors; res.warnings = a.warnings; res.ack = a.ack;
       res.detail = (a.errors[0] || {}).ja || "eBay が受け付けませんでした";
-      run.notes.push("スマホで出品：出品できませんでした（" + String((a.errors[0] || {}).code || a.ack) + "）");
+      run.notes.push((mw ? "無在庫の API 出品" : "スマホで出品") + "：出品できませんでした（" + String((a.errors[0] || {}).code || a.ack) + "）");
     }
   } catch (e) {
     /* 途中で落ちた：状態は adding のまま（2分たてば、同じ UUID でやり直せる＝二重には出ない）。 */
@@ -18748,6 +18774,173 @@ async function directAdd(env, body) {
       + "（出品できたか分からないときは、2分ほど待ってからもう一度「出品する」を押してください。二重には出品しません）";
   }
   return Object.assign(await saveRun(env, run), res);
+}
+
+/* ===== 8.238（カジの依頼・12/18）MW 無在庫の eBay 出品を、CSV アップロード（ブラウザ）から API 出品に切り替える =====
+   定期の作業（1日5回）が、出品の前後に eBay の出品中一覧を JAN ごとにブラウザで開いていたところで、
+   eBay のロボット確認（Pardon Our Interruption）が出るようになった。eBay をブラウザで続けて開かない形にする。
+     POST /direct/mw/verify {sku,jan,asin,title_ja,cost_yen,weight_g,cols,pics}
+       … 出品リストの無在庫の行（MW・ItemID なし）を、CSV と同じ中身（csvRowFor の列）で確かめる。
+         写真を eBay（EPS）に預け、VerifyAddFixedPriceItem（**出品はしない**）。下書き（direct_list）を控える
+     POST /direct/mw/add {draft}
+       … 確かめた下書きと**同じ中身**を AddFixedPriceItem で出品する（/direct/add と同じ流れ）
+     POST /direct/mw/live {jans:[…]}
+       … 出品前のダブり確認。pj-sync の出品中の控え（items：取り込んだ eBay の出品・jan_map で ASIN の出品も）と、
+         まだ取り込みに出てこない API 出品の下書き（3日以内）から、JAN ごとに出品中の ItemID を返す。**eBay は呼ばない**（D1 を読むだけ）
+   ・⚙「無在庫は API で出品する」（mwApiOn・既定 切）が入のときだけ verify・add が動く（live は読むだけなので切でも使える）
+   ・二重出品の防ぎ方は /direct と同じ：①下書きの状態（verified → adding → added）を1回だけ進める ②Item.UUID＝下書きの番号
+     ③同じ SKU（W-<JAN>）の下書きが出品済み（3日以内か、まだ出品中）・出品の途中なら、新しく出さずにその ItemID／下書きを返す
+     さらに確かめの前に、同じ JAN・新品の出品が eBay にあれば（どの SKU でも）出さない
+   ・SKU は今の無在庫の形 W-<JAN>（csvCustomLabel と同じ）。出品できたら items（W<JAN>・新品）に ItemID・売値・数量・原価・写真の印を入れる
+     （次の取り込みを待たずに、ダブり確認・数量0／値上げ（段取り D）が同じ出品として扱う）
+   ・Actions のログ（run.notes）には商品名・値段・URL を出さない。ItemID は下4桁だけ */
+const MW_API_SKU_RE = /^W-(\d{13})$/;
+const MW_API_PICS_MAX = 24;                       // eBay の上限（CSV の PicURL と同じ枚数まで）
+const MW_API_SAME_MS = 3 * 86400000;              // 出品済みの下書きを「もう出品してある」とみる長さ（取り込みに出てくるまで）
+const MW_LIVE_MAX = 300;                          // 1回に調べる JAN の数
+async function mwApiCfg(env) {
+  let g = { at: "", settings: {} };
+  try { g = await settingsGet(env); } catch (e) { g = { at: "", settings: {} }; }
+  const raw = (g.settings || {}).mwApiOn;
+  return { on: raw === true, server: (raw === undefined || raw === null) ? "none" : (raw === true ? "on" : "off"), at: String(g.at || "") };
+}
+function mwApiOffRes(cfg) {
+  const c = cfg || {};
+  const sv = c.server === "none" ? "まだ届いていません（項目が無い）" : (c.server === "on" ? "入" : "切");
+  return { ok: false, error: "off", server: { mwApiOn: c.server || "none", at: String(c.at || "") },
+    detail: "pj-sync 側の⚙「無在庫は API で出品する」が切です（サーバー側の設定値：" + sv
+      + (c.at ? ("・保存 " + jstText(c.at)) : "") + "）" };
+}
+/* 同じ SKU（W-<JAN>）の下書きで、出品の途中（adding・3日以内）か、出品済み（3日以内か、まだ items に出品中として残っている）もの。 */
+async function mwApiSameSku(env, sku, exceptId) {
+  const lab = parseLabel(sku);
+  if (!lab.ok || lab.from !== "mw") return null;
+  const since = new Date(Date.now() - MW_API_SAME_MS).toISOString();
+  return await env.DB.prepare(
+    `SELECT d.* FROM direct_list d WHERE d.sku=?1 AND d.id<>?2 AND (
+        (d.state='adding' AND d.at >= ?3)
+     OR (d.state='added' AND COALESCE(d.item_id,'')<>'' AND (d.added_at >= ?3
+          OR EXISTS (SELECT 1 FROM items i WHERE i.asin=?4 AND i.cond='new' AND i.ebay_item_id=d.item_id))))
+     ORDER BY CASE d.state WHEN 'adding' THEN 0 ELSE 1 END, d.at DESC LIMIT 1`)
+    .bind(String(sku), String(exceptId || ""), since, lab.asin).first();
+}
+function mwJanList(v) {
+  const out = [], seen = {};
+  for (const x of (Array.isArray(v) ? v : String(v || "").split(/[\s,]+/))) {
+    const j = String(x == null ? "" : x).replace(/\D/g, "");
+    if (!/^(\d{8}|\d{13})$/.test(j) || seen[j]) continue;
+    seen[j] = 1; out.push(j);
+    if (out.length >= MW_LIVE_MAX) break;
+  }
+  return out;
+}
+/* JAN ごとの出品中の出品（eBay は呼ばない）。
+   返り：{ "<jan>": [{ item_id, sku, cond, qty, src:'items'|'draft', state }] }（無い JAN は入れない）。 */
+async function mwLiveOf(env, jansIn) {
+  const jans = mwJanList(jansIn);
+  const out = {};
+  if (!jans.length) return out;
+  const put = (jan, x) => {
+    const a = out[jan] = out[jan] || [];
+    if (x.item_id && a.some((y) => y.item_id === x.item_id)) return;
+    a.push(x);
+  };
+  /* items のキー（asin）→ JAN。W<JAN>（無在庫）・J<JAN>（スマホで出品の JAN の品）・jan_map の ASIN（せどり・Amazon 無在庫）。 */
+  const byAsin = {};
+  const addKey = (asin, jan) => { (byAsin[asin] = byAsin[asin] || []).indexOf(jan) < 0 && byAsin[asin].push(jan); };
+  for (const j of jans) { if (j.length === 13) addKey("W" + j, j); addKey("J" + j, j); }
+  const step = d1Step(1);
+  try {
+    for (let i = 0; i < jans.length; i += step) {
+      const part = jans.slice(i, i + step);
+      const q = await env.DB.prepare(`SELECT jan, asin FROM jan_map WHERE jan IN (${part.map(() => "?").join(",")}) AND COALESCE(asin,'')<>''`)
+        .bind(...part).all();
+      for (const r of (q && q.results) || []) if (isAsin(r.asin)) addKey(String(r.asin), String(r.jan));
+    }
+  } catch (e) { /* jan_map が無い環境では W／J だけで見る */ }
+  const asins = Object.keys(byAsin);
+  for (let i = 0; i < asins.length; i += step) {
+    const part = asins.slice(i, i + step);
+    const q = await env.DB.prepare(
+      `SELECT asin, cond, ebay_item_id, ebay_sku, ebay_qty FROM items WHERE asin IN (${part.map(() => "?").join(",")}) AND COALESCE(ebay_item_id,'')<>''`)
+      .bind(...part).all();
+    for (const r of (q && q.results) || [])
+      for (const j of byAsin[String(r.asin)] || [])
+        put(j, { item_id: String(r.ebay_item_id), sku: String(r.ebay_sku || ""), cond: String(r.cond || ""),
+                 qty: Number(r.ebay_qty || 0), src: "items", state: "live" });
+  }
+  /* まだ取り込みに出てこない API 出品（3日以内に出品した・出品の途中）。スマホで出品（D-）の下書きも JAN で見る。 */
+  if (await directOk(env)) {
+    const since = new Date(Date.now() - MW_API_SAME_MS).toISOString();
+    for (let i = 0; i < jans.length; i += step) {
+      const part = jans.slice(i, i + step);
+      const q = await env.DB.prepare(
+        `SELECT sku, jan, cond, state, item_id FROM direct_list WHERE jan IN (${part.map(() => "?").join(",")})
+           AND ((state='added' AND COALESCE(item_id,'')<>'' AND added_at >= ?) OR (state='adding' AND at >= ?))`)
+        .bind(...part, since, since).all();
+      for (const r of (q && q.results) || [])
+        put(String(r.jan), { item_id: String(r.item_id || ""), sku: String(r.sku || ""), cond: String(r.cond || ""),
+                             qty: null, src: "draft", state: String(r.state || "") });
+    }
+  }
+  return out;
+}
+/* POST /direct/mw/live { jans } … 読むだけ。live＝同じ JAN・新品の出品（か出品の途中）がある。own＝その中の W-<JAN> の ItemID。 */
+async function mwApiLive(env, body) {
+  const jans = mwJanList((body || {}).jans);
+  if (!jans.length) return { ok: false, error: "bad_input", detail: "JAN（8桁か13桁）を jans に入れてください（" + MW_LIVE_MAX + "件まで）" };
+  const m = await mwLiveOf(env, jans);
+  const res = {};
+  for (const j of jans) {
+    const rows = m[j] || [];
+    const nw = rows.filter((x) => x.cond === "new");
+    const own = nw.filter((x) => x.sku === "W-" + j && x.item_id)[0] || null;
+    const first = own || nw.filter((x) => x.item_id)[0] || nw[0] || null;
+    res[j] = { live: nw.length > 0, item_id: first ? first.item_id : "", sku: first ? first.sku : "",
+               own: own ? own.item_id : "", adding: nw.some((x) => x.state === "adding"), rows };
+  }
+  return { ok: true, at: nowIso(), n: jans.length, live_n: jans.filter((j) => res[j].live).length, jans: res };
+}
+/* POST /direct/mw/verify */
+async function mwApiVerify(env, body) {
+  const cfg = await mwApiCfg(env);
+  if (!cfg.on) return mwApiOffRes(cfg);
+  if (!(await directOk(env))) return { ok: false, error: "no_table", detail: "direct_list がありません（migrate-0088-direct-list.sql）" };
+  const k = directCheck(body, "mw");
+  if (k.why.length) return { ok: false, error: "bad_input", detail: k.why.join("／"), why: k.why };
+  /* 同じ SKU の下書き：出品の途中ならその下書きで送り直す（同じ UUID）。出品済みならその ItemID を返す。 */
+  const same = await mwApiSameSku(env, k.sku, "");
+  if (same && String(same.state) === "adding")
+    return { ok: false, error: "busy", draft: String(same.id), sku: k.sku,
+      detail: "この SKU は前の下書きで出品の途中です。その下書きで送り直してください（同じ UUID なので二重には出品しません）" };
+  if (same) return Object.assign({ ok: false, error: "already", detail: "この SKU はもう出品してあります（ItemID " + String(same.item_id) + "）" }, directPub(same));
+  /* 同じ JAN・新品の出品が eBay にある（どの SKU でも）。W-<JAN> なら own（その ItemID を行に入れてよい）。 */
+  const lv = ((await mwLiveOf(env, [k.jan]))[k.jan] || []).filter((x) => x.cond === "new");
+  if (lv.length) {
+    const own = lv.filter((x) => x.sku === k.sku && x.item_id)[0] || null, h = own || lv[0];
+    return { ok: false, error: "live", item_id: String(h.item_id || ""), sku: String(h.sku || ""), own: own ? String(own.item_id) : "",
+      detail: "同じ JAN・新品の出品が eBay にあります（ItemID " + String(h.item_id || "出品の途中") + "・SKU " + String(h.sku || "") + "）。新しく出しません" };
+  }
+  return await directVerifyGo(env, body, k, await colOk(env, "direct_list", "auc_fmt"), "mw");
+}
+/* 出品できたら items（W<JAN>・新品）に入れる。次の取り込み（GetMyeBaySelling）が同じ行を上書きする。 */
+async function mwApiRecord(env, run, row, itemId) {
+  const r = row || {};
+  const lab = parseLabel(String(r.sku || ""));
+  if (!lab.ok || lab.from !== "mw") return;
+  const now = nowIso(), n = directEpsN(r);
+  await runBatch(env, run, [
+    itemSeed(env, lab.asin, "new", "ebay", String(r.title || "")),
+    env.DB.prepare(
+      `UPDATE items SET ebay_item_id=?2, ebay_sku=?3, ebay_qty=?4, ebay_price=?5, ebay_currency='USD', dropship=1,
+         cost_yen=COALESCE(?6, cost_yen), weight_g=COALESCE(?7, weight_g), updated_at=?8,
+         pics_eps=CASE WHEN ?9>0 THEN 1 ELSE pics_eps END,
+         pics_eps_at=CASE WHEN ?9>0 THEN ?8 ELSE pics_eps_at END,
+         pics_n=CASE WHEN ?9>0 THEN ?9 ELSE pics_n END
+       WHERE asin=?1 AND cond='new'`)
+      .bind(lab.asin, String(itemId), String(r.sku), Number(r.qty) || 1, Number(r.price) || null,
+            Number(r.cost_yen) || null, Number(r.weight_g) || null, now, n),
+  ]);
 }
 
 /* ===== 8.181 オークションの一覧と結果 =====
@@ -32810,6 +33003,13 @@ export default {
         const b = await request.json().catch(() => ({}));
         return json(await directAdd(env, b || {}), 200, origin);
       }
+      /* 8.238 MW 無在庫の API 出品（⚙ mwApiOn・既定 切）と、出品前のダブり確認（読むだけ）。 */
+      if (request.method === "POST" && url.pathname === "/direct/mw/verify")
+        return json(await mwApiVerify(env, (await request.json().catch(() => ({}))) || {}), 200, origin);
+      if (request.method === "POST" && url.pathname === "/direct/mw/add")
+        return json(await directAdd(env, (await request.json().catch(() => ({}))) || {}, "mw"), 200, origin);
+      if (request.method === "POST" && url.pathname === "/direct/mw/live")
+        return json(await mwApiLive(env, (await request.json().catch(() => ({}))) || {}), 200, origin);
       /* 8.181 スマホで出品したオークションの一覧（終わる日時・落札／未落札）。 */
       if (request.method === "GET" && url.pathname === "/direct/auc")
         return json(await directAucList(env), 200, origin);
@@ -33543,7 +33743,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

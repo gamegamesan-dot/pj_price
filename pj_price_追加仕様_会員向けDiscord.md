@@ -12962,3 +12962,29 @@ MW の同じ JAN に掛率違いの行（在庫0の安い行と、在庫のあ�
 - **「無在庫の上限」（`syncDropMax`）の既定を 20 → 0（上限なし）**：MW の無在庫が 1,300件を超え、前の既定のままの端末（iPhone）で「無在庫が 1304件で、上限 20件を超えています」が出続けていた。この欄は**端末ごと**（pj-sync には送らない）。前の既定 20 を控えている端末は、**1回だけ** 0 に直す（印 `dropMax0`）。20 以外（作業用PCの 200 など）は変えずに印だけ付ける。印が付いたあとに自分で入れた値は変えない。上限は警告だけでなく「写真が付いた出品候補を出品リストに入れる」（`csvMwPush`）の止めにも使うので、欄の説明も直した。
 - 定期の作業（eBay無在庫 15件出品・毎日のまとめ・お試しリスト動画）が id・関数で使う部品は、隠した欄・畳んだ欄の中に入れていない（tests/rareui.js ⑤で見張る）。
 - 画面だけ（pj-sync・pj-title・配信は変えていない）。画面の版 v480。テスト：tests/rareui.js（49・新）・tests/partguard.js（13・新）・tests/partreload.js（12・新。手元にサーバーを立て、shared/shopcsv.js を本当に落として通しで確かめる：1回落ちる→自分で読み込み直して直る／ずっと落ちる→1回で止まり赤い帯／サービスワーカーありでも直る）・tests/mwtopbar.js（33・帯の出し方を今の決まりに）・tests/mwimport.js（23・同）。試験は既定（隠した状態）で走らせ、隠した欄そのものを見る試験だけ `T.open({ rare:true })` で出す（tests/picswitch.js・tests/njnameui.js・tests/dptitleui.js）。tests/subcfgui.js は `uiShowRare` を「この端末だけに控える欄」に足した。
+
+## 8.238 MW 無在庫の eBay 出品を API で（CSV アップロードから切り替え・12/18・カジの依頼）
+
+定期の作業（1日5回・1回15件）は、出品の前後に eBay の出品中一覧（`/sh/lst/active?keyword=<JAN>`）を JAN ごとに2回（ダブり確認と ItemID 探し）ブラウザで開いていた。12/18 にここで eBay のロボット確認（Pardon Our Interruption）が出るようになった。出品のペースを倍（1日150件ほど）にするので、eBay をブラウザで続けて開かない形にする。
+
+- **⚙「無在庫は API で出品する」（`mwApiOn`・既定 切）**：eBay タブ → 無在庫の⚙（「仕入値が上がった出品は…」の下）。pj-sync にも送る（pj-sync も切のあいだは確かめ・出品をしない）。**切のあいだは今までどおり CSV**（ボタンも出さない）。同じ所に「1回に出す件数」（`mwApiMax`・既定 15）と「1件ごとの間隔」（`mwApiGap`・既定 3秒・2〜60秒）。
+- **pj-sync の口**（管理者のキーだけ・`/direct/` の決まり）
+  - `POST /direct/mw/verify {sku, jan, asin, title_ja, cost_yen, weight_g, cols, pics}`：画面が作った CSV と同じ列（`csvRowFor`）で、写真を eBay（EPS）に預けて **VerifyAddFixedPriceItem だけ**（出品しない）。下書きを `direct_list` に控える（番号＝Item.UUID）。
+  - `POST /direct/mw/add {draft}`：確かめた下書きと同じ中身を **AddFixedPriceItem**（`/direct/add` と同じ流れ）。
+  - `POST /direct/mw/live {jans:[…]}`：**出品前のダブり確認**。pj-sync の控え（items：取り込んだ出品・`jan_map` で ASIN の出品も・W<JAN>・J<JAN>）と、まだ取り込みに出てこない API の下書き（3日以内の出品済み・出品の途中）から、JAN ごとに `{ live, item_id, sku, own, adding, rows }` を返す。**eBay は呼ばない**（D1 を読むだけ・⚙が切でも使える）。`live` は同じ JAN の**新品**の出品があるとき。`own` は同じ `W-<JAN>` の出品の ItemID。
+- **SKU** は今の無在庫の形 `W-<JAN>`（`csvCustomLabel` と同じ）。新品・固定価格だけ（オークションにしない）。写真は24枚まで（CSV の PicURL と同じ）。
+- **二重出品の防ぎ方**（`/direct` と同じ）：①下書きの状態（verified → adding → added）を1回だけ進める ②Item.UUID＝下書きの番号（eBay が2回目を 488 で断り、前の ItemID を返す）③同じ SKU（W-<JAN>）の下書きが出品済み（3日以内か、まだ items に出品中）なら新しく出さずにその ItemID、出品の途中なら**その下書きの番号を返して同じ下書きで送り直す**（別の UUID で出さない）。さらに確かめの前に、**同じ JAN・新品の出品が eBay にあれば（どの SKU でも）出さない**。`W-<JAN>` は出し直しで同じ SKU を使うので、終わった出品（ItemID を外した）と3日より前の下書きしか無ければ出し直せる。
+- **出品できたら（pj-sync）**：items（`W<JAN>`・新品）に ItemID・SKU・数量・売値・無在庫の印・原価・重さ・写真は eBay 保管済みの印（切り替え待ちにしない）を入れる。次の取り込み（GetMyeBaySelling）を待たずに、ダブり確認・段取り D（数量0・値上げ）が同じ出品として扱う。仕入れの記録（skus）は作らない（無在庫）。Actions のログ（`sync_runs.note`）には商品名・値段を出さず、ItemID は下4桁だけ。
+- **画面（出品CSVタブ）**：⚙が入のとき「API で出品（選んだ行）」「API で出品（書き出せる行すべて・1回 N件まで）」。押すと件数・間隔・外す行を確かめの窓で出してから。
+  - 行の選び方とチェックは **CSV と同じ**（`csvExportSplit`：必須の項目・カテゴリ・関税の高い種類の115%止め・Brand の記号・出品済み・同じ ASIN の出品・同じ JAN の行・アップロード失敗のまま）。その中の MW 無在庫の行（`csvIsDrop`・ItemID なし）だけを出す。
+  - 1回の上限（⚙「1回に出す件数」と「無在庫の上限」の残り）と、1件ごとの間隔を守る。残りは次の回。
+  - 出品の前に `/direct/mw/live` を1回呼び、同じ `W-<JAN>` が出品中（CSV で出したもの）ならその ItemID を行に入れて出さない（ItemID 探し）、別の SKU の新品が出品中なら出さない。
+  - 出品できた行：ItemID・uploadErr を空・書き出した印（expAt）・ログ・価格の元データ・**Shopify の印の行は Shopify 用CSV も出して印を付ける**（CSV と同じ後処理）。
+  - できなかった行：**eBay のエラー文（番号と原文）を uploadErr に残す**（CSV のアップロード失敗と同じ扱い：直すまで出さない）。pj-sync の⚙が切なら、そこで止める（行にエラーを付けない）。
+  - 「確かめだけ（Verify・出品しない）」のボタン：選んだ行（無ければ書き出せる行の1件目）を VerifyAddFixedPriceItem だけで確かめる（本番で試すとき用・行は変えない）。
+  - 出品の途中で通信が切れた行は下書きの番号（`mwApiDraft`）を控える。その行は **CSV に入れない**（結果が分からないため）。次の API の回で確かめ直さずに同じ下書きで送り直す。
+- **定期の作業から呼ぶ関数**（Promise で結果を返す・確かめの窓は出さない）
+  - `mwApiRun({ max, gap, verifyOnly, ids, shopify })` → `{ ok, error, listed:[{jan,sku,item_id,same}], failed:[{jan,sku,why}], filled:[{jan,item_id}], live:[{jan,item_id,sku}], verified:[…], skip:{bad,amz,done,live,api,notMw}, left, shopify:{file,n}, stopped }`
+  - `mwApiLive(jans)` → `{ ok, jans:{ <JAN>:{ live, item_id, sku, own, adding, rows } } }`（ダブり確認だけ）
+  - `mwApiFillIds()` → `{ ok, filled:[{jan,item_id}] }`（CSV で出した行の ItemID を控えから入れる）
+- 配送の設定・値付け・CSV の流れは変えていない。画面の版 v481。テスト：tests/mwapi.mjs（59・新）・tests/mwapiui.js（38・新）。

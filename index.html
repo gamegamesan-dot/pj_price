@@ -1009,6 +1009,14 @@ body.staff #syncOnHandFix{display:none !important}
       <button class="btn primary" id="csvExport" style="width:100%">CSVを書き出す（カテゴリごと）</button>
       <button class="btn" id="csvExportPick" style="width:100%;margin-top:8px">選択した行だけ書き出す</button>
       <div class="note2" style="margin-top:0" id="csvPickNote">一覧の各カードの左上のチェックで選びます。</div>
+      <!-- 8.238 MW 無在庫を API で出品（⚙「無在庫は API で出品する」が入のときだけ出す・既定 切）。 -->
+      <div id="csvMwApiBox" style="display:none;margin-top:8px;padding:7px;border:1px solid var(--line);border-radius:6px;background:#f6fff8">
+        <div class="note2" style="margin:0 0 4px"><b>MW 無在庫を API で出品</b>　CSV と同じ中身・同じチェックで、1件ずつ確かめて（Verify）から出品します。ダブりは pj-sync の控えで確かめ、eBay をブラウザで開きません。出品できたら ItemID が行に入ります。</div>
+        <button class="btn primary" id="csvApiPick" style="width:100%">API で出品（選んだ行）</button>
+        <button class="btn" id="csvApiAll" style="width:100%;margin-top:6px">API で出品（書き出せる行すべて）</button>
+        <button class="btn" id="csvApiVerify" style="width:100%;margin-top:6px">確かめだけ（Verify・出品しない）</button>
+        <div class="note2" id="csvMwApiNote" style="margin-top:2px"></div>
+      </div>
       <!-- 6.193 海外向け Shopify（os-）。MW 無在庫の行があるときだけ出す。
            ボタンは全幅（iPhone の 375px で切れないように・6.190）。 -->
       <div id="csvOsBox" style="display:none;margin-top:8px;padding:7px;border:1px solid var(--line);border-radius:6px;background:#f7fbff">
@@ -3162,6 +3170,11 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="chk"><input type="checkbox" id="mwZeroOnImport" checked><label for="mwZeroOnImport" style="flex:1"><b>欠品は取り込みのたびに eBay の数量を0にする</b>（既定オン。オフなら日次（JST 3時台）だけ。値上げ・数量1に戻すのは今までどおり日次）</label></div>
         <div class="note2" style="margin:0 0 4px">在庫CSVを取り込んだ回（自動・手動）に、MW で欠品した W- の出品の数量を0にします。1回 60件まで（残りは次の取り込み）。数量0にする出品が、いま出ている W- の出品の<b>3割以上かつ10件以上</b>の回は、CSV の取得ミスとみなして書き込まず、取り込みの知らせで言います。</div>
         <div class="chk"><input type="checkbox" id="mwUpOnImport" checked><label for="mwUpOnImport" style="flex:1"><b>仕入値が上がった出品は取り込みのたびに売値を直す</b>（既定オン。同じ JAN の掛率違いの行は在庫1以上の行の一番安い卸値を仕入値にし、それで下限の利益を割った出品を今の値付けの式の売値に上げる。手で直した出品は触らない。オフなら今までどおり日次（JST 3時台））</label></div>
+        <!-- 8.238（カジの依頼・12/18）MW 無在庫を API で出品する（既定 切・pj-sync も読む）。1回の件数と間隔はこの端末の画面で使う。 -->
+        <div class="chk"><input type="checkbox" id="mwApiOn"><label for="mwApiOn" style="flex:1"><b>無在庫は API で出品する</b>（既定 切。入にすると出品CSVタブに「API で出品」のボタンが出ます。切のあいだは今までどおり CSV で出します）</label></div>
+        <div class="row"><label for="mwApiMax">API で出品：1回に出す件数</label><input type="number" id="mwApiMax" value="15" step="1" min="1" max="200" inputmode="numeric"><span class="unit">件</span></div>
+        <div class="row"><label for="mwApiGap">API で出品：1件ごとの間隔</label><input type="number" id="mwApiGap" value="3" step="1" min="2" max="60" inputmode="numeric"><span class="unit">秒</span></div>
+        <div class="note2" style="margin:0 0 4px">CSV と同じ行・同じチェック・同じ中身で、pj-sync が1件ずつ確かめて（VerifyAddFixedPriceItem）から出品します（AddFixedPriceItem）。出品の前のダブり確認は pj-sync の控えで行い、eBay をブラウザで開きません。「無在庫の上限」も守ります。できなかった行には eBay のエラー文を残します。</div>
         <!-- 8.192（カジの報告）毎時の回でも、MW の在庫があり利益も出る W- の出品は数量1に戻す（既定 切）。 -->
         <div class="chk"><input type="checkbox" id="mwDropHourly"><label for="mwDropHourly" style="flex:1"><b>毎時の回でも、MW の在庫があり利益も出る行は数量1に戻す</b>（既定 切。切なら今までどおり日次（JST 3時台）だけ）</label></div>
         <!-- 8.195（カジの決定 2026-12-08）相場で止めずに出す。pj-sync も同じ値を読む（毎日の見直しで相場の115%を使わない）。 -->
@@ -4741,6 +4754,8 @@ var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 'mwZeroOnImport',
                 /* 8.236 仕入値が上がった出品は取り込みのたびに売値を直す（既定オン・pj-sync が読む）。 */
                 'mwUpOnImport',
+                /* 8.238 無在庫は API で出品する（既定 切・pj-sync が読む：/direct/mw/verify・add）。 */
+                'mwApiOn',
                 /* 8.192 毎時の回でも数量1に戻す（既定 切・pj-sync が読む）。 */
                 'mwDropHourly',
                 /* 8.195 相場を見ずに出す（既定オン・pj-sync が読む）。 */
@@ -9277,6 +9292,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  /* 8.203 予約品を外す日数（pj-sync が候補・毎日の見直しで読む）。 */
                  'mwPreDays',
                  'mwNtDrop','mwNtBuy','mwNtNew','mwAmzCost','mwZeroOnImport','mwUpOnImport','mwDropHourly','mwNoGate',
+                 'mwApiOn','mwApiMax','mwApiGap',   // 8.238
                  'csvShipProfileMw','csvShipDaysMw',
                  'csvShipProfileMw2','csvShipDaysMw2',
                  /* 在庫の根拠がない出品（6.139）。Worker も読む。 */
@@ -18397,6 +18413,8 @@ function csvExportSplit(ids){
        API で出品済みの行は黙って外す（選んだときだけ理由を出す）。まだ出品していない行は理由を出して外す。 */
     if(csvApiDone(r)){ if(only)api.push({r:r,why:'スマホで出品（API）で出品済み（ItemID '+r.itemId+'）'}); return; }
     if(csvDirectWip(r)){ api.push({r:r,why:'スマホで出品の行（アプリから API で出品します。CSV には入れません）'+(csvApiTwinOf(r)?'・API で出品済みの品と同じ':'')}); return; }
+    /* 8.238 無在庫を API で出品している途中（通信が切れて結果が分からない）の行は CSV に入れない（次の API の回に同じ下書きで送り直す）。 */
+    if(String(r.mwApiDraft||'').trim()&&!String(r.itemId||'').trim()){ api.push({r:r,why:'API で出品の途中（結果を確かめ中。次の「API で出品」で同じ下書きで送り直します）'}); return; }
     var iss=csvIssues(r);
     if(iss.length){
       var rest=iss.filter(function(x){ return x!=='Amazon優先'; });
@@ -18452,6 +18470,7 @@ function csvPickNote(){
     : '一覧の各カードの左上のチェックで選びます。';
   csvDropNote();   // 無在庫の一括ボタンの件数も合わせる
   csvOsNote();     // 6.193 Shopify（海外向け）のボタンの件数も合わせる
+  try{ mwApiShow(); }catch(e){}   // 8.238 API で出品のボタン
   csvSoldBtnNote();// 「相場で出す」の件数も合わせる（6.54）
 }
 /* 選んだ行の売値の決め方をまとめて入れ替える（6.54）。
@@ -20095,6 +20114,292 @@ $('csvExportPick').onclick=function(){
   }
   csvExportRun(ids);
 };
+/* ===== 8.238（カジの依頼・12/18）MW 無在庫を API で出品する（⚙ mwApiOn・既定 切）=====
+   定期の作業（1日5回）の「CSV を書き出す → eBay にアップロード → 出品中一覧を JAN ごとにブラウザで開く（ダブり確認・ItemID 探し）」で
+   eBay のロボット確認が出るようになったので、eBay をブラウザで開かずに出品できるようにする。
+   ・行の選び方とチェックは CSV と同じ（csvExportSplit：必須の項目・カテゴリ・関税の高い種類の115%止め・Brand の記号・出品済み・同じ JAN など）。
+     その中の MW 無在庫の行（csvIsDrop・ItemID なし）だけを出す
+   ・中身も CSV と同じ（csvRowFor の列。写真は PicURL と同じ並び）。pj-sync が写真を eBay に預けてから 1行ずつ Verify → Add
+   ・出品の前に pj-sync の出品中の控えでダブりを見る（/direct/mw/live・eBay は開かない）。同じ W-<JAN> が出品中ならその ItemID を行に入れる
+   ・1回の上限（⚙「API で出品：1回に出す件数」と「無在庫の上限」）・1件ごとの間隔（⚙ 既定3秒）を守る
+   ・出品できた行：ItemID・uploadErr を空・書き出した印（expAt）・ログ・価格の元データ・Shopify 用（印の行は Shopify 用CSV も出す）＝CSV と同じ後処理
+   ・できなかった行：eBay のエラー文を uploadErr に残す（CSV のアップロード失敗と同じ扱い：直すまで出さない）
+   ・出品の途中で通信が切れた行は下書きの番号（mwApiDraft）を控え、次は同じ下書き（同じ UUID）で送り直す。その間は CSV にも入れない
+   定期の作業から呼ぶ関数：mwApiRun({max, gap, verifyOnly, ids, shopify})（Promise で結果を返す）・mwApiLive(jans)・mwApiFillIds() */
+var mwApiBusy=false;
+function mwApiOn(){ var el=$('mwApiOn'); return !!(el&&el.checked)&&!isStaff(); }
+function mwApiMaxN(){ var n=+(($('mwApiMax')||{}).value); return (isFinite(n)&&n>=1)?Math.min(200,Math.floor(n)):15; }
+function mwApiGapS(){ var n=+(($('mwApiGap')||{}).value); return (isFinite(n)&&n>=2)?Math.min(60,n):3; }
+function mwApiShow(){
+  var box=$('csvMwApiBox'); if(!box)return;
+  var on=mwApiOn(); box.style.display=on?'':'none';
+  if(!on)return;
+  var n=csvPickIds().length;
+  $('csvApiPick').textContent='API で出品（選んだ行'+(n?(' '+n+'件'):'')+'）';
+  $('csvApiPick').disabled=!n||mwApiBusy; $('csvApiPick').style.opacity=(n&&!mwApiBusy)?'':'.5';
+  $('csvApiAll').textContent='API で出品（書き出せる行すべて・1回 '+mwApiMaxN()+'件まで）';
+  $('csvApiAll').disabled=mwApiBusy; $('csvApiAll').style.opacity=mwApiBusy?'.5':'';
+  $('csvApiVerify').textContent='確かめだけ（Verify・出品しない・'+(n?('選んだ行 '+n+'件'):'1件')+'）';
+  $('csvApiVerify').disabled=mwApiBusy; $('csvApiVerify').style.opacity=mwApiBusy?'.5':'';
+}
+/* 送る中身（CSV と同じ列。写真は列から外して pics で送る＝pj-sync が eBay に預ける）。 */
+function mwApiBody(r){
+  var o=csvRowFor(r);
+  delete o.PicURL;
+  return { sku:csvCustomLabel(r), jan:String(r.jan||'').replace(/\D/g,''), asin:String(r.asin||''),
+    qty:+r.qty||1, cost_yen:Math.round(+csvCostOf(r)||+r.cost||0), weight_g:Math.round(+r.weight||0),
+    title_ja:String(r.titleJa||'').slice(0,200), cols:o,
+    pics:(r.pics||[]).map(function(p){ return String((p&&p.url)||''); }).filter(Boolean) };
+}
+/* eBay のエラー文（番号と原文）。無ければ pj-sync の理由。 */
+function mwApiErrText(x,head){
+  var es=(x&&x.errors)||[];
+  var t=es.map(function(e){ return (e.code?('['+e.code+'] '):'')+String(e.long||e.short||e.ja||''); }).filter(Boolean).join(' / ');
+  return (head||'API 出品')+'：'+(t||String((x&&(x.detail||x.error))||'原因不明'));
+}
+function mwApiMarkErr(r,text){ r.uploadErr=String(text||'').slice(0,600); r.uploadErrSig=csvRowSig(r); r.mwApiErrAt=new Date().toISOString(); csvSaveList(); }
+/* 出品できた（か、前に出品できていた）行に控える。 */
+function mwApiApply(r,a){
+  var at=new Date().toISOString();
+  r.itemId=String(a.item_id); r.uploadErr=''; r.uploadErrSig=''; r.listedAt=at; r.mwApiAt=at; r.mwApiDraft='';
+  try{ csvApiPicsSet(r,a.eps,at); }catch(e){}
+  if(+a.price>0)r.listedUsd=Math.round(+a.price*100)/100;
+  csvSaveList();
+}
+/* 出品前のダブり確認（pj-sync の控えだけ・eBay は開かない）。返り：{ ok, jans:{ <JAN>:{ live, item_id, sku, own, adding, rows } } } */
+function mwApiLive(jans){
+  var list=[], seen={};
+  (jans||[]).forEach(function(j){ j=String(j||'').replace(/\D/g,''); if(/^(\d{8}|\d{13})$/.test(j)&&!seen[j]){ seen[j]=1; list.push(j); } });
+  if(!list.length)return Promise.resolve({ ok:true, jans:{} });
+  var out={ ok:true, jans:{} }, parts=[];
+  for(var i=0;i<list.length;i+=300)parts.push(list.slice(i,i+300));
+  return parts.reduce(function(ch,p){
+    return ch.then(function(){
+      if(!out.ok)return;
+      return dpPost('/direct/mw/live',{ jans:p }).then(function(d){
+        if(!d||d.ok!==true){ out={ ok:false, error:(d&&d.error)||'error', detail:String((d&&d.detail)||'') }; return; }
+        Object.keys(d.jans||{}).forEach(function(k){ out.jans[k]=d.jans[k]; });
+      });
+    });
+  },Promise.resolve()).then(function(){ return out; },function(e){ return { ok:false, error:'network', detail:String((e&&e.message)||e) }; });
+}
+/* ダブり確認の答えの見方：own＝同じ W-<JAN> が出品中（その ItemID を行に入れる）・live＝別の出品がある（出さない）・go＝出してよい。
+   自分の SKU が「出品の途中」だけのときは go（pj-sync が前の下書きで送り直す＝同じ UUID）。 */
+function mwApiLiveOf(r,info){
+  if(!info||!info.live)return { act:'go' };
+  if(info.own)return { act:'own', item_id:String(info.own) };
+  var sku=csvCustomLabel(r), nw=(info.rows||[]).filter(function(x){ return x.cond==='new'; });
+  if(nw.length&&nw.every(function(x){ return x.sku===sku&&x.state==='adding'; }))return { act:'go' };
+  return { act:'live', item_id:String(info.item_id||''), sku:String(info.sku||'') };
+}
+/* CSV で出した行の ItemID 探し（ブラウザで eBay を開かない）。出品リストの MW 無在庫の行（ItemID なし）のうち、
+   pj-sync の控えに同じ W-<JAN> の出品がある行に ItemID を入れる。返り：{ ok, filled:[{ jan, item_id }] } */
+function mwApiFillIds(){
+  var rows=csvList.filter(function(r){ return csvIsDrop(r)&&!String(r.itemId||'').trim()&&csvJanKey(r); });
+  return mwApiLive(rows.map(csvJanKey)).then(function(d){
+    if(!d.ok)return d;
+    var filled=[];
+    rows.forEach(function(r){
+      var info=d.jans[csvJanKey(r)];
+      if(info&&info.own&&info.sku===csvCustomLabel(r)){ r.itemId=String(info.own); r.uploadErr=''; r.uploadErrSig=''; r.mwApiDraft=''; filled.push({ jan:csvJanKey(r), item_id:r.itemId }); }
+    });
+    if(filled.length){ csvSaveList(); try{ csvRender(); }catch(e){} }
+    return { ok:true, filled:filled };
+  });
+}
+/* 1行：確かめ（Verify）→ 出品（Add）。返り：{ ok, a } か { ok:false, why, stop }。 */
+function mwApiOne(r,o){
+  var body=mwApiBody(r);
+  var add=function(draft){
+    r.mwApiDraft=draft; csvSaveList();
+    return dpPost('/direct/mw/add',{ draft:draft }).then(function(a){
+      if(a&&a.ok&&a.item_id){ mwApiApply(r,a); return { ok:true, a:a }; }
+      var e=String((a&&a.error)||'');
+      if(e==='off')return { ok:false, stop:true, why:String(a.detail||'pj-sync 側の⚙が切です') };
+      if(e==='add_ng'||e==='not_verified'||e==='expired'||e==='bad_draft'||e==='no_draft'){ r.mwApiDraft=''; csvSaveList(); }
+      if(e==='add_ng'){ var t=mwApiErrText(a,'API 出品'); mwApiMarkErr(r,t); return { ok:false, why:t }; }
+      return { ok:false, why:String((a&&(a.detail||a.error))||'原因不明'), retry:(e==='expired'||e==='not_verified'||e==='no_draft') };
+    },function(err){
+      return { ok:false, why:'通信できませんでした（'+String((err&&err.message)||err)+'）。下書きを控えたので、次の回に同じ下書きで送り直します（二重には出品しません）' };
+    });
+  };
+  var fresh=function(){
+    return dpPost('/direct/mw/verify',body).then(function(v){
+      var e=String((v&&v.error)||'');
+      if(v&&v.ok&&v.draft){
+        if(o.verifyOnly)return { ok:true, verified:true, v:v };
+        return add(String(v.draft));
+      }
+      if(e==='off')return { ok:false, stop:true, why:String(v.detail||'pj-sync 側の⚙が切です') };
+      if(e==='busy'&&v.draft){ if(o.verifyOnly)return { ok:false, why:String(v.detail||'') }; return add(String(v.draft)); }
+      if(e==='already'&&v.item_id){ if(!o.verifyOnly)mwApiApply(r,v); return { ok:!o.verifyOnly, a:v, same:true, why:String(v.detail||'') }; }
+      if(e==='live'){
+        if(v.own&&!o.verifyOnly){ r.itemId=String(v.own); r.uploadErr=''; r.uploadErrSig=''; r.mwApiDraft=''; csvSaveList(); return { ok:false, filled:true, item_id:r.itemId, why:String(v.detail||'') }; }
+        return { ok:false, live:true, item_id:String(v.item_id||''), why:String(v.detail||'') };
+      }
+      if(e==='verify_ng'||e==='bad_input'||e==='eps'||e==='eps_small'){
+        var t=mwApiErrText(v,'API 出品（確かめ）');
+        if(!o.verifyOnly)mwApiMarkErr(r,t);
+        return { ok:false, why:t };
+      }
+      return { ok:false, why:String((v&&(v.detail||v.error))||'確かめが通りませんでした') };
+    },function(err){ return { ok:false, why:'通信できませんでした（'+String((err&&err.message)||err)+'）' }; });
+  };
+  if(String(r.mwApiDraft||'').trim()&&!o.verifyOnly)
+    return add(String(r.mwApiDraft)).then(function(x){ return (!x.ok&&x.retry)?fresh():x; });
+  return fresh();
+}
+function mwApiWait(sec){ return new Promise(function(res){ setTimeout(res,Math.max(0,sec)*1000); }); }
+/* まとめて：opts = { ids:[行のid]（無ければ書き出せる行すべて）, max:件数（既定 ⚙）, gap:秒（既定 ⚙・2秒以上）,
+     verifyOnly:true（確かめだけ・出品しない）, shopify:false（Shopify 用CSV を出さない）, confirm:true（画面のボタン：確かめの窓を出す）, noteId }
+   返り（Promise）：{ ok, error, listed:[{jan,sku,item_id,same}], failed:[{jan,sku,why}], filled:[{jan,item_id}], live:[{jan,item_id,sku}],
+     verified:[{jan,sku,fee}], skip:{bad,amz,done,live,api,notMw}, left, shopify:{file,n}, stopped } */
+function mwApiRun(opts){
+  var o=opts||{};
+  var res={ ok:false, error:'', listed:[], failed:[], filled:[], live:[], verified:[], skip:{}, left:0, shopify:null, stopped:'' };
+  var note=$(o.noteId||'csvMwApiNote');
+  var say=function(h){ if(note)note.innerHTML=h; };
+  if(!mwApiOn()){ res.error='off'; res.detail='⚙「無在庫は API で出品する」が切です（CSV で出してください）'; say(esc(res.detail)); return Promise.resolve(res); }
+  if(mwApiBusy){ res.error='busy'; res.detail='いま API で出品しています'; return Promise.resolve(res); }
+  csvSecretFill();
+  if(!syncUrl()||!syncApiKey()){ res.error='no_key'; res.detail='pj-sync の URL かキーが空です'; say(esc(res.detail)); return Promise.resolve(res); }
+  var pick=!!(o.ids&&o.ids.length);
+  try{ csvFigOneAuto(); }catch(e){}
+  var sp=csvExportSplit(pick?o.ids:null);
+  var cand=sp.rows.filter(function(r){ return csvIsDrop(r)&&!String(r.itemId||'').trim(); });
+  /* 前の回で出品の途中（通信が切れた）の行は、CSV からは外してあるが、API では同じ下書き（同じ UUID）で先に送り直す。 */
+  var redo=(sp.api||[]).filter(function(x){ return csvIsDrop(x.r)&&String(x.r.mwApiDraft||'').trim()&&!String(x.r.itemId||'').trim(); })
+    .map(function(x){ return x.r; });
+  res.skip={ bad:sp.bad.length, amz:sp.amz.length, done:sp.done.length, live:(sp.live||[]).length, api:(sp.api||[]).length-redo.length,
+             notMw:sp.rows.length-cand.length };
+  cand=redo.concat(cand);
+  var cap=Math.max(1,Math.min(200,Math.floor(+o.max||mwApiMaxN())));
+  var dm=(typeof syncDropMax==='function')?syncDropMax():0;
+  if(dm>0){ var room=Math.max(0,dm-((typeof syncDropN==='function')?(+syncDropN()||0):0)); cap=Math.min(cap,room); }
+  var gap=Math.max(2,Math.min(60,+o.gap||mwApiGapS()));
+  if(!cand.length){ res.ok=true; res.detail='出せる無在庫の行がありません'; say(esc(res.detail)+mwApiSkipText(res.skip)); return Promise.resolve(res); }
+  if(!cap){ res.ok=true; res.left=cand.length; res.detail='無在庫の上限（⚙ '+dm+'件）に達しています'; say(esc(res.detail)); return Promise.resolve(res); }
+  mwApiBusy=true; try{ mwApiShow(); }catch(e){}
+  say('pj-sync の控えでダブりを確かめています…（eBay は開きません）');
+  return mwApiLive(cand.map(csvJanKey)).then(function(lv){
+    if(!lv.ok){ res.error='live'; res.detail='ダブり確認ができませんでした（'+(lv.detail||lv.error)+'）。出品しません'; return null; }
+    var go=[];
+    cand.forEach(function(r){
+      var j=csvJanKey(r), k=mwApiLiveOf(r,lv.jans[j]);
+      if(k.act==='own'){ if(!o.verifyOnly){ r.itemId=k.item_id; r.uploadErr=''; r.uploadErrSig=''; r.mwApiDraft=''; } res.filled.push({ jan:j, item_id:k.item_id }); }
+      else if(k.act==='live')res.live.push({ jan:j, item_id:k.item_id, sku:k.sku });
+      else go.push(r);
+    });
+    if(res.filled.length&&!o.verifyOnly)csvSaveList();
+    res.left=Math.max(0,go.length-cap);
+    go=go.slice(0,cap);
+    if(o.confirm){
+      var msg=(o.verifyOnly?'確かめだけ（出品しない）':'API で出品')+'：'+go.length+'件（1件ごとに '+gap+'秒あけます）\n'
+        +(res.left?('上限で次の回に回す行：'+res.left+'件\n'):'')
+        +(res.live.length?('eBay に同じ JAN の出品があるので出さない行：'+res.live.length+'件\n'):'')
+        +(res.filled.length?('同じ W- の出品が見つかったので ItemID を入れる行：'+res.filled.length+'件\n'):'')
+        +mwApiSkipText(res.skip).replace(/<br>/g,'\n')
+        +'\nOK：'+go.length+'件を'+(o.verifyOnly?'確かめる':'出品する')+'\nキャンセル：中止';
+      if(!go.length){ alert('出せる行がありません。\n'+msg); return null; }
+      if(!confirm(msg)){ res.stopped='cancel'; return null; }
+    }
+    return go.reduce(function(ch,r,k){
+      return ch.then(function(){
+        if(res.stopped)return;
+        say((o.verifyOnly?'確かめています… ':'API で出品しています… ')+(k+1)+'／'+go.length+'件目（間隔 '+gap+'秒）');
+        return (k?mwApiWait(gap):Promise.resolve()).then(function(){ return mwApiOne(r,o); }).then(function(x){
+          var j=csvJanKey(r), sku=csvCustomLabel(r);
+          if(x.stop){ res.stopped='off'; res.error='off'; res.detail=x.why; return; }
+          if(x.verified){ res.verified.push({ jan:j, sku:sku, fee:+(x.v&&x.v.fee_total)||0, warnings:((x.v&&x.v.warnings)||[]).length }); return; }
+          if(x.ok){ res.listed.push({ jan:j, sku:sku, item_id:String(r.itemId), same:!!(x.same||(x.a&&x.a.same)), row:r }); return; }
+          if(x.filled){ res.filled.push({ jan:j, item_id:x.item_id }); return; }
+          if(x.live){ res.live.push({ jan:j, item_id:x.item_id||'', sku:'' }); return; }
+          res.failed.push({ jan:j, sku:sku, why:String(x.why||'') });
+        });
+      });
+    },Promise.resolve()).then(function(){ return go; });
+  }).then(function(go){
+    mwApiBusy=false;
+    if(go===null){ try{ mwApiShow(); }catch(e){} if(res.error)say('<span style="color:var(--bad)">'+esc(res.detail)+'</span>'); else if(res.stopped)say('中止しました。'); return mwApiOut(res); }
+    if(!res.error)res.ok=true;
+    var rows=res.listed.map(function(x){ return x.row; });
+    if(rows.length)mwApiAfter(rows,res,o,pick);
+    try{ csvRender(); }catch(e){}
+    say(mwApiSumHtml(res,o));
+    return mwApiOut(res);
+  },function(err){
+    mwApiBusy=false; try{ mwApiShow(); }catch(e){}
+    res.error='exception'; res.detail=String((err&&err.message)||err);
+    say('<span style="color:var(--bad)">止まりました：'+esc(res.detail)+'</span>');
+    return mwApiOut(res);
+  });
+}
+/* 返りの形（行そのものは返さない）。 */
+function mwApiOut(res){
+  var o=JSON.parse(JSON.stringify(res,function(k,v){ return k==='row'?undefined:v; }));
+  return o;
+}
+function mwApiSkipText(s){
+  var a=[];
+  if(s.bad)a.push('不備 '+s.bad+'件'); if(s.amz)a.push('Amazon優先 '+s.amz+'件'); if(s.done)a.push('出品済み・同じ出品あり '+s.done+'件');
+  if(s.live)a.push('同じ JAN の行が出品中 '+s.live+'件'); if(s.api)a.push('スマホで出品・API で出品の途中 '+s.api+'件'); if(s.notMw)a.push('MW 無在庫でない行 '+s.notMw+'件');
+  return a.length?('<br>外した行（CSV と同じ決まり）：'+a.join('・')):'';
+}
+/* 出品できた行の後処理（CSV で書き出したときと同じ）。 */
+function mwApiAfter(rows,res,o,pick){
+  var at=jstToday();
+  rows.forEach(function(r){
+    r.expAt=at; r.priceSent=+r.price||0; r.fxSent=+$('fx').value||0;
+    csvLog.push({ jan:r.jan, asin:r.asin, sku:csvCustomLabel(r), title:r.titleJa||r.titleEn,
+      at:at, price:r.price, fba:!!r.fba, forceEbay:!!r.forceEbay, oneOff:!!r.oneOff,
+      pics:(r.pics||[]).length, shipProfile:csvShipProfileFor(r),
+      zeroAct:r.zeroAct, amzLow:r.amzLow||'', amzLowAt:r.amzLowAt||'', itemId:r.itemId||'', api:1 });
+  });
+  csvSendPriceSrc(rows,o.noteId||'csvMwApiNote');
+  /* Shopify（海外向け）：印の付いた行は Shopify 用の商品CSV も出し、Shopify にも出した印を付ける（CSV と同じ）。 */
+  var osSp=OSS.split(csvOsItems(rows),osOpt());
+  if(osSp.go.length&&o.shopify!==false){
+    var day=new Date(), seq=osSeqNext(), name=OSS.shopName(day,seq,osSp.go.length);
+    if(csvDownload(name,OSS.build(osSp.go,osOpt()))){
+      var osJan={}; osSp.go.forEach(function(x){ osJan[String(x.jan)]=1; });
+      rows.forEach(function(r){ if(osJan[String(r.jan)])r.osAt=at; });
+      csvOsPut(osSp.go,new Date().toISOString());
+      res.shopify={ file:name, n:osSp.go.length };
+    }
+  }
+  if(pick)rows.forEach(function(r){ delete csvPick[r.id]; });
+  csvSaveLog(); csvSaveList();
+  try{ csvOsNote(); }catch(e){}
+}
+function mwApiSumHtml(res,o){
+  var h=[];
+  if(o.verifyOnly)h.push('✓ 確かめだけ（出品していません）：通った <b>'+res.verified.length+'件</b>');
+  else h.push('✓ API で出品した <b>'+res.listed.length+'件</b>');
+  if(res.failed.length)h.push('<span style="color:var(--bad)">できなかった <b>'+res.failed.length+'件</b>（理由は各行の「アップロード失敗」）</span>');
+  if(res.filled.length)h.push('同じ W- の出品が見つかったので ItemID を入れた '+res.filled.length+'件');
+  if(res.live.length)h.push('eBay に同じ JAN の出品があるので出さなかった '+res.live.length+'件');
+  if(res.left)h.push('上限で次の回に回した '+res.left+'件');
+  if(res.shopify)h.push('Shopify 用CSV '+esc(res.shopify.file)+'（'+res.shopify.n+'件）');
+  if(res.stopped==='off')h.push('<span style="color:var(--bad)">'+esc(res.detail||'pj-sync 側の⚙が切なので止めました')+'</span>');
+  return '<div style="border:2px solid '+((res.failed.length||res.error)?'var(--bad)':'var(--good)')+';border-radius:6px;padding:8px">'+h.join('<br>')
+    +(res.listed.length?('<div style="margin-top:4px;font-size:12.5px">'+res.listed.slice(0,20).map(function(x){
+      return esc(x.sku)+' → ItemID <a href="'+escA('https://www.ebay.com/itm/'+x.item_id)+'" target="_blank" rel="noopener" class="num">'+esc(x.item_id)+'</a>'+(x.same?'（前に出品できていました）':''); }).join('<br>')+'</div>'):'')
+    +(res.failed.length?('<div style="margin-top:4px;font-size:12.5px;color:var(--bad)">'+res.failed.slice(0,10).map(function(x){ return esc(x.sku)+'：'+esc(String(x.why).slice(0,200)); }).join('<br>')+'</div>'):'')
+    +mwApiSkipText(res.skip)+'</div>';
+}
+$('csvApiPick').onclick=function(){
+  var ids=csvPickIds();
+  if(!ids.length){ alert('行が選ばれていません。\n一覧の各カードの左上のチェックで、出品する行を選んでください。'); return; }
+  mwApiRun({ ids:ids, confirm:true });
+};
+$('csvApiAll').onclick=function(){ mwApiRun({ confirm:true }); };
+/* 確かめだけ（VerifyAddFixedPriceItem・出品しない）。選んだ行があればその行、無ければ書き出せる行の1件目。 */
+$('csvApiVerify').onclick=function(){
+  var ids=csvPickIds();
+  mwApiRun(ids.length?{ ids:ids, verifyOnly:true, confirm:true }:{ verifyOnly:true, max:1, confirm:true });
+};
+if($('mwApiOn'))$('mwApiOn').addEventListener('change',function(){ try{ mwApiShow(); }catch(e){} });
+['mwApiMax','mwApiGap'].forEach(function(id){ var el=$(id); if(el)el.addEventListener('input',function(){ try{ mwApiShow(); }catch(e){} }); });
 /* ================= マッチングワールド（MW）の無在庫（6.85・段取りA）=========
    MW の在庫CSV（Shift_JIS・約12,200行）を読み、pj-sync に送って D1 に置く。
    JANごとに使う仕入れ元を1つ選び、候補一覧に出す。**この段では出品しない**。
@@ -40857,7 +41162,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v480';   // sw.js の const V と必ず同じ値にする
+var APP_V='v481';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
