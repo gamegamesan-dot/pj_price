@@ -2124,6 +2124,34 @@ body.staff #syncOnHandFix{display:none !important}
       <button class="btn primary" id="shipLoad" onclick="shipLoadGo();return false" style="width:100%">発送待ちを見る</button>
       <div class="note2" id="shipNote"></div>
       <div id="shipBox"></div>
+      <!-- 8.239（カジの依頼）追跡番号を eBay に API で入れる（eBay のサイトを開かずに済ませる）。
+           注文番号 →［確かめる］→ 配送会社と追跡番号 →［送る］。買い手の氏名・住所は読まない・控えない。 -->
+      <div id="trkBox" style="margin-top:14px;padding-top:10px;border-top:1px solid #ddd">
+        <div style="font-weight:700;margin-bottom:4px">追跡番号を eBay に入れる</div>
+        <div class="note2" style="margin-top:0">日本郵便（Zonos・国際郵便マイページで作ったラベル）の追跡番号を、eBay のサイトを開かずに注文に入れます。SpeedPAK は CPaSS から自動で入るので、ふだんは使いません。</div>
+        <div class="row"><label for="trkOrder">注文番号</label>
+          <input type="text" id="trkOrder" placeholder="26-15545-73482" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="trkOrderEdit()"></div>
+        <button class="btn" id="trkCheck" onclick="trkCheckGo();return false" style="width:100%">確かめる</button>
+        <div id="trkInfo"></div>
+        <div class="row"><label for="trkCarrier">配送会社</label>
+          <select id="trkCarrier" onchange="trkCarrierEdit()">
+            <option value="japanpost">日本郵便（JapanPost）</option>
+            <option value="speedpak">SpeedPAK</option>
+            <option value="other">その他（文字で入力）</option>
+          </select></div>
+        <div class="row" id="trkOtherRow" style="display:none"><label for="trkOther">配送会社の名前</label>
+          <input type="text" id="trkOther" placeholder="例 DHL" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="trkSendState()"></div>
+        <div class="row"><label for="trkNo">追跡番号</label>
+          <input type="text" id="trkNo" placeholder="EX123456785JP" autocomplete="off" autocapitalize="characters" spellcheck="false" oninput="trkSendState()"></div>
+        <label id="trkForceRow" style="display:none;margin:4px 0"><input type="checkbox" id="trkForce" onchange="trkSendState()"> すでに入っている追跡番号を上書きする</label>
+        <button class="btn primary" id="trkSend" onclick="trkSendGo();return false" style="width:100%" disabled>送る</button>
+        <div class="note2" id="trkNote"></div>
+        <div style="display:flex;gap:6px;align-items:center;margin-top:6px">
+          <span style="font-weight:700;font-size:13px">送った控え</span>
+          <button class="btn" style="padding:2px 8px" onclick="trkLogLoad();return false">pj-sync の控えを読む</button>
+        </div>
+        <div id="trkLog"></div>
+      </div>
     </div>
   </section>
 
@@ -4565,7 +4593,9 @@ var ADV_AMZCOND=['amzKishu','amzShipMax','amzStockMin','mwAutoPerHour',
                  /* 在庫CSVの自動取り込み（6.160／7.120・【P】）。
                     **Worker が毎時読んで動く設定**なので必ず D1 に送る。
                     取得先の URL もここ（コードに直書きしない）。 */
-                 'mwCsvAuto','mwCsvUrl','mwCsvEveryH','mwCsvBodyH'];
+                 'mwCsvAuto','mwCsvUrl','mwCsvEveryH','mwCsvBodyH',
+                 /* 8.240 無在庫を API で出品：1回に出す件数・1件ごとの間隔（端末どうしでそろえるために送る）。 */
+                 'mwApiMax','mwApiGap'];
 /* 刈取の利益の計算に入る⚙設定（6.142）。これも端末ごとだったので、
    同じ行でも黒字・利益率の判定が管理者と作業者で違っていた。 */
 var ADV_AMZCALC=['mwAmzFeeGame','mwAmzFbaGame','mwAmzFeeHobby','mwAmzFbaHobby',
@@ -9804,6 +9834,15 @@ ADV_SUBCHK.forEach(function(id){
     try{ subBarRender(); }catch(e){}
     /* 8.23（【5】）「いまは止めています」→「配信中」に変える。 */
     try{ subOnTxt(); }catch(e){}
+  });
+});
+/* 8.240（カジの報告・12/18）MW の⚙のチェック欄（ADV_AMZCHK：欠品は数量0・値上げ・相場を見ずに出す・無在庫は API で出品する など）は、
+   変えても端末に保存するだけで pj-sync に送っていなかった（ほかの欄を変えたときに一緒に送られるまで、pj-sync は前の値のまま）。
+   会員向け配信の入／切（ADV_SUBCHK）と同じく、変えたらすぐ端末と pj-sync に保存する。 */
+ADV_AMZCHK.forEach(function(id){
+  var el=$(id); if(!el)return;
+  el.addEventListener('change',function(){
+    if(cfgSaveNote())advNote('保存しています…（pj-sync にも送ります）');
   });
 });
 /* 8.23（【5】）開いたときの文もそろえる（⚙を読み込んだあと）。 */
@@ -28735,6 +28774,186 @@ function shipDone(order,o){
 }
 function shipHold(order,why){ return shipPost('hold',{ order:String(order||''), why:String(why||'') }); }
 window.shipQueue=shipQueue; window.shipStart=shipStart; window.shipDone=shipDone; window.shipHold=shipHold;
+/* ===== 8.239（カジの依頼）追跡番号を eBay に API で入れる =====
+   注文番号 →［確かめる］（POST /ship/track/check・読むだけ）→ 配送会社と追跡番号 →［送る］（POST /ship/track/send・CompleteSale）。
+   ・［送る］は、いま入っている注文番号で［確かめる］がうまくいったあとだけ押せる
+   ・押したら送り終わるまで押せない。送れた注文は、この端末でも pj-sync でも2回め を止める（上書きの印があるときだけ送る）
+   ・すでに追跡番号が入っている注文は「上書きする」に印を付けたときだけ送る（pj-sync も force が無ければ止める）
+   ・控え（この端末の localStorage pj.trk.log）は 注文番号・配送会社・追跡番号・日時・結果だけ。**買い手の情報は持たない** */
+var TRK={ checked:'', info:null, busy:false };
+var TRK_LOG_KEY='pj.trk.log', TRK_LOG_MAX=50;
+var TRK_CAR_JA={ japanpost:'日本郵便', speedpak:'SpeedPAK', other:'その他' };
+function trkOid(v){
+  var s=String(v==null?'':v).replace(/[０-９]/g,function(c){ return String.fromCharCode(c.charCodeAt(0)-0xFEE0); })
+    .replace(/[\s\u3000]/g,'').replace(/[‐‑‒–—―−ーｰ－]/g,'-');
+  var m=/^(\d{2})-?(\d{5})-?(\d{5})$/.exec(s);
+  return m?(m[1]+'-'+m[2]+'-'+m[3]):'';
+}
+function trkNorm(v){
+  return String(v==null?'':v).replace(/[０-９Ａ-Ｚａ-ｚ]/g,function(c){ return String.fromCharCode(c.charCodeAt(0)-0xFEE0); })
+    .toUpperCase().replace(/[^0-9A-Z]/g,'');
+}
+/* pj-sync と同じ確かめ（日本郵便：英字2＋数字9＋JP・9桁めは S10 の確かめの数字）。返り：理由の文（よければ ''）。 */
+function trkNoWhy(carrier,v){
+  var t=trkNorm(v);
+  if(!t)return '追跡番号を入れてください';
+  if(carrier==='japanpost'){
+    var m=/^([A-Z]{2})(\d{8})(\d)JP$/.exec(t);
+    if(!m)return '日本郵便の追跡番号の形（英字2＋数字9＋JP・例 EX123456785JP）ではありません';
+    var w=[8,6,4,2,3,5,9,7], sum=0;
+    for(var i=0;i<8;i++)sum+=(+m[2].charAt(i))*w[i];
+    var c=11-(sum%11); c=(c===10)?0:((c===11)?5:c);
+    if(c!==+m[3])return '追跡番号の数字が合いません（打ち間違いがないか確かめてください）';
+    return '';
+  }
+  if(t.length<8||t.length>40)return '追跡番号の長さが合いません（8〜40文字）';
+  return '';
+}
+function trkSay(t,bad){
+  var el=$('trkNote'); if(!el)return;
+  el.innerHTML=(bad?'<b style="color:var(--bad)">':'')+(t||'')+(bad?'</b>':'');
+}
+function trkLogGet(){
+  try{ var a=JSON.parse(localStorage.getItem(TRK_LOG_KEY)||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; }
+}
+function trkLogAdd(rec){
+  var a=trkLogGet(); a.unshift(rec);
+  try{ localStorage.setItem(TRK_LOG_KEY,JSON.stringify(a.slice(0,TRK_LOG_MAX))); }catch(e){}
+  trkLogShow(a.slice(0,TRK_LOG_MAX));
+}
+/* この端末から送れた注文（2回押しを止める）。 */
+function trkSentOf(oid){
+  var a=trkLogGet();
+  for(var i=0;i<a.length;i++)if(a[i].order_id===oid&&a[i].result==='sent')return a[i];
+  return null;
+}
+function trkLogShow(rows,from){
+  var el=$('trkLog'); if(!el)return;
+  var a=rows||trkLogGet();
+  if(!a.length){ el.innerHTML='<div class="note2">まだ送っていません。</div>'; return; }
+  el.innerHTML=(from?'<div class="note2">'+esc(from)+'</div>':'')+a.slice(0,20).map(function(x){
+    var okk=x.result==='sent';
+    return '<div class="note2" style="margin:2px 0">'+(okk?'✅':'⚠')+' '+esc(String(x.at_jst||x.at||''))
+      +'　注文 <b>'+esc(String(x.order_id||''))+'</b>　'+esc(String(x.carrier||''))+'　<b>'+esc(String(x.tracking||''))+'</b>'
+      +(okk?'':('　<span style="color:var(--bad)">'+esc(String(x.err||'送れませんでした'))+'</span>'))+'</div>';
+  }).join('');
+}
+function trkLogLoad(){
+  if(!syncUrl()||!syncApiKey()){ trkSay('pj-sync のURLとキーを⚙設定に入れてください。',1); return Promise.resolve(null); }
+  return mwGet('/ship/track/log').then(function(d){
+    if(!d||!d.ok){ trkSay('⚠ 控えが読めませんでした：'+esc(String((d||{}).detail||(d||{}).error||'')),1); return d; }
+    trkLogShow(d.rows||[],'pj-sync の控え（どの端末から送ったものも入ります）');
+    return d;
+  })['catch'](function(e){ trkSay('⚠ '+esc(e.message),1); return null; });
+}
+function trkOrderEdit(){
+  if(TRK.checked&&trkOid(($('trkOrder')||{}).value)!==TRK.checked){
+    TRK.checked=''; TRK.info=null;
+    if($('trkInfo'))$('trkInfo').innerHTML='';
+    if($('trkForceRow'))$('trkForceRow').style.display='none';
+    if($('trkForce'))$('trkForce').checked=false;
+  }
+  trkSendState();
+}
+function trkCarrierEdit(){
+  var c=($('trkCarrier')||{}).value;
+  if($('trkOtherRow'))$('trkOtherRow').style.display=(c==='other')?'':'none';
+  trkSendState();
+}
+/* ［送る］を押せるか（押せないときは理由を返す）。 */
+function trkSendWhy(){
+  if(TRK.busy)return '送っています…';
+  var oid=trkOid(($('trkOrder')||{}).value);
+  if(!oid)return '注文番号を入れてください';
+  if(!TRK.checked||TRK.checked!==oid)return '先に［確かめる］を押してください';
+  var info=TRK.info||{};
+  if(info.can_send===false)return 'この注文は取り消されています';
+  var force=!!(($('trkForce')||{}).checked);
+  if(((info.tracking||[]).length||(info.sent&&info.sent.result==='sent')||trkSentOf(oid))&&!force)
+    return 'この注文にはもう追跡番号が入っています（上書きするときは印を付けてください）';
+  var c=($('trkCarrier')||{}).value;
+  if(c==='other'&&!String(($('trkOther')||{}).value||'').trim())return '配送会社の名前を入れてください';
+  return trkNoWhy(c,($('trkNo')||{}).value);
+}
+function trkSendState(){
+  var b=$('trkSend'); if(!b)return;
+  var why=trkSendWhy();
+  b.disabled=!!why;
+  b.title=why||'';
+}
+function trkInfoHtml(d){
+  var st=String(d.status_ja||d.status||'');
+  var h='<div style="border:1px solid #ccc;border-radius:8px;padding:6px 8px;margin:6px 0">'
+    +'<div>注文 <b>'+esc(String(d.order_id||''))+'</b>　送り先の国 <b>'+esc(String(d.country||'—'))+'</b>　発送の状態 <b>'+esc(st||'—')+'</b>'
+    +(d.paid?('　支払い '+esc(String(d.paid))):'')+'</div>'
+    +(d.lines||[]).map(function(l){
+      return '<div class="note2" style="margin:2px 0">・'+esc(String(l.title||''))+'　SKU '+esc(String(l.sku||'—'))+'　×'+esc(String(l.qty||1))+'</div>';
+    }).join('');
+  var tr=d.tracking||[];
+  h+='<div class="note2">入っている追跡番号：'+(tr.length?tr.map(function(x){
+      return '<b>'+esc(String(x.number||''))+'</b>（'+esc(String(x.carrier||''))+'）'; }).join('・'):'まだありません')+'</div>';
+  if(d.sent)h+='<div class="note2">pj から送った控え：'+esc(String(d.sent.at_jst||''))+'　'+esc(String(d.sent.carrier||''))+'　'
+    +esc(String(d.sent.tracking||''))+'　'+(d.sent.result==='sent'?'送れた':'失敗')+'</div>';
+  if(d.carriers&&!d.carriers.ok)h+='<div class="note2">eBay の配送会社の一覧が読めませんでした（日本郵便はそのまま送れます）。</div>';
+  else if(d.carriers&&!d.carriers.speedpak)h+='<div class="note2">eBay の配送会社の一覧に SpeedPAK がありません。</div>';
+  (d.warn||[]).forEach(function(w){ h+='<div style="color:var(--bad)"><b>'+esc(String(w))+'</b></div>'; });
+  return h+'</div>';
+}
+function trkCheckGo(){
+  if(!syncUrl()||!syncApiKey()){ trkSay('pj-sync のURLとキーを⚙設定に入れてください。',1); return Promise.resolve(null); }
+  var oid=trkOid(($('trkOrder')||{}).value);
+  if(!oid){ trkSay('注文番号の形が違います（例 26-15545-73482）。',1); return Promise.resolve(null); }
+  if($('trkOrder'))$('trkOrder').value=oid;
+  TRK.checked=''; TRK.info=null; trkSendState();
+  trkSay('eBay から注文を読んでいます…');
+  var b=$('trkCheck'); if(b)b.disabled=true;
+  return dpPost('/ship/track/check',{ orderId:oid }).then(function(d){
+    if(b)b.disabled=false;
+    if(!d||!d.ok){
+      if($('trkInfo'))$('trkInfo').innerHTML='';
+      trkSay('⚠ 読めませんでした：'+esc(String((d||{}).detail||(d||{}).error||'')),1); trkSendState(); return d; }
+    if(trkOid(($('trkOrder')||{}).value)!==oid){ trkSendState(); return d; }   // 読んでいるあいだに番号を変えた
+    TRK.checked=oid; TRK.info=d;
+    if($('trkInfo'))$('trkInfo').innerHTML=trkInfoHtml(d);
+    var has=(d.tracking||[]).length||(d.sent&&d.sent.result==='sent')||trkSentOf(oid);
+    if($('trkForceRow'))$('trkForceRow').style.display=has?'':'none';
+    if($('trkForce'))$('trkForce').checked=false;
+    trkSay(d.can_send===false?'この注文には送れません。':(has?'この注文にはもう追跡番号が入っています。':'配送会社と追跡番号を入れて［送る］を押してください。'),d.can_send===false);
+    trkSendState();
+    return d;
+  })['catch'](function(e){ if(b)b.disabled=false; trkSay('⚠ '+esc(e.message),1); trkSendState(); return null; });
+}
+function trkSendGo(){
+  var why=trkSendWhy();
+  if(why){ trkSay(esc(why),1); trkSendState(); return Promise.resolve(null); }
+  var oid=TRK.checked, c=($('trkCarrier')||{}).value, other=String(($('trkOther')||{}).value||'').trim();
+  var no=trkNorm(($('trkNo')||{}).value), force=!!(($('trkForce')||{}).checked);
+  if($('trkNo'))$('trkNo').value=no;
+  var label=(c==='other'?other:TRK_CAR_JA[c]);
+  if(!confirm('注文 '+oid+' に\n'+label+'　'+no+'\nを eBay に入れます'+(force?'（いまの追跡番号を上書き）':'')+'。よいですか？'))return Promise.resolve(null);
+  TRK.busy=true; trkSendState();
+  trkSay('eBay に送っています…（終わるまで閉じないでください）');
+  return dpPost('/ship/track/send',{ orderId:oid, carrier:c, other:other, tracking:no, force:force }).then(function(d){
+    TRK.busy=false;
+    var rec=(d&&d.sent)||null;
+    if(rec)trkLogAdd({ order_id:rec.order_id, carrier:rec.carrier, tracking:rec.tracking, at:rec.at, at_jst:rec.at_jst,
+                       result:rec.result, err:rec.err||'' });
+    if(d&&d.ok){
+      TRK.info=Object.assign({},TRK.info||{},{ sent:rec });
+      if($('trkForce'))$('trkForce').checked=false;
+      if($('trkForceRow'))$('trkForceRow').style.display='';
+      trkSay('✅ 送りました（'+esc(String(rec&&rec.carrier||''))+'　'+esc(no)+'）。'
+        +(d.confirmed?'eBay の注文に入ったのを確かめました'+(d.status_ja?'（'+esc(String(d.status_ja))+'）':'')+'。':'eBay では受け付けましたが、注文に入ったかはまだ見えていません（少したって［確かめる］で見てください）。'));
+    }else{
+      var errs=((d&&d.errors)||[]).map(function(e){ return esc(String(e.code||''))+' '+esc(String(e.long||e.short||'')); }).join('<br>');
+      trkSay('⚠ 送れませんでした：'+esc(String((d||{}).detail||(d||{}).error||''))+(errs?('<br><span style="font-weight:400">eBay の文：'+errs+'</span>'):''),1);
+      if(d&&d.error==='has_tracking'&&$('trkForceRow'))$('trkForceRow').style.display='';
+    }
+    trkSendState();
+    return d;
+  })['catch'](function(e){ TRK.busy=false; trkSay('⚠ '+esc(e.message)+'（送れたかどうか分からないので、［確かめる］で見てください）',1); trkSendState(); return null; });
+}
+try{ trkLogShow(); }catch(e){}
 /* 一覧の中の操作（重さ・要確認）。 */
 document.addEventListener('change',function(e){
   var t=e.target, id=(t&&t.getAttribute)?t.getAttribute('data-shipw'):'';
@@ -41162,7 +41381,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v481';   // sw.js の const V と必ず同じ値にする
+var APP_V='v482';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

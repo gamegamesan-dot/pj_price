@@ -204,7 +204,8 @@ const COND_CODES = { N: "new", UM: "used", UVG: "used", UG: "used", UA: "used", 
    通る。ふだんの取り込みから間違って書き込むことはできない。 */
 /* 8.212 の続き：GetItemTransactions（その出品の eBay の販売・読むだけ）を足した（数量0の理由を調べる「pb why」）。 */
 /* 8.214：GetSellerList（出品中の一覧をカテゴリ・ストアカテゴリ・Item specifics つきで読む・読むだけ）を足した（store look）。 */
-const EBAY_READ_CALLS = ["GetMyeBaySelling", "GetItem", "GetItemTransactions", "GetSellerList"];
+/* 8.239：GeteBayDetails（eBay が受け付ける配送会社の一覧 ShippingCarrierDetails を読む・読むだけ）を足した（追跡番号を入れる前に確かめる）。 */
+const EBAY_READ_CALLS = ["GetMyeBaySelling", "GetItem", "GetItemTransactions", "GetSellerList", "GeteBayDetails"];
 /* 書き込みはこの2つだけ。
    ReviseFixedPriceItem   … 自動値下げ（売値とベストオファーの自動拒否額）
                             8.131 関税の高い種類の出品の配送ポリシー（Actions から手で頼んだときだけ）
@@ -217,6 +218,10 @@ const EBAY_WRITE_CALLS = ["ReviseFixedPriceItem", "ReviseInventoryStatus"];
    8.181 オークション（ListingType=Chinese）は VerifyAddItem（確かめるだけ）と AddItem（出品する）。同じく write:true のときだけ。
    出品を終わらせる呼び出し（EndItem・EndFixedPriceItem）や再出品（RelistItem）は足さない（再出品は手で）。 */
 const EBAY_ADD_CALLS = ["VerifyAddFixedPriceItem", "AddFixedPriceItem", "VerifyAddItem", "AddItem"];
+/* 8.239（カジの依頼）出荷のとき、注文に追跡番号と配送会社を入れる（CompleteSale・Shipped=true）。
+   write:true を付けた呼び出しだけが通る（POST /ship/track/send だけが付ける・管理者だけ）。
+   フィードバックや支払いの印は送らない（Shipped と Shipment だけ）。 */
+const EBAY_SHIP_CALLS = ["CompleteSale"];
 const ALLOWED = [
   { m: "POST", re: /^https:\/\/api\.amazon\.com\/auth\/o2\/token$/ },
   { m: "GET",  re: /^https:\/\/sellingpartnerapi-fe\.amazon\.com\/orders\/v0\/orders(\/|\?)/ },
@@ -260,6 +265,10 @@ const ALLOWED = [
     re: /^https:\/\/sellingpartnerapi-fe\.amazon\.com\/listings\/2021-08-01\/items\/[A-Z0-9]+\/[^/?]+\?/ },
   { m: "POST", re: /^https:\/\/api\.ebay\.com\/identity\/v1\/oauth2\/token$/ },
   { m: "GET",  re: /^https:\/\/api\.ebay\.com\/sell\/fulfillment\/v1\/order\?/ },
+  /* 8.239 注文1件を番号で読む（getOrder）と、その注文に入っている追跡番号（getShippingFulfillments）。どちらも読むだけ。
+     注文番号は eBay の画面に出る形（12-34567-89012）だけ通す。 */
+  { m: "GET",  re: /^https:\/\/api\.ebay\.com\/sell\/fulfillment\/v1\/order\/\d{2}-\d{5}-\d{5}$/ },
+  { m: "GET",  re: /^https:\/\/api\.ebay\.com\/sell\/fulfillment\/v1\/order\/\d{2}-\d{5}-\d{5}\/shipping_fulfillment$/ },
   // eBayカタログの照会（JANから候補を探す）。どちらも読み取り。
   { m: "GET",  re: /^https:\/\/api\.ebay\.com\/commerce\/catalog\/v1_beta\/product_summary\/search\?/ },
   /* 8.65（カジの依頼）eBay のカテゴリを⚙から足す。**読み取りだけ**。
@@ -282,6 +291,9 @@ const ALLOWED = [
     write: true },
   /* 8.174 スマホからの直接出品（確かめる・出品する）。write:true の呼び出しだけ。 */
   { m: "POST", re: /^https:\/\/api\.ebay\.com\/ws\/api\.dll$/, calls: EBAY_ADD_CALLS,
+    write: true },
+  /* 8.239 追跡番号を注文に入れる（CompleteSale）。write:true の呼び出しだけ。 */
+  { m: "POST", re: /^https:\/\/api\.ebay\.com\/ws\/api\.dll$/, calls: EBAY_SHIP_CALLS,
     write: true },
   /* 写真を eBay（EPS）に預ける Media API（7.41）。
      create_image_from_url は eBay 側に画像を作るので **書き込み**（write:true）。
@@ -15851,6 +15863,316 @@ async function shipSet(env, kind, body) {
   } else { res.error = "bad_kind"; return res; }
   res.ok = true; res.order = oid;
   return res;
+}
+/* ===== 8.239（カジの依頼）追跡番号を eBay に API で入れる =====
+   出荷のとき eBay のサイトを開かずに、注文に追跡番号と配送会社を入れる（サイトを何度も開くと bot の確認が出るため）。
+   主な相手は日本郵便（Zonos・国際郵便マイページで作ったラベル）。SpeedPAK は CPaSS から自動で入るので、ふだんは使わない。
+   ・POST /ship/track/check { orderId }
+       Fulfillment の getOrder（読むだけ）で注文を引き、商品名・SKU・数量・送り先の国・いまの発送の状態・
+       すでに入っている追跡番号（getShippingFulfillments・読むだけ）を返す。
+       **買い手の氏名・住所・ID は取り出さない・返さない・控えない**（国コード2文字だけ）。
+   ・POST /ship/track/send { orderId, carrier, tracking, other?, force? }
+       Trading の CompleteSale（Shipped=true・Shipment/ShipmentTrackingDetails）で送る。
+       すでに追跡番号が入っている注文は、force:true が無いかぎり上書きせずに止まる。
+       同じ注文に同時に2回送らないよう、sync_state に「送っている」の印を置いてから送る。
+   ・控え：sync_state の ship.track.<注文番号>（その注文の最後の結果）と ship.track.log（新しい順・SHIP_TRACK_LOG_MAX 件）。
+       中身は 注文番号・配送会社・追跡番号・日時・結果・eBay の文だけ。
+   ・run のメモ（sync_runs.note）には注文番号と追跡番号の**下4桁**だけを書く。
+   ・どちらも /ship/ の下なので管理者だけ（スタッフは上の枝で弾いている）。 */
+const SHIP_TRACK_LOG_MAX = 50;
+const SHIP_TRACK_LOCK_MS = 2 * 60 * 1000;                 // 「送っている」の印が残っても、2分たてば次を受ける
+const SHIP_CARRIERS_KEY = "ship.carriers";               // GeteBayDetails の配送会社の一覧（控え）
+const SHIP_CARRIERS_MS = 7 * 24 * 3600 * 1000;           // 7日ごとに読み直す
+/* 配送会社の選び方。JapanPost は eBay の ShippingCarrierCodeType にある値。
+   SpeedPAK は eBay の一覧（GeteBayDetails）にある値をそのまま使う（一覧に無ければ止める）。 */
+const SHIP_TRACK_CARRIERS = { japanpost: "JapanPost", speedpak: "", other: "" };
+function shipTrackLast4(v) { const s = String(v || ""); return "…" + s.slice(-4); }
+/* 注文番号：eBay の画面に出る形（12-34567-89012）。全角・空白・いろいろな横棒・ハイフン無しの12桁も受ける。 */
+function shipTrackOid(v) {
+  const s = String(v == null ? "" : v)
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/[\s\u3000]/g, "").replace(/[‐‑‒–—―−ーｰ－]/g, "-");
+  const m = /^(\d{2})-?(\d{5})-?(\d{5})$/.exec(s);
+  return m ? (m[1] + "-" + m[2] + "-" + m[3]) : "";
+}
+/* 追跡番号：全角を半角に・大文字に・空白と記号を取る。 */
+function shipTrackNorm(v) {
+  return String(v == null ? "" : v)
+    .replace(/[０-９Ａ-Ｚａ-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .toUpperCase().replace(/[^0-9A-Z]/g, "");
+}
+/* UPU S10 の確かめの数字（8桁の数字に 8,6,4,2,3,5,9,7 を掛けて足す → 11 − 余り。10 は 0・11 は 5）。 */
+function shipS10Check(d8) {
+  const w = [8, 6, 4, 2, 3, 5, 9, 7];
+  let t = 0;
+  for (let i = 0; i < 8; i++) t += Number(d8[i]) * w[i];
+  const c = 11 - (t % 11);
+  return c === 10 ? 0 : (c === 11 ? 5 : c);
+}
+/* 追跡番号の形を確かめる。返り：{ ok, tracking, why }。
+   日本郵便は 英字2＋数字9＋JP（EX・RR・CP・LX など）。9桁めの数字は S10 の確かめの数字で、打ち間違いを見つける。 */
+function shipTrackCheckNo(carrier, raw) {
+  const t = shipTrackNorm(raw);
+  if (!t) return { ok: false, tracking: "", why: "追跡番号がありません" };
+  if (carrier === "japanpost") {
+    const m = /^([A-Z]{2})(\d{8})(\d)JP$/.exec(t);
+    if (!m) return { ok: false, tracking: t, why: "日本郵便の追跡番号の形（英字2＋数字9＋JP・例 EX123456785JP）ではありません" };
+    if (shipS10Check(m[2]) !== Number(m[3]))
+      return { ok: false, tracking: t, why: "追跡番号の数字が合いません（打ち間違いがないか確かめてください）" };
+    return { ok: true, tracking: t, why: "" };
+  }
+  if (t.length < 8 || t.length > 40) return { ok: false, tracking: t, why: "追跡番号の長さが合いません（8〜40文字）" };
+  return { ok: true, tracking: t, why: "" };
+}
+function shipXmlEsc(v) {
+  return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+/* CompleteSale の中身（Shipped=true と追跡番号だけ。フィードバック・支払いの印は送らない）。 */
+function shipCompleteSaleXml(orderId, carrierCode, tracking) {
+  return '<?xml version="1.0" encoding="utf-8"?>'
+    + '<CompleteSaleRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+    + "<ErrorLanguage>en_US</ErrorLanguage><WarningLevel>High</WarningLevel>"
+    + "<OrderID>" + shipXmlEsc(orderId) + "</OrderID>"
+    + "<Shipped>true</Shipped>"
+    + "<Shipment><ShipmentTrackingDetails>"
+    + "<ShippingCarrierUsed>" + shipXmlEsc(carrierCode) + "</ShippingCarrierUsed>"
+    + "<ShipmentTrackingNumber>" + shipXmlEsc(tracking) + "</ShipmentTrackingNumber>"
+    + "</ShipmentTrackingDetails></Shipment>"
+    + "</CompleteSaleRequest>";
+}
+/* eBay が受け付ける配送会社の一覧（GeteBayDetails・ShippingCarrierDetails）。7日ごとに読み直して sync_state に控える。
+   返り：{ ok, at, list:[{c: 値, d: 名前}] }。読めなければ前の控え（無ければ ok:false）。 */
+async function shipCarriers(env, run, token, fresh) {
+  let old = null;
+  try { old = JSON.parse(await stateGet(env, SHIP_CARRIERS_KEY) || "null"); } catch (e) { old = null; }
+  if (!fresh && old && Array.isArray(old.list) && old.list.length && (Date.now() - Date.parse(old.at || 0)) < SHIP_CARRIERS_MS)
+    return Object.assign({ ok: true, cached: true }, old);
+  try {
+    const resp = await net(run, EBAY_API + "/ws/api.dll", {
+      method: "POST",
+      headers: { "X-EBAY-API-CALL-NAME": "GeteBayDetails", "X-EBAY-API-COMPATIBILITY-LEVEL": "1193",
+                 "X-EBAY-API-SITEID": "0", "X-EBAY-API-IAF-TOKEN": token, "content-type": "text/xml" },
+      body: '<?xml version="1.0" encoding="utf-8"?><GeteBayDetailsRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+        + "<DetailName>ShippingCarrierDetails</DetailName></GeteBayDetailsRequest>" });
+    const x = await resp.text();
+    const list = [];
+    const re = /<ShippingCarrierDetails>([\s\S]*?)<\/ShippingCarrierDetails>/g;
+    let m;
+    while ((m = re.exec(x))) {
+      const c = xmlTag(m[1], "ShippingCarrier").trim(), d = xmlTag(m[1], "Description").trim();
+      if (c) list.push({ c: c.slice(0, 60), d: d.slice(0, 80) });
+    }
+    if (list.length) {
+      const v = { at: nowIso(), list: list };
+      await stateSet(env, SHIP_CARRIERS_KEY, JSON.stringify(v)).run();
+      return Object.assign({ ok: true, cached: false }, v);
+    }
+    run.notes.push("ship track: carriers -> " + resp.status + " " + (xmlTag(x, "Ack") || ""));
+  } catch (e) { run.notes.push("ship track: carriers " + String((e && e.message) || e).slice(0, 80)); }
+  if (old && Array.isArray(old.list) && old.list.length) return Object.assign({ ok: true, cached: true, stale: true }, old);
+  return { ok: false, at: "", list: [] };
+}
+/* 選んだ配送会社を eBay に送る値にする。返り：{ ok, code, why }。 */
+function shipCarrierCode(carrier, other, cars) {
+  const list = (cars && cars.list) || [];
+  const find = (f) => list.find(f);
+  if (carrier === "japanpost") return { ok: true, code: SHIP_TRACK_CARRIERS.japanpost, why: "" };
+  if (carrier === "speedpak") {
+    const hit = find((x) => /speed\s*pak/i.test(x.c) || /speed\s*pak/i.test(x.d));
+    if (hit) return { ok: true, code: hit.c, why: "" };
+    return { ok: false, code: "", why: cars && cars.ok
+      ? "eBay の配送会社の一覧に SpeedPAK がありません（SpeedPAK は CPaSS から自動で入ります）"
+      : "eBay の配送会社の一覧が読めないので、SpeedPAK の値が決められません" };
+  }
+  if (carrier === "other") {
+    const t = String(other == null ? "" : other).trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9 .&\-]{1,39}$/.test(t)) return { ok: false, code: "", why: "配送会社の名前を英数字で入れてください" };
+    const k = t.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const hit = find((x) => x.c.toLowerCase().replace(/[^a-z0-9]/g, "") === k || x.d.toLowerCase().replace(/[^a-z0-9]/g, "") === k);
+    if (hit) return { ok: true, code: hit.c, why: "" };
+    if (cars && cars.ok) return { ok: false, code: "", why: "「" + t + "」は eBay の配送会社の一覧にありません" };
+    return { ok: true, code: t, why: "" };          // 一覧が読めないときは、入れた値のまま送る（eBay が断れば文を出す）
+  }
+  return { ok: false, code: "", why: "配送会社を選んでください" };
+}
+const SHIP_FS_JA = { NOT_STARTED: "未発送", IN_PROGRESS: "一部発送", FULFILLED: "発送済み" };
+/* 注文1件を読む（getOrder・getShippingFulfillments）。氏名・住所・買い手の ID はここで捨てる（国コードだけ残す）。 */
+async function shipTrackRead(env, run, token, oid) {
+  const h = { headers: { authorization: "Bearer " + token, accept: "application/json" } };
+  const r = await net(run, EBAY_API + "/sell/fulfillment/v1/order/" + oid, h);
+  if (r.status === 404) return { ok: false, error: "not_found", detail: "その注文番号の注文が見つかりません" };
+  if (!r.ok) return { ok: false, error: "ebay", status: r.status, detail: "eBay から注文が読めませんでした（HTTP " + r.status + "）" };
+  const o = await r.json();
+  const step = (((o.fulfillmentStartInstructions || [])[0] || {}).shippingStep) || {};
+  const country = String((((step.shipTo || {}).contactAddress) || {}).countryCode || "").toUpperCase().slice(0, 2);
+  const lines = (o.lineItems || []).map((li) => ({
+    title: String(li.title || "").slice(0, 120), sku: String(li.sku || "").trim().slice(0, 60),
+    qty: Number(li.quantity || 0) || 1, item_id: String(li.legacyItemId || "").replace(/\D/g, ""),
+    status: String(li.lineItemFulfillmentStatus || "") }));
+  const fs = String(o.orderFulfillmentStatus || "");
+  const cs = String((o.cancelStatus && o.cancelStatus.cancelState) || "");
+  const out = { ok: true, order_id: String(o.orderId || oid), status: fs, status_ja: SHIP_FS_JA[fs] || fs,
+    paid: String(o.orderPaymentStatus || ""), cancel: /^CANCEL(L)?ED$/i.test(cs) ? "canceled" : (/^CANCEL_(REQUESTED|PENDING)$/i.test(cs) ? "requested" : ""),
+    country: country, service: String(step.shippingServiceCode || "").slice(0, 60),
+    at: String(o.creationDate || ""), lines: lines, tracking: [], tracking_read: false };
+  try {
+    const f = await net(run, EBAY_API + "/sell/fulfillment/v1/order/" + oid + "/shipping_fulfillment", h);
+    if (f.ok) {
+      const d = await f.json();
+      out.tracking = (d.fulfillments || []).map((x) => ({
+        number: String(x.shipmentTrackingNumber || "").slice(0, 60),
+        carrier: String(x.shippingCarrierCode || "").slice(0, 60),
+        at: String(x.shippedDate || "") })).filter((x) => x.number);
+      out.tracking_read = true;
+    } else run.notes.push("ship track: fulfillments -> " + f.status);
+  } catch (e) { run.notes.push("ship track: fulfillments " + String((e && e.message) || e).slice(0, 80)); }
+  return out;
+}
+async function shipTrackSent(env, oid) {
+  try { return JSON.parse(await stateGet(env, "ship.track." + oid) || "null"); } catch (e) { return null; }
+}
+/* POST /ship/track/check */
+async function shipTrackCheck(env, body) {
+  const run = newRun("ship_track_check");
+  const res = { ok: false };
+  try {
+    const b = body || {};
+    const oid = shipTrackOid(b.orderId || b.order_id || b.order);
+    if (!oid) { res.error = "bad_order"; res.detail = "注文番号の形が違います（例 26-15545-73482）"; return res; }
+    const token = await ebayToken(env, run);
+    const o = await shipTrackRead(env, run, token, oid);
+    if (!o.ok) return Object.assign(res, o, { order_id: oid });
+    Object.assign(res, o);
+    const cars = await shipCarriers(env, run, token, !!b.fresh);
+    res.carriers = { ok: !!cars.ok, at: cars.at || "", n: (cars.list || []).length,
+      japanpost: !!(cars.list || []).find((x) => x.c === "JapanPost"),
+      speedpak: ((cars.list || []).find((x) => /speed\s*pak/i.test(x.c) || /speed\s*pak/i.test(x.d)) || {}).c || "" };
+    res.sent = await shipTrackSent(env, oid);
+    res.warn = [];
+    if (o.cancel === "canceled") res.warn.push("この注文は取り消されています");
+    else if (o.cancel === "requested") res.warn.push("取り消しの依頼が出ています");
+    if (o.paid && !/^PAID$|^PARTIALLY_REFUNDED$/i.test(o.paid)) res.warn.push("支払いが済んでいません（" + o.paid + "）");
+    if (o.tracking.length) res.warn.push("すでに追跡番号が入っています（上書きするときは「上書きする」に印を付けて送ります）");
+    res.can_send = o.cancel !== "canceled";
+    res.ok = true;
+    run.notes.push("ship track check " + shipTrackLast4(oid) + " lines=" + o.lines.length + " tracking=" + o.tracking.length);
+    return res;
+  } catch (e) {
+    res.error = "error"; res.detail = String((e && e.message) || e).slice(0, 200);
+    return res;
+  } finally { try { await saveRun(env, run); } catch (e) {} }
+}
+/* 送っている印を置く（同じ注文に同時に2回送らない）。置けたら true。 */
+async function shipTrackLock(env, oid) {
+  const k = "ship.track.lock." + oid, now = nowIso();
+  const stale = new Date(Date.now() - SHIP_TRACK_LOCK_MS).toISOString();
+  const r = await env.DB.prepare(
+    `INSERT INTO sync_state (k,v,updated_at) VALUES (?1,'1',?2)
+     ON CONFLICT(k) DO UPDATE SET v='1', updated_at=excluded.updated_at
+     WHERE sync_state.v<>'1' OR sync_state.updated_at < ?3`).bind(k, now, stale).run();
+  return Number(((r || {}).meta || {}).changes || 0) > 0;
+}
+async function shipTrackUnlock(env, oid) {
+  await stateSet(env, "ship.track.lock." + oid, "0").run();
+}
+async function shipTrackLog(env, rec) {
+  let log = [];
+  try { log = JSON.parse(await stateGet(env, "ship.track.log") || "[]"); } catch (e) { log = []; }
+  if (!Array.isArray(log)) log = [];
+  log.unshift(rec);
+  await stateSet(env, "ship.track.log", JSON.stringify(log.slice(0, SHIP_TRACK_LOG_MAX))).run();
+}
+/* GET /ship/track/log：送った控え（新しい順）。 */
+async function shipTrackLogGet(env) {
+  let log = [];
+  try { log = JSON.parse(await stateGet(env, "ship.track.log") || "[]"); } catch (e) { log = []; }
+  return { ok: true, rows: Array.isArray(log) ? log : [] };
+}
+const SHIP_AUTH_RE = /\b(931|932|16110|17470|21916984|21917053)\b|token|auth|permission|scope|not authori[sz]ed|iaf/i;
+/* POST /ship/track/send */
+async function shipTrackSend(env, body) {
+  const run = newRun("ship_track_send");
+  const res = { ok: false };
+  let oid = "", locked = false;
+  try {
+    const b = body || {};
+    oid = shipTrackOid(b.orderId || b.order_id || b.order);
+    if (!oid) { res.error = "bad_order"; res.detail = "注文番号の形が違います（例 26-15545-73482）"; return res; }
+    res.order_id = oid;
+    const carrier = String(b.carrier || "").toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(SHIP_TRACK_CARRIERS, carrier)) {
+      res.error = "bad_carrier"; res.detail = "配送会社を選んでください（日本郵便／SpeedPAK／その他）"; return res; }
+    const no = shipTrackCheckNo(carrier, b.tracking);
+    res.tracking = no.tracking;
+    if (!no.ok) { res.error = "bad_tracking"; res.detail = no.why; return res; }
+    const force = b.force === true;
+    /* pj から同じ番号をもう送ってある（2回押し）。 */
+    const prev = await shipTrackSent(env, oid);
+    if (prev && prev.result === "sent" && !force) {
+      res.error = "already_sent"; res.detail = "この注文には pj からもう送ってあります（" + String(prev.tracking || "") + "・" + String(prev.at_jst || prev.at || "") + "）";
+      res.sent = prev; return res;
+    }
+    if (!(await shipTrackLock(env, oid))) { res.error = "busy"; res.detail = "この注文はいま送っているところです（少し待ってから確かめてください）"; return res; }
+    locked = true;
+    const token = await ebayToken(env, run);
+    const o = await shipTrackRead(env, run, token, oid);
+    if (!o.ok) return Object.assign(res, o, { order_id: oid });
+    if (o.cancel === "canceled") { res.error = "canceled"; res.detail = "この注文は取り消されています"; return res; }
+    if (!o.tracking_read && !force) {
+      res.error = "tracking_unknown"; res.detail = "すでに入っている追跡番号が読めませんでした（上書きを避けるため止めました）"; return res; }
+    if (o.tracking.length && !force) {
+      res.error = "has_tracking"; res.detail = "この注文にはすでに追跡番号が入っています（上書きしません）";
+      res.existing = o.tracking; return res; }
+    const cars = await shipCarriers(env, run, token, false);
+    const cc = shipCarrierCode(carrier, b.other, cars);
+    if (!cc.ok) { res.error = "bad_carrier"; res.detail = cc.why; return res; }
+    res.carrier = cc.code;
+    const resp = await net(run, EBAY_API + "/ws/api.dll", {
+      method: "POST", write: true,
+      headers: { "X-EBAY-API-CALL-NAME": "CompleteSale", "X-EBAY-API-COMPATIBILITY-LEVEL": "1193",
+                 "X-EBAY-API-SITEID": "0", "X-EBAY-API-IAF-TOKEN": token, "content-type": "text/xml" },
+      body: shipCompleteSaleXml(oid, cc.code, no.tracking) });
+    const text = await resp.text();
+    const p = directParse(text, resp.status);
+    res.ack = p.ack;
+    res.errors = p.errors.map((e) => ({ code: e.code, short: e.short, long: e.long }));
+    res.warnings = p.warnings.map((e) => ({ code: e.code, short: e.short, long: e.long }));
+    const at = nowIso();
+    const rec = { order_id: oid, carrier: cc.code, tracking: no.tracking, at: at, at_jst: jstText(at),
+                  result: p.ok ? "sent" : "failed", ack: p.ack, force: force,
+                  err: p.ok ? "" : (p.errors.map((e) => (e.code ? e.code + " " : "") + (e.long || e.short)).join(" / ") || ("HTTP " + resp.status)).slice(0, 400) };
+    if (!p.ok) {
+      const errTxt = p.errors.map((e) => e.code + " " + e.short + " " + e.long).join(" ");
+      if (resp.status === 401 || resp.status === 403 || SHIP_AUTH_RE.test(errTxt)) {
+        res.error = "auth";
+        res.detail = "いまの eBay のトークンでは CompleteSale が通りませんでした（同意のやり直しが要るかもしれません）";
+      } else { res.error = "ebay"; res.detail = "eBay が受け付けませんでした"; }
+    }
+    /* うまくいったら、その注文の追跡番号を読み直して入ったかを確かめる。 */
+    if (p.ok) {
+      try {
+        const o2 = await shipTrackRead(env, run, token, oid);
+        res.confirmed = !!(o2.ok && o2.tracking.find((x) => shipTrackNorm(x.number) === no.tracking));
+        res.status = o2.ok ? o2.status : "";
+        res.status_ja = o2.ok ? o2.status_ja : "";
+      } catch (e) { res.confirmed = false; }
+      rec.confirmed = !!res.confirmed;
+    }
+    await stateSet(env, "ship.track." + oid, JSON.stringify(rec)).run();
+    await shipTrackLog(env, rec);
+    res.sent = rec;
+    res.ok = p.ok;
+    run.notes.push("ship track send " + shipTrackLast4(oid) + " " + cc.code + " " + shipTrackLast4(no.tracking) + " -> " + p.ack
+      + (p.errors.length ? " " + p.errors.map((e) => e.code).join(",") : "") + (force ? " force" : ""));
+    if (!p.ok) run.errors++;
+    return res;
+  } catch (e) {
+    res.error = "error"; res.detail = String((e && e.message) || e).slice(0, 200);
+    return res;
+  } finally {
+    if (locked) { try { await shipTrackUnlock(env, oid); } catch (e) {} }
+    try { await saveRun(env, run); } catch (e) {}
+  }
 }
 /* ===== 8.121（段2の最初・カジの依頼）半額コードを API で作れるかの試し =====
    モニターごとの使い捨ての割引コード（50%引き・**最初の3回の支払いだけ**・1回だけ使える・期限つき）を
@@ -32969,6 +33291,13 @@ export default {
         const b = await request.json().catch(() => ({}));
         return json(await shipSet(env, url.pathname.slice(6), b), 200, origin);
       }
+      /* 8.239 追跡番号を eBay に入れる（確かめる・送る・控え）。 */
+      if (request.method === "POST" && url.pathname === "/ship/track/check")
+        return json(await shipTrackCheck(env, await request.json().catch(() => ({}))), 200, origin);
+      if (request.method === "POST" && url.pathname === "/ship/track/send")
+        return json(await shipTrackSend(env, await request.json().catch(() => ({}))), 200, origin);
+      if (request.method === "GET" && url.pathname === "/ship/track/log")
+        return json(await shipTrackLogGet(env), 200, origin);
       /* 8.132 無料のチャンネルの10点（見る・いま出す）。 */
       if (request.method === "GET" && url.pathname === "/sub/free")
         return json(await subFreePeek(env), 200, origin);
@@ -33743,7 +34072,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { shipTrackOid, shipTrackNorm, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

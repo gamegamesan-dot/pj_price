@@ -1,0 +1,170 @@
+/* 画面：追跡番号を eBay に入れる（8.239・カジの依頼・12/18）
+
+   ・発送待ちの中に「追跡番号を eBay に入れる」。注文番号 →［確かめる］で /ship/track/check の中身 →［送る］で /ship/track/send
+   ・［送る］は、いまの注文番号で［確かめる］がうまくいったあとだけ押せる。追跡番号の形が違うときも押せない
+   ・送った結果（成功・失敗・eBay のエラー文）を出し、注文番号・配送会社・追跡番号・日時を控える（買い手の情報は控えない）
+   ・同じ注文に2回押せない（送っているあいだも・送れたあとも）。すでに入っている注文は「上書きする」の印が要る
+   ・スマホの幅（390px）で横にはみ出さない
+   **eBay には送らない**（通信はすべて作り物）。 */
+const { harness } = require('./lib');
+const T = harness('画面：追跡番号を eBay に入れる（8.239）');
+const ok = T.ok;
+(async()=>{
+const p=await T.open();
+const OID='26-15545-73482', NO='EX123456785JP';
+await p.evaluate(({OID})=>{
+  localStorage.removeItem('pj.trk.log');
+  $('syncApi').value='https://sync.example'; $('syncKey').value='k';
+  window.__check=[]; window.__send=[]; window.__confirm=[]; window.__mode={ tracking:[], send:'ok', slow:0 };
+  window.confirm=(m)=>{ window.__confirm.push(String(m)); return true; };
+  const res=(v)=>new Response(JSON.stringify(v),{status:200});
+  const real=window.fetch;
+  window.fetch=async(u,i)=>{
+    const url=String(u), o=i||{};
+    const body=o.body?JSON.parse(String(o.body)):null;
+    if(/\/whoami/.test(url))return res({ ok:true, role:'admin', staff_key_set:true });
+    if(/\/settings/.test(url))return res({ ok:true, at:'', settings:{} });
+    if(/\/ship\/track\/check$/.test(url)){
+      window.__check.push(body);
+      if(body.orderId!==OID)return res({ ok:false, error:'not_found', detail:'その注文番号の注文が見つかりません' });
+      const tr=window.__mode.tracking;
+      return res({ ok:true, order_id:OID, status:tr.length?'FULFILLED':'NOT_STARTED', status_ja:tr.length?'発送済み':'未発送', paid:'PAID', cancel:'',
+        country:'US', service:'JP_EMS', lines:[{ title:'Test Figure Nendoroid', sku:'W-4573173320011', qty:1, item_id:'257890123456' }],
+        tracking:tr, tracking_read:true, carriers:{ ok:true, n:3, japanpost:true, speedpak:'SpeedPAK' },
+        sent:null, warn:tr.length?['すでに追跡番号が入っています（上書きするときは「上書きする」に印を付けて送ります）']:[], can_send:true });
+    }
+    if(/\/ship\/track\/send$/.test(url)){
+      window.__send.push(body);
+      if(window.__mode.slow)await new Promise((r)=>setTimeout(r,window.__mode.slow));
+      const rec={ order_id:body.orderId, carrier:body.carrier==='japanpost'?'JapanPost':'SpeedPAK', tracking:body.tracking,
+        at:'2026-12-18T03:00:00.000Z', at_jst:'2026-12-18 12:00', result:window.__mode.send==='ok'?'sent':'failed', force:!!body.force,
+        err:window.__mode.send==='ok'?'':'21916808 The tracking number is not valid for the carrier.' };
+      if(window.__mode.send==='ok'){ window.__mode.tracking=[{ number:body.tracking, carrier:rec.carrier, at:rec.at }];
+        return res({ ok:true, order_id:OID, carrier:rec.carrier, tracking:body.tracking, ack:'Success', errors:[], warnings:[],
+          confirmed:true, status:'FULFILLED', status_ja:'発送済み', sent:rec }); }
+      return res({ ok:false, error:'ebay', detail:'eBay が受け付けませんでした', ack:'Failure',
+        errors:[{ code:'21916808', short:'Invalid tracking number.', long:'The tracking number is not valid for the carrier.' }], warnings:[], sent:rec });
+    }
+    if(/\/ship\/track\/log$/.test(url))return res({ ok:true, rows:[{ order_id:'11-11111-11111', carrier:'JapanPost', tracking:'RR473124829JP',
+      at_jst:'2026-12-17 09:00', result:'sent' }] });
+    return real(u,i);
+  };
+  switchTab('E'); syncRole='admin'; roleApply();
+},{OID});
+
+console.log('=== ① 置き場所と、はじめの様子 ===');
+{
+  const t=await p.evaluate(()=>({ inShip:!!document.querySelector('#shipSec #trkBox'), title:$('trkBox').textContent.replace(/\s+/g,' '),
+    opts:[...$('trkCarrier').options].map((o)=>o.value+':'+o.textContent), dis:$('trkSend').disabled,
+    other:getComputedStyle($('trkOtherRow')).display, log:$('trkLog').textContent }));
+  ok(t.inShip&&/追跡番号を eBay に入れる/.test(t.title),'★★★発送待ちの中に「追跡番号を eBay に入れる」');
+  ok(t.opts.join('|')==='japanpost:日本郵便（JapanPost）|speedpak:SpeedPAK|other:その他（文字で入力）','★★★配送会社は 日本郵便／SpeedPAK／その他 から選ぶ');
+  ok(t.dis===true,'★★★はじめは［送る］が押せない（確かめる前）');
+  ok(t.other==='none','その他の名前の欄は、その他を選んだときだけ');
+  ok(/まだ送っていません/.test(t.log),'控えはまだ無い');
+}
+
+console.log('=== ② 確かめる ===');
+await p.fill('#trkOrder','２６－１５５４５－７３４８２');
+await p.fill('#trkNo',NO);
+ok(await p.evaluate(()=>$('trkSend').disabled),'★★★追跡番号を入れても、確かめる前は［送る］を押せない');
+await p.click('#trkCheck');
+await p.waitForFunction(()=>/Test Figure/.test($('trkInfo').textContent),null,{timeout:5000});
+{
+  const t=await p.evaluate(()=>({ c:window.__check.slice(), info:$('trkInfo').textContent.replace(/\s+/g,' '), ord:$('trkOrder').value,
+    dis:$('trkSend').disabled, force:getComputedStyle($('trkForceRow')).display, note:$('trkNote').textContent }));
+  console.log('   '+t.info.slice(0,200));
+  ok(t.c.length===1&&t.c[0].orderId===OID,'★★★全角でも画面の形に直して /ship/track/check に渡す');
+  ok(t.ord===OID,'欄の注文番号も直した形にする');
+  ok(/注文 26-15545-73482/.test(t.info)&&/送り先の国 US/.test(t.info)&&/発送の状態 未発送/.test(t.info),'★★★注文番号・国・発送の状態');
+  ok(/Test Figure Nendoroid/.test(t.info)&&/SKU W-4573173320011/.test(t.info)&&/×1/.test(t.info),'★★★商品名・SKU・数量');
+  ok(/入っている追跡番号：まだありません/.test(t.info),'★★★入っている追跡番号（まだ無い）');
+  ok(t.dis===false,'★★★確かめたあとは［送る］を押せる');
+  ok(t.force==='none','入っていない注文には「上書き」の印を出さない');
+}
+
+console.log('=== ③ 追跡番号の形 ===');
+for(const [v,l] of [['EX123456789JP','確かめの数字が合わない'],['EX12345678JP','数字が8桁'],['1234567890','日本郵便の形でない'],['','空']]){
+  await p.fill('#trkNo',v);
+  const t=await p.evaluate(()=>({ dis:$('trkSend').disabled, why:$('trkSend').title }));
+  ok(t.dis===true&&t.why.length>0,'★★★'+l+' 追跡番号では［送る］を押せない（'+t.why+'）');
+}
+await p.fill('#trkNo','ex 1234-5678-5 jp');
+ok(await p.evaluate(()=>!$('trkSend').disabled),'空白・記号・小文字まじりでも形が合えば押せる');
+
+console.log('=== ④ 注文番号を変えたら確かめ直し ===');
+await p.fill('#trkOrder','26-15545-73483');
+ok(await p.evaluate(()=>$('trkSend').disabled&&$('trkInfo').innerHTML===''),'★★★注文番号を変えると［送る］は押せなくなり、確かめた中身も消える');
+await p.fill('#trkOrder',OID);
+ok(await p.evaluate(()=>$('trkSend').disabled),'元の番号に戻しても、確かめ直すまでは押せない');
+await p.click('#trkCheck');
+await p.waitForFunction(()=>!$('trkSend').disabled,null,{timeout:5000});
+
+console.log('=== ⑤ 送る（2回押せない）===');
+await p.evaluate(()=>{ window.__mode.slow=600; });
+await p.click('#trkSend');
+const mid=await p.evaluate(()=>({ dis:$('trkSend').disabled, note:$('trkNote').textContent }));
+ok(mid.dis===true&&/送っています/.test(mid.note),'★★★送っているあいだは［送る］を押せない');
+await p.evaluate(()=>{ try{ trkSendGo(); }catch(e){} });          // 押せなくても関数を直に呼ぶ（2回押しのまね）
+await p.waitForFunction(()=>/送りました/.test($('trkNote').textContent),null,{timeout:5000});
+{
+  const t=await p.evaluate(()=>({ s:window.__send.slice(), cf:window.__confirm.slice(), note:$('trkNote').textContent.replace(/\s+/g,' '),
+    dis:$('trkSend').disabled, log:$('trkLog').textContent.replace(/\s+/g,' '), ls:localStorage.getItem('pj.trk.log') }));
+  console.log('   '+t.note);
+  ok(t.s.length===1,'★★★送ったのは1回だけ（送っているあいだの2回めは送らない）');
+  ok(t.s[0]&&t.s[0].orderId===OID&&t.s[0].carrier==='japanpost'&&t.s[0].tracking===NO&&t.s[0].force===false,'★★★注文番号・配送会社・整えた追跡番号を送る（上書きなし）');
+  ok(t.cf.length===1&&/26-15545-73482/.test(t.cf[0])&&/日本郵便/.test(t.cf[0])&&/EX123456785JP/.test(t.cf[0]),'送る前に、注文番号・配送会社・追跡番号を見せて聞く');
+  ok(/✅ 送りました/.test(t.note)&&/JapanPost/.test(t.note)&&/確かめました/.test(t.note),'★★★成功と、eBay の注文に入ったことを出す');
+  ok(t.dis===true,'★★★送れた注文には、もう［送る］を押せない');
+  ok(/2026-12-18 12:00/.test(t.log)&&/26-15545-73482/.test(t.log)&&/JapanPost/.test(t.log)&&/EX123456785JP/.test(t.log),'★★★控え：日時・注文番号・配送会社・追跡番号');
+  const rec=JSON.parse(t.ls||'[]')[0]||{};
+  ok(Object.keys(rec).sort().join(',')==='at,at_jst,carrier,err,order_id,result,tracking','★★★端末の控えは 注文番号・配送会社・追跡番号・日時・結果だけ（買い手の情報は無い）');
+}
+
+console.log('=== ⑥ 送ったあと・入っている注文（上書きの印）===');
+await p.click('#trkCheck');
+await p.waitForFunction(()=>/発送済み/.test($('trkInfo').textContent),null,{timeout:5000});
+{
+  const t=await p.evaluate(()=>({ info:$('trkInfo').textContent.replace(/\s+/g,' '), dis:$('trkSend').disabled, why:$('trkSend').title,
+    force:getComputedStyle($('trkForceRow')).display }));
+  ok(/入っている追跡番号：EX123456785JP（JapanPost）/.test(t.info),'★★★確かめると、入っている追跡番号と配送会社が出る');
+  ok(t.dis===true&&/上書き/.test(t.why)&&t.force!=='none','★★★入っている注文は「上書きする」に印を付けるまで押せない');
+}
+await p.check('#trkForce');
+ok(await p.evaluate(()=>!$('trkSend').disabled),'「上書きする」に印を付けると押せる');
+await p.evaluate(()=>{ window.__mode.slow=0; window.__mode.send='ng'; });
+await p.fill('#trkNo','RR473124829JP');
+await p.click('#trkSend');
+await p.waitForFunction(()=>/送れませんでした/.test($('trkNote').textContent),null,{timeout:5000});
+{
+  const t=await p.evaluate(()=>({ s:window.__send.slice(), note:$('trkNote').textContent.replace(/\s+/g,' '), log:$('trkLog').textContent.replace(/\s+/g,' ') }));
+  ok(t.s.length===2&&t.s[1].force===true&&t.s[1].tracking==='RR473124829JP','★★★上書きの印を付けたときは force:true で送る');
+  ok(/送れませんでした/.test(t.note)&&/21916808/.test(t.note)&&/not valid for the carrier/.test(t.note),'★★★失敗と eBay のエラー文（番号と原文）を出す');
+  ok(/⚠/.test(t.log)&&/RR473124829JP/.test(t.log),'失敗も控えに出る');
+}
+
+console.log('=== ⑦ その他・控え・確かめられない注文 ===');
+await p.selectOption('#trkCarrier','other');
+ok(await p.evaluate(()=>getComputedStyle($('trkOtherRow')).display!=='none'),'その他を選ぶと名前の欄が出る');
+await p.selectOption('#trkCarrier','japanpost');
+await p.click('text=pj-sync の控えを読む');
+await p.waitForFunction(()=>/RR473124829JP/.test($('trkLog').textContent)&&/11-11111-11111/.test($('trkLog').textContent),null,{timeout:5000});
+ok(true,'★pj-sync の控え（/ship/track/log）を読める');
+await p.fill('#trkOrder','26-00000-00000');
+await p.click('#trkCheck');
+await p.waitForFunction(()=>/読めませんでした/.test($('trkNote').textContent),null,{timeout:5000});
+ok(await p.evaluate(()=>$('trkSend').disabled&&/見つかりません/.test($('trkNote').textContent)),'★★★見つからない注文は理由を出し、［送る］は押せない');
+await p.fill('#trkOrder','12345');
+await p.click('#trkCheck');
+ok(await p.evaluate(()=>/形が違います/.test($('trkNote').textContent)&&window.__check.every((c)=>c.orderId!=='12345')),'形の違う注文番号は pj-sync に聞かずに止める');
+
+console.log('=== ⑧ スマホの幅 ===');
+{
+  const t=await p.evaluate(()=>{ const b=$('trkBox').getBoundingClientRect();
+    return { w:document.documentElement.clientWidth, r:b.right, sw:$('trkBox').scrollWidth, cw:$('trkBox').clientWidth,
+      send:$('trkSend').getBoundingClientRect().width }; });
+  ok(t.r<=t.w+1&&t.sw<=t.cw+1,'★★★390px の幅で横にはみ出さない');
+  ok(t.send>200,'［送る］は指で押せる大きさ');
+}
+await T.done();
+})();

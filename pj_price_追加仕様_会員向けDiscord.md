@@ -12988,3 +12988,34 @@ MW の同じ JAN に掛率違いの行（在庫0の安い行と、在庫のあ�
   - `mwApiLive(jans)` → `{ ok, jans:{ <JAN>:{ live, item_id, sku, own, adding, rows } } }`（ダブり確認だけ）
   - `mwApiFillIds()` → `{ ok, filled:[{jan,item_id}] }`（CSV で出した行の ItemID を控えから入れる）
 - 配送の設定・値付け・CSV の流れは変えていない。画面の版 v481。テスト：tests/mwapi.mjs（59・新）・tests/mwapiui.js（38・新）。
+
+## 8.239 追跡番号を eBay に API で入れる（12/18・カジの依頼）
+
+出荷のとき、eBay のサイトを開かずに注文に追跡番号と配送会社を入れる（サイトを何度も開くと bot の確認が出るため）。主な相手は日本郵便（Zonos・国際郵便マイページで作ったラベル）。SpeedPAK は CPaSS から自動で入るので、ふだんは使わない。
+
+- **使う API**：Trading の **CompleteSale**（`OrderID`・`Shipped=true`・`Shipment/ShipmentTrackingDetails` に `ShippingCarrierUsed` と `ShipmentTrackingNumber`）。COMPATIBILITY-LEVEL 1193・SITEID 0。フィードバック・支払いの印・ItemID は送らない。いまのユーザートークンは `sell.fulfillment.readonly` なので、Fulfillment API の createShippingFulfillment（同意のやり直しが要る）は使わない。CompleteSale が権限で断られたら `error:'auth'`（「同意のやり直しが要るかもしれません」）で止まる。
+- **許可リスト**：`EBAY_SHIP_CALLS = ["CompleteSale"]` を **write:true の行**で足した（`net(..., {write:true})` を付けた呼び出しだけが通る・`/ship/track/send` だけが付ける）。読むだけの行として getOrder（`/sell/fulfillment/v1/order/<12-34567-89012>`）・getShippingFulfillments（`…/shipping_fulfillment`・GET だけ）と、Trading の `GeteBayDetails`（配送会社の一覧）を足した。createShippingFulfillment（POST）は通らない。
+- **pj-sync の口**（`/ship/` の下なので**管理者のキーだけ**）
+  - `POST /ship/track/check { orderId }`：getOrder（読むだけ）で注文を引き、`{ order_id, status, status_ja, paid, cancel, country, service, lines:[{title, sku, qty, item_id}], tracking:[{number, carrier, at}], sent, carriers:{ok, japanpost, speedpak}, warn, can_send }` を返す。**買い手の氏名・住所・電話・メール・ID は取り出さない・返さない・控えない**（国コード2文字だけ）。
+  - `POST /ship/track/send { orderId, carrier:'japanpost'|'speedpak'|'other', other?, tracking, force? }`：CompleteSale で送る。送ったあと getShippingFulfillments を読み直して、追跡番号が入ったか（`confirmed`）を返す。
+  - `GET /ship/track/log`：送った控え（新しい順・50件）。
+- **注文番号**：eBay の画面に出る形（`26-15545-73482`）で受ける（全角・空白・ハイフン無しの12桁も直して受ける）。Trading の OrderID にもその形のまま入れる。
+- **配送会社**：日本郵便 → `JapanPost`（eBay の ShippingCarrierCodeType の値）。SpeedPAK・その他は、eBay の配送会社の一覧（GeteBayDetails の ShippingCarrierDetails・7日ごとに読み直して `sync_state` の `ship.carriers` に控える）にある値に直して送る。一覧に無ければ止める。
+- **追跡番号**：全角を半角に・大文字に・空白と記号を取る。日本郵便は **英字2＋数字9＋JP**（EX・RR・CP・LX など）でなければ止める。9桁めの数字は UPU S10 の確かめの数字（8桁に 8,6,4,2,3,5,9,7 を掛けて足し、11 − 余り。10→0・11→5）で、合わなければ打ち間違いとして止める。その他・SpeedPAK は英数字8〜40文字。
+- **上書きしない**：eBay にすでに追跡番号が入っている注文は、`force:true`（真偽の true だけ）が無いかぎり送らずに止まる（`has_tracking`）。入っている追跡番号が読めなかったときも送らない。pj からもう送れた注文も `already_sent` で止まる。取り消された注文には送らない。
+- **2回押し**：送る前に `sync_state` の `ship.track.lock.<注文番号>` に印を置く（置いてあれば `busy`・2分たった印は外す）。送り終えたら外す。
+- **控え**：`sync_state` の `ship.track.<注文番号>`（その注文の最後の結果）と `ship.track.log`。中身は 注文番号・配送会社・追跡番号・日時（UTC と日本時間）・結果・上書きの印・eBay のエラー文だけ。Actions のログ（`sync_runs.note`）には注文番号と追跡番号の**下4桁**だけ。
+- **画面**（販売連携タブ →「発送待ち」の下・スマホの幅でも使える）：「追跡番号を eBay に入れる」。注文番号 →［確かめる］で中身（商品名・SKU・数量・国・発送の状態・入っている追跡番号）→ 配送会社（日本郵便（JapanPost）／SpeedPAK／その他（文字で入力））と追跡番号 →［送る］（注文番号・配送会社・追跡番号を見せて聞いてから）。
+  - ［送る］は、いまの注文番号で［確かめる］がうまくいったあと・追跡番号の形が合うときだけ押せる。注文番号を変えると確かめ直し。
+  - 送っているあいだと、送れたあとは押せない。追跡番号が入っている注文は「上書きする」に印を付けたときだけ押せる（force:true）。
+  - 結果（成功・eBay の注文に入ったか・失敗と eBay のエラー文）を出す。この端末の控え（localStorage `pj.trk.log`・50件）は 注文番号・配送会社・追跡番号・日時・結果だけ（買い手の情報は持たない）。「pj-sync の控えを読む」でほかの端末から送ったものも見られる。
+- 本番の注文で送るのは、カジが OK を出した1件だけ（それまでは `/ship/track/check` だけ使う）。
+- テスト：tests/shiptrack.mjs（104・新。eBay には送らない）・tests/shiptrackui.js（40・新）。
+
+## 8.240 ⚙「無在庫 API 出品」が pj-sync に届かなかった（12/18・カジの報告）
+
+- ⚙ の `#mwApiOn`・`#mwApiMax`・`#mwApiGap` を変えても、`advPush()` を手で呼ぶまで pj-sync に届かなかった（pj-sync 側は「まだ届いていません」）。
+- 原因：MW の⚙のチェック欄（`ADV_AMZCHK`：`mwZeroOnImport`・`mwUpOnImport`・`mwApiOn`・`mwNoGate` など）は、変えても端末に保存するだけで pj-sync に送っていなかった（`change` に `advTouch` が付いていなかった）。`mwApiMax`・`mwApiGap` は送る項目の表（`ADV_AMZCOND`）に入っていなかった。
+- 直し：`ADV_AMZCHK` の欄は変えたら `cfgSaveNote()`（端末に保存＋pj-sync に送る）。`mwApiMax`・`mwApiGap` を `ADV_AMZCOND` に足した（ほかの⚙と同じく 0.8秒後に変えた項目だけを `POST /settings`）。作業者のキーでは今までどおり送らない。
+- テスト：tests/advamzchk.js（8・新。直す前の画面では6件が落ちることも確かめた）。
+- 画面の版 v482（8.239 と一緒）。pj-sync は 8.239 の口を足した（配信の動きは変えていない）。
