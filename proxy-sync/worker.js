@@ -16239,7 +16239,8 @@ function feeKindOf(type, desc, memo, at, itemId) {
   if (/SubscriptioneBayStores|StoresSubscription/i.test(t) || (/store/i.test(d) && /subscri/i.test(d))) return "store";
   /* 本番の12月（v484 の読み直し）：ストアの月額（$30.75・12/1）は種類 Unknown・説明も Memo も ItemID も無しで返った。
      そういう明細が**太平洋時間の1日**に付いていたら、ストアの月額とみなす（月額は毎月1日に付く）。 */
-  if ((!t || /^Unknown$/i.test(t)) && !d.trim() && !String(itemId || "").replace(/\D/g, "").replace(/^0+$/, "")) {
+  /* v485：ItemID が 0 で Memo に何か入っていた（ログでは ItemID ありとして Memo を隠していた）ので、Memo は問わない。 */
+  if ((!t || /^Unknown$/i.test(t)) && !String(desc || "").trim() && !String(itemId || "").replace(/\D/g, "").replace(/^0+$/, "")) {
     const ms = Date.parse(String(at || ""));
     if (isFinite(ms) && (new Date(ms - 8 * 3600000).getUTCDate() === 1 || new Date(ms - 7 * 3600000).getUTCDate() === 1)) return "store";
   }
@@ -16294,12 +16295,13 @@ function feeSum(entries) {
     sums.total = feeCents(sums.total + e.usd);
     const k = e.type || e.desc || "?";
     /* 説明と Memo（ItemID の無い明細だけ）も残す：種類が Unknown のときに何の費用か見分けるため。 */
-    types[k] = types[k] || { kind: e.kind, n: 0, usd: 0, desc: e.desc, memo: e.item_id ? "" : (e.memo || ""), first: "", last: "", items: 0 };
+    const realItem = String(e.item_id || "").replace(/^0+$/, "");
+    types[k] = types[k] || { kind: e.kind, n: 0, usd: 0, desc: e.desc, memo: realItem ? "" : (e.memo || ""), first: "", last: "", items: 0 };
     types[k].n++; types[k].usd = feeCents(types[k].usd + e.usd);
     /* 種類が見分けにくいとき用に、いちばん早い・遅い日時と ItemID の付いた件数（番号は控えない）。 */
     if (e.at && (!types[k].first || e.at < types[k].first)) types[k].first = e.at;
     if (e.at && (!types[k].last || e.at > types[k].last)) types[k].last = e.at;
-    if (String(e.item_id || "").replace(/^0+$/, "")) types[k].items++;
+    if (realItem) types[k].items++;
   }
   return { sums, counts, types };
 }

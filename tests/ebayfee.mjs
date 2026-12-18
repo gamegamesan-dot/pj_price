@@ -77,6 +77,8 @@ ok(W.feeKindOf('SubscriptioneBayStores','Store (Basic) Subscription Fee')==='sto
 ok(W.feeKindOf('Unknown','eBay Plus subscription')==='other','Store の語が無いサブスクリプションはそのほか');
 ok(W.feeKindOf('Unknown','','','2026-12-01T10:12:00.000Z','')==='store'&&W.feeKindOf('Unknown','','','2026-12-02T07:30:00.000Z','')==='store','本番の形：種類 Unknown・説明も ItemID も無い明細が太平洋時間の1日なら、ストアの月額');
 ok(W.feeKindOf('Unknown','','','2026-12-01T10:12:00.000Z','0')==='store','ItemID が 0 なら無いのと同じ');
+ok(W.feeKindOf('Unknown','','Ref 12345','2026-12-01T15:24:47.494Z','0')==='store','本番の形（ItemID 0・Memo あり・説明なし・12/1）もストアの月額');
+ok(W.feeSum([{ type:'Unknown', desc:'', memo:'Ref 12345', at:'2026-12-01T15:24:47.494Z', usd:30.75, item_id:'0', kind:'store' }]).types.Unknown.memo==='Ref 12345','ItemID 0 の明細は Memo をログに残す');
 ok(W.feeKindOf('Unknown','','','2026-12-05T10:00:00.000Z','')==='other'&&W.feeKindOf('Unknown','','','2026-12-01T10:12:00.000Z','168900000001')==='other'&&W.feeKindOf('Unknown','Something','','2026-12-01T10:12:00.000Z','')==='other','1日でない・ItemID がある・説明がある Unknown はそのほか');
 ok(W.feeKindOf('FeeAd','Promoted Listings - General fee')==='promoted'&&W.feeKindOf('','Promoted listing fee')==='promoted','プロモーテッドリスティング');
 ok(W.feeKindOf('FeeFinalValue','Final Value Fee')==='other'&&W.feeKindOf('PromotionalCredit','Promotional credit')==='other','そのほか（落札手数料・販促のクレジットなど）');
