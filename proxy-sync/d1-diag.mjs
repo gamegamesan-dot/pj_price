@@ -1424,7 +1424,8 @@ export function feesText(rows) {
     out.push("  プロモーテッドリスティング " + money(s.promoted) + "（" + (Number(c.promoted) || 0) + "件）");
     out.push("  そのほか " + money(s.other) + "（" + (Number(c.other) || 0) + "件）");
     for (const t of (f.types || []).slice(0, 30)) out.push("    " + clean(t.type, 60) + "（" + clean(t.kind, 12) + "）" + (Number(t.n) || 0) + "件 " + money(t.usd)
-      + (t.desc ? "「" + clean(t.desc, 60) + "」" : "") + (t.memo ? "［" + clean(t.memo, 60) + "］" : ""));
+      + (t.desc ? "「" + clean(t.desc, 60) + "」" : "") + (t.memo ? "［" + clean(t.memo, 60) + "］" : "")
+      + ((Number(t.n) || 0) <= 3 && t.first ? "（" + clean(t.first, 30) + (t.last && t.last !== t.first ? "〜" + clean(t.last, 30) : "") + "・ItemID あり " + (Number(t.items) || 0) + "件）" : ""));
     if (f.caps) out.push("  無料枠：指定カテゴリ（A）" + (Number(f.caps.a) || 0) + "件／10000・全カテゴリ（B）" + (Number(f.caps.b) || 0) + "件／1000・分からない（C）" + (Number(f.caps.c) || 0) + "件");
   }
   const k = by["ebay.caps.last"] ? js(by["ebay.caps.last"].v) : null;

@@ -16239,7 +16239,7 @@ function feeKindOf(type, desc, memo, at, itemId) {
   if (/SubscriptioneBayStores|StoresSubscription/i.test(t) || (/store/i.test(d) && /subscri/i.test(d))) return "store";
   /* 本番の12月（v484 の読み直し）：ストアの月額（$30.75・12/1）は種類 Unknown・説明も Memo も ItemID も無しで返った。
      そういう明細が**太平洋時間の1日**に付いていたら、ストアの月額とみなす（月額は毎月1日に付く）。 */
-  if ((!t || /^Unknown$/i.test(t)) && !d.trim() && !String(itemId || "").replace(/\D/g, "")) {
+  if ((!t || /^Unknown$/i.test(t)) && !d.trim() && !String(itemId || "").replace(/\D/g, "").replace(/^0+$/, "")) {
     const ms = Date.parse(String(at || ""));
     if (isFinite(ms) && (new Date(ms - 8 * 3600000).getUTCDate() === 1 || new Date(ms - 7 * 3600000).getUTCDate() === 1)) return "store";
   }
@@ -16294,8 +16294,12 @@ function feeSum(entries) {
     sums.total = feeCents(sums.total + e.usd);
     const k = e.type || e.desc || "?";
     /* 説明と Memo（ItemID の無い明細だけ）も残す：種類が Unknown のときに何の費用か見分けるため。 */
-    types[k] = types[k] || { kind: e.kind, n: 0, usd: 0, desc: e.desc, memo: e.item_id ? "" : (e.memo || "") };
+    types[k] = types[k] || { kind: e.kind, n: 0, usd: 0, desc: e.desc, memo: e.item_id ? "" : (e.memo || ""), first: "", last: "", items: 0 };
     types[k].n++; types[k].usd = feeCents(types[k].usd + e.usd);
+    /* 種類が見分けにくいとき用に、いちばん早い・遅い日時と ItemID の付いた件数（番号は控えない）。 */
+    if (e.at && (!types[k].first || e.at < types[k].first)) types[k].first = e.at;
+    if (e.at && (!types[k].last || e.at > types[k].last)) types[k].last = e.at;
+    if (String(e.item_id || "").replace(/^0+$/, "")) types[k].items++;
   }
   return { sums, counts, types };
 }
@@ -16466,7 +16470,8 @@ async function jobFeesKick(env) {
     const caps = await feeCaps(env).catch(() => ({ ok: false }));
     const last = f.ok ? { at: f.at, month, ok: true, n: f.n, sums: f.sums, counts: f.counts,
         types: Object.keys(f.types).map((k) => ({ type: k, kind: f.types[k].kind, n: f.types[k].n, usd: f.types[k].usd,
-          desc: String(f.types[k].desc || "").slice(0, 60), memo: String(f.types[k].memo || "").slice(0, 60) })),
+          desc: String(f.types[k].desc || "").slice(0, 60), memo: String(f.types[k].memo || "").slice(0, 60),
+          first: String(f.types[k].first || "").slice(0, 30), last: String(f.types[k].last || "").slice(0, 30), items: Number(f.types[k].items || 0) })),
         caps: caps.ok ? { a: caps.a, b: caps.b, c: caps.c, auc: caps.auc } : null }
       : { at: nowIso(), month, ok: false, error: f.error, detail: f.detail };
     await stateSet(env, FEE_LAST, JSON.stringify(last)).run();
