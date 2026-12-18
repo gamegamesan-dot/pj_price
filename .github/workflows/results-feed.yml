@@ -1,0 +1,68 @@
+# 8.242 LP の「販売結果」のもとを、LP のリポジトリの results-feed 枝に置く（週1回・手で1回も押せる）。
+#
+# ・置くのは data/results-feed.json と img/res/<ASIN>.jpg だけ。LP の index.html・main・ほかのファイルは変えない。
+# ・D1 は読むだけ（pj-sync・Amazon・eBay には何も書かない）。
+# ・LP のリポジトリに書く鍵は、このリポジトリの Actions の秘密 LP_FEED_TOKEN（無ければ置かずに終わる）。
+# ・**このリポジトリは公開**なので、ログには件数・枚数・コミットの短い番号だけを出す。
+name: results-feed
+
+on:
+  schedule:
+    # 月曜の朝 7:23（日本時間）＝ 日曜 22:23 UTC。無在庫の出品の時刻（…:17 から約30分）を避ける。
+    - cron: '23 22 * * 0'
+  workflow_dispatch:
+    inputs:
+      push:
+        description: 'LP のリポジトリの results-feed 枝に置く（切なら計算だけ）'
+        type: boolean
+        default: true
+      since:
+        description: 'この日（YYYY-MM-DD・日本時間）以降の注文（空なら 2026-10-15）'
+        type: string
+        default: ''
+      check_pub:
+        description: '答え合わせ用の公開鍵（base64）。入れると中身を暗号化してログに出す'
+        type: string
+        default: ''
+
+concurrency:
+  group: results-feed
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  feed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: ソースを取る
+        uses: actions/checkout@v4.2.2
+
+      - name: Node を用意する
+        uses: actions/setup-node@v4.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: 依存を入れる（wrangler と写真用の sharp）
+        run: |
+          npm ci
+          npm install --no-save sharp@0.33.5
+
+      # wrangler が D1 の名前を wrangler.toml から引くので、proxy-sync で動かす。
+      - name: 販売結果を作って置く
+        working-directory: proxy-sync
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          LP_FEED_TOKEN: ${{ secrets.LP_FEED_TOKEN }}
+          LP_REPO: gamegamesan-dot/omakase-search
+          LP_BRANCH: results-feed
+          PUSH: ${{ github.event_name == 'schedule' || inputs.push }}
+          SINCE: ${{ inputs.since }}
+          CHECK_PUB: ${{ inputs.check_pub }}
+        run: node results-feed.mjs

@@ -13042,3 +13042,23 @@ MW の同じ JAN に掛率違いの行（在庫0の安い行と、在庫のあ�
   - ストアの月額（$30.75）は AccountDetailsEntryType が **Unknown** で返った（COMPATIBILITY-LEVEL 1193 の一覧に無い新しい種類）。説明（Description）か Memo に Store と Subscription の語があればストアの月額にする。種類の名前ごとの控え（`types`）に説明と Memo（ItemID の無い明細だけ）も残し、Actions のログに出す。
   - そのほかは FinalValueFee・FinalValueFeeFixedFeePerOrder・InternationalFee（売れた注文の手数料）。マネージドペイメントでも GetAccount に出ていた。
 - テスト：tests/ebayfee.mjs（75・新）・tests/ebayfeeui.js（17・新）。画面の版 v483 → v484。
+
+## 8.242 LP の「販売結果」に、リストから仕入れて売れた品を毎週足す（12/18・カジの依頼）
+
+pj 側は「数字と写真を渡す」だけ。LP の画面（omakase-search の index.html）と main には触らない（画面はチャット側の Claude が作り、カジが確かめてから公開する）。
+
+- **読み取り専用の口**：`GET /mw/results?since=YYYY-MM-DD`（管理者だけ・作業者のキーは 403・since は日本時間の日付・既定 2026-10-15）。計算は `shared/mwresults.js` の1か所（Actions も同じものを読む）。
+  - 対象：MW で仕入れた品＝「仕入れる」の印（mw_buy）がある ASIN の SKU（印を付けた日の7日前より後の仕入日だけ。前からあった在庫は入れない）と、SKU の印が MW（buy_src='mw'・頭が mwgame／mwhobby）の SKU。そのうち Amazon の売上（channel='amazon'・kind='sale'・販売経路 Amazon.co.jp）で**発送済み**（Shipped）の注文。キャンセル・返送（removal）・MCF（kind='mcf'・出品者注文番号 PJ-）・未発送・eBay は入れない。
+  - 同じ ASIN・同じ仕入日（・状態・仕入原価）を1件にまとめ、その下に注文を並べる：asin・jan・商品名（日本語：印の控え → mw_amz → MW の行 → SKU の題）・種類（機種の記号から：Switch・PS5・フィギュア・ぬいぐるみ など。名前に「ぬいぐるみ」があればそれ）・新品か中古か・仕入日・仕入原価（1個あたり・税込・SKU の5番目）・注文ごとの［注文日（日本時間）・個数・売れた値段（1個あたり・税込＝明細の ItemPrice÷個数）・手数料（販売＋FBA＋販売手数料の消費税・1個あたり）・手数料の出どころ（actual 実額／estimate Amazon の見積もりを率に直した計算値／guess ⚙の目安）・差額］。差額＝売れた値段−手数料−仕入原価。
+  - 購入者の情報と注文番号は返さない。仕入原価・仕入日・売れた値段・手数料が出せない行は、省かずに `skipped`（理由つき）に入れる。
+  - **実額の手数料**：Amazon の売上明細（Finances）はいまも 403（アプリに権限が無い）なので、ほぼ計算値。amz.fin.last に読めた行があればそれを使う。
+  - **注文の金額の読み直し**：保留中（Pending）に明細を読んだ注文は金額が 0 のまま残っていた（ItemPrice は保留中は空）。毎時、対象の注文で金額 0 のものを20件ずつ getOrderItems（GET だけ）で読み直して orders.amount を埋める（同じ注文は3回まで・控えは sync_state の mw.res.amt）。Amazon・eBay には何も書かない。
+- **週1回 LP のリポジトリの results-feed 枝に置く**：Actions「results-feed」（`.github/workflows/results-feed.yml`・月曜 7:23 日本時間・手で1回も押せる）。`proxy-sync/results-feed.mjs` が D1 を読むだけで計算し、
+  - `data/results-feed.json`（上の中身＋取った日時 taken_at。写真がある品は img に `img/res/<ASIN>.jpg`）
+  - `img/res/<ASIN>.jpg`（MW の商品写真＝pj-img の1枚目を、はみ出さないよう縮めて白で埋めた正方形 600×600 の JPEG。pj-img の URL だけ取りに行く）
+  
+  を GitHub の git data API で1コミットにして置く。枝が無ければ main の先頭から作る。main・master には置かない。置けるのはこの2つの場所だけ（index.html などは断る）。中身が前回と同じならコミットしない。ログは件数・枚数・コミットの短い番号だけ。
+  - 鍵：このリポジトリの Actions の秘密 `LP_FEED_TOKEN`（omakase-search だけに Contents の読み書きを許した fine-grained の個人用トークン）。無ければ置かずに終わる。
+  - 手で押すとき：push（切なら計算だけ）・since・check_pub（答え合わせ用の公開鍵。入れると中身を暗号化してログに出す）。
+- **注意**：omakase-search は公開のリポジトリなので、results-feed 枝も誰でも見られる。SKU の仕入原価は 卸値×1.1（＋仕入れ送料）なので、置くと卸値が割り出せる。
+- テスト：tests/mwresults.mjs（47・新）。画面は変えていない（画面の版は v484 のまま）。
