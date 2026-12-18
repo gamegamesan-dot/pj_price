@@ -32,6 +32,8 @@ const data=()=>({
     SK('hobby-20261120-N-B0CCCCCCC3-1000','B0CCCCCCC3','hobby','other','2026-11-20',1000,''),
     SK('game-20261127-N-B0DDDDDDD4-0','B0DDDDDDD4','game','other','2026-11-27',0,''),
     SK('toy-20261127-N-B0EEEEEEE5-3432','B0EEEEEEE5','toy','other','2026-11-27',3432,''),
+    SK('game-20261127-N-B0FFFFFFF6-4000','B0FFFFFFF6','game','other','2026-11-27',4000,'4900000000066'),
+    SK('game-20261020-N-B0GGGGGGG7-2500','B0GGGGGGG7','game','other','2026-10-20',2500,'4900000000073'),
   ],
   buy:[ { jan:'4900000000028', asin:'B0BBBBBBB2', name:'S.H.Figuarts テスト', kishu:'figure', cond:'新品', at:'2026-11-23T03:00:00Z', created_at:'2026-11-23T03:00:00Z' },
         { jan:'4900000000042', asin:'', name:'テスト ぬいぐるみ ヨッシー', kishu:'plushtoy', at:'2026-11-26T03:00:00Z', created_at:'2026-11-26T03:00:00Z' },
@@ -40,7 +42,9 @@ const data=()=>({
         { jan:'4900000000028', asin:'B0BBBBBBB2', name:'S.H.Figuarts テスト（Amazon）', fee_ref:750, fee_fba:433, fee_base:7500, fee_at:'2026-11-08T00:00:00Z', size_tier:'m' },
         { jan:'4900000000042', asin:'B0EEEEEEE5', name:'', fee_ref:0, fee_fba:0, fee_base:0 } ],
   jan_map:[],
-  stock:[ { jan:'4900000000011', name:'MW の名前', kishu:'NS', cond:'新品' } ],
+  stock:[ { jan:'4900000000011', name:'MW の名前', kishu:'NS', cond:'新品' },
+          { jan:'4900000000066', name:'在庫CSV のゲーム', kishu:'P5', cond:'新品', first_at:'2026-10-25T01:00:00Z' },
+          { jan:'4900000000073', name:'前から持っていたゲーム', kishu:'NS', cond:'新品', first_at:'2026-10-25T01:00:00Z' } ],
   img:[ { jan:'4900000000028', url:F.IMG_HOST+'i/20261120/x.jpg' }, { jan:'4900000000011', url:'https://evil.example/x.jpg' } ],
   orders:[
     O(OID.a,'mwgame-20261106-N-B0AAAAAAA1-5500','B0AAAAAAA1','Shipped',7576,'2026-11-29T01:00:00Z'),
@@ -57,18 +61,23 @@ const data=()=>({
     O(OID.l,'toy-20261127-N-B0EEEEEEE5-3432','B0EEEEEEE5','Shipped',11676,'2026-12-11T02:00:00Z',{ qty:2 }),
     O(OID.m,'mwgame-20261106-N-B0AAAAAAA1-5500','B0AAAAAAA1','Shipped',7576,'2026-10-01T01:00:00Z'),
     O(OID.n,'mwgame-20261106-N-B0AAAAAAA1-5500','B0AAAAAAA1','Shipped',7576,'2026-12-12T03:00:00Z',{ channel:'ebay' }),
+    O('503-1111111-0000015','game-20261127-N-B0FFFFFFF6-4000','B0FFFFFFF6','Shipped',6000,'2026-12-02T03:00:00Z'),
+    O('503-1111111-0000016','game-20261020-N-B0GGGGGGG7-2500','B0GGGGGGG7','Shipped',4500,'2026-12-02T04:00:00Z'),
   ],
 });
 
 /* ---- 対象の選び方 ---- */
 let r=M.build(data());
 const byA={}; for(const g of r.rows) byA[g.asin]=g;
-ok(r.ok&&r.rows.length===3,'まとめた行は3件（MW の仕入れで発送済み・原価と値段が分かる品）：'+r.rows.length);
+ok(r.ok&&r.rows.length===4,'まとめた行は4件（MW の仕入れで発送済み・原価と値段が分かる品）：'+r.rows.length);
 ok(byA.B0AAAAAAA1&&byA.B0AAAAAAA1.orders.length===2,'SKU の印が MW（mwgame）の品：発送済みの2件だけ（未発送・キャンセル・返送・MCF・eBay・since より前は入れない）');
 ok(byA.B0BBBBBBB2&&byA.B0BBBBBBB2.orders.length===1&&byA.B0BBBBBBB2.bought_on==='2026-11-24','「仕入れる」の印（mw_buy）がある ASIN：印より後の仕入日の SKU だけ（10/18 の仕入れは入れない）');
 ok(!byA.B0CCCCCCC3,'印も MW の SKU も無い品は入れない');
-ok(r.counts.not_mw===2&&r.counts.cancel===1&&r.counts.removal===1&&r.counts.mcf===1&&r.counts.unshipped===1&&r.counts.ebay===1&&r.counts.old===1,'数え：MW 以外2・キャンセル1・返送1・MCF1・未発送1・eBay1・since より前1：'+JSON.stringify(r.counts));
+ok(r.counts.not_mw===3&&r.counts.cancel===1&&r.counts.removal===1&&r.counts.mcf===1&&r.counts.unshipped===1&&r.counts.ebay===1&&r.counts.old===1,'数え：MW 以外3・キャンセル1・返送1・MCF1・未発送1・eBay1・since より前1：'+JSON.stringify(r.counts));
 ok(byA.B0EEEEEEE5&&byA.B0EEEEEEE5.src==='mw_buy','JAN だけの印（ASIN 空）でも mw_amz の JAN から ASIN を引いて対象にする');
+ok(byA.B0FFFFFFF6&&byA.B0FFFFFFF6.src==='mw_stock'&&byA.B0FFFFFFF6.orders[0].sold===6000,'印が消えた品：JAN が仕入日より前から MW の在庫CSV にあれば対象（src mw_stock・推定）');
+ok(!byA.B0GGGGGGG7,'在庫CSV に載る前の仕入日（前から持っていた在庫）は入れない');
+ok(byA.B0AAAAAAA1.src==='sku'&&byA.B0BBBBBBB2.src==='mw_buy','src：SKU の印は sku・「仕入れる」の印は mw_buy');
 
 /* ---- 差額の計算 ---- */
 const b=byA.B0BBBBBBB2, bo=b.orders[0];
@@ -162,7 +171,7 @@ ok(imgCalls.length===1&&imgCalls[0].startsWith(F.IMG_HOST),'写真は pj-img の
 const blobs=G.calls.filter((c)=>c.p==='/git/blobs');
 ok(blobs.length===2&&Buffer.from(blobs[1].body.content,'base64').toString()==='JPEG600x600contain','写真は 600×600 の正方形（contain・白で埋める）の JPEG にして置く');
 const feed=JSON.parse(Buffer.from(blobs[0].body.content,'base64').toString());
-ok(feed.taken_at==='2026-12-21T22:23:00Z'&&feed.rows.length===3&&feed.skipped.length===2,'data/results-feed.json：取った日時・3件・読めなかった2件');
+ok(feed.taken_at==='2026-12-21T22:23:00Z'&&feed.rows.length===4&&feed.skipped.length===2,'data/results-feed.json：取った日時・4件・読めなかった2件');
 const logTxt=out.log.join('\n');
 ok(!/S\.H\.Figuarts|MARVEL|ヨッシー|7,?500|B0[A-Z0-9]{8}|https?:|503-/.test(logTxt),'ログに商品名・値段・ASIN・URL・注文番号を出さない');
 /* 答え合わせ用：公開鍵を渡すと、中身と切り分けを暗号文にしてログに出す（平文は出さない） */
@@ -174,7 +183,7 @@ const out3=await F.runFeed({ q:qd, sharp:null, checkPub:pubB64, diag:true, push:
 const cl=out3.log.filter((l)=>/^COMPETE /.test(l)).map((l)=>l.slice(8)).join('');
 const { competeUnseal }=await import('../proxy-sync/compete-diag.mjs');
 const un=competeUnseal(cl,kp.privateKey.export({ type:'pkcs8', format:'pem' }));
-ok(un.feed.rows.length===3&&un.diag.rows.some((x)=>x.asin==='B0CCCCCCC3'&&x.post.length===1&&x.buy.length===0),'答え合わせ：中身と切り分け（印・会員リスト・MW の行）は暗号文の中だけ');
+ok(un.feed.rows.length===4&&un.diag.rows.some((x)=>x.asin==='B0CCCCCCC3'&&x.post.length===1&&x.buy.length===0),'答え合わせ：中身と切り分け（印・会員リスト・MW の行）は暗号文の中だけ');
 ok(!/S\.H\.Figuarts|B0CCCCCCC3/.test(out3.log.filter((l)=>!/^COMPETE/.test(l)).join('\n')),'暗号文のほかのログに商品名・ASIN を出さない');
 const out2=await F.runFeed({ q, sharp:null, token:'', repo:'gamegamesan-dot/omakase-search', branch:'results-feed', now:'2026-12-21T22:23:00Z' });
 ok(out2.noToken&&/LP_FEED_TOKEN が未設定/.test(out2.log.join('\n')),'鍵が無ければ置かずに終わる（理由をログに）');
@@ -202,6 +211,8 @@ for(const b0 of D.buy) await env.DB.prepare(`INSERT INTO mw_buy (jan,qty,name,ki
   .bind(b0.jan,b0.name,b0.kishu,b0.cond||'',b0.at,b0.created_at||b0.at,b0.asin||null).run();
 for(const a0 of D.amz) await env.DB.prepare(`INSERT INTO mw_amz (jan,asin,name,fee_ref,fee_fba,fee_base,fee_at,size_tier) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)`)
   .bind(a0.jan,a0.asin,a0.name,a0.fee_ref,a0.fee_fba,a0.fee_base,a0.fee_at||null,a0.size_tier||null).run();
+for(const st0 of D.stock) await env.DB.prepare(`INSERT INTO mw_stock (jan,sha,idx,row_hash,pick,seen_at,created_at,name,kishu,cond) VALUES (?1,'s1',0,'h',1,?2,?2,?3,?4,?5)`)
+  .bind(st0.jan,st0.first_at||'2026-10-25T00:00:00Z',st0.name,st0.kishu,st0.cond).run();
 await env.DB.prepare(`INSERT INTO mw_img (jan,pos,url,ok) VALUES ('4900000000028',0,?1,1)`).bind(F.IMG_HOST+'i/x.jpg').run();
 await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('ui.settings',?1,?2)`).bind(JSON.stringify({ settings:D.settings }),now).run();
 const H2=(k)=>({ 'X-PJ-Key':k, 'content-type':'application/json' });
@@ -210,7 +221,7 @@ let w=await getW('/mw/results','staff-key-123');
 ok(w.status===403,'作業者の鍵では 403（管理者だけ）：'+w.status);
 w=await getW('/mw/results?since=2026-10-15','k');
 const wb=w.body;
-ok(w.status===200&&wb.ok&&wb.rows.length===3&&wb.skipped.length===2&&wb.need_amount===1,'管理者：3件・読めなかった2件・金額の読み直し待ち1件');
+ok(w.status===200&&wb.ok&&wb.rows.length===4&&wb.skipped.length===2&&wb.need_amount===1,'管理者：4件・読めなかった2件・金額の読み直し待ち1件');
 const wB=wb.rows.find((x)=>x.asin==='B0BBBBBBB2');
 ok(wB&&wB.orders[0].sold===7500&&wB.orders[0].fee===1258&&wB.orders[0].diff===2942&&wB.cost===3300&&wB.img==='img/res/B0BBBBBBB2.jpg','中身は計算と同じ（差額 +2,942・写真あり）');
 ok(!Object.values(OID).some((id)=>JSON.stringify(wb).includes(id))&&!/order_id|buyer|Buyer/.test(JSON.stringify(wb)),'返す JSON に注文番号・購入者の情報が無い');

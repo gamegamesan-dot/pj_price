@@ -4,7 +4,9 @@
 
    対象：
      ・MW で仕入れた品 … pj の「仕入れる」の印（mw_buy）がある ASIN の SKU（印を付けた日の7日前より後の仕入日）、
-                         または SKU の印が MW（buy_src='mw'・SKU の頭が mwgame／mwhobby）
+                         または SKU の印が MW（buy_src='mw'・SKU の頭が mwgame／mwhobby）、
+                         または（印が消えた品のため）SKU の JAN が**仕入日より前から** MW の在庫CSV（mw_stock）にある SKU
+                         ＝ src 'mw_stock'（推定。印は外すと行ごと消えるので、12/18 の本番では mw_buy に1行も残っていなかった）
      ・Amazon の注文（channel='amazon'・kind='sale'）で、状態が発送済み（Shipped）のもの
      ・キャンセル・返送（removal）・MCF（kind='mcf'・出品者注文番号が PJ-）は入れない。eBay で売れた分も入れない
    まとめ方：同じ ASIN・同じ仕入日（・同じ状態・同じ仕入原価）を1件にして、その下に注文を並べる。
@@ -160,6 +162,7 @@
       if (!o.name && s.name) o.name = str(s.name);
       if (!o.kishu && s.kishu) o.kishu = str(s.kishu);
       if (!o.cond && s.cond) o.cond = str(s.cond);
+      if (s.first_at && (!o.first || str(s.first_at) < o.first)) o.first = str(s.first_at);
     });
     (d.jan_map || []).forEach(function (r) { var a = str(r.asin); if (a && r.jan && !janOf[a]) janOf[a] = str(r.jan); });
     (d.amz || []).forEach(function (r) {
@@ -193,6 +196,15 @@
       var lim = new Date(Date.parse(from + "T00:00:00Z") - MARK_DAYS * 86400000).toISOString().slice(0, 10);
       return (!day || day >= lim) ? "buy" : "";
     }
+    /* 印も SKU の印も無い品：JAN が仕入日より前から MW の在庫CSV にあれば、MW で仕入れたとみなす（推定）。 */
+    function mwStock(s, asin) {
+      var jan = str(s.jan) || janOf[asin] || "";
+      var st = stockOf[jan];
+      var day = str(s.purchased_on) || skuParts(s.seller_sku).day;
+      if (!jan || !st || !st.first || !day) return "";
+      var first = jstDay(st.first);
+      return (first && first <= day) ? "mw_stock" : "";
+    }
 
     var groups = {}, order = [], skipped = [], needAmt = [], seen = {};
     var cnt = { orders: 0, mw: 0, not_mw: 0, cancel: 0, removal: 0, mcf: 0, unshipped: 0, ebay: 0, old: 0, dup: 0 };
@@ -209,9 +221,11 @@
       seen[key0] = 1;
       var sku = str(o.sku), s = skuBy[sku] || { seller_sku: sku, asin: o.asin };
       var asin = str(s.asin || o.asin);
-      var how = mwSku(s, asin);
+      var how = mwSku(s, asin) || mwStock(s, asin);
       if (!how) { cnt.not_mw++; return; }
       cnt.orders++; cnt.mw++;
+      var srcName = how === "sku" ? "sku" : (how === "buy" ? "mw_buy" : "mw_stock");
+      cnt["src_" + srcName] = (cnt["src_" + srcName] || 0) + 1;
       var sp = skuParts(sku);
       var jan = str(s.jan) || janOf[asin] || "";
       var st = stockOf[jan] || {};
@@ -221,7 +235,7 @@
       var cost = Math.round(num(s.cost)) || sp.cost;
       var cond = str(s.cond) || sp.cond || "new";
       var qty = Math.max(1, Math.round(num(o.qty)));
-      var base = { asin: asin, jan: jan, name: name, kind: kindOf(kishu, name, s.prefix || skuHead(sku)),
+      var base = { asin: asin, jan: jan, src: srcName, name: name, kind: kindOf(kishu, name, s.prefix || skuHead(sku)),
                    cond: cond === "new" ? "新品" : "中古", bought_on: bought, ordered_on: jstDay(o.ordered_at), qty: qty };
       var why = [];
       if (!(cost > 0)) why.push("SKU に仕入原価が入っていません");
@@ -250,7 +264,7 @@
       var g = groups[key];
       if (!g) {
         g = groups[key] = { asin: asin, jan: jan, name: name, kind: base.kind, cond: base.cond,
-                            bought_on: bought, cost: cost, src: how === "sku" ? "sku" : "mw_buy",
+                            bought_on: bought, cost: cost, src: srcName,
                             img_url: imgOf[jan] || "", orders: [] };
         order.push(key);
       }
@@ -269,7 +283,7 @@
     return { ok: true, since: since, at: str(d.at), n: rows.length,
              units: rows.reduce(function (a, g) { return a + g.qty; }, 0),
              rows: rows, skipped: skipped, counts: cnt,
-             note: "値段はどれも1個あたり・税込（円）。差額＝売れた値段−手数料−仕入原価。fee_src：actual 実額（Amazon の売上明細）／estimate Amazon の見積もりから計算／guess 手数料の目安（⚙）",
+             note: "値段はどれも1個あたり・税込（円）。差額＝売れた値段−手数料−仕入原価。fee_src：actual 実額（Amazon の売上明細）／estimate Amazon の見積もりから計算／guess 手数料の目安（⚙）。src：sku SKU の印が MW／mw_buy「仕入れる」の印／mw_stock JAN が仕入日より前から MW の在庫CSV にある（推定）",
              need_amount: needAmt };
   }
   /* 外へ出す形（注文番号の控えを落とす。画像の在りか（pj-img の URL）も落とし、LP 用の写真の置き場に替える）。 */
@@ -278,13 +292,13 @@
     var have = imgs || {};
     return { at: r.at, since: r.since, n: r.n, units: r.units, note: r.note,
              rows: (r.rows || []).map(function (g) {
-               return { asin: g.asin, jan: g.jan, name: g.name, kind: g.kind, cond: g.cond, bought_on: g.bought_on,
+               return { asin: g.asin, jan: g.jan, src: g.src, name: g.name, kind: g.kind, cond: g.cond, bought_on: g.bought_on,
                         cost: g.cost, qty: g.qty, diff_total: g.diff_total, sold_last_on: g.sold_last_on,
                         img: have[g.asin] ? ("img/res/" + g.asin + ".jpg") : "",
                         orders: g.orders.map(function (o) { return { ordered_on: o.ordered_on, qty: o.qty, sold: o.sold, fee: o.fee, fee_src: o.fee_src, diff: o.diff }; }) };
              }),
              skipped: (r.skipped || []).map(function (s) {
-               return { asin: s.asin, jan: s.jan, name: s.name, kind: s.kind, cond: s.cond, bought_on: s.bought_on,
+               return { asin: s.asin, jan: s.jan, src: s.src, name: s.name, kind: s.kind, cond: s.cond, bought_on: s.bought_on,
                         ordered_on: s.ordered_on, qty: s.qty, why: s.why };
              }) };
   }
@@ -293,14 +307,15 @@
     var at = sinceIso(since).replace(/[^0-9TZ:.\-]/g, "");
     var od = "(SELECT DISTINCT asin FROM orders WHERE channel='amazon' AND ordered_at>='" + at + "' AND COALESCE(asin,'')<>'')";
     var jn = "(SELECT jan FROM mw_amz WHERE asin IN " + od + " UNION SELECT jan FROM jan_map WHERE asin IN " + od
-      + " UNION SELECT jan FROM mw_buy WHERE asin IN " + od + ")";
+      + " UNION SELECT jan FROM mw_buy WHERE asin IN " + od
+      + " UNION SELECT jan FROM skus WHERE asin IN " + od + " AND COALESCE(jan,'')<>'')";
     return {
       orders: "SELECT order_id, line_id, sku, asin, cond, qty, amount, ordered_at, status, kind, sales_channel, seller_order_id FROM orders WHERE channel='amazon' AND ordered_at>='" + at + "' LIMIT 20000",
       skus: "SELECT seller_sku, asin, cond, prefix, buy_src, jan, purchased_on, cost, title FROM skus WHERE asin IN " + od + " LIMIT 20000",
       buy: "SELECT jan, asin, name, kishu, cond, at, created_at FROM mw_buy LIMIT 20000",
       amz: "SELECT jan, asin, name, fee_ref, fee_fba, fee_base, fee_at, size_tier FROM mw_amz WHERE asin IN " + od + " LIMIT 20000",
       jan_map: "SELECT jan, asin FROM jan_map WHERE asin IN " + od + " LIMIT 20000",
-      stock: "SELECT jan, MAX(name) AS name, MAX(kishu) AS kishu, MAX(cond) AS cond FROM mw_stock WHERE jan IN " + jn + " GROUP BY jan LIMIT 20000",
+      stock: "SELECT jan, MAX(name) AS name, MAX(kishu) AS kishu, MAX(cond) AS cond, MIN(created_at) AS first_at FROM mw_stock WHERE jan IN " + jn + " GROUP BY jan LIMIT 20000",
       img: "SELECT jan, url FROM mw_img WHERE pos=0 AND ok=1 AND COALESCE(url,'')<>'' AND jan IN " + jn + " LIMIT 20000",
       state: "SELECT k, v FROM sync_state WHERE k IN ('ui.settings','amz.fin.last')",
     };
