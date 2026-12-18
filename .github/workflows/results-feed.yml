@@ -65,4 +65,5 @@ jobs:
           PUSH: ${{ github.event_name == 'schedule' || inputs.push }}
           SINCE: ${{ inputs.since }}
           CHECK_PUB: ${{ inputs.check_pub }}
+          DIAG: ${{ inputs.check_pub != '' }}
         run: node results-feed.mjs

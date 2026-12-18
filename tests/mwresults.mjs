@@ -165,6 +165,17 @@ const feed=JSON.parse(Buffer.from(blobs[0].body.content,'base64').toString());
 ok(feed.taken_at==='2026-12-21T22:23:00Z'&&feed.rows.length===3&&feed.skipped.length===2,'data/results-feed.json：取った日時・3件・読めなかった2件');
 const logTxt=out.log.join('\n');
 ok(!/S\.H\.Figuarts|MARVEL|ヨッシー|7,?500|B0[A-Z0-9]{8}|https?:|503-/.test(logTxt),'ログに商品名・値段・ASIN・URL・注文番号を出さない');
+/* 答え合わせ用：公開鍵を渡すと、中身と切り分けを暗号文にしてログに出す（平文は出さない） */
+const crypto=await import('node:crypto');
+const kp=crypto.generateKeyPairSync('rsa',{ modulusLength:2048 });
+const pubB64=kp.publicKey.export({ type:'spki', format:'der' }).toString('base64');
+const qd=async(sql,k)=>k==='diag_jan'?[{ jan:'4900000000059', asin:'B0CCCCCCC3', src:'amz' }]:(k==='diag_post'?[{ jan:'4900000000059', first_at:'2026-11-18T00:00:00Z', n:2 }]:(k&&k.startsWith('diag_')?[]:await q(sql,k)));
+const out3=await F.runFeed({ q:qd, sharp:null, checkPub:pubB64, diag:true, push:false, now:'2026-12-21T22:23:00Z' });
+const cl=out3.log.filter((l)=>/^COMPETE /.test(l)).map((l)=>l.slice(8)).join('');
+const { competeUnseal }=await import('../proxy-sync/compete-diag.mjs');
+const un=competeUnseal(cl,kp.privateKey.export({ type:'pkcs8', format:'pem' }));
+ok(un.feed.rows.length===3&&un.diag.rows.some((x)=>x.asin==='B0CCCCCCC3'&&x.post.length===1&&x.buy.length===0),'答え合わせ：中身と切り分け（印・会員リスト・MW の行）は暗号文の中だけ');
+ok(!/S\.H\.Figuarts|B0CCCCCCC3/.test(out3.log.filter((l)=>!/^COMPETE/.test(l)).join('\n')),'暗号文のほかのログに商品名・ASIN を出さない');
 const out2=await F.runFeed({ q, sharp:null, token:'', repo:'gamegamesan-dot/omakase-search', branch:'results-feed', now:'2026-12-21T22:23:00Z' });
 ok(out2.noToken&&/LP_FEED_TOKEN が未設定/.test(out2.log.join('\n')),'鍵が無ければ置かずに終わる（理由をログに）');
 

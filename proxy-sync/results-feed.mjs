@@ -125,6 +125,43 @@ export async function ghPush(o) {
   return { ok: true, same: false, sha: c.j.sha, isNew };
 }
 
+/* 答え合わせ用（暗号文の中だけ）：since 以降の仕入日の SKU で、発送済みの売上があるのに対象に入らなかった ASIN ごとに、
+   「仕入れる」の印（mw_buy）・会員リスト（sub_post）・MW の行（mw_stock）に JAN があるかを並べる。 */
+export async function diagOf(q, d, since) {
+  const asins = {};
+  const skuBy = {};
+  for (const s of d.skus || []) skuBy[s.seller_sku] = s;
+  for (const o of d.orders || []) {
+    if (!MWRES.orderUse(o).ok) continue;
+    const s = skuBy[o.sku] || {};
+    const day = String(s.purchased_on || MWRES.skuParts(o.sku).day || "");
+    if (!day || day < since) continue;
+    const a = String(s.asin || o.asin || "");
+    const x = asins[a] || (asins[a] = { asin: a, prefix: String(s.prefix || ""), src: String(s.buy_src || ""), days: [], n: 0 });
+    if (x.days.indexOf(day) < 0) x.days.push(day);
+    x.n += Number(o.qty) || 0;
+  }
+  const list = Object.keys(asins).filter((a) => /^B[0-9A-Z]{9}$/.test(a));
+  if (!list.length) return { rows: [] };
+  const inA = "(" + list.map((a) => "'" + a + "'").join(",") + ")";
+  const jm = await q("SELECT jan, asin, 'amz' AS src FROM mw_amz WHERE asin IN " + inA + " UNION SELECT jan, asin, 'map' AS src FROM jan_map WHERE asin IN " + inA
+    + " UNION SELECT jan, asin, 'sku' AS src FROM skus WHERE asin IN " + inA + " AND COALESCE(jan,'')<>''", "diag_jan");
+  const jans = Array.from(new Set(jm.map((r) => String(r.jan || "")).filter((j) => /^\d{8,14}$/.test(j))));
+  const inJ = "(" + (jans.length ? jans.map((j) => "'" + j + "'").join(",") : "''") + ")";
+  const buy = await q("SELECT jan, asin, qty, at, created_at, reg_state, reg_sku FROM mw_buy WHERE jan IN " + inJ + " OR asin IN " + inA, "diag_buy");
+  const post = await q("SELECT jan, MIN(at) AS first_at, COUNT(*) AS n FROM sub_post WHERE jan IN " + inJ + " GROUP BY jan", "diag_post");
+  const stock = await q("SELECT jan, COUNT(*) AS n, MIN(created_at) AS first_at FROM mw_stock WHERE jan IN " + inJ + " GROUP BY jan", "diag_stock");
+  const rows = list.map((a) => {
+    const x = asins[a], js = jm.filter((r) => r.asin === a);
+    const jj = Array.from(new Set(js.map((r) => String(r.jan))));
+    return Object.assign(x, { jans: js.map((r) => r.src + ":" + r.jan),
+      buy: buy.filter((b) => b.asin === a || jj.indexOf(String(b.jan)) >= 0),
+      post: post.filter((p) => jj.indexOf(String(p.jan)) >= 0),
+      stock: stock.filter((p) => jj.indexOf(String(p.jan)) >= 0) });
+  });
+  return { rows };
+}
+
 /* 全部（テストでは q・fetch・sharp を差し替える）。ログの行を返す（件数だけ）。 */
 export async function runFeed(o) {
   const log = [];
@@ -143,7 +180,8 @@ export async function runFeed(o) {
   log.push("金額がまだ読めていない注文：" + (res.need_amount || []).length + "件（pj-sync が毎時少しずつ読み直す）");
   log.push("写真：" + im.st.ok + "枚（写真の無い品 " + im.st.skip + "・取れなかった " + im.st.err + "）");
   if (o.checkPub) {
-    for (const l of competeLines(competeSeal({ feed, counts: c, need_amount: (res.need_amount || []).length }, o.checkPub))) log.push(l);
+    const diag = o.diag ? await diagOf(o.q, d, since) : null;
+    for (const l of competeLines(competeSeal({ feed, counts: c, need_amount: (res.need_amount || []).length, diag }, o.checkPub))) log.push(l);
   }
   if (o.push === false) { log.push("置かない指定（PUSH=false）なので、枝には置きませんでした"); return { log, feed, res }; }
   if (!o.token) { log.push("::warning::LP_FEED_TOKEN が未設定なので、LP のリポジトリには置きませんでした"); return { log, feed, res, noToken: true }; }
@@ -171,7 +209,8 @@ async function main() {
   const branch = process.env.LP_BRANCH || "results-feed";
   const out = await runFeed({ q, sharp, since: process.env.SINCE || "", token: process.env.LP_FEED_TOKEN || "",
                               repo, branch, push: String(process.env.PUSH || "true") !== "false",
-                              checkPub: String(process.env.CHECK_PUB || "").replace(/[^A-Za-z0-9+\/=]/g, "") });
+                              checkPub: String(process.env.CHECK_PUB || "").replace(/[^A-Za-z0-9+\/=]/g, ""),
+                              diag: String(process.env.DIAG || "") === "true" });
   for (const l of out.log) console.log(l);
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
