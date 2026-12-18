@@ -13048,7 +13048,9 @@ MW の同じ JAN に掛率違いの行（在庫0の安い行と、在庫のあ�
 pj 側は「数字と写真を渡す」だけ。LP の画面（omakase-search の index.html）と main には触らない（画面はチャット側の Claude が作り、カジが確かめてから公開する）。
 
 - **読み取り専用の口**：`GET /mw/results?since=YYYY-MM-DD`（管理者だけ・作業者のキーは 403・since は日本時間の日付・既定 2026-10-15）。計算は `shared/mwresults.js` の1か所（Actions も同じものを読む）。
-  - 対象：MW で仕入れた品＝「仕入れる」の印（mw_buy）がある ASIN の SKU（印を付けた日の7日前より後の仕入日だけ。前からあった在庫は入れない）と、SKU の印が MW（buy_src='mw'・頭が mwgame／mwhobby）の SKU。そのうち Amazon の売上（channel='amazon'・kind='sale'・販売経路 Amazon.co.jp）で**発送済み**（Shipped）の注文。キャンセル・返送（removal）・MCF（kind='mcf'・出品者注文番号 PJ-）・未発送・eBay は入れない。
+  - 対象：MW で仕入れた品＝「仕入れる」の印（mw_buy）がある ASIN の SKU（印を付けた日の7日前より後の仕入日だけ。前からあった在庫は入れない）と、SKU の印が MW（buy_src='mw'・頭が mwgame／mwhobby）の SKU。
+    - **本番で分かったこと（12/18）**：印は外す（数量0・「この区分から外す」）と mw_buy の行ごと消えるので、10/15 以降に仕入れて売れた 214 品の**どれにも印が残っていなかった**。LP の8点のうち5点（シャン・チー・ヨッシー・ゼルダ・ENDER LILIES・スチーム・ハーツ）は SKU もせどりすとの形（buy_src='other'）で、決まりどおりでは1件も拾えない。
+    - そこで3つ目として、**SKU の JAN が仕入日より前から MW の在庫CSV（mw_stock）にある** SKU も入れる（src='mw_stock'・推定。MW でも扱っている品を店で買った場合も入ってしまう）。返す行には src（sku／mw_buy／mw_stock）を付けるので、LP の側で推定の行を外せる。そのうち Amazon の売上（channel='amazon'・kind='sale'・販売経路 Amazon.co.jp）で**発送済み**（Shipped）の注文。キャンセル・返送（removal）・MCF（kind='mcf'・出品者注文番号 PJ-）・未発送・eBay は入れない。
   - 同じ ASIN・同じ仕入日（・状態・仕入原価）を1件にまとめ、その下に注文を並べる：asin・jan・商品名（日本語：印の控え → mw_amz → MW の行 → SKU の題）・種類（機種の記号から：Switch・PS5・フィギュア・ぬいぐるみ など。名前に「ぬいぐるみ」があればそれ）・新品か中古か・仕入日・仕入原価（1個あたり・税込・SKU の5番目）・注文ごとの［注文日（日本時間）・個数・売れた値段（1個あたり・税込＝明細の ItemPrice÷個数）・手数料（販売＋FBA＋販売手数料の消費税・1個あたり）・手数料の出どころ（actual 実額／estimate Amazon の見積もりを率に直した計算値／guess ⚙の目安）・差額］。差額＝売れた値段−手数料−仕入原価。
   - 購入者の情報と注文番号は返さない。仕入原価・仕入日・売れた値段・手数料が出せない行は、省かずに `skipped`（理由つき）に入れる。
   - **実額の手数料**：Amazon の売上明細（Finances）はいまも 403（アプリに権限が無い）なので、ほぼ計算値。amz.fin.last に読めた行があればそれを使う。
@@ -13061,4 +13063,5 @@ pj 側は「数字と写真を渡す」だけ。LP の画面（omakase-search �
   - 鍵：このリポジトリの Actions の秘密 `LP_FEED_TOKEN`（omakase-search だけに Contents の読み書きを許した fine-grained の個人用トークン）。無ければ置かずに終わる。
   - 手で押すとき：push（切なら計算だけ）・since・check_pub（答え合わせ用の公開鍵。入れると中身を暗号化してログに出す）。
 - **注意**：omakase-search は公開のリポジトリなので、results-feed 枝も誰でも見られる。SKU の仕入原価は 卸値×1.1（＋仕入れ送料）なので、置くと卸値が割り出せる。
-- テスト：tests/mwresults.mjs（47・新）。画面は変えていない（画面の版は v484 のまま）。
+- テスト：tests/mwresults.mjs（52・新）・tests/ebayfee.mjs（77）。画面は変えていない（画面の版は v484 のまま）。
+- 8.241 の続き：ストアの月額（$30.75）は本番では種類 Unknown・**説明も Memo も ItemID も無し**で返った。そういう明細が太平洋時間の1日に付いていたらストアの月額とみなす。
