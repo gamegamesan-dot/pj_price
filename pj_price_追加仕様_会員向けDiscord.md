@@ -13145,3 +13145,26 @@ sell.account.readonly は鍵に無いので入れない（ポリシーの番号�
 | ItemSpecifics.NameValueList | product.aspects（name と values の配列） | 同じ名前の値を1つにまとめる |
 
 directItemXml が作る項目で、行き先の無いものは無い（テストで確かめた）。
+
+### 5. 本番の控えで下見（12/19・読むだけ・送っていない）
+
+Actions（dry_run）の cat_find「gql item 7683 <公開鍵>」で direct_list と items の行を暗号化して読み、手元で
+shared/ebaygql.js を通した。控えの XML の項目は19個（SKU・UUID・Title・Description・PrimaryCategory・Storefront・
+ConditionID・ListingType・ListingDuration・StartPrice・Quantity・Currency・Country・Location・BestOfferDetails・
+ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行き先の無い項目は0**。足りないものは
+**ポリシーの番号3つだけ**（控えには名前しか無い）＝ plan が GetItem から入れる。
+
+### 6. 移行の順番（案）
+
+| 段 | 中身 | 大きさ |
+|---|---|---|
+| 0 | 再同意（カジ）→ 8.243 をデプロイ → gql check → gql plan（中身を見せる）→ OK なら gql validate を1回 → gql read | 小（作ってある） |
+| 1 | 読むだけの置き換え：GetAccount → Finances、GeteBayDetails → Metadata、GetItemTransactions → Order API | 小×3（どれも1か所） |
+| 2 | CompleteSale → createShippingFulfillment（8.239 の本番の1件が済んでから） | 小 |
+| 3 | GetItem → sellerListings（数量・売値・状態だけ読む pbGetItem・regionGet から）。WatchCount・HitCount など無い項目は別の道を探す | 中（呼ぶ側が多い） |
+| 4 | ReviseInventoryStatus → bulkUpdateInventory（売値・数量の書き込みで一番多い。並べて1週間見比べる） | 中 |
+| 5 | ReviseFixedPriceItem → updateListing（配列は丸ごと置き換えなので、写真・Item specifics は全部送る） | 中 |
+| 6 | AddFixedPriceItem・AddItem → createListing（ポリシーの番号・idempotencyKey・SKU の重複） | 中 |
+| 7 | GetMyeBaySelling・GetSellerList → sellerListingSearch（15分ごとの取り込みの芯・ページ送り。最後に並べて見比べる） | 大 |
+
+2027-06-30 の前に余裕を持たせるため、段7は 2027年春までに終える。
