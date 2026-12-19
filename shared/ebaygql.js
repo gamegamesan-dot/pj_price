@@ -41,6 +41,11 @@
     { s: "sell.finances",             now: false, use: "Finances API：getTransactions・getBillingActivities（手数料・GetAccount の代わり・読むだけ）" },
     { s: "sell.order.read",           now: false, use: "Order API（GraphQL）：orders（その出品の販売・GetItemTransactions の代わり・読むだけ）" },
     { s: "sell.account.readonly",     now: false, use: "Account API：ポリシーの番号（v1 getFulfillmentPolicies など）・在庫0の扱い（v2 getUserPreferences の outOfStockControlPreference）（GetItem の SellerProfiles・OutOfStockControl の代わり・読むだけ）" },
+    /* 12/20 カジの依頼：同意で選べる一覧にあった。Catalog API は Limited Release（README 1-3b）なので、権限を取っても
+       読めないことがある。同意の後に gql check で1件読めるかを見て、読めたときだけ pj のカタログの照合を作り直す。 */
+    { s: "commerce.catalog.readonly", now: false, use: "Catalog API：JAN（GTIN）からカタログを引く（いまはアプリのトークンで invalid_scope。ユーザーのトークンで読めるかを確かめる・読むだけ）" },
+    /* opt:true は「鍵の一覧にあるかまだ確かめていない」もの。同意の URL は入れた版と入れない版の2つを出す。 */
+    { s: "sell.analytics.readonly",   now: false, opt: true, use: "Analytics API：getTrafficReport（閲覧数 LISTING_VIEWS_TOTAL＝GetItem の HitCount の代わり）・getSellerStandardsProfile（セラーの評価の見込み）（読むだけ）" },
   ];
   /* 確かめるときの組（1つずつトークンを作ってみる。作れなければ同意に入っていない）。 */
   var SCOPE_GROUPS = [
@@ -51,6 +56,8 @@
     { k: "finances",     s: ["sell.finances"] },
     { k: "order",        s: ["sell.order.read"] },
     { k: "account",      s: ["sell.account.readonly"] },
+    { k: "catalog",      s: ["commerce.catalog.readonly"] },
+    { k: "analytics",    s: ["sell.analytics.readonly"], opt: true },
   ];
   var GQL_SCOPES = ["sell.listing", "sell.listing.read"];
 
@@ -58,10 +65,12 @@
   function scopeUrl(s) { return SCOPE + s; }
   function scopeParam(list) { return (list || []).map(scopeUrl).join(" "); }
   /* 同意の画面の URL。APP_ID は値を入れずに <APP_ID> のまま返す（ログに残さない）。RuName は RUNAME。 */
-  function consentUrl(appId, ruName) {
+  /* 同意に並べる権限。noOpt なら opt（まだ確かめていないもの）を外す。 */
+  function consentScopes(noOpt) { return CONSENT.filter(function (c) { return !(noOpt && c.opt); }).map(function (c) { return c.s; }); }
+  function consentUrl(appId, ruName, noOpt) {
     return "https://auth.ebay.com/oauth2/authorize?client_id=" + encodeURIComponent(str(appId) || "<APP_ID>").replace(/%3C|%3E/g, function (x) { return x === "%3C" ? "<" : ">"; })
       + "&response_type=code&redirect_uri=" + encodeURIComponent(str(ruName) || RUNAME).replace(/%3C|%3E/g, function (x) { return x === "%3C" ? "<" : ">"; })
-      + "&scope=" + encodeURIComponent(scopeParam(CONSENT.map(function (c) { return c.s; })));
+      + "&scope=" + encodeURIComponent(scopeParam(consentScopes(noOpt)));
   }
 
   /* ---- XML（Trading）の読み取り ---- */
@@ -478,7 +487,7 @@
   }
 
   var API = {
-    GQL_URL: GQL_URL, SCOPE: SCOPE, RUNAME: RUNAME, MARKETPLACE: MARKETPLACE, CONSENT: CONSENT, SCOPE_GROUPS: SCOPE_GROUPS, GQL_SCOPES: GQL_SCOPES,
+    GQL_URL: GQL_URL, SCOPE: SCOPE, consentScopes: consentScopes, RUNAME: RUNAME, MARKETPLACE: MARKETPLACE, CONSENT: CONSENT, SCOPE_GROUPS: SCOPE_GROUPS, GQL_SCOPES: GQL_SCOPES,
     scopeUrl: scopeUrl, scopeParam: scopeParam, consentUrl: consentUrl,
     unesc: unesc, childNames: childNames, parseItem: parseItem, MAP: MAP, READ_ONLY: READ_ONLY,
     toCreateInput: toCreateInput, testSku: testSku, idemOk: idemOk, idemOf: idemOf, dec: dec, stableJson: stableJson,

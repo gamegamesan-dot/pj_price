@@ -1819,7 +1819,9 @@ async function main() {
           let v = null;
           try { v = JSON.parse(String(r.v || "")); } catch (e) { v = null; }
           if (!v) continue;
-          if (r.k === "ebay.gql.check") console.log("  権限（" + String(v.src || "") + "）：" + Object.keys(v.groups || {}).map((g) => g + "=" + String(v.groups[g]).replace(/[^a-z_0-9]/g, "")).join(" "));
+          if (r.k === "ebay.gql.check") console.log("  権限（" + String(v.src || "") + "）：" + Object.keys(v.groups || {}).map((g) => g + "=" + String(v.groups[g]).replace(/[^a-z_0-9]/g, "")).join(" ")
+            + "・EBAY_USER_REFRESH_TOKEN=" + String(v.user || "-").replace(/[^a-z_0-9-]/g, "") + "・2つの鍵が同じ値=" + (v.same ? "はい" : "いいえ")
+            + (v.catalog_read ? "・カタログを1件読む=" + String(v.catalog_read).replace(/[^a-z_0-9]/g, "") : ""));
           if (r.k === "ebay.gql.plan") console.log("  plan：hash " + String(v.hash || "").slice(0, 8) + "・足りないもの " + (v.need || []).length + "件・対応表 " + (v.map || []).length + "行・行き先の無い項目 " + (v.gaps || []).length + "件");
           if (r.k === "ebay.gql.validated" || r.k === "ebay.gql.last")
             console.log("  " + r.k + "：HTTP " + Number(v.http || 0) + "・" + String(v.type || "-").replace(/[^A-Za-z]/g, "") + "・違反 "

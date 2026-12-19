@@ -79,8 +79,9 @@ https://api.ebay.com/oauth/api_scope/commerce.catalog.readonly
    ```
 
    取り直した refresh_token を `EBAY_USER_REFRESH_TOKEN` に入れ替える（1-5）。
-   **古いトークンはこの時点で無効になる**ので、Amazon 側の入れ替えとまとめて行うと
-   失敗が出る時間が1回で済む。
+   古いトークンがこの時点で無効になるかは**確かめられていない**（12/20 見直し）。8.243 の再同意では
+   `commerce.catalog.readonly` も同意に入れ、`tools/ebay-reconsent.ps1` が「同意の後・登録の前」に古いトークンを
+   確かめてから、新しいトークンを両方の鍵に入れる（1-3c）。
 
 **承認が下りるまでの間も使えます。** カタログが引けないときは、
 `POST /catalog` が **Browse API**（基本スコープ・申請不要）に切り替えて
@@ -91,9 +92,8 @@ JANが返らないので「日本版か分かりません」の扱いになり�
 
 ### 1-3c. Listing API（GraphQL）への移行の再同意（8.243）— 1回にまとめる
 
-Trading API（XML）は **2027-06-30** に終わる。移行先の Listing API・追跡番号（Fulfillment）・手数料（Finances）・
-注文（Order API）の権限を、**1回の同意**でまとめて取る。いまの2つ（`sell.fulfillment.readonly`・`sell.inventory`）も
-**残す**（外すと注文の取り込みなどが止まる）。
+Trading API（XML）は **2027-06-30** に終わる（GeteBayDetails は 2027-03-15）。移行先の権限を**1回の同意**でまとめて取る。
+いまの2つ（`sell.fulfillment.readonly`・`sell.inventory`）も**残す**（外すと注文の取り込みなどが止まる）。
 
 | 権限 | 使い道 |
 |---|---|
@@ -105,38 +105,72 @@ Trading API（XML）は **2027-06-30** に終わる。移行先の Listing API�
 | sell.finances | getTransactions・getBillingActivities（手数料・GetAccount の代わり・読むだけ） |
 | sell.order.read | Order API の orders（GetItemTransactions の代わり・読むだけ） |
 | sell.account.readonly | Account API：ポリシーの番号・在庫0の扱い（outOfStockControlPreference）（読むだけ） |
+| commerce.catalog.readonly | Catalog API（Limited Release＝1-3b。取れても読めないことがある。同意の後に `gql check` で1件読めるかを見て、読めたときだけ pj の照合を作り直す） |
+| sell.analytics.readonly | Analytics API：getTrafficReport（閲覧数＝HitCount の代わり）・getSellerStandardsProfile（評価の見込み）。**鍵の一覧にあるかはまだ確かめていない** |
 
-8つとも**この鍵にある**（12/20 カジが開発者ページの User Tokens（Production）で、同意で選べる48個を読んで確かめた）。
-Trading が終わると GetItem でポリシーの番号を読めなくなるので、`sell.account.readonly` で Account API から読む。
+最初の8つは12/20 カジが開発者ページの User Tokens（Production）で確かめた（同意で選べる48個）。
+`sell.analytics.readonly` が一覧に無いときは、それを外した**9つ版**（`-NoAnalytics`）で同意する。
 
-1. ブラウザで開く（`<APP_ID>` だけ自分の App ID に置き換える。RuName は **Ocean_Boueki-OceanBou-listin-qfhxlabns**）
+#### 手順（PC・1回で終わる）
 
-   ```
-   https://auth.ebay.com/oauth2/authorize?client_id=<APP_ID>&response_type=code&redirect_uri=Ocean_Boueki-OceanBou-listin-qfhxlabns&scope=https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.fulfillment.readonly%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.inventory%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.listing%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.listing.read%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.fulfillment%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.finances%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.order.read%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.account.readonly
-   ```
+```powershell
+cd C:\dev\pj-price
+git pull
+powershell -ExecutionPolicy Bypass -File tools\ebay-reconsent.ps1
+#   sell.analytics.readonly で止まったら（eBay が invalid_scope と言ったら）こちら：
+powershell -ExecutionPolicy Bypass -File tools\ebay-reconsent.ps1 -NoAnalytics
+```
 
-2. eBay にサインインして承諾する。戻り先の URL に `?code=...` が付く（`%` を含むときは、そのままコピーしてよい）
-3. **5分以内**にコードを交換する（1-3 と同じ。`redirect_uri` は Ocean_Boueki-OceanBou-listin-qfhxlabns）
+`tools/ebay-reconsent.ps1` がすること：
 
-   ```powershell
-   $basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("APP_ID:CERT_ID"))
-   $code  = [Uri]::UnescapeDataString('<code>')
-   $body  = @{ grant_type='authorization_code'; code=$code; redirect_uri='Ocean_Boueki-OceanBou-listin-qfhxlabns' }
-   Invoke-RestMethod -Method Post -Uri 'https://api.ebay.com/identity/v1/oauth2/token' `
-     -Headers @{ Authorization = "Basic $basic" } -Body $body |
-     Select-Object -ExpandProperty refresh_token
-   ```
+1. 無在庫の出品の時間（JST 11:17・18:17・23:17・1:17・3:17 から35分）なら、何もせずに止まる。`wrangler` にログインしているかを見る
+2. App ID・Cert ID・pj-sync の管理者キー（PJ_ACCESS_KEY）を聞く（Cert ID と管理者キーは画面に出ない・履歴に残らない）
+3. pj-sync に、いまの鍵が使えるかを聞く（**同意の前**）
+4. 同意の URL を組み立ててブラウザで開く → 承諾 → 戻った先の URL を**丸ごと**貼る（画面に出ない。code の取り出しは中でする）
+5. code をトークンに替える（5分以内）。refresh_token は画面に出さない
+6. 新しいトークンで、権限の組ごとにアクセストークンが取れるかを見る。**いまの2つ（注文の取り込み・在庫の同期）が取れなければ、何も登録しないで止まる**
+7. pj-sync に、古いトークンがまだ使えるかを聞く（**同意の後・登録の前**＝再同意で古いトークンが無効になるかが分かる）
+8. pj-sync の `EBAY_GQL_REFRESH_TOKEN` → `EBAY_USER_REFRESH_TOKEN` の順に、**その場で両方に**登録する（値は画面に出ない）
+9. 20秒待って、pj-sync に**登録の後**を聞く：`EBAY_USER_REFRESH_TOKEN=ok`・`EBAY_GQL_REFRESH_TOKEN=あり`・`2つが同じ値=True`・権限ごとの ok・カタログを1件読めたか
 
-4. 出てきた refresh_token を **`EBAY_GQL_REFRESH_TOKEN`**（新しい名前）に入れる。**`EBAY_USER_REFRESH_TOKEN` は触らない**
-   - PowerShell：1-5 の「値を画面に出さずに登録する」と同じ形で名前を `EBAY_GQL_REFRESH_TOKEN` に
-   - スマホ：GitHub の Secrets に `EBAY_GQL_REFRESH_TOKEN` を入れて、deploy-pj-sync を **put_secrets オン**で流す（1-6）
-5. 確かめる：Actions の deploy-pj-sync（dry_run を外す）で **cat_find に `gql check`** → 15分後にもう一度流すと、
-   権限ごとに ok／scope が出る（pj-sync に 8.243 がデプロイされてから）
+画面に出るのは ok／エラーの名前・文字数だけ（値は出ない）。そのまま Claude に貼ってよい。
 
-> ・新しく同意すると、**古い refresh_token が使えなくなることがある**（eBay の決まりは確かめられていない）。
->   そのときは `/runs` に「EBAY_USER_REFRESH_TOKEN が失効」が出る。新しいトークンには**いまの2つも入っている**ので、
->   **同じ値**を `EBAY_USER_REFRESH_TOKEN` にも入れれば戻る。
-> ・トークンの値を Discord・会話・コード・ログに貼らない。
+#### 古いトークンの扱い（12/20 決め直し）
+
+- 再同意で古い refresh_token が無効になるかは、eBay の資料で確かめられなかった（1-3b の「無効になる」は確かめていない）。
+  **どちらでも止まらないように**する：
+  - 新しいトークンで**いまの2つの権限が取れることを確かめてから**、その場で**両方の鍵**に入れる（値を控えておく必要が無い）。
+  - **GQL を先に**入れる。pj-sync は `EBAY_USER_REFRESH_TOKEN` が `invalid_grant` になったら、別の値の
+    `EBAY_GQL_REFRESH_TOKEN` で取り直す（/runs に印を残す）。途中で止まっても、在庫の同期・注文の取り込みは続く。
+  - 7 の結果（古いトークンが同意の後も ok か grant か）を、1-3b に書き足す。
+- 手順の外で値を扱わない（Discord・会話・コード・ログ・メモに貼らない）。**スマホの道（GitHub の Secrets に入れて
+  put_secrets）は使わない**（値を控えることになるのと、あとで put_secrets を流したときに古い値で上書きするおそれがあるため）。
+
+#### eBay のユーザートークン（refresh_token）を置いている場所（全部）
+
+| 場所 | 名前 | 入れ替え |
+|---|---|---|
+| pj-sync（Cloudflare の Secrets） | `EBAY_USER_REFRESH_TOKEN` | **要る**（手順 8。在庫の同期・注文の取り込み・Trading の呼び出し全部） |
+| pj-sync（Cloudflare の Secrets） | `EBAY_GQL_REFRESH_TOKEN` | **要る**（手順 8。8.243 の Listing API・gql check） |
+| GitHub の Secrets | `EBAY_GQL_REFRESH_TOKEN`（deploy-pj-sync の put_secrets が読む） | 入れない（空なら飛ばす作り。入っていたら消す） |
+| GitHub の Secrets | `EBAY_USER_REFRESH_TOKEN` | 無い（どのワークフローも読まない） |
+| pj-title（proxy-title） | `EBAY_CLIENT_ID`・`EBAY_CLIENT_SECRET` だけ | 要らない（アプリのトークン。ユーザーのトークンは持っていない） |
+| proxy（pj-price）・proxy-img | — | 要らない（eBay の鍵を持っていない） |
+| このリポジトリの外の道具（keepa-hunter など） | ? | リポジトリからは見えない。eBay のユーザートークンを持たせていないかをカジが確かめる |
+
+#### 同意の URL（手で開くとき・`<APP_ID>` だけ置き換える）
+
+10個（sell.analytics.readonly を入れた版）：
+
+```
+https://auth.ebay.com/oauth2/authorize?client_id=<APP_ID>&response_type=code&redirect_uri=Ocean_Boueki-OceanBou-listin-qfhxlabns&scope=https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.fulfillment.readonly%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.inventory%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.listing%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.listing.read%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.fulfillment%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.finances%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.order.read%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.account.readonly%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fcommerce.catalog.readonly%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.analytics.readonly
+```
+
+9つ版（sell.analytics.readonly を外した版）：
+
+```
+https://auth.ebay.com/oauth2/authorize?client_id=<APP_ID>&response_type=code&redirect_uri=Ocean_Boueki-OceanBou-listin-qfhxlabns&scope=https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.fulfillment.readonly%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.inventory%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.listing%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.listing.read%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.fulfillment%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.finances%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.order.read%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.account.readonly%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fcommerce.catalog.readonly
+```
 
 ### 1-4. D1 と KV を作る
 

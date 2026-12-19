@@ -22,9 +22,12 @@ const sc=decodeURIComponent(/scope=([^&]+)/.exec(cu)[1]).split(' ');
 ok(/^https:\/\/auth\.ebay\.com\/oauth2\/authorize\?client_id=<APP_ID>&response_type=code&redirect_uri=Ocean_Boueki-OceanBou-listin-qfhxlabns&scope=/.test(cu),'同意の URL の形（APP_ID は値を入れない・RuName は Ocean_Boueki-OceanBou-listin-qfhxlabns）');
 ok(cu.indexOf('pj-sync')<0,'★「pj-sync」（Display Title）を RuName に使わない');
 ok(sc.indexOf(S('sell.fulfillment.readonly'))>=0&&sc.indexOf(S('sell.inventory'))>=0,'★いまの2つ（注文の取り込みなど）も入れる（入れないと止まる）');
-ok(['sell.listing','sell.listing.read','sell.fulfillment','sell.finances','sell.order.read','sell.account.readonly'].every((s)=>sc.indexOf(S(s))>=0),
-  '★移行に要る6つ（Listing・追跡番号・手数料・注文・ポリシーの番号と在庫0の設定）を1回の同意で');
-ok(sc.length===8&&new Set(sc).size===8,'8つ・重なりなし');
+ok(['sell.listing','sell.listing.read','sell.fulfillment','sell.finances','sell.order.read','sell.account.readonly','commerce.catalog.readonly','sell.analytics.readonly'].every((s)=>sc.indexOf(S(s))>=0),
+  '★移行に要る8つ（Listing・追跡番号・手数料・注文・ポリシーの番号と在庫0の設定・カタログ・閲覧数と評価）を1回の同意で');
+ok(sc.length===10&&new Set(sc).size===10,'10個・重なりなし（sell.analytics.readonly を入れた版）');
+const sc9=decodeURIComponent(/scope=([^&]+)/.exec(G.consentUrl(null,null,true))[1]).split(' ');
+ok(sc9.length===9&&sc9.indexOf(S('sell.analytics.readonly'))<0&&sc9.indexOf(S('commerce.catalog.readonly'))>=0,'★だめだったとき用の9つ版（sell.analytics.readonly だけ外す）');
+ok(G.SCOPE_GROUPS.some((g)=>g.k==='catalog')&&G.SCOPE_GROUPS.some((g)=>g.k==='analytics'&&g.opt),'gql check でカタログと Analytics も確かめる');
 ok(G.SCOPE_GROUPS.some((g)=>g.k==='account'&&g.s.join()==='sell.account.readonly'),'gql check で sell.account.readonly も確かめる');
 ok(G.GQL_SCOPES.join(' ')==='sell.listing sell.listing.read','Listing API のトークンは sell.listing と sell.listing.read だけで作る');
 
@@ -131,6 +134,7 @@ globalThis.fetch=async(u,i)=>{
     const p=new URLSearchParams(String(o.body||''));
     const scopes=String(p.get('scope')||'').split(' ').filter(Boolean);
     const rt=p.get('refresh_token');
+    if(rt==='rt-DEAD')return new Response(JSON.stringify({ error:'invalid_grant', error_description:'the provided authorization refresh token is invalid' }),{ status:400 });
     if(p.get('grant_type')==='client_credentials'){
       if(catMode==='ng'&&/commerce\.catalog/.test(scopes.join(' ')))return new Response(JSON.stringify({ error:'invalid_scope', error_description:'The requested scope is invalid' }),{ status:400 });
       return new Response(JSON.stringify({ access_token:'app-SECRET', expires_in:7200 }),{ status:200 });
@@ -189,8 +193,8 @@ let r=await call(env,'GET','/ebay/gql/check',undefined,'staff-key-123');
 ok(r.status===403,'作業者のキーでは使えない（管理者だけ）');
 r=await call(env,'GET','/ebay/gql/check');
 ok(r.body.ok&&r.body.src==='EBAY_USER_REFRESH_TOKEN'&&r.body.groups.now==='ok'&&r.body.groups.listing==='scope'&&r.body.groups.finances==='scope'&&r.body.groups.account==='scope'&&r.body.ready===false,
-  '★★★いまのトークン：いまの2つは ok・Listing など6つは scope のエラー（再同意が要る）');
-ok(/1-3c/.test(r.body.detail)&&/scope=/.test(r.body.consent)&&r.body.scopes.length===8,'再同意の手順の場所と URL を返す');
+  '★★★いまのトークン：いまの2つは ok・Listing など8つは scope のエラー（再同意が要る）');
+ok(/1-3c/.test(r.body.detail)&&/scope=/.test(r.body.consent)&&r.body.scopes.length===10,'再同意の手順の場所と URL を返す');
 ok(!gql.length,'check では GraphQL を呼ばない');
 
 reset();
@@ -233,6 +237,10 @@ reset();
 env.EBAY_GQL_REFRESH_TOKEN='rt-NEW';
 r=await call(env,'GET','/ebay/gql/check');
 ok(r.body.src==='EBAY_GQL_REFRESH_TOKEN'&&r.body.ready===true&&Object.values(r.body.groups).every((v)=>v==='ok'),'再同意のトークン（EBAY_GQL_REFRESH_TOKEN）なら全部 ok');
+ok(r.body.user==='ok'&&r.body.same===false,'★いまの同期の鍵（EBAY_USER_REFRESH_TOKEN）も別に確かめる・2つが同じ値かは true/false だけ');
+const catCall=calls.filter((c)=>/commerce\/catalog/.test(c.url));
+ok(r.body.catalog_read==='ok'&&catCall.length===1&&/tok-NEW/.test(catCall[0].headers.authorization||''),'★カタログ：ユーザーのトークンで1件引けたか（状態だけ）');
+ok(!/SECRET|rt-NEW|rt-OLD/.test(JSON.stringify(r.body)),'返事に鍵の値を出さない');
 reset(); createMode='gqlerr';
 r=await call(env,'POST','/ebay/gql/validate',{ hash:hash2.slice(0,8) });
 ok(r.body.executed===false&&r.body.gql_errors.length===1,'GraphQL の書類の誤り（eBay が中身を見ていない）');
@@ -286,6 +294,44 @@ const k=await W.jobCatFindKick(env);
 const last=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='cat.find.last'`).first()).v);
 ok(last.rows.length===2&&last.rows[0].q==='gql check'&&last.rows[0].ok&&last.rows[1].q==='gql read 7683'&&last.rows[1].ok,'「gql check」「gql read 下4桁」を15分ごとの回で');
 ok(!calls.some((c)=>/taxonomy/.test(c.url)),'カテゴリの検索には回さない');
+
+console.log('--- 古いトークンが使えなくなっても同期を止めない（12/20）---');
+{
+  const envD=makeEnv(Object.assign({},base,{ EBAY_USER_REFRESH_TOKEN:'rt-DEAD', EBAY_GQL_REFRESH_TOKEN:'rt-NEW' }));
+  reset();
+  const run={ notes:[], errors:0, calls:0, bytes:0 };
+  let tk='', err='';
+  try{ tk=await W.ebayToken(envD, Object.assign({ src:'t', http:{} }, run)); }catch(e){ err=String(e.message); }
+  const tc=calls.filter((c)=>/oauth2\/token/.test(c.url));
+  ok(tk==='tok-NEW-SECRET'&&!err&&tc.length===2&&/refresh_token=rt-NEW/.test(tc[1].body)&&/sell\.inventory/.test(decodeURIComponent(tc[1].body)),'★EBAY_USER_REFRESH_TOKEN が invalid_grant なら EBAY_GQL_REFRESH_TOKEN（いまの2つの権限）で取る');
+  const envE=makeEnv(Object.assign({},base,{ EBAY_USER_REFRESH_TOKEN:'rt-DEAD' }));
+  reset(); err='';
+  try{ await W.ebayToken(envE, { src:'t', notes:[], errors:0, calls:0, bytes:0, http:{} }); }catch(e){ err=String(e.message); }
+  ok(/失効/.test(err)&&calls.filter((c)=>/oauth2\/token/.test(c.url)).length===1,'EBAY_GQL_REFRESH_TOKEN が無ければ、いままでどおり「失効」で止まる');
+  const envF=makeEnv(Object.assign({},base,{ EBAY_USER_REFRESH_TOKEN:'rt-DEAD', EBAY_GQL_REFRESH_TOKEN:'rt-DEAD' }));
+  reset(); err='';
+  try{ await W.ebayToken(envF, { src:'t', notes:[], errors:0, calls:0, bytes:0, http:{} }); }catch(e){ err=String(e.message); }
+  ok(/失効/.test(err)&&calls.filter((c)=>/oauth2\/token/.test(c.url)).length===1,'同じ値なら2回は聞かない');
+}
+
+console.log('--- tools/ebay-reconsent.ps1（PC で1回で済ませる手順）---');
+{
+  const fs=await import('node:fs');
+  const raw=fs.readFileSync(new URL('../tools/ebay-reconsent.ps1',import.meta.url));
+  ok(raw[0]===0xEF&&raw[1]===0xBB&&raw[2]===0xBF,'UTF-8（BOM 付き）＝Windows PowerShell 5.1 で日本語が化けない');
+  const ps=raw.toString('utf8');
+  const arr=/\$Scopes = @\(([\s\S]*?)\)/.exec(ps)[1].match(/'([^']+)'/g).map((x)=>x.slice(1,-1));
+  ok(arr.join(' ')===G.CONSENT.map((c)=>c.s).join(' '),'★権限の並びが shared/ebaygql.js と同じ（URL も同じになる）');
+  ok(/\$Optional = @\('sell\.analytics\.readonly'\)/.test(ps)&&/\[switch\]\$NoAnalytics/.test(ps),'-NoAnalytics で9つ版');
+  ok(ps.indexOf("$RuName   = '"+G.RUNAME+"'")>=0,'RuName が同じ');
+  ok(/Read-Host 'Cert ID[^']*' -AsSecureString/.test(ps)&&/Read-Host '戻った先の URL[^']*' -AsSecureString/.test(ps)&&/PJ_ACCESS_KEY[^']*' -AsSecureString/.test(ps),'★Cert ID・戻った URL・管理者キーは画面に出さない');
+  ok(!/APP_ID:CERT_ID|Write-Host[^\n]*\$rt\b(?!\.Length)|Write-Host[^\n]*\$Cert|Write-Host[^\n]*\$code\b/.test(ps),'★refresh_token・Cert ID・code を画面に出さない');
+  ok(/if \(\$res\['now'\] -ne 'ok'\)[\s\S]*?exit 1/.test(ps)&&ps.indexOf("$res['now'] -ne 'ok'")<ps.indexOf('wrangler secret put'),'★いまの2つの権限が取れたときだけ登録する');
+  ok(ps.indexOf("'EBAY_GQL_REFRESH_TOKEN', 'EBAY_USER_REFRESH_TOKEN'")>0,'両方に登録する（GQL が先＝途中で止まっても同期は GQL で続く）');
+  ok(/11, 18, 23, 1, 3/.test(ps),'出品の時間は登録しない');
+  const groups=/\$Groups = \[ordered\]@\{([\s\S]*?)\n\}/.exec(ps)[1];
+  ok(G.SCOPE_GROUPS.filter((g)=>!g.opt).every((g)=>new RegExp('\\b'+g.k+'\\s+= @\\('+g.s.map((x)=>"'"+x.replace(/\./g,'\\.')+"'").join(', ')+'\\)').test(groups)),'確かめる組が gql check と同じ');
+}
 
 console.log('--- catalog check（12/20：カタログが使えるようになったか）---');
 const D=await import('../proxy-sync/d1-diag.mjs');

@@ -1386,11 +1386,31 @@ async function ebayToken(env, run) {
       refresh_token: env.EBAY_USER_REFRESH_TOKEN,
     }).toString(),
   });
-  const text = await resp.text();
+  let text = await resp.text();
   if (!resp.ok) {
-    // リフレッシュトークンは18か月で失効する。切れたら通知で気づけるようにする。
-    throw new Error("ebay_token_" + resp.status + (/invalid_grant/.test(text)
-      ? "（EBAY_USER_REFRESH_TOKEN が失効。再同意が必要）" : ""));
+    /* 8.243（12/20 カジの依頼）再同意で古いトークンが使えなくなっても同期を止めない：EBAY_USER_REFRESH_TOKEN が
+       invalid_grant で、別の値の EBAY_GQL_REFRESH_TOKEN（再同意で取ったもの・いまの2つの権限も入っている）があれば、
+       そちらで取る。/runs に印を残す（値は出さない）。 */
+    const alt = String(env.EBAY_GQL_REFRESH_TOKEN || "");
+    if (/invalid_grant/.test(text) && alt && alt !== String(env.EBAY_USER_REFRESH_TOKEN || "")) {
+      const r2 = await net(run, EBAY_API + "/identity/v1/oauth2/token", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", "authorization": "Basic " + basic },
+        body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: alt,
+          scope: EBAYGQL.scopeParam(EBAYGQL.SCOPE_GROUPS[0].s) }).toString(),
+      });
+      const t2 = await r2.text();
+      if (r2.ok) {
+        run.notes.push("EBAY_USER_REFRESH_TOKEN が失効していたので、EBAY_GQL_REFRESH_TOKEN で取った（README 1-3c：同じ値を EBAY_USER_REFRESH_TOKEN にも入れる）");
+        text = t2;
+      } else {
+        throw new Error("ebay_token_" + resp.status + "（EBAY_USER_REFRESH_TOKEN が失効。EBAY_GQL_REFRESH_TOKEN でも取れない " + r2.status + "。再同意が必要）");
+      }
+    } else {
+      // リフレッシュトークンは18か月で失効する。切れたら通知で気づけるようにする。
+      throw new Error("ebay_token_" + resp.status + (/invalid_grant/.test(text)
+        ? "（EBAY_USER_REFRESH_TOKEN が失効。再同意が必要）" : ""));
+    }
   }
   const d = JSON.parse(text);
   const ttl = Math.max(60, (d.expires_in || 7200) - 300);
@@ -16413,8 +16433,9 @@ function gqlRefresh(env) {
   return { tok: String(env.EBAY_USER_REFRESH_TOKEN || ""), src: "EBAY_USER_REFRESH_TOKEN" };
 }
 /* 決めた権限だけのトークン（refresh_token の grant に scope を付ける。同意に入っていない権限なら invalid_scope）。 */
-async function gqlTokenFor(env, run, scopes, cacheKey) {
-  const rf = gqlRefresh(env);
+async function gqlTokenFor(env, run, scopes, cacheKey, which) {
+  /* which === "user" は EBAY_USER_REFRESH_TOKEN（いまの同期が使うもの）を確かめるときだけ。 */
+  const rf = which === "user" ? { tok: String(env.EBAY_USER_REFRESH_TOKEN || ""), src: "EBAY_USER_REFRESH_TOKEN" } : gqlRefresh(env);
   if (cacheKey) {
     const c = await env.SYNC_CACHE.get(cacheKey + ":" + rf.src);
     if (c) return { ok: true, token: c, src: rf.src };
@@ -16506,10 +16527,29 @@ async function gqlCheck(env) {
       res.groups[g.k] = t.ok ? "ok" : t.error;
     }
     res.ready = res.groups.listing === "ok" && res.groups.listing_read === "ok";
+    /* 12/20 カジの依頼：入れ替えのときに「いまの同期が使う EBAY_USER_REFRESH_TOKEN」も、いまの2つの権限で取れるかを見る
+       （キャッシュを使わない）。same は2つの鍵が同じ値か（値は出さない・true/false だけ）。 */
+    const ut = await gqlTokenFor(env, run, EBAYGQL.SCOPE_GROUPS[0].s, "", "user");
+    res.user = ut.ok ? "ok" : ut.error;
+    res.same = !!(env.EBAY_GQL_REFRESH_TOKEN && env.EBAY_USER_REFRESH_TOKEN && String(env.EBAY_GQL_REFRESH_TOKEN) === String(env.EBAY_USER_REFRESH_TOKEN));
+    /* カタログ（Limited Release）：権限が取れたときだけ、ユーザーのトークンで1件引いてみる（状態の番号だけ控える）。 */
+    res.catalog_read = "";
+    if (res.groups.catalog === "ok") {
+      const ct = await gqlTokenFor(env, run, ["commerce.catalog.readonly"], "");
+      if (ct.ok) {
+        const q = new URLSearchParams({ gtin: "4902370548501", limit: "1" });
+        const cr = await net(run, EBAY_API + "/commerce/catalog/v1_beta/product_summary/search?" + q.toString(), {
+          headers: { authorization: "Bearer " + ct.token, accept: "application/json", "X-EBAY-C-MARKETPLACE-ID": "EBAY_US" } });
+        try { await cr.text(); } catch (e) {}
+        res.catalog_read = cr.ok ? "ok" : ("http_" + cr.status);
+      } else res.catalog_read = ct.error;
+    }
     res.detail = res.ready ? "Listing API の権限があります（VALIDATE を送れます）"
       : "Listing API の権限がありません。再同意（README 1-3c）で取り直した refresh_token を EBAY_GQL_REFRESH_TOKEN に入れてください";
-    run.notes.push("gql check " + res.src + " " + EBAYGQL.SCOPE_GROUPS.map((g) => g.k + "=" + res.groups[g.k]).join(" "));
-    try { await stateSet(env, GQL_CHECK, JSON.stringify({ at: res.at, src: res.src, groups: res.groups, ready: res.ready })).run(); } catch (e) {}
+    run.notes.push("gql check " + res.src + " " + EBAYGQL.SCOPE_GROUPS.map((g) => g.k + "=" + res.groups[g.k]).join(" ")
+      + " user=" + res.user + " same=" + res.same + (res.catalog_read ? " catalog_read=" + res.catalog_read : ""));
+    try { await stateSet(env, GQL_CHECK, JSON.stringify({ at: res.at, src: res.src, groups: res.groups, ready: res.ready,
+      user: res.user, same: res.same, catalog_read: res.catalog_read })).run(); } catch (e) {}
     return res;
   } catch (e) {
     run.errors++;
@@ -34804,7 +34844,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

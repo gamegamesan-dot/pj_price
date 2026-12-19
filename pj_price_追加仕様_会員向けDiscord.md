@@ -13104,6 +13104,15 @@ sell.finances・sell.order.read・**sell.account.readonly** の6つ（合わせ�
 （Production）で、同意で選べる48個を読み、8つともこの鍵にあることを確かめた。sell.account.readonly は、Trading が
 終わると GetItem でポリシーの番号（と OutOfStockControl）を読めなくなるので、Account API で読むために要る。
 RuName は **Ocean_Boueki-OceanBou-listin-qfhxlabns**（「pj-sync」は Display Title）。
+12/20 追加：**commerce.catalog.readonly**（9つめ・Limited Release なので取れても読めないことがある。同意の後に gql check で
+ユーザーのトークンで1件引けるかを見て、読めたときだけカタログの照合を作り直す）と **sell.analytics.readonly**（10個め・鍵の一覧に
+あるかは未確認。だめなら9つ版）。Analytics API（公式の OpenAPI で確かめた）は4つの呼び出し全部が sell.analytics.readonly：
+getTrafficReport（dimension=LISTING・metric=LISTING_VIEWS_TOTAL＝閲覧数。listing_ids は1回200件まで・期間は90日まで・2年前まで。
+GetItem の HitCount は出品からの通算なので、そのままの置き換えにはならない）・getSellerStandardsProfile／findSellerStandardsProfiles
+（評価 TOP_RATED／ABOVE_STANDARD／BELOW_STANDARD と見込み）・getCustomerServiceMetric。WatchCount（ウォッチの数）の行き先は無い。
+**古いトークン**：再同意で無効になるかは eBay の資料で確かめられない（README 1-3b の「無効になる」は未確認）。tools/ebay-reconsent.ps1 が
+同意の後・登録の前に古いトークンを確かめ、新しいトークンでいまの2つの権限が取れたときだけ、EBAY_GQL_REFRESH_TOKEN →
+EBAY_USER_REFRESH_TOKEN の順に両方へ入れる。pj-sync は EBAY_USER_REFRESH_TOKEN が invalid_grant なら EBAY_GQL_REFRESH_TOKEN で取り直す。
 新しい refresh_token は **EBAY_GQL_REFRESH_TOKEN**（新しい名前）に入れ、いまの EBAY_USER_REFRESH_TOKEN は触らない。
 
 ### 3. VALIDATE を1回だけ送る道（作った・デプロイしていない）
