@@ -72,11 +72,11 @@ function CheckSync([string]$label) {
 Write-Host '=== eBay の再同意（8.243）===' -ForegroundColor Cyan
 Write-Host ('権限 {0} 個：{1}' -f $Scopes.Count, ($Scopes -join '・'))
 
-# 出品の時間（JST 11:17・18:17・23:17・1:17・3:17 から約30分）は、鍵の登録（＝pj-sync の入れ替え）をしない
+# 出品の時間（12/18 から1日7回：JST 1:17・3:17・11:17・14:17・18:17・20:17・23:17 から約30分）は、鍵の登録（＝pj-sync の入れ替え）をしない
 $jst = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Tokyo Standard Time')
 if ($env:PJ_RECONSENT_TEST_JST) { $jst = [datetime]$env:PJ_RECONSENT_TEST_JST }  # テストのときだけ
 $mins = $jst.Hour * 60 + $jst.Minute
-foreach ($h in 11, 18, 23, 1, 3) {
+foreach ($h in 1, 3, 11, 14, 18, 20, 23) {
   $st = $h * 60 + 17
   if ($mins -ge $st -and $mins -lt ($st + 35)) {
     Write-Host ('いまは無在庫の出品の時間（{0}:17 から約30分）です。終わってから、もう一度流してください。' -f $h) -ForegroundColor Yellow
@@ -86,7 +86,8 @@ foreach ($h in 11, 18, 23, 1, 3) {
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location (Join-Path $here '..\proxy-sync')
-$null = & npx wrangler whoami 2>&1
+# --yes：npx が「Ok to proceed? (y)」と聞くと、出力を受け取っているので見えないまま止まる。聞かずに進める。
+$null = & npx --yes wrangler whoami 2>&1
 if ($LASTEXITCODE -ne 0) { Write-Host 'wrangler にログインしていません。先に npx wrangler login をしてください。' -ForegroundColor Yellow; exit 1 }
 
 $AppId = (Read-Host 'App ID（Client ID）を貼って Enter').Trim()
@@ -148,7 +149,7 @@ $mid = CheckSync '同意の後・登録の前（古いトークンがまだ使�
 Write-Host ''
 Write-Host '[5/5] pj-sync に登録します（EBAY_GQL_REFRESH_TOKEN → EBAY_USER_REFRESH_TOKEN）' -ForegroundColor Cyan
 foreach ($name in 'EBAY_GQL_REFRESH_TOKEN', 'EBAY_USER_REFRESH_TOKEN') {
-  $out = $rt | npx wrangler secret put $name 2>&1
+  $out = $rt | npx --yes wrangler secret put $name 2>&1
   if ($LASTEXITCODE -ne 0) {
     Write-Host ("  {0}：登録できませんでした（wrangler の終了コード {1}）" -f $name, $LASTEXITCODE) -ForegroundColor Yellow
     $out | Where-Object { "$_" -match 'ERROR|✘' } | Select-Object -First 3 | ForEach-Object { Write-Host ('    ' + $_) }

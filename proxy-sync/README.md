@@ -123,7 +123,7 @@ powershell -ExecutionPolicy Bypass -File tools\ebay-reconsent.ps1 -NoAnalytics
 
 `tools/ebay-reconsent.ps1` がすること：
 
-1. 無在庫の出品の時間（JST 11:17・18:17・23:17・1:17・3:17 から35分）なら、何もせずに止まる。`wrangler` にログインしているかを見る
+1. 無在庫の出品の時間（12/18 から1日7回：JST 1:17・3:17・11:17・14:17・18:17・20:17・23:17 から35分）なら、何もせずに止まる。`wrangler` にログインしているかを見る（npx は `--yes` で呼ぶ＝「Ok to proceed?」で見えないまま止まらない）
 2. App ID・Cert ID・pj-sync の管理者キー（PJ_ACCESS_KEY）を聞く（Cert ID と管理者キーは画面に出ない・履歴に残らない）
 3. pj-sync に、いまの鍵が使えるかを聞く（**同意の前**）
 4. 同意の URL を組み立ててブラウザで開く → 承諾 → 戻った先の URL を**丸ごと**貼る（画面に出ない。code の取り出しは中でする）
