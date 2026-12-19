@@ -1384,6 +1384,8 @@ export function catFindText(v) {
   const out = ["調べた時刻 " + clean(o.at, 30)];
   for (const r of (o.rows || [])) {
     out.push("「" + clean(r.q, 120) + "」" + (r.ok ? "" : ("　調べられませんでした：" + clean(r.err, 120))));
+    /* 8.243 の続き「catalog check」：使えるときも中身（状態の番号だけ）を出す。 */
+    if (r.ok && /^catalog check$/.test(String(r.q || ""))) out.push("   カタログが使えます：" + clean(r.err, 120));
     /* 8.193 JAN の Item specifics（段ごとの返事の番号・取れた値と取った先。Video Game Series は値を出さない）。 */
     if (r.gspec) {
       const g = r.gspec;

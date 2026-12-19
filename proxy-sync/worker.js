@@ -23035,6 +23035,29 @@ async function jobCatFindKick(env) {
         ok: !!(r && (r.ok || r.executed)), err: String((r && (r.error ? (r.error + " " + (r.detail || "")) : "")) || "").slice(0, 120) });
       continue;
     }
+    /* 8.243 の続き「catalog check」（12/20 カジの依頼：同意で選べる一覧に commerce.catalog.readonly があった。
+       カタログが使えるようになったかを /catalog/check と同じ中身で見る。読むだけ）。
+       Actions のログに出るので、状態の番号と eBay のエラーの名前だけ（本文・商品名は出さない）。 */
+    if (/^catalog\s+check$/i.test(q)) {
+      let c = null, ce = "";
+      try { c = await catalogCheck(env); } catch (e) { ce = String((e && e.message) || e).slice(0, 80); }
+      const errName = (b) => { const m = /"error"\s*:\s*"([a-z_]{1,40})"/i.exec(String(b || "")); return m ? m[1] : ""; };
+      const sum = c ? {
+        at: nowIso(), app_token: !!c.app_token,
+        app_token_status: c.app_token_error ? c.app_token_error.status : 0,
+        app_token_error: c.app_token_error ? errName(c.app_token_error.body) : "",
+        search_status: c.search_status || 0, search_ok: !!c.search_ok,
+        search_error: c.search_ok ? "" : String(/"errorId"\s*:\s*(\d{1,6})/.exec(String(c.search_error || "")) ? /"errorId"\s*:\s*(\d{1,6})/.exec(String(c.search_error || ""))[1] : ""),
+        browse_fallback: !!c.browse_fallback,
+        ready: !!(c.app_token && c.search_ok),
+      } : { at: nowIso(), error: ce };
+      try { await stateSet(env, "catalog.check.last", JSON.stringify(sum)).run(); } catch (e) {}
+      out.rows.push({ q: "catalog check", ok: !!(c && sum.ready),
+        err: c ? ("app_token=" + (sum.app_token ? "ok" : ("ng " + sum.app_token_status + " " + sum.app_token_error))
+          + " search=" + (sum.search_status || "-") + (sum.search_error ? (" errorId " + sum.search_error) : "")
+          + " browse=" + (sum.browse_fallback ? "ok" : "ng")).slice(0, 120) : ce });
+      continue;
+    }
     /* 8.214「store look」（出品中を全部読んで振り分け先を決める・読むだけ）／「store fix N」（N がいまの件数と合うときだけ書き換える）。 */
     const sm = /^store\s+(look|fix)(?:\s+(\d{1,5}))?$/i.exec(q);
     if (sm) {

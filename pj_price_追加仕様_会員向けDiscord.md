@@ -13070,9 +13070,10 @@ pj 側は「数字と写真を渡す」だけ。LP の画面（omakase-search �
 ## 8.243 eBay の Trading API（XML）→ Listing API（GraphQL）への移行の下調べ（12/19・カジの依頼）
 
 Trading API は **2027-06-30** に終わる（ReviseItem・GetOrders など。日付はカジの依頼の文から。eBay の
-api-deprecation-status のページは自動の読み取りを 403 で断るので、ここでは開けていない）。移行先は
+api-deprecation-status のページは自動の読み取りを 403 で断るので、ここでは開けていない）。
+**GeteBayDetails だけは 2027-03-15 に終わる**（12/20 カジが eBay の API Deprecation Status で確かめた）。移行先は
 Listing API（`https://graphqlapi.ebay.com/graphql`・POST だけ・Bearer・`X-EBAY-C-MARKETPLACE-ID`・JSON）。
-**今回は本番を何も変えない**（デプロイしない・EXECUTE は呼ばない）。
+EXECUTE（本番の出品）は呼ばない。12/20 カジの OK で 8.243 をデプロイ（読むだけの道と VALIDATE の道だけ。出品・売値・在庫は変えない）。
 
 ### 1. pj-sync が使っている Trading の呼び出し（全部）
 
@@ -13082,7 +13083,7 @@ Listing API（`https://graphqlapi.ebay.com/graphql`・POST だけ・Bearer・`X-
 | GetItem | ebayGetOne → ebayLink・itemCats・itemLook・jobDirectAuc・jobItemEndTick・shipCats・shipPolIdOf・shipPolSet／pbGetItem → jobPhaseB・jobSoldKeep／getItemPics → boRetry・jobGetItem・jobPicsCheck・jobPicsScan・pbBackRun・pbKickWhy・picSwitchOnce／regionGet → itemFix・regionFix／gqlGetItem（8.243） | Listing API **sellerListings**（1件ずつ） | sell.listing.read | 2027-06-30 |
 | GetSellerList | ebaySellerPage → dutyScanPage・jobStoreKickTick | **sellerListingSearch** | sell.listing.read | 2027-06-30 |
 | GetItemTransactions | ebayItemTxns → pbKickWhy（数量0の理由） | Order API（GraphQL）**orders**（listingId で絞る）。未払いは Item Commitment API | sell.order.read（未払いは sell.commitment.read＝鍵に無い） | 2027-06-30 |
-| GeteBayDetails | shipCarriers（8.239 追跡番号の配送会社） | Metadata API **getShippingCarriers** | アプリのトークン（同意は要らない） | 2027-06-30 |
+| GeteBayDetails | shipCarriers（8.239 追跡番号の配送会社） | Metadata API **getShippingCarriers** | アプリのトークン（同意は要らない） | **2027-03-15** |
 | GetAccount | ebayFeesMonth（8.241 手数料） | Finances API **getBillingActivities**／getTransactions | sell.finances | 2027-06-30 |
 | VerifyAddFixedPriceItem | directCall → directVerifyGo（/direct/verify・MW API の確かめ） | **createListing**（operationMode=VALIDATE） | sell.listing | 2027-06-30 |
 | AddFixedPriceItem | directCall → directAdd（/direct/add・MW API 出品） | **createListing** | sell.listing | 2027-06-30 |
@@ -13099,8 +13100,10 @@ Listing API（`https://graphqlapi.ebay.com/graphql`・POST だけ・Bearer・`X-
 ### 2. 権限（1回の同意にまとめる・README 1-3c）
 
 いまの同意は sell.fulfillment.readonly・sell.inventory だけ。足すのは sell.listing・sell.listing.read・sell.fulfillment・
-sell.finances・sell.order.read（12/19 カジが開発者ページで、この鍵に付いていることを確かめた）。RuName は pj-sync。
-sell.account.readonly は鍵に無いので入れない（ポリシーの番号は GetItem の SellerProfiles から取る）。
+sell.finances・sell.order.read・**sell.account.readonly** の6つ（合わせて8つ）。12/20 カジが開発者ページの User Tokens
+（Production）で、同意で選べる48個を読み、8つともこの鍵にあることを確かめた。sell.account.readonly は、Trading が
+終わると GetItem でポリシーの番号（と OutOfStockControl）を読めなくなるので、Account API で読むために要る。
+RuName は **Ocean_Boueki-OceanBou-listin-qfhxlabns**（「pj-sync」は Display Title）。
 新しい refresh_token は **EBAY_GQL_REFRESH_TOKEN**（新しい名前）に入れ、いまの EBAY_USER_REFRESH_TOKEN は触らない。
 
 ### 3. VALIDATE を1回だけ送る道（作った・デプロイしていない）
@@ -13137,8 +13140,8 @@ sell.account.readonly は鍵に無いので入れない（ポリシーの番号�
 | Quantity | …itemTerms.availability.quantityAvailable | **省略できない** |
 | Currency | （無し） | marketplace で決まる |
 | Country・Location | listingTerms.itemLocation.country・location | 入れ物が変わる |
-| DispatchTimeMax | （送らない） | ポリシーを使うときは配送のほかの項目を書かない決まり |
-| SellerProfiles（**名前**） | fulfillmentTerms.shippingTerms.businessPolicy.businessPolicyId・paymentTerms.businessPolicyId・returnTerms.businessPolicyId（**番号だけ**） | **名前では指定できない**。pj は名前で送っているので、番号を引く道が要る（GetItem の SellerProfiles） |
+| DispatchTimeMax | （送らない） | ポリシーを使うときは配送のほかの項目（handlingTimeDuration も）を書かない決まり＝日数はポリシーで決まる（7） |
+| SellerProfiles（**名前**） | fulfillmentTerms.shippingTerms.businessPolicy.businessPolicyId・paymentTerms.businessPolicyId・returnTerms.businessPolicyId（**番号だけ**） | **名前では指定できない**。pj は名前で送っているので、番号を引く道が要る（いまは GetItem の SellerProfiles、Trading の後は Account API の getFulfillmentPolicies など） |
 | ReturnPolicy.ReturnsAcceptedOption | （送らない） | 返品ポリシーの番号で決まる |
 | BestOfferDetails・ListingDetails.MinimumBestOfferPrice | listingTerms.bestOfferTerms.bestOfferEnabled・autoDeclineThreshold | 入れ物が変わる |
 | PictureDetails.PictureURL | product.imageUrls（https だけ・24枚） | EPS と自前の URL を混ぜられない |
@@ -13156,15 +13159,45 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
 
 ### 6. 移行の順番（案）
 
-| 段 | 中身 | 大きさ |
-|---|---|---|
-| 0 | 再同意（カジ）→ 8.243 をデプロイ → gql check → gql plan（中身を見せる）→ OK なら gql validate を1回 → gql read | 小（作ってある） |
-| 1 | 読むだけの置き換え：GetAccount → Finances、GeteBayDetails → Metadata、GetItemTransactions → Order API | 小×3（どれも1か所） |
-| 2 | CompleteSale → createShippingFulfillment（8.239 の本番の1件が済んでから） | 小 |
-| 3 | GetItem → sellerListings（数量・売値・状態だけ読む pbGetItem・regionGet から）。WatchCount・HitCount など無い項目は別の道を探す | 中（呼ぶ側が多い） |
-| 4 | ReviseInventoryStatus → bulkUpdateInventory（売値・数量の書き込みで一番多い。並べて1週間見比べる） | 中 |
-| 5 | ReviseFixedPriceItem → updateListing（配列は丸ごと置き換えなので、写真・Item specifics は全部送る） | 中 |
-| 6 | AddFixedPriceItem・AddItem → createListing（ポリシーの番号・idempotencyKey・SKU の重複） | 中 |
-| 7 | GetMyeBaySelling・GetSellerList → sellerListingSearch（15分ごとの取り込みの芯・ページ送り。最後に並べて見比べる） | 大 |
+| 段 | 中身 | 期限 | 大きさ |
+|---|---|---|---|
+| 0 | 再同意（カジ）→ gql check → gql plan（中身を見せる）→ OK なら gql validate を1回 → gql read | — | 小（作ってある・12/20 デプロイ） |
+| 1 | **GeteBayDetails → Metadata getShippingCarriers**（8.239 の配送会社の一覧。アプリのトークンで済み、再同意を待たなくてよい） | **2027-03-15**（ほかより3か月半早い）。2027-01 中に済ませる | 小（1か所） |
+| 2 | 読むだけの置き換え：GetAccount → Finances、GetItemTransactions → Order API、ポリシーの番号・OutOfStockControl → Account API | 2027-06-30 | 小×3 |
+| 3 | CompleteSale → createShippingFulfillment（8.239 の本番の1件が済んでから） | 2027-06-30 | 小 |
+| 4 | GetItem → sellerListings（数量・売値・状態だけ読む pbGetItem・regionGet から）。WatchCount・HitCount など無い項目は別の道を探す | 2027-06-30 | 中（呼ぶ側が多い） |
+| 5 | ReviseInventoryStatus → bulkUpdateInventory（売値・数量の書き込みで一番多い。**先に 8 の在庫0の扱いを確かめる**。並べて1週間見比べる） | 2027-06-30 | 中 |
+| 6 | ReviseFixedPriceItem → updateListing（配列は丸ごと置き換えなので、写真・Item specifics は全部送る） | 2027-06-30 | 中 |
+| 7 | AddFixedPriceItem・AddItem → createListing（ポリシーの番号・idempotencyKey・SKU の重複） | 2027-06-30 | 中 |
+| 8 | GetMyeBaySelling・GetSellerList → sellerListingSearch（15分ごとの取り込みの芯・ページ送り。最後に並べて見比べる） | 2027-06-30 | 大 |
 
-2027-06-30 の前に余裕を持たせるため、段7は 2027年春までに終える。
+段1は 2027-03-15 に間に合わせる（期限が早い）。2027-06-30 の前に余裕を持たせるため、段8は 2027年春までに終える。
+
+### 7. 発送までの日数（DispatchTimeMax）（12/20 確かめ）
+
+- pj は**品ごとの日数を DispatchTimeMax ではなく、配送ポリシーを選び分けて変えている**。CSV（index.html の書き出し）は
+  ポリシーが3つ揃っているとき `*DispatchTimeMax` を空にし、日数はポリシーのハンドリング日数で決まる。
+  無在庫（MW）の行は csvShipProfileFor → csvShipMwPick で「MW の出荷日数＋2日」に足りる MW 用のポリシー
+  （ハンドリングの長い W2000 側など）を選ぶ。MW API 出品（directItemXml）も、本番の控え（7683）の XML に DispatchTimeMax は無い。
+- createListing にも日数の欄（shippingTerms.handlingTimeDuration）はあるが、**ポリシー（businessPolicy）と一緒には使えない**
+  （書類の決まり：ポリシーを使うときは shippingTerms のほかの項目を書かない）。overrideShippingOptions は送料だけ。
+- ⇒ **いまのやり方（日数ごとにポリシーを分ける）のままでよい。新しくポリシーを分ける必要は無い**。
+
+### 8. 在庫0のとき（OutOfStockControl）（12/20 確かめ・まだ本番では読んでいない）
+
+- Trading の OutOfStockControl は**アカウントの設定**（品ごとではない）。pj は GetItem の応答から読んでいる（ebayGetOne の oos）。
+- 移行先は Account API v2 **getUserPreferences**（GET /sell/account/v2/user_preferences?fieldgroups=OUT_OF_STOCK_CONTROL、
+  sell.account.readonly・読むだけ）の **outOfStockControlPreference**。eBay の書類：「オンだと、在庫が尽きた固定価格の出品は
+  検索から隠れるが、**出品は生きたまま**。数量を足すと元に戻る」。変えるのは setUserPreferences（sell.account）＝pj では呼ばない。
+- Listing API の書類には、1品（バリエーション無し）の出品で数量を0にしたときの決まりは書いていない（バリエーションは0にできる
+  とだけある）。終わる理由に END_ITEM_ON_ZERO_QUANTITY がある＝**設定がオフなら0で終わる**と読める。
+- ⇒ bulkUpdateInventory に移す前に：(1) 再同意の後、getUserPreferences（読むだけ）で設定がオンかを読む。
+  (2) オンなら、無在庫の出し入れ（数量0⇄1）はいまと同じ動きのはず。念のため、カジの OK を取った1件だけで
+  「0にして出品が残るか」を見比べてから切り替える。
+
+### 9. カタログ（commerce.catalog.readonly）（12/20 カジの依頼）
+
+- 同意で選べる一覧に commerce.catalog.readonly があった。pj のカタログの照合（/catalog/check・8.193 の JAN の Item specifics）は
+  **アプリのトークン**（client_credentials）で使うので、同意（ユーザーのトークン）とは別に「アプリにこの権限が付いたか」を見る。
+- Actions の cat_find に **`catalog check`** を足した（/catalog/check と同じ中身・読むだけ）。結果は catalog.check.last と
+  cat.find.last。ログには状態の番号と eBay のエラーの名前（invalid_scope など）だけを出す（トークン・商品名・URL は出さない）。

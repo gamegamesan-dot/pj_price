@@ -19,12 +19,13 @@ const S=(s)=>'https://api.ebay.com/oauth/api_scope/'+s;
 console.log('=== 再同意の URL ===');
 const cu=G.consentUrl();
 const sc=decodeURIComponent(/scope=([^&]+)/.exec(cu)[1]).split(' ');
-ok(/^https:\/\/auth\.ebay\.com\/oauth2\/authorize\?client_id=<APP_ID>&response_type=code&redirect_uri=pj-sync&scope=/.test(cu),'同意の URL の形（APP_ID は値を入れない・RuName は pj-sync）');
+ok(/^https:\/\/auth\.ebay\.com\/oauth2\/authorize\?client_id=<APP_ID>&response_type=code&redirect_uri=Ocean_Boueki-OceanBou-listin-qfhxlabns&scope=/.test(cu),'同意の URL の形（APP_ID は値を入れない・RuName は Ocean_Boueki-OceanBou-listin-qfhxlabns）');
+ok(cu.indexOf('pj-sync')<0,'★「pj-sync」（Display Title）を RuName に使わない');
 ok(sc.indexOf(S('sell.fulfillment.readonly'))>=0&&sc.indexOf(S('sell.inventory'))>=0,'★いまの2つ（注文の取り込みなど）も入れる（入れないと止まる）');
-ok(['sell.listing','sell.listing.read','sell.fulfillment','sell.finances','sell.order.read'].every((s)=>sc.indexOf(S(s))>=0),
-  '★移行に要る5つ（Listing・追跡番号・手数料・注文）を1回の同意で');
-ok(sc.indexOf(S('sell.account.readonly'))<0,'★sell.account.readonly はこの鍵に無いので入れない（入れると invalid_scope で止まる）');
-ok(sc.length===7&&new Set(sc).size===7,'7つ・重なりなし');
+ok(['sell.listing','sell.listing.read','sell.fulfillment','sell.finances','sell.order.read','sell.account.readonly'].every((s)=>sc.indexOf(S(s))>=0),
+  '★移行に要る6つ（Listing・追跡番号・手数料・注文・ポリシーの番号と在庫0の設定）を1回の同意で');
+ok(sc.length===8&&new Set(sc).size===8,'8つ・重なりなし');
+ok(G.SCOPE_GROUPS.some((g)=>g.k==='account'&&g.s.join()==='sell.account.readonly'),'gql check で sell.account.readonly も確かめる');
 ok(G.GQL_SCOPES.join(' ')==='sell.listing sell.listing.read','Listing API のトークンは sell.listing と sell.listing.read だけで作る');
 
 console.log('=== AddFixedPriceItem の XML → createListing の input ===');
@@ -108,7 +109,7 @@ ok(!pass('not json',true)&&!pass(undefined,true),'中身が JSON でなければ
 ok((()=>{ try{ W.assertReadOnly(GQ,'GET',{},true,''); return false; }catch(e){ return true; } })(),'GET は止まる');
 
 console.log('=== pj-sync：/ebay/gql/* ===');
-let calls=[], gql=[], discord=[], tokenMode='old', createMode='viol', getItemMode='ok';
+let calls=[], gql=[], discord=[], tokenMode='old', createMode='viol', getItemMode='ok', catMode='ng';
 const LIVE='<?xml version="1.0"?><GetItemResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Success</Ack><Item><ItemID>168935137683</ItemID>'
   +'<SKU>W-4904810930822</SKU><Title>Game of Life for Nintendo Switch Japan</Title><Description>&lt;p&gt;Live&lt;/p&gt;</Description>'
   +'<PrimaryCategory><CategoryID>139973</CategoryID><CategoryName>Video Games</CategoryName></PrimaryCategory><Storefront><StoreCategoryID>12345678</StoreCategoryID><StoreCategory2ID>0</StoreCategory2ID></Storefront>'
@@ -130,6 +131,10 @@ globalThis.fetch=async(u,i)=>{
     const p=new URLSearchParams(String(o.body||''));
     const scopes=String(p.get('scope')||'').split(' ').filter(Boolean);
     const rt=p.get('refresh_token');
+    if(p.get('grant_type')==='client_credentials'){
+      if(catMode==='ng'&&/commerce\.catalog/.test(scopes.join(' ')))return new Response(JSON.stringify({ error:'invalid_scope', error_description:'The requested scope is invalid' }),{ status:400 });
+      return new Response(JSON.stringify({ access_token:'app-SECRET', expires_in:7200 }),{ status:200 });
+    }
     const has=rt==='rt-NEW'?G.CONSENT.map((c)=>S(c.s)):[S('sell.fulfillment.readonly'),S('sell.inventory')];
     if(tokenMode==='dead')return new Response(JSON.stringify({ error:'invalid_grant' }),{ status:400 });
     if(scopes.length&&!scopes.every((s)=>has.indexOf(s)>=0))return new Response(JSON.stringify({ error:'invalid_scope', error_description:'The requested scope is invalid' }),{ status:400 });
@@ -163,6 +168,7 @@ globalThis.fetch=async(u,i)=>{
         listingPaymentTerms:{ businessPolicy:{ businessPolicyId:'5003' } }, listingReturnTerms:{ businessPolicy:{ businessPolicyId:'5002' } } } }] } } }),{ status:200 });
     throw new Error('想定外の GraphQL');
   }
+  if(/commerce\/catalog\/v1_beta\/product_summary\/search/.test(url))return new Response(JSON.stringify({ productSummaries:[{ title:'SECRET-TITLE' }] }),{ status:200 });
   if(/discord/.test(url)){ discord.push(String(o.body||'')); return new Response(null,{ status:204 }); }
   throw new Error('想定外の通信: '+url);
 };
@@ -182,9 +188,9 @@ await seed(env);
 let r=await call(env,'GET','/ebay/gql/check',undefined,'staff-key-123');
 ok(r.status===403,'作業者のキーでは使えない（管理者だけ）');
 r=await call(env,'GET','/ebay/gql/check');
-ok(r.body.ok&&r.body.src==='EBAY_USER_REFRESH_TOKEN'&&r.body.groups.now==='ok'&&r.body.groups.listing==='scope'&&r.body.groups.finances==='scope'&&r.body.ready===false,
-  '★★★いまのトークン：いまの2つは ok・Listing など5つは scope のエラー（再同意が要る）');
-ok(/1-3c/.test(r.body.detail)&&/scope=/.test(r.body.consent)&&r.body.scopes.length===7,'再同意の手順の場所と URL を返す');
+ok(r.body.ok&&r.body.src==='EBAY_USER_REFRESH_TOKEN'&&r.body.groups.now==='ok'&&r.body.groups.listing==='scope'&&r.body.groups.finances==='scope'&&r.body.groups.account==='scope'&&r.body.ready===false,
+  '★★★いまのトークン：いまの2つは ok・Listing など6つは scope のエラー（再同意が要る）');
+ok(/1-3c/.test(r.body.detail)&&/scope=/.test(r.body.consent)&&r.body.scopes.length===8,'再同意の手順の場所と URL を返す');
 ok(!gql.length,'check では GraphQL を呼ばない');
 
 reset();
@@ -280,5 +286,26 @@ const k=await W.jobCatFindKick(env);
 const last=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='cat.find.last'`).first()).v);
 ok(last.rows.length===2&&last.rows[0].q==='gql check'&&last.rows[0].ok&&last.rows[1].q==='gql read 7683'&&last.rows[1].ok,'「gql check」「gql read 下4桁」を15分ごとの回で');
 ok(!calls.some((c)=>/taxonomy/.test(c.url)),'カテゴリの検索には回さない');
+
+console.log('--- catalog check（12/20：カタログが使えるようになったか）---');
+const D=await import('../proxy-sync/d1-diag.mjs');
+for(const m of ['ng','ok']){
+  reset(); catMode=m;
+  await env.DB.prepare(`DELETE FROM sync_state WHERE k='ebay:app_token' OR k LIKE 'ebay.app%'`).run().catch(()=>{});
+  await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','catalog check','2026-12-20T00:00:00Z') ON CONFLICT(k) DO UPDATE SET v=excluded.v`).run();
+  await W.jobCatFindKick(env);
+  const l=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='cat.find.last'`).first()).v);
+  const row=l.rows[0], txt=D.catFindText(JSON.stringify(l)).join('\n');
+  const cc=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='catalog.check.last'`).first()).v);
+  if(m==='ng'){
+    ok(row.q==='catalog check'&&row.ok===false&&/app_token=ng 400 invalid_scope/.test(row.err)&&/browse=ok/.test(row.err)&&cc.ready===false,'★まだ使えない：アプリのトークンが invalid_scope（Browse は使える）');
+    ok(!calls.some((c)=>/commerce\/catalog/.test(c.url)),'トークンが取れなければ照会しない');
+  } else {
+    ok(row.ok===true&&/app_token=ok search=200/.test(row.err)&&cc.ready===true&&/カタログが使えます/.test(txt),'★使える：トークン ok・照会 200');
+  }
+  ok(!/SECRET|https?:/.test(JSON.stringify(row))&&!/SECRET/.test(txt)&&!/SECRET/.test(JSON.stringify(cc)),'ログ・控えにトークン・商品名・URL を出さない');
+  ok(!calls.some((c)=>/graphqlapi|ws\/api\.dll/.test(c.url)),'出品の API は呼ばない（読むだけ）');
+}
+ok(D.catFindKickSql('catalog check','2026-12-20T00:00:00Z')!=='','Actions の cat_find から印を置ける');
 
 T.done();

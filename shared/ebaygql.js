@@ -23,11 +23,12 @@
   var SCOPE = "https://api.ebay.com/oauth/api_scope/";
   var MARKETPLACE = "EBAY_US";
 
-  /* 12/19 カジが開発者ページで確かめた：この鍵に付いているのは sell.listing・sell.listing.read・sell.fulfillment・
-     sell.finances・sell.order.read（と、いまの2つ）。sell.account.readonly は付いていないので同意の URL に入れない
-     （入れると同意の画面が invalid_scope で止まる）。ポリシーの番号は GetItem（読むだけ）の SellerProfiles から取る。
-     OAuth が有効な RuName は「pj-sync」。 */
-  var RUNAME = "pj-sync";
+  /* 12/20 カジが開発者ページ（User Tokens・Production）で確かめた：同意で選べる権限は48個。
+     sell.listing・sell.listing.read・sell.fulfillment・sell.fulfillment.readonly・sell.inventory・sell.finances・
+     sell.order.read・sell.account.readonly はすべてこの鍵にある。Trading が終わると GetItem でポリシーの番号を
+     読めなくなるので、Account API（読むだけ）で読むために sell.account.readonly も同意に入れる。
+     RuName は Ocean_Boueki-OceanBou-listin-qfhxlabns（「pj-sync」は Display Title で、RuName ではない）。 */
+  var RUNAME = "Ocean_Boueki-OceanBou-listin-qfhxlabns";
   /* ---- 権限（スコープ）----
      now:true はいまの同意に入っているもの（1-3）。同意をやり直すときは**全部**を並べる
      （足りないものだけにすると、いま動いている注文の取り込みなどが止まる）。 */
@@ -39,6 +40,7 @@
     { s: "sell.fulfillment",          now: false, use: "Fulfillment API：createShippingFulfillment（追跡番号を入れる・CompleteSale の代わり）" },
     { s: "sell.finances",             now: false, use: "Finances API：getTransactions・getBillingActivities（手数料・GetAccount の代わり・読むだけ）" },
     { s: "sell.order.read",           now: false, use: "Order API（GraphQL）：orders（その出品の販売・GetItemTransactions の代わり・読むだけ）" },
+    { s: "sell.account.readonly",     now: false, use: "Account API：ポリシーの番号（v1 getFulfillmentPolicies など）・在庫0の扱い（v2 getUserPreferences の outOfStockControlPreference）（GetItem の SellerProfiles・OutOfStockControl の代わり・読むだけ）" },
   ];
   /* 確かめるときの組（1つずつトークンを作ってみる。作れなければ同意に入っていない）。 */
   var SCOPE_GROUPS = [
@@ -48,13 +50,14 @@
     { k: "fulfillment",  s: ["sell.fulfillment"] },
     { k: "finances",     s: ["sell.finances"] },
     { k: "order",        s: ["sell.order.read"] },
+    { k: "account",      s: ["sell.account.readonly"] },
   ];
   var GQL_SCOPES = ["sell.listing", "sell.listing.read"];
 
   function str(v) { return v === undefined || v === null ? "" : String(v); }
   function scopeUrl(s) { return SCOPE + s; }
   function scopeParam(list) { return (list || []).map(scopeUrl).join(" "); }
-  /* 同意の画面の URL。APP_ID は値を入れずに <APP_ID> のまま返す（ログに残さない）。RuName は pj-sync。 */
+  /* 同意の画面の URL。APP_ID は値を入れずに <APP_ID> のまま返す（ログに残さない）。RuName は RUNAME。 */
   function consentUrl(appId, ruName) {
     return "https://auth.ebay.com/oauth2/authorize?client_id=" + encodeURIComponent(str(appId) || "<APP_ID>").replace(/%3C|%3E/g, function (x) { return x === "%3C" ? "<" : ">"; })
       + "&response_type=code&redirect_uri=" + encodeURIComponent(str(ruName) || RUNAME).replace(/%3C|%3E/g, function (x) { return x === "%3C" ? "<" : ">"; })
@@ -161,7 +164,7 @@
     DispatchTimeMax:  { to: "（送らない）配送ポリシーの中で決まる", how: "drop", why: "ビジネスポリシーを使うときは shippingTerms のほかの項目を書かない決まり" },
     BestOfferDetails: { to: "listingTerms.bestOfferTerms.bestOfferEnabled", how: "shape" },
     ListingDetails:   { to: "listingTerms.bestOfferTerms.autoDeclineThreshold（MinimumBestOfferPrice）", how: "shape" },
-    SellerProfiles:   { to: "listingTerms.fulfillmentTerms.shippingTerms.businessPolicy.businessPolicyId／paymentTerms.businessPolicyId／returnTerms.businessPolicyId", how: "shape", why: "**名前では指定できない。番号（ID）だけ**。pj は名前で送っているので、番号を引く道が要る（GetItem の応答の SellerProfiles から取る。Account API の権限はこの鍵に無い）" },
+    SellerProfiles:   { to: "listingTerms.fulfillmentTerms.shippingTerms.businessPolicy.businessPolicyId／paymentTerms.businessPolicyId／returnTerms.businessPolicyId", how: "shape", why: "**名前では指定できない。番号（ID）だけ**。pj は名前で送っているので、番号を引く道が要る（いまは GetItem の応答の SellerProfiles から取る。Trading が終わったら Account API（sell.account.readonly）の getFulfillmentPolicies などで引く）" },
     ReturnPolicy:     { to: "（送らない）返品ポリシーの番号で決まる", how: "drop", why: "ビジネスポリシーを使うときは returnTerms のほかの項目を書かない決まり" },
     PictureDetails:   { to: "product.imageUrls（https のみ・24枚まで）", how: "shape", why: "EPS（i.ebayimg.com）と自前の URL を混ぜられない" },
     ItemSpecifics:    { to: "product.aspects（name と values の配列）", how: "shape", why: "同じ名前の値は1つの values にまとめる" },

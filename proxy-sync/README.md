@@ -104,26 +104,24 @@ Trading API（XML）は **2027-06-30** に終わる。移行先の Listing API�
 | sell.fulfillment | createShippingFulfillment（追跡番号を入れる・CompleteSale の代わり） |
 | sell.finances | getTransactions・getBillingActivities（手数料・GetAccount の代わり・読むだけ） |
 | sell.order.read | Order API の orders（GetItemTransactions の代わり・読むだけ） |
+| sell.account.readonly | Account API：ポリシーの番号・在庫0の扱い（outOfStockControlPreference）（読むだけ） |
 
-`sell.account.readonly` は**この鍵に付いていない**（12/19 カジが開発者ページで確かめた）ので入れない。
-入れると同意の画面が `invalid_scope` で止まる。ビジネスポリシーの番号は GetItem（読むだけ）の SellerProfiles から取る。
+8つとも**この鍵にある**（12/20 カジが開発者ページの User Tokens（Production）で、同意で選べる48個を読んで確かめた）。
+Trading が終わると GetItem でポリシーの番号を読めなくなるので、`sell.account.readonly` で Account API から読む。
 
-1. ブラウザで開く（`<APP_ID>` だけ自分の App ID に置き換える。RuName は **pj-sync**）
+1. ブラウザで開く（`<APP_ID>` だけ自分の App ID に置き換える。RuName は **Ocean_Boueki-OceanBou-listin-qfhxlabns**）
 
    ```
-   https://auth.ebay.com/oauth2/authorize?client_id=<APP_ID>&response_type=code&redirect_uri=pj-sync&scope=https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.fulfillment.readonly%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.inventory%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.listing%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.listing.read%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.fulfillment%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.finances%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.order.read
+   https://auth.ebay.com/oauth2/authorize?client_id=<APP_ID>&response_type=code&redirect_uri=Ocean_Boueki-OceanBou-listin-qfhxlabns&scope=https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.fulfillment.readonly%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.inventory%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.listing%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.listing.read%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.fulfillment%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.finances%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.order.read%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.account.readonly
    ```
-
-   > 開発者ページの RuName の欄に「pj-sync」より長い文字（`名前-名前-PRD-…` の形）が出ているときは、
-   > `redirect_uri=` の後ろと 3 の `redirect_uri` を**その文字**にする。
 
 2. eBay にサインインして承諾する。戻り先の URL に `?code=...` が付く（`%` を含むときは、そのままコピーしてよい）
-3. **5分以内**にコードを交換する（1-3 と同じ。`redirect_uri` は pj-sync）
+3. **5分以内**にコードを交換する（1-3 と同じ。`redirect_uri` は Ocean_Boueki-OceanBou-listin-qfhxlabns）
 
    ```powershell
    $basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("APP_ID:CERT_ID"))
    $code  = [Uri]::UnescapeDataString('<code>')
-   $body  = @{ grant_type='authorization_code'; code=$code; redirect_uri='pj-sync' }
+   $body  = @{ grant_type='authorization_code'; code=$code; redirect_uri='Ocean_Boueki-OceanBou-listin-qfhxlabns' }
    Invoke-RestMethod -Method Post -Uri 'https://api.ebay.com/identity/v1/oauth2/token' `
      -Headers @{ Authorization = "Basic $basic" } -Body $body |
      Select-Object -ExpandProperty refresh_token
