@@ -13201,3 +13201,5 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
   **アプリのトークン**（client_credentials）で使うので、同意（ユーザーのトークン）とは別に「アプリにこの権限が付いたか」を見る。
 - Actions の cat_find に **`catalog check`** を足した（/catalog/check と同じ中身・読むだけ）。結果は catalog.check.last と
   cat.find.last。ログには状態の番号と eBay のエラーの名前（invalid_scope など）だけを出す（トークン・商品名・URL は出さない）。
+- 12/20 2:00 の結果：**アプリのトークンは invalid_scope（まだ使えない）**・Browse（アプリの基本の権限）は ok。
+  ユーザーの同意の一覧には commerce.catalog.readonly があるので、使うならユーザーのトークン（9つめの権限）で取る道になる（カジに相談中）。
