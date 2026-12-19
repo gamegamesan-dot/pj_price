@@ -83,6 +83,8 @@ import RANKSPD from "../shared/rankspd.js";
 /* 8.80（カジの依頼）会員向けの自動配信。配信の時刻・配信前のチェック・
    運営への報告の文はこの1か所だけ（画面の「試しに作る」も同じものを読む）。 */
 import SUBAUTO from "../shared/subauto.js";
+/* 8.243 eBay の Listing API（GraphQL）への移行の下調べ（変換と「送ってよいか」の決まり）。 */
+import EBAYGQL from "../shared/ebaygql.js";
 import SHIPQ from "../shared/shipq.js";
 /* 8.127 アメリカの関税が高い種類の決まり（配送ポリシー・値上げ分）。 */
 import DUTYRULE from "../shared/dutyrule.js";
@@ -299,6 +301,12 @@ const ALLOWED = [
   /* 8.239 追跡番号を注文に入れる（CompleteSale）。write:true の呼び出しだけ。 */
   { m: "POST", re: /^https:\/\/api\.ebay\.com\/ws\/api\.dll$/, calls: EBAY_SHIP_CALLS,
     write: true },
+  /* 8.243 Listing API（GraphQL）。送る中身は shared/ebaygql.js の guard が決める：
+     gql:"read"     … 型の問い合わせ・sellerListings（読むだけ）
+     gql:"validate" … createListing で operationMode が "VALIDATE" と書いてあるものだけ（出品しない）。write:true のときだけ。
+     EXECUTE（本番の出品）・updateListing・bulkUpdateInventory・endListing などは**どちらの行にも当たらない**ので止まる。 */
+  { m: "POST", re: /^https:\/\/graphqlapi\.ebay\.com\/graphql$/, gql: "read" },
+  { m: "POST", re: /^https:\/\/graphqlapi\.ebay\.com\/graphql$/, gql: "validate", write: true },
   /* 写真を eBay（EPS）に預ける Media API（7.41）。
      create_image_from_url は eBay 側に画像を作るので **書き込み**（write:true）。
      getImage（URLと期限の取り出し）は読み取り。
@@ -493,12 +501,18 @@ async function saveRun(env, run) {
 }
 
 /* ---- 外向きの通信。許可表に無ければ例外 ---- */
-function assertReadOnly(url, method, headers, allowWrite) {
+function assertReadOnly(url, method, headers, allowWrite, body) {
   const m = String(method || "GET").toUpperCase();
   for (const a of ALLOWED) {
     if (a.m !== m || !a.re.test(url)) continue;
     // 書き込みの行は、呼ぶ側が write:true と明示したときだけ通す
     if (a.write && !allowWrite) continue;
+    /* 8.243 GraphQL は送る中身（書類と変数）で決める。 */
+    if (a.gql) {
+      let k = "";
+      try { k = EBAYGQL.guard(body, !!a.write); } catch (e) { k = ""; }
+      if (k !== a.gql) continue;
+    }
     if (a.calls) {
       const call = (headers && (headers["X-EBAY-API-CALL-NAME"] || headers["x-ebay-api-call-name"])) || "";
       if (a.calls.indexOf(call) < 0) continue;
@@ -509,7 +523,7 @@ function assertReadOnly(url, method, headers, allowWrite) {
 }
 async function net(run, url, init) {
   const opt = init || {};
-  assertReadOnly(url, opt.method || "GET", opt.headers, !!opt.write);
+  assertReadOnly(url, opt.method || "GET", opt.headers, !!opt.write, opt.body);
   run.subrequests++;
   /* fetcher を渡したときは、その Worker（サービスバインディング）に投げる。
      同じアカウントの workers.dev へ普通の fetch をすると Cloudflare が
@@ -16376,6 +16390,267 @@ async function ebayFees(env, month) {
     return { ok: false, error: "error", detail: String((e && e.message) || e).slice(0, 200) };
   } finally { try { await saveRun(env, run); } catch (e) {} }
 }
+/* ===== 8.243（カジの依頼）eBay の Trading API（XML）→ Listing API（GraphQL）の移行の下調べ =====
+   Trading API は 2027-06-30 に終わる。移行先の Listing API（https://graphqlapi.ebay.com/graphql）を
+   **出品しないで**確かめる道だけを作る（決まりと変換は shared/ebaygql.js）。
+     GET  /ebay/gql/check            … 権限ごとにトークンを作ってみる（同意に入っているか・何も変えない）
+     GET  /ebay/gql/plan?item=ItemID … いま出品中の1点（direct_list に AddFixedPriceItem の控えがある品）を
+                                        GetItem（読むだけ）で読み直し、SKU だけ試し用に変えた createListing の input を作って控える（送らない）
+     POST /ebay/gql/validate {hash}  … 控えた input を createListing の **VALIDATE** で1回だけ送る（出品しない）。
+                                        hash は plan が返した値の頭8文字以上（見せた中身と送る中身が同じであることの確かめ）
+     GET  /ebay/gql/read?item=ItemID … Trading で出した出品を sellerListings で読めるか（読むだけ）
+     GET  /ebay/gql/last             … 前の回の結果
+   ・EXECUTE（本番の出品）は送らない：net() の許可表が shared/ebaygql.js の guard を通し、
+     operationMode が "VALIDATE" と書いてある createListing しか通さない。
+   ・トークンは EBAY_GQL_REFRESH_TOKEN（8.243 の同意で取り直したもの）を先に使う。無ければ EBAY_USER_REFRESH_TOKEN
+     （いまの同意には sell.listing が入っていないので、scope のエラーになる＝再同意が要る）。
+   ・管理者だけ。商品名と売値は社内の Discord と D1 の控え（sync_state）にだけ置く。 */
+const GQL_PLAN = "ebay.gql.plan", GQL_DONE = "ebay.gql.validated", GQL_LAST = "ebay.gql.last", GQL_CHECK = "ebay.gql.check", GQL_READ = "ebay.gql.read";
+const GQL_PLAN_MS = 24 * 3600000;
+const GQL_TOKEN_KEY = "ebay:gql";
+function gqlRefresh(env) {
+  if (env.EBAY_GQL_REFRESH_TOKEN) return { tok: String(env.EBAY_GQL_REFRESH_TOKEN), src: "EBAY_GQL_REFRESH_TOKEN" };
+  return { tok: String(env.EBAY_USER_REFRESH_TOKEN || ""), src: "EBAY_USER_REFRESH_TOKEN" };
+}
+/* 決めた権限だけのトークン（refresh_token の grant に scope を付ける。同意に入っていない権限なら invalid_scope）。 */
+async function gqlTokenFor(env, run, scopes, cacheKey) {
+  const rf = gqlRefresh(env);
+  if (cacheKey) {
+    const c = await env.SYNC_CACHE.get(cacheKey + ":" + rf.src);
+    if (c) return { ok: true, token: c, src: rf.src };
+  }
+  if (!rf.tok || !env.EBAY_CLIENT_ID || !env.EBAY_CLIENT_SECRET) return { ok: false, error: "no_secret", src: rf.src };
+  const resp = await net(run, EBAY_API + "/identity/v1/oauth2/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", "authorization": "Basic " + btoa(env.EBAY_CLIENT_ID + ":" + env.EBAY_CLIENT_SECRET) },
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: rf.tok, scope: EBAYGQL.scopeParam(scopes) }).toString(),
+  });
+  const text = await resp.text();
+  if (!resp.ok) {
+    const err = /invalid_scope/.test(text) ? "scope" : (/invalid_grant/.test(text) ? "grant" : ("http_" + resp.status));
+    return { ok: false, error: err, src: rf.src, http: resp.status };
+  }
+  let d = {};
+  try { d = JSON.parse(text); } catch (e) { d = {}; }
+  if (!d.access_token) return { ok: false, error: "no_token", src: rf.src };
+  if (cacheKey) await env.SYNC_CACHE.put(cacheKey + ":" + rf.src, d.access_token, { expirationTtl: Math.max(60, (Number(d.expires_in) || 7200) - 300) });
+  return { ok: true, token: d.access_token, src: rf.src };
+}
+async function gqlSha(s) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(s)));
+  return Array.from(new Uint8Array(h)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function gqlIdem() {
+  const u = new Uint8Array(16);
+  crypto.getRandomValues(u);
+  return Array.from(u).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+/* GraphQL を1回送る。guard（shared/ebaygql.js）は net() の許可表でも通す（ここでも先に見る）。 */
+async function gqlPost(env, run, token, body, write) {
+  EBAYGQL.guard(body, !!write);
+  const resp = await net(run, EBAYGQL.GQL_URL, {
+    method: "POST",
+    write: !!write,
+    headers: { "authorization": "Bearer " + token, "X-EBAY-C-MARKETPLACE-ID": EBAYGQL.MARKETPLACE, "content-type": "application/json" },
+    body: body,
+  });
+  const text = await resp.text();
+  let j = null;
+  try { j = JSON.parse(text); } catch (e) { j = null; }
+  return { status: resp.status, j, raw: j ? "" : text.slice(0, 300) };
+}
+/* 型の問い合わせ（読むだけ）。通らなければ null（書類は __typename だけの安全な形になる）。 */
+async function gqlTypes(env, run, token) {
+  try {
+    const r = await gqlPost(env, run, token, JSON.stringify({ query: EBAYGQL.TYPES_DOC }), false);
+    return (r.j && r.j.data) || null;
+  } catch (e) { return null; }
+}
+/* GetItem（読むだけ）。Item specifics・ビジネスポリシーの番号つき。 */
+async function gqlGetItem(env, run, token, itemId) {
+  const body = '<?xml version="1.0" encoding="utf-8"?>'
+    + '<GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+    + "<ItemID>" + esc(itemId) + "</ItemID><DetailLevel>ReturnAll</DetailLevel><IncludeItemSpecifics>true</IncludeItemSpecifics>"
+    + "</GetItemRequest>";
+  const resp = await net(run, EBAY_API + "/ws/api.dll", {
+    method: "POST",
+    headers: { "X-EBAY-API-CALL-NAME": "GetItem", "X-EBAY-API-COMPATIBILITY-LEVEL": "1193", "X-EBAY-API-SITEID": "0",
+               "X-EBAY-API-IAF-TOKEN": token, "content-type": "text/xml" },
+    body: body,
+  });
+  const xml = await resp.text();
+  const ack = xmlTag(xml, "Ack");
+  if (!resp.ok || /^Failure$/i.test(ack)) return { ok: false, why: (xmlTag(xml, "ErrorCode") + " " + xmlTag(xml, "ShortMessage")).trim().slice(0, 160) || ("HTTP " + resp.status) };
+  return { ok: true, xml };
+}
+/* ItemID（9〜15桁）か下4桁から1件に決める。from：'direct'（direct_list の控えがある品）／'items'。 */
+async function gqlItemOf(env, v, from) {
+  const s = String(v || "").replace(/\D/g, "");
+  if (/^\d{9,15}$/.test(s)) return { ok: true, id: s };
+  if (!/^\d{4}$/.test(s)) return { ok: false, error: "bad_input", detail: "ItemID（9〜15桁）か下4桁を入れてください" };
+  const sql = from === "direct"
+    ? `SELECT DISTINCT item_id AS id FROM direct_list WHERE COALESCE(item_id,'')<>'' AND item_id LIKE ?1 LIMIT 5`
+    : `SELECT DISTINCT ebay_item_id AS id FROM items WHERE COALESCE(ebay_item_id,'')<>'' AND ebay_item_id LIKE ?1 LIMIT 5`;
+  const q = await env.DB.prepare(sql).bind("%" + s).all();
+  const ids = ((q && q.results) || []).map((r) => String(r.id));
+  if (ids.length !== 1) return { ok: false, error: ids.length ? "many" : "none", detail: "下4桁 " + s + " の出品が " + ids.length + "件（1件に決まりません）" };
+  return { ok: true, id: ids[0] };
+}
+/* GET /ebay/gql/check */
+async function gqlCheck(env) {
+  const run = newRun("ebay_gql_check");
+  const res = { ok: true, at: nowIso(), src: gqlRefresh(env).src, groups: {}, consent: EBAYGQL.consentUrl(), scopes: EBAYGQL.CONSENT };
+  try {
+    for (const g of EBAYGQL.SCOPE_GROUPS) {
+      const t = await gqlTokenFor(env, run, g.s, "");
+      res.groups[g.k] = t.ok ? "ok" : t.error;
+    }
+    res.ready = res.groups.listing === "ok" && res.groups.listing_read === "ok";
+    res.detail = res.ready ? "Listing API の権限があります（VALIDATE を送れます）"
+      : "Listing API の権限がありません。再同意（README 1-3c）で取り直した refresh_token を EBAY_GQL_REFRESH_TOKEN に入れてください";
+    run.notes.push("gql check " + res.src + " " + EBAYGQL.SCOPE_GROUPS.map((g) => g.k + "=" + res.groups[g.k]).join(" "));
+    try { await stateSet(env, GQL_CHECK, JSON.stringify({ at: res.at, src: res.src, groups: res.groups, ready: res.ready })).run(); } catch (e) {}
+    return res;
+  } catch (e) {
+    run.errors++;
+    return { ok: false, error: "error", detail: String((e && e.message) || e).slice(0, 200) };
+  } finally { try { await saveRun(env, run); } catch (e) {} }
+}
+/* GET /ebay/gql/plan?item=… （送らない・控えるだけ） */
+async function gqlPlan(env, item) {
+  const run = newRun("ebay_gql_plan");
+  try {
+    if (!(await directOk(env))) return { ok: false, error: "no_table", detail: "direct_list がありません" };
+    const w = await gqlItemOf(env, item, "direct");
+    if (!w.ok) return w;
+    const row = await env.DB.prepare(
+      `SELECT id, sku, item_id, state, item_xml FROM direct_list WHERE item_id=?1 ORDER BY at DESC LIMIT 1`).bind(w.id).first();
+    if (!row || !String(row.item_xml || "").trim())
+      return { ok: false, error: "no_row", detail: "この ItemID の AddFixedPriceItem の控え（direct_list.item_xml）がありません" };
+    const token = await ebayToken(env, run);
+    const g = await gqlGetItem(env, run, token, w.id);
+    if (!g.ok) return { ok: false, error: "getitem", detail: "GetItem が通りませんでした：" + g.why };
+    const live = EBAYGQL.parseItem(g.xml), sent = EBAYGQL.parseItem(String(row.item_xml));
+    if (!/^Active$/i.test(live.status)) return { ok: false, error: "not_active", detail: "いま出品中ではありません（" + (live.status || "?") + "）" };
+    const sku = EBAYGQL.testSku(live.sku || String(row.sku || ""));
+    const idem = gqlIdem();
+    const b = EBAYGQL.toCreateInput(live, { sku, idem });
+    const x = EBAYGQL.toCreateInput(sent, { sku, idem });
+    const vars = { input: b.input };
+    const hash = await gqlSha(EBAYGQL.stableJson(vars));
+    const plan = { ok: !b.need.length, at: nowIso(), item_id: w.id, sku_live: live.sku, sku_test: sku, hash, vars,
+                   need: b.need, gaps_live: b.gaps, map: x.map, gaps: x.gaps, need_xml: x.need, names_xml: sent.names, names_live: live.names,
+                   doc_default: EBAYGQL.validateDoc(null) };
+    await stateSet(env, GQL_PLAN, JSON.stringify(plan)).run();
+    run.notes.push("gql plan item=" + w.id.slice(-4) + " hash=" + hash.slice(0, 8) + " need=" + b.need.length + " gaps=" + x.gaps.length);
+    try {
+      await notify(env, run, "🧪 8.243 Listing API の VALIDATE の下見（**送っていません**）\n"
+        + "ItemID " + w.id + "・SKU " + live.sku + " → 試し用の SKU " + sku + "\n"
+        + "英題：" + String(live.title || "").slice(0, 80) + "\n"
+        + "売値 $" + String(b.input.listingItems.items[0].itemTerms.pricingTerms.fixedPrice || "?") + "・数量 " + b.input.listingItems.items[0].itemTerms.availability.quantityAvailable
+        + "・写真 " + ((b.input.product.imageUrls || []).length) + "枚・Item specifics " + ((b.input.product.aspects || []).length) + "件\n"
+        + (b.need.length ? ("足りないもの：" + b.need.join("／") + "\n") : "")
+        + "hash " + hash.slice(0, 8) + "（送るときはこの8文字で頼む：cat_find「gql validate " + hash.slice(0, 8) + "」）");
+    } catch (e) {}
+    return plan;
+  } catch (e) {
+    run.errors++;
+    return { ok: false, error: "error", detail: String((e && e.message) || e).slice(0, 200) };
+  } finally { try { await saveRun(env, run); } catch (e) {} }
+}
+/* POST /ebay/gql/validate {hash} … 控えた input を VALIDATE で1回だけ送る。 */
+async function gqlValidate(env, hashHead) {
+  const run = newRun("ebay_gql_validate");
+  try {
+    const hp = String(hashHead || "").toLowerCase().replace(/[^0-9a-f]/g, "");
+    if (hp.length < 8) return { ok: false, error: "bad_input", detail: "plan が返した hash の頭8文字以上を入れてください" };
+    const done = String(await stateGet(env, GQL_DONE) || "");
+    if (done) {
+      let r = null;
+      try { r = JSON.parse(done); } catch (e) { r = null; }
+      return { ok: false, error: "already", detail: "VALIDATE はもう1回送ってあります（1回だけの約束）", result: r };
+    }
+    let plan = null;
+    try { plan = JSON.parse(String(await stateGet(env, GQL_PLAN) || "")); } catch (e) { plan = null; }
+    if (!plan || !plan.vars) return { ok: false, error: "no_plan", detail: "先に plan で中身を作って見せてください" };
+    if (!(Date.now() - Date.parse(plan.at) <= GQL_PLAN_MS)) return { ok: false, error: "stale", detail: "plan が24時間より前です。作り直してください" };
+    if (String(plan.hash || "").indexOf(hp) !== 0) return { ok: false, error: "hash", detail: "hash が plan と合いません（見せた中身と違う）" };
+    if ((await gqlSha(EBAYGQL.stableJson(plan.vars))) !== plan.hash) return { ok: false, error: "changed", detail: "控えの中身が hash と合いません" };
+    if ((plan.need || []).length) return { ok: false, error: "need", detail: "足りないものがあります：" + plan.need.join("／") };
+    const op = plan.vars.input && plan.vars.input.options && plan.vars.input.options.operationMode;
+    if (op !== "VALIDATE") return { ok: false, error: "not_validate", detail: "operationMode が VALIDATE でないので送りません" };
+    const tk = await gqlTokenFor(env, run, EBAYGQL.GQL_SCOPES, GQL_TOKEN_KEY);
+    if (!tk.ok) return { ok: false, error: "token_" + tk.error, src: tk.src, consent: EBAYGQL.consentUrl(),
+      detail: tk.error === "scope" ? "Listing API の権限がありません（再同意が要る・README 1-3c）" : "トークンを作れませんでした（" + tk.error + "）" };
+    const types = await gqlTypes(env, run, tk.token);
+    const doc = EBAYGQL.validateDoc(types);
+    const r = await gqlPost(env, run, tk.token, JSON.stringify({ query: doc, variables: plan.vars }), true);
+    const p = EBAYGQL.parseCreate(r.j, r.status);
+    const out = Object.assign({ at: nowIso(), item_id: plan.item_id, hash: plan.hash, types_ok: !!types, src: tk.src, raw: r.raw }, p);
+    try { await stateSet(env, GQL_LAST, JSON.stringify(out)).run(); } catch (e) {}
+    if (p.executed) await stateSet(env, GQL_DONE, JSON.stringify(out)).run();
+    run.notes.push("gql validate item=" + String(plan.item_id).slice(-4) + " http=" + p.http + " type=" + (p.type || "-") + " viol=" + p.violations.length
+      + " warn=" + p.warnings.length + " gqlerr=" + p.gql_errors.length);
+    try {
+      const head = p.type === "CreateListingSuccess"
+        ? "🚨 8.243 createListing が**出品として**通りました（VALIDATE のはず）。ItemID " + p.listing_id + " をすぐ確かめてください"
+        : "🧪 8.243 createListing（VALIDATE・出品しない）の結果：" + (p.type || ("HTTP " + p.http + "・GraphQL のエラー " + p.gql_errors.length + "件"));
+      const lines = [head]
+        .concat(p.violations.map((v) => "違反 " + v.code + "（" + v.path.join(",") + "）" + v.msg.slice(0, 120)))
+        .concat(p.warnings.map((w) => "警告 " + w.code + "（" + w.path.join(",") + "）" + w.msg.slice(0, 120)))
+        .concat(p.fees.map((f) => "手数料 " + f.type + " " + f.value + " " + f.currency))
+        .concat(p.gql_errors.map((e) => "GraphQL " + e.msg.slice(0, 160)));
+      await notify(env, run, lines.join("\n").slice(0, 1900));
+    } catch (e) {}
+    return out;
+  } catch (e) {
+    run.errors++;
+    return { ok: false, error: "error", detail: String((e && e.message) || e).slice(0, 200) };
+  } finally { try { await saveRun(env, run); } catch (e) {} }
+}
+/* GET /ebay/gql/read?item=… … Trading で出した出品を sellerListings で読む（読むだけ）。GetItem と見比べる。 */
+async function gqlRead(env, item) {
+  const run = newRun("ebay_gql_read");
+  try {
+    const w = await gqlItemOf(env, item, "items");
+    if (!w.ok) return w;
+    const tk = await gqlTokenFor(env, run, EBAYGQL.GQL_SCOPES, GQL_TOKEN_KEY);
+    if (!tk.ok) return { ok: false, error: "token_" + tk.error, src: tk.src, consent: EBAYGQL.consentUrl(),
+      detail: tk.error === "scope" ? "Listing API の権限がありません（再同意が要る・README 1-3c）" : "トークンを作れませんでした（" + tk.error + "）" };
+    const types = await gqlTypes(env, run, tk.token);
+    const r = await gqlPost(env, run, tk.token, JSON.stringify({ query: EBAYGQL.readDoc(types), variables: EBAYGQL.readVars(w.id) }), false);
+    const p = EBAYGQL.parseRead(r.j, r.status);
+    const out = Object.assign({ ok: !!p.found, at: nowIso(), item_id: w.id, types_ok: !!types, src: tk.src, raw: r.raw }, p);
+    /* GetItem と見比べる（同じ出品の同じ値が取れるか）。 */
+    if (p.found) {
+      const g = await gqlGetItem(env, run, await ebayToken(env, run), w.id);
+      if (g.ok) {
+        const t = EBAYGQL.parseItem(g.xml), o = p.one;
+        const avail = t.qty == null ? null : Math.max(0, t.qty - (t.sold || 0));
+        out.same = {
+          title: o.title === t.title, sku: o.sku === t.sku, cat: o.cat === t.cat,
+          price: EBAYGQL.dec(o.price) === EBAYGQL.dec(t.cur_price || t.start),
+          qty: Number(o.qty) === avail, images: o.images === t.pics.length, aspects: o.aspects === EBAYGQL.toCreateInput(t, {}).input.product.aspects?.length,
+          cond: o.cond === t.cond, pay_pol: !t.pay_id || o.pay_pol === t.pay_id, ret_pol: !t.ret_id || o.ret_pol === t.ret_id,
+        };
+      }
+    }
+    try { await stateSet(env, GQL_READ, JSON.stringify(out)).run(); } catch (e) {}
+    run.notes.push("gql read item=" + w.id.slice(-4) + " http=" + p.http + " type=" + (p.type || "-") + " found=" + (p.found ? 1 : 0));
+    return out;
+  } catch (e) {
+    run.errors++;
+    return { ok: false, error: "error", detail: String((e && e.message) || e).slice(0, 200) };
+  } finally { try { await saveRun(env, run); } catch (e) {} }
+}
+/* GET /ebay/gql/last */
+async function gqlLastAll(env) {
+  const out = { ok: true };
+  for (const [k, n] of [[GQL_CHECK, "check"], [GQL_PLAN, "plan"], [GQL_LAST, "last"], [GQL_DONE, "validated"], [GQL_READ, "read"]]) {
+    try { const v = String(await stateGet(env, k) || ""); out[n] = v ? JSON.parse(v) : null; } catch (e) { out[n] = null; }
+  }
+  return out;
+}
 /* 無料枠ごとに数える（eBay は呼ばない）。 */
 async function feeCaps(env) {
   const res = { ok: false, cap_a: FEE_CAP_A, cap_b: FEE_CAP_B, warn_b: FEE_B_WARN };
@@ -22746,6 +23021,18 @@ async function jobCatFindKick(env) {
       const r = pbk[1].toLowerCase() === "back" ? await pbKickBack(env, sufs) : await pbKickWhy(env, sufs);
       try { await stateSet(env, PB_KICK_LAST + "." + r.mode, JSON.stringify(r)).run(); } catch (e) {}
       out.rows.push({ q: "pb " + r.mode + " " + r.asked.join(" "), ok: !!r.ok, err: String(r.err || "").slice(0, 120) });
+      continue;
+    }
+    /* 8.243「gql check」（権限）／「gql plan 7683」（VALIDATE の下見を作る・送らない）／
+       「gql validate <hash の頭8文字>」（VALIDATE を1回だけ送る・出品しない）／「gql read 7683」（sellerListings で読む）。
+       結果は ebay.gql.*（中身は d1-diag の「gql look <公開鍵>」で暗号化して見る）。 */
+    const gq = /^gql\s+(check|plan|validate|read)(?:\s+([0-9a-fA-F]{4,64}))?$/i.exec(q);
+    if (gq) {
+      const op = gq[1].toLowerCase(), arg = String(gq[2] || "");
+      const r = op === "check" ? await gqlCheck(env) : op === "plan" ? await gqlPlan(env, arg)
+        : op === "validate" ? await gqlValidate(env, arg) : await gqlRead(env, arg);
+      out.rows.push({ q: "gql " + op + (arg ? (" " + (op === "validate" ? arg.slice(0, 8) : arg.slice(-4))) : ""),
+        ok: !!(r && (r.ok || r.executed)), err: String((r && (r.error ? (r.error + " " + (r.detail || "")) : "")) || "").slice(0, 120) });
       continue;
     }
     /* 8.214「store look」（出品中を全部読んで振り分け先を決める・読むだけ）／「store fix N」（N がいまの件数と合うときだけ書き換える）。 */
@@ -33280,6 +33567,9 @@ export default {
     /* 8.241 eBay の手数料と無料枠も**管理者だけ**（ストアの費用が出るため）。 */
     if (role !== "admin" && (url.pathname === "/ebay/fees" || url.pathname === "/ebay/caps"))
       return forbidStaff("eBay の手数料と無料枠は管理者用のキーが必要です", [], origin);
+    /* 8.243 Listing API（GraphQL）の下調べも**管理者だけ**（eBay に送る口・商品名と売値が出るため）。 */
+    if (role !== "admin" && url.pathname.indexOf("/ebay/gql") === 0)
+      return forbidStaff("eBay の Listing API の下調べは管理者用のキーが必要です", [], origin);
     /* 8.242 販売結果も**管理者だけ**（仕入原価と売れた値段が出るため）。 */
     if (role !== "admin" && url.pathname === "/mw/results")
       return forbidStaff("販売結果は管理者用のキーが必要です", [], origin);
@@ -33688,6 +33978,19 @@ export default {
         return json(await ebayFees(env, url.searchParams.get("month") || ""), 200, origin);
       if (request.method === "GET" && url.pathname === "/ebay/caps")
         return json(await ebayCaps(env), 200, origin);
+      /* 8.243 Listing API（GraphQL）の下調べ（VALIDATE だけ・出品しない）。 */
+      if (request.method === "GET" && url.pathname === "/ebay/gql/check")
+        return json(await gqlCheck(env), 200, origin);
+      if (request.method === "GET" && url.pathname === "/ebay/gql/plan")
+        return json(await gqlPlan(env, url.searchParams.get("item") || ""), 200, origin);
+      if (request.method === "POST" && url.pathname === "/ebay/gql/validate") {
+        const b = await request.json().catch(() => ({}));
+        return json(await gqlValidate(env, (b || {}).hash), 200, origin);
+      }
+      if (request.method === "GET" && url.pathname === "/ebay/gql/read")
+        return json(await gqlRead(env, url.searchParams.get("item") || ""), 200, origin);
+      if (request.method === "GET" && url.pathname === "/ebay/gql/last")
+        return json(await gqlLastAll(env), 200, origin);
       /* 8.242 MW で仕入れて Amazon で売れた品の販売結果（読むだけ）。 */
       if (request.method === "GET" && url.pathname === "/mw/results")
         return json(await mwResults(env, url.searchParams.get("since") || ""), 200, origin);
@@ -34478,7 +34781,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

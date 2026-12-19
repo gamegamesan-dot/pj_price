@@ -1130,6 +1130,8 @@ export function catFindKickSql(v, now) {
   if (/^\s*mw\s+zero\s+why\b/i.test(String(v || ""))) return "";
   /* 8.221「brand check」も読むだけ。 */
   if (/^\s*brand\s+check\s*$/i.test(String(v || ""))) return "";
+  /* 8.243「gql item 下4桁 <公開鍵>」「gql look <公開鍵>」は読むだけ（暗号化して出すだけ）。 */
+  if (/^\s*gql\s+(item|look)\b/i.test(String(v || ""))) return "";
   /* 8.223「compete dump／send」も読むだけ（D1 にも eBay にも書かない）。 */
   if (/^\s*compete\s/i.test(String(v || ""))) return "";
   const qs = String(v || "").split("|").map((x) => x.replace(/[^A-Za-z0-9 .,&()\/+-]/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 8);
@@ -1793,6 +1795,42 @@ async function main() {
       catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
       console.log("  " + Object.keys(got).map((k) => k + " " + got[k].length + "行").join("・") + "を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）");
       if (box) for (const line of competeLines(box)) console.log(line);
+    }
+    /* 8.243 Listing API（GraphQL）の下調べ。
+       「gql item 7683 <公開鍵>」… その出品の AddFixedPriceItem の控え（direct_list）と items の行を暗号化して出す（読むだけ）
+       「gql look <公開鍵>」     … pj-sync が控えた ebay.gql.*（plan の中身・VALIDATE の結果）を暗号化して出す（読むだけ）
+       ログには件数・種類・違反の番号だけ（英題・売値・ItemID は出さない）。 */
+    const gqa = /^\s*gql\s+(item|look)\s+(?:(\d{4})\s+)?([A-Za-z0-9+\/=_-]{100,})\s*$/i.exec(String(process.env.CAT_FIND || ""));
+    if (gqa) {
+      const op = gqa[1].toLowerCase(), tail = String(gqa[2] || "");
+      console.log("\n--- 8.243 Listing API の下調べ（gql " + op + (tail ? " " + tail : "") + "・読むだけ）---");
+      const sq = op === "item" && /^\d{4}$/.test(tail)
+        ? { direct: "SELECT id, state, sku, item_id, title, price, qty, item_xml, eps_json, made_at, added_at, at FROM direct_list WHERE item_id LIKE '%" + tail + "' ORDER BY at DESC LIMIT 3",
+            items: "SELECT asin, cond, ebay_item_id, ebay_sku, ebay_qty, ebay_price, ebay_ship_profile, title FROM items WHERE ebay_item_id LIKE '%" + tail + "' LIMIT 3" }
+        : op === "look" ? { state: "SELECT k, v, updated_at FROM sync_state WHERE k LIKE 'ebay.gql.%'" } : null;
+      if (!sq) console.log("  形が違います（gql item 下4桁 <公開鍵>／gql look <公開鍵>）");
+      else {
+        const got = {}, bad = [];
+        for (const k of Object.keys(sq)) { const r = q(sq[k]); got[k] = r.ok ? (r.rows || []) : []; if (!r.ok) bad.push(k + " " + maskNums(r.err)); }
+        if (bad.length) console.log("  読めなかった表があります：" + bad.join("／"));
+        for (const r of (got.state || [])) {
+          let v = null;
+          try { v = JSON.parse(String(r.v || "")); } catch (e) { v = null; }
+          if (!v) continue;
+          if (r.k === "ebay.gql.check") console.log("  権限（" + String(v.src || "") + "）：" + Object.keys(v.groups || {}).map((g) => g + "=" + String(v.groups[g]).replace(/[^a-z_0-9]/g, "")).join(" "));
+          if (r.k === "ebay.gql.plan") console.log("  plan：hash " + String(v.hash || "").slice(0, 8) + "・足りないもの " + (v.need || []).length + "件・対応表 " + (v.map || []).length + "行・行き先の無い項目 " + (v.gaps || []).length + "件");
+          if (r.k === "ebay.gql.validated" || r.k === "ebay.gql.last")
+            console.log("  " + r.k + "：HTTP " + Number(v.http || 0) + "・" + String(v.type || "-").replace(/[^A-Za-z]/g, "") + "・違反 "
+              + (v.violations || []).map((x) => String(x.code || "").replace(/[^A-Z0-9_]/g, "") + "(" + (x.path || []).join(",").replace(/[^A-Za-z0-9_.,\[\]]/g, "") + ")").join(" ")
+              + "・警告 " + (v.warnings || []).map((x) => String(x.code || "").replace(/[^A-Z0-9_]/g, "")).join(" "));
+          if (r.k === "ebay.gql.read") console.log("  read：HTTP " + Number(v.http || 0) + "・読めた " + (v.found ? "はい" : "いいえ") + (v.same ? "・GetItem と違う項目 " + Object.keys(v.same).filter((x) => !v.same[x]).join(",") : ""));
+        }
+        let box = "";
+        try { box = competeSeal(Object.assign({ at: new Date().toISOString() }, got), gqa[3]); }
+        catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
+        console.log("  " + Object.keys(got).map((k) => k + " " + got[k].length + "行").join("・") + "を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）");
+        if (box) for (const line of competeLines(box)) console.log(line);
+      }
     }
     const cpa = competeArg(process.env.CAT_FIND);
     if (cpa) {

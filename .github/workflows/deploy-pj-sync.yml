@@ -286,6 +286,9 @@ jobs:
           # 8.186（カジの依頼）写真の背景加工の Photoroom（Remove Background API）の API キー。
           # 空なら飛ばす（値は出さない）。頭が sandbox_ のキーは試し用（透かし入り）。
           PHOTOROOM_API_KEY: ${{ secrets.PHOTOROOM_API_KEY }}
+          # 8.243（カジの依頼）Listing API（GraphQL）の下調べ用の eBay の refresh_token（README 1-3c の再同意で取り直したもの）。
+          # いまの EBAY_USER_REFRESH_TOKEN とは別の名前に入れる（いまの動きを変えない）。空なら飛ばす（値は出さない）。
+          EBAY_GQL_REFRESH_TOKEN: ${{ secrets.EBAY_GQL_REFRESH_TOKEN }}
         run: |
           set -o pipefail
           put() {
@@ -309,6 +312,7 @@ jobs:
           put DISCORD_BUY_WEBHOOK_URL
           put DISCORD_PUBLIC_KEY
           put PHOTOROOM_API_KEY
+          put EBAY_GQL_REFRESH_TOKEN
 
       # ---- 8.103 MW の在庫CSV：いますぐ取り込む印・取り込みの記録（読むだけ）----
       - name: MW の在庫CSV をいますぐ取り込む印を置く

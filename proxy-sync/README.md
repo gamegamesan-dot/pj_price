@@ -89,6 +89,57 @@ JAN検索し、**ePIDだけ**を拾います。ただし返ってくる画像は
 （CSVは ePID だけを渡し、画像はeBayがカタログから付けます）。
 JANが返らないので「日本版か分かりません」の扱いになります。
 
+### 1-3c. Listing API（GraphQL）への移行の再同意（8.243）— 1回にまとめる
+
+Trading API（XML）は **2027-06-30** に終わる。移行先の Listing API・追跡番号（Fulfillment）・手数料（Finances）・
+注文（Order API）の権限を、**1回の同意**でまとめて取る。いまの2つ（`sell.fulfillment.readonly`・`sell.inventory`）も
+**残す**（外すと注文の取り込みなどが止まる）。
+
+| 権限 | 使い道 |
+|---|---|
+| sell.fulfillment.readonly | いま：注文の取り込み・追跡番号の読み取り |
+| sell.inventory | いま（Inventory API は廃止にならない） |
+| sell.listing | createListing・updateListing・bulkUpdateInventory・endListing |
+| sell.listing.read | sellerListings・sellerListingSearch（読むだけ） |
+| sell.fulfillment | createShippingFulfillment（追跡番号を入れる・CompleteSale の代わり） |
+| sell.finances | getTransactions・getBillingActivities（手数料・GetAccount の代わり・読むだけ） |
+| sell.order.read | Order API の orders（GetItemTransactions の代わり・読むだけ） |
+
+`sell.account.readonly` は**この鍵に付いていない**（12/19 カジが開発者ページで確かめた）ので入れない。
+入れると同意の画面が `invalid_scope` で止まる。ビジネスポリシーの番号は GetItem（読むだけ）の SellerProfiles から取る。
+
+1. ブラウザで開く（`<APP_ID>` だけ自分の App ID に置き換える。RuName は **pj-sync**）
+
+   ```
+   https://auth.ebay.com/oauth2/authorize?client_id=<APP_ID>&response_type=code&redirect_uri=pj-sync&scope=https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.fulfillment.readonly%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.inventory%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.listing%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.listing.read%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.fulfillment%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.finances%20https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope%2Fsell.order.read
+   ```
+
+   > 開発者ページの RuName の欄に「pj-sync」より長い文字（`名前-名前-PRD-…` の形）が出ているときは、
+   > `redirect_uri=` の後ろと 3 の `redirect_uri` を**その文字**にする。
+
+2. eBay にサインインして承諾する。戻り先の URL に `?code=...` が付く（`%` を含むときは、そのままコピーしてよい）
+3. **5分以内**にコードを交換する（1-3 と同じ。`redirect_uri` は pj-sync）
+
+   ```powershell
+   $basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("APP_ID:CERT_ID"))
+   $code  = [Uri]::UnescapeDataString('<code>')
+   $body  = @{ grant_type='authorization_code'; code=$code; redirect_uri='pj-sync' }
+   Invoke-RestMethod -Method Post -Uri 'https://api.ebay.com/identity/v1/oauth2/token' `
+     -Headers @{ Authorization = "Basic $basic" } -Body $body |
+     Select-Object -ExpandProperty refresh_token
+   ```
+
+4. 出てきた refresh_token を **`EBAY_GQL_REFRESH_TOKEN`**（新しい名前）に入れる。**`EBAY_USER_REFRESH_TOKEN` は触らない**
+   - PowerShell：1-5 の「値を画面に出さずに登録する」と同じ形で名前を `EBAY_GQL_REFRESH_TOKEN` に
+   - スマホ：GitHub の Secrets に `EBAY_GQL_REFRESH_TOKEN` を入れて、deploy-pj-sync を **put_secrets オン**で流す（1-6）
+5. 確かめる：Actions の deploy-pj-sync（dry_run を外す）で **cat_find に `gql check`** → 15分後にもう一度流すと、
+   権限ごとに ok／scope が出る（pj-sync に 8.243 がデプロイされてから）
+
+> ・新しく同意すると、**古い refresh_token が使えなくなることがある**（eBay の決まりは確かめられていない）。
+>   そのときは `/runs` に「EBAY_USER_REFRESH_TOKEN が失効」が出る。新しいトークンには**いまの2つも入っている**ので、
+>   **同じ値**を `EBAY_USER_REFRESH_TOKEN` にも入れれば戻る。
+> ・トークンの値を Discord・会話・コード・ログに貼らない。
+
 ### 1-4. D1 と KV を作る
 
 ```powershell

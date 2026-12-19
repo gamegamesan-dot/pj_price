@@ -13066,3 +13066,82 @@ pj 側は「数字と写真を渡す」だけ。LP の画面（omakase-search �
 - **注意**：omakase-search は公開のリポジトリなので、results-feed 枝も誰でも見られる。SKU の仕入原価は 卸値×1.1（＋仕入れ送料）なので、置くと卸値が割り出せる。
 - テスト：tests/mwresults.mjs（52・新）・tests/ebayfee.mjs（77）。画面は変えていない（画面の版は v484 のまま）。
 - 8.241 の続き：ストアの月額（$30.75）は本番では種類 Unknown・**説明も Memo も ItemID も無し**で返った。そういう明細が太平洋時間の1日に付いていたらストアの月額とみなす。
+
+## 8.243 eBay の Trading API（XML）→ Listing API（GraphQL）への移行の下調べ（12/19・カジの依頼）
+
+Trading API は **2027-06-30** に終わる（ReviseItem・GetOrders など。日付はカジの依頼の文から。eBay の
+api-deprecation-status のページは自動の読み取りを 403 で断るので、ここでは開けていない）。移行先は
+Listing API（`https://graphqlapi.ebay.com/graphql`・POST だけ・Bearer・`X-EBAY-C-MARKETPLACE-ID`・JSON）。
+**今回は本番を何も変えない**（デプロイしない・EXECUTE は呼ばない）。
+
+### 1. pj-sync が使っている Trading の呼び出し（全部）
+
+| 呼び出し | 使っている場所（worker.js の関数 → 呼ぶ側） | 移行先 | 必要な権限 | 終了日 |
+|---|---|---|---|---|
+| GetMyeBaySelling | tradingGet → ebayActive（出品の取り込み・15分ごと） | Listing API **sellerListingSearch** | sell.listing.read | 2027-06-30 |
+| GetItem | ebayGetOne → ebayLink・itemCats・itemLook・jobDirectAuc・jobItemEndTick・shipCats・shipPolIdOf・shipPolSet／pbGetItem → jobPhaseB・jobSoldKeep／getItemPics → boRetry・jobGetItem・jobPicsCheck・jobPicsScan・pbBackRun・pbKickWhy・picSwitchOnce／regionGet → itemFix・regionFix／gqlGetItem（8.243） | Listing API **sellerListings**（1件ずつ） | sell.listing.read | 2027-06-30 |
+| GetSellerList | ebaySellerPage → dutyScanPage・jobStoreKickTick | **sellerListingSearch** | sell.listing.read | 2027-06-30 |
+| GetItemTransactions | ebayItemTxns → pbKickWhy（数量0の理由） | Order API（GraphQL）**orders**（listingId で絞る）。未払いは Item Commitment API | sell.order.read（未払いは sell.commitment.read＝鍵に無い） | 2027-06-30 |
+| GeteBayDetails | shipCarriers（8.239 追跡番号の配送会社） | Metadata API **getShippingCarriers** | アプリのトークン（同意は要らない） | 2027-06-30 |
+| GetAccount | ebayFeesMonth（8.241 手数料） | Finances API **getBillingActivities**／getTransactions | sell.finances | 2027-06-30 |
+| VerifyAddFixedPriceItem | directCall → directVerifyGo（/direct/verify・MW API の確かめ） | **createListing**（operationMode=VALIDATE） | sell.listing | 2027-06-30 |
+| AddFixedPriceItem | directCall → directAdd（/direct/add・MW API 出品） | **createListing** | sell.listing | 2027-06-30 |
+| VerifyAddItem・AddItem | directCall（8.181 オークション）※依頼の一覧には無かった | **createListing**（listingFormat=AUCTION） | sell.listing | 2027-06-30 |
+| ReviseFixedPriceItem | ebayRevise → boRetry・jobPriceMany・jobPriceOne・reviseFix／shipPolRevise → shipPolSet／regionRevise・itemFixBody → itemFix・regionFix／ebayStoreCatSet → jobStoreKickTick | **updateListing**（配列は丸ごと置き換え） | sell.listing | 2027-06-30 |
+| ReviseInventoryStatus | ebayReviseInv → jobMwDrop・jobPhaseB・jobRestockStart・jobReview・jobRkPrice・jobSoldKeep・pbBackRun | **bulkUpdateInventory**（4件まで） | sell.listing | 2027-06-30 |
+| CompleteSale | shipTrackSend（8.239 追跡番号） | Fulfillment API **createShippingFulfillment** | sell.fulfillment | 2027-06-30 |
+| EndFixedPriceItem | **使っていない**（7.x で「出品を終わらせる呼び出しは足さない」と決めてある・依頼の一覧にはあった） | endListing | sell.listing | — |
+
+- proxy/・proxy-title/・proxy-img/・index.html・shared/ は Trading を呼んでいない（UploadSiteHostedPictures は 2026-09-30 に廃止済みで使っていない）。
+- Listing API は **Trading で作った出品だけ**を扱える（Inventory API で作った出品は不可・Inventory API は廃止にならない）。pj の出品は全部 Trading 製なので移せる。
+- sellerListings は GetItem の全部の項目は返さない。pj が読んでいて**無い**もの：WatchCount・HitCount（ebayGetOne）・HideFromSearch／ReasonHideFromSearch・OutOfStockControl・PictureDetails の GalleryURL／PictureSource（getItemPics）。
+
+### 2. 権限（1回の同意にまとめる・README 1-3c）
+
+いまの同意は sell.fulfillment.readonly・sell.inventory だけ。足すのは sell.listing・sell.listing.read・sell.fulfillment・
+sell.finances・sell.order.read（12/19 カジが開発者ページで、この鍵に付いていることを確かめた）。RuName は pj-sync。
+sell.account.readonly は鍵に無いので入れない（ポリシーの番号は GetItem の SellerProfiles から取る）。
+新しい refresh_token は **EBAY_GQL_REFRESH_TOKEN**（新しい名前）に入れ、いまの EBAY_USER_REFRESH_TOKEN は触らない。
+
+### 3. VALIDATE を1回だけ送る道（作った・デプロイしていない）
+
+- shared/ebaygql.js（新）：再同意の URL・Trading の `<Item>` → createListing の input・書類・**guard**・応答の読み取り。
+- guard：createListing は `variables.input.options.operationMode === "VALIDATE"` と**書いてある**ときだけ通す（書かないと eBay は EXECUTE とみなす）。
+  書類は決まった頭（`mutation PjValidate($input: CreateListingInput!) { createListing(input: $input) {`）で始まり、
+  その後ろに `( ) $ " : @ #` などを書けない・ルートは1つだけ。updateListing・bulkUpdateInventory・endListing・relistListing・
+  createSecondChanceListing は送れない。net() の許可表（`gql:"read"`／`gql:"validate"`＋write:true）がこの guard を通す。
+- pj-sync（管理者だけ）：
+  - `GET /ebay/gql/check` … 権限ごとにトークンを作ってみる（ok／scope）
+  - `GET /ebay/gql/plan?item=` … direct_list に AddFixedPriceItem の控えがある出品中の1点を GetItem（読むだけ）で読み直し、
+    **SKU だけ T-GQL-<元の SKU>** にした input を作って sync_state（ebay.gql.plan）に控える。**送らない**。hash（SHA-256）を返す。
+    社内の Discord に英題・売値・数量・hash の頭8文字
+  - `POST /ebay/gql/validate {hash}` … plan の hash（頭8文字以上）が合い、24時間以内で、まだ1回も送っていないときだけ、
+    型の問い合わせ（読むだけ）→ createListing（VALIDATE）を1回。eBay が中身を見た回だけ「1回」に数える（ebay.gql.validated）
+  - `GET /ebay/gql/read?item=` … sellerListings（読むだけ）で読んで GetItem と見比べる
+  - Actions の cat_find：`gql check`・`gql plan 下4桁`・`gql validate hash8`・`gql read 下4桁`（15分ごとの回で）、
+    `gql item 下4桁 <公開鍵>`・`gql look <公開鍵>`（d1-diag・読むだけ・暗号化）
+- 鍵：EBAY_GQL_REFRESH_TOKEN を deploy-pj-sync の put_secrets に足した（無ければ EBAY_USER_REFRESH_TOKEN＝scope のエラーで止まる）。
+- テスト：tests/ebaygql.mjs（新）。画面は変えていない（画面の版は v484 のまま）。
+
+### 4. AddFixedPriceItem の XML → createListing の input（形が変わるもの・無くなるもの）
+
+| AddFixedPriceItem | createListing | 変わるところ |
+|---|---|---|
+| SKU | sku（50文字） | 既定で inventoryTrackingBySku=true＝**売り手全体で重複できない**（Trading は ItemID 管理なら重複できた）。重複は LSTNG_SKU_IN_USE |
+| UUID | idempotencyKey（**必須**・16進32文字） | 役目は同じ。必須になった |
+| Title・Description | product.title・product.description | そのまま |
+| PrimaryCategory／Storefront | product.categories.primaryCategoryId／storePrimaryCategoryId | 入れ物が変わる |
+| ConditionID・ConditionDescription | product.itemCondition.conditionId・conditionDescription | 入れ物が変わる |
+| ListingType・ListingDuration | listingTerms.listingFormat（FIXED_PRICE／AUCTION）・lifecycleTerms.listingDurationInDays（GTC／DAYS_7） | 名前が変わる |
+| StartPrice（currencyID="USD"） | listingItems.items[0].itemTerms.pricingTerms.fixedPrice（**文字の10進数**） | 通貨は書かない（EBAY_US で決まる） |
+| Quantity | …itemTerms.availability.quantityAvailable | **省略できない** |
+| Currency | （無し） | marketplace で決まる |
+| Country・Location | listingTerms.itemLocation.country・location | 入れ物が変わる |
+| DispatchTimeMax | （送らない） | ポリシーを使うときは配送のほかの項目を書かない決まり |
+| SellerProfiles（**名前**） | fulfillmentTerms.shippingTerms.businessPolicy.businessPolicyId・paymentTerms.businessPolicyId・returnTerms.businessPolicyId（**番号だけ**） | **名前では指定できない**。pj は名前で送っているので、番号を引く道が要る（GetItem の SellerProfiles） |
+| ReturnPolicy.ReturnsAcceptedOption | （送らない） | 返品ポリシーの番号で決まる |
+| BestOfferDetails・ListingDetails.MinimumBestOfferPrice | listingTerms.bestOfferTerms.bestOfferEnabled・autoDeclineThreshold | 入れ物が変わる |
+| PictureDetails.PictureURL | product.imageUrls（https だけ・24枚） | EPS と自前の URL を混ぜられない |
+| ItemSpecifics.NameValueList | product.aspects（name と values の配列） | 同じ名前の値を1つにまとめる |
+
+directItemXml が作る項目で、行き先の無いものは無い（テストで確かめた）。
