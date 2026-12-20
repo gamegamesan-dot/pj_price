@@ -1389,7 +1389,7 @@ export function catFindText(v) {
     /* 8.243 gql check の結果（権限ごとの ok／エラーの名前だけ）。 */
     if (r.info && /^gql check$/.test(String(r.q || ""))) out.push("   " + clean(r.info, 300));
     /* 12/20 gspec audit（出品中のゲームの Item specifics の見回り）：件数だけ。 */
-    if (r.info && /^gspec audit$/.test(String(r.q || ""))) out.push("   " + clean(r.info, 400));
+    if (r.info && /^gspec audit$/.test(String(r.q || ""))) out.push("   " + clean(r.info, 700));
     /* 8.193 JAN の Item specifics（段ごとの返事の番号・取れた値と取った先。Video Game Series は値を出さない）。 */
     if (r.gspec) {
       const g = r.gspec;

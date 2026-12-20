@@ -33768,17 +33768,23 @@ async function gspecAudit(env, sample) {
       if (!g.more || page >= (g.pages || 1)) break;
     }
     res.games = all.length;
+    const names = {};
+    res.all_prefix = {};
     for (const it of all) {
       const v = gaVals(it.specs), why = gaReasons(it, v);
       if (gaJp(it)) res.jp++;
       for (const k of GSPEC_KEYS) if (v[k]) res.has[k] = (res.has[k] || 0) + 1;
       const sys = gaRatingSys(v.Rating) || "none"; res.rating_sys[sys] = (res.rating_sys[sys] || 0) + 1;
       const pf = /^W-/.test(it.sku || "") ? "W" : /^D-/.test(it.sku || "") ? "D" : "other";
+      res.all_prefix[pf] = (res.all_prefix[pf] || 0) + 1;
+      for (const n of Object.keys(it.specs || {})) { const nk = String(n).slice(0, 40); names[nk] = (names[nk] || 0) + 1; }
       for (const w of why) res.flags[w] = (res.flags[w] || 0) + 1;
       if (why.length) { res.flagged++; res.prefix[pf] = (res.prefix[pf] || 0) + 1; }
       it._v = v; it._why = why; it._pf = pf;
       if (why.length && res.rows.length < 400) res.rows.push({ item_id: String(it.item_id), pf, jan: gaJan(it), title: String(it.title || "").slice(0, 120), vals: v, why });
     }
+    /* 項目の名前ごとの件数（名前と数だけ・多い順に40まで）。 */
+    res.names = Object.keys(names).sort((a, b) => names[b] - names[a]).slice(0, 40).map((n) => [n, names[n]]);
     /* 見本：引っかかった品を先に、残りは引っかからなかった品で埋める（JAN のあるものだけ）。 */
     const want = Math.max(0, Math.min(60, Number(sample) || 0));
     if (want) {
@@ -33808,7 +33814,9 @@ function gspecAuditInfo(r) {
   const sx = (k) => { const s0 = (st.stats || {})[k]; return s0 ? (k + " ok" + s0.ok + "/weak" + s0.weak + "/differs" + s0.differs + "/none" + s0.none) : ""; };
   return ("出品中のゲーム " + r.games + "件（日本版 " + r.jp + "）・引っかかった " + r.flagged + "件：Rating が CERO でない " + (f.rating_us || 0)
     + "・Sub-Genre がスポーツの種目 " + (f.sub_sport || 0) + "・Sub-Genre が複数 " + (f.sub_multi || 0) + "・Series が英題に無い " + (f.series_title || 0)
-    + "｜見本 " + (st.n || 0) + "件 " + ["Rating", "Sub-Genre", "Video Game Series", "Genre"].map(sx).filter(Boolean).join(" ")).slice(0, 400);
+    + "｜見本 " + (st.n || 0) + "件 " + ["Rating", "Sub-Genre", "Video Game Series", "Genre"].map(sx).filter(Boolean).join(" ")
+    + "｜SKU " + Object.keys(r.all_prefix || {}).map((k) => k + " " + r.all_prefix[k]).join("・")
+    + "｜項目名 " + (r.names || []).slice(0, 14).map((x) => String(x[0]).replace(/[^A-Za-z0-9 &\/-]/g, "") + " " + x[1]).join("・")).slice(0, 700);
 }
 
 export default {

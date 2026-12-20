@@ -60,6 +60,8 @@ ok(r.sample.n===2&&r.sample.rows[0].item_id==='1001'&&!r.sample.errs,'見本：�
 const s1=r.sample.rows[0];
 ok(s1.others===2&&s1.sup.Rating.conf==='differs'&&s1.sup.Rating.top==='E - Everyone'&&s1.sup['Sub-Genre'].conf==='weak'&&s1.sup.Genre.conf==='ok','★自分の出品は数えない・他の出品の支持（Rating は誰も M でない・Sub-Genre は1件だけ）');
 ok(r.sample.stats.Rating.differs>=1,'項目ごとの集計');
+ok(r.all_prefix.W===1&&r.all_prefix.other===1&&r.names.some((x)=>x[0]==='Platform'&&x[1]===1)&&r.names.some((x)=>x[0]==='Genre'&&x[1]===2),'★全体の SKU の種類と、項目の名前ごとの件数（名前と数だけ）');
+ok(/SKU W 1・other 1/.test(W.gspecAuditInfo(r))&&/項目名 Genre 2/.test(W.gspecAuditInfo(r)),'Actions の行に SKU の種類と項目名の件数');
 ok(!calls.some((c)=>(c.method!=='GET'&&!/oauth2\/token|ws\/api\.dll/.test(c.url))||/ReviseFixedPriceItem|ReviseItem|AddItem|graphqlapi/.test(c.url+JSON.stringify(c.headers)+c.body)),'★書き込みの呼び出しはしない（読むだけ）');
 const st=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k=?1`).bind(W.GSPEC_AUDIT).first()).v);
 ok(st.games===2&&st.rows.length===1,'結果は gspec.audit に控える');
