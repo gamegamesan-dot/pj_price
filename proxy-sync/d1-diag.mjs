@@ -1831,6 +1831,28 @@ async function main() {
               + "・警告 " + (v.warnings || []).map((x) => String(x.code || "").replace(/[^A-Z0-9_]/g, "")).join(" "));
           if (r.k === "ebay.gql.read") console.log("  read：HTTP " + Number(v.http || 0) + "・読めた " + (v.found ? "はい" : "いいえ") + (v.same ? "・GetItem と違う項目 " + Object.keys(v.same).filter((x) => !v.same[x]).join(",") : ""));
         }
+        /* 12/20 カジの依頼：入れ替えの後、eBay を呼ぶ回が新しい鍵で止まらずに動いたか（3時間・種類ごとの回数とエラーの数だけ）。 */
+        if (op === "look") {
+          const since = new Date(Date.now() - 3 * 3600000).toISOString();
+          const jr = q("SELECT kind, started_at, errors, note FROM sync_runs WHERE started_at >= '" + since + "' ORDER BY id DESC LIMIT 500");
+          if (!jr.ok) console.log("  実行の記録を読めませんでした：" + maskNums(jr.err));
+          else {
+            const by = {};
+            for (const r of (jr.rows || [])) {
+              const k = String(r.kind || "").replace(/[^a-z0-9_-]/gi, "").slice(0, 30);
+              const b = by[k] || (by[k] = { n: 0, err: 0, tok: 0, alt: 0, last: "" });
+              const note = String(r.note || "");
+              b.n++; b.err += Number(r.errors) || 0;
+              if (/ebay_token|失効/.test(note)) b.tok++;
+              if (/EBAY_GQL_REFRESH_TOKEN で取った/.test(note)) b.alt++;
+              if (!b.last || String(r.started_at) > b.last) b.last = String(r.started_at).slice(0, 19);
+            }
+            const ks = Object.keys(by).sort();
+            const tokAll = ks.reduce((a, k) => a + by[k].tok, 0), altAll = ks.reduce((a, k) => a + by[k].alt, 0);
+            console.log("  実行の記録（3時間・" + (jr.rows || []).length + "回）：eBay のトークンのエラー " + tokAll + "回・EBAY_GQL_REFRESH_TOKEN で取り直した回 " + altAll + "回");
+            for (const k of ks) console.log("    " + k + "：" + by[k].n + "回・エラー " + by[k].err + (by[k].tok ? "・トークンのエラー " + by[k].tok : "") + "・最後 " + by[k].last + "Z");
+          }
+        }
         let box = "";
         try { box = competeSeal(Object.assign({ at: new Date().toISOString() }, got), gqa[3]); }
         catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
