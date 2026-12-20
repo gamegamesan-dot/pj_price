@@ -23101,6 +23101,13 @@ async function jobCatFindKick(env) {
     /* 8.243 の続き「catalog check」（12/20 カジの依頼：同意で選べる一覧に commerce.catalog.readonly があった。
        カタログが使えるようになったかを /catalog/check と同じ中身で見る。読むだけ）。
        Actions のログに出るので、状態の番号と eBay のエラーの名前だけ（本文・商品名は出さない）。 */
+    /* 12/20「gspec audit [見本の件数]」…出品中のゲームの Item specifics の見回り（読むだけ・出品は直さない）。 */
+    const gau = /^gspec\s+audit(?:\s+(\d{1,2}))?$/i.exec(q);
+    if (gau) {
+      const r = await gspecAudit(env, gau[1] ? Number(gau[1]) : 30);
+      out.rows.push({ q: "gspec audit", ok: !!r.ok, err: r.ok ? "" : String(r.error || "").replace(/[^A-Za-z0-9_ ]/g, "").slice(0, 120), info: gspecAuditInfo(r) });
+      continue;
+    }
     /* 「catalog preview [件数]」…ユーザーのトークンでのカタログの照合の下見（出品はしない・読むだけ）。 */
     const cpv = /^catalog\s+preview(\s+game)?(?:\s+(\d{1,2}))?$/i.exec(q);
     if (cpv) {
@@ -23495,10 +23502,14 @@ function storeXmlAll(tag, src) {
 }
 function storeUnesc(v) { return String(v || "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'"); }
 /* GetSellerList の1ページ（終わる日が今から120日のあいだ＝出品中）。 */
-async function ebaySellerPage(env, run, token, page) {
+async function ebaySellerPage(env, run, token, page, opt) {
+  /* 12/20 opt.cat … そのカテゴリの出品だけ（Item specifics の見回り：ゲーム 139973）。opt.all … Item specifics を全部（値が複数なら「, 」でつなぐ）と EAN も返す。 */
+  const po = opt || {};
   const from = new Date(Date.now() - 60000).toISOString(), to = new Date(Date.now() + 119 * 86400000).toISOString();
-  const sel = ["ItemID", "Title", "SKU", "PrimaryCategory", "Storefront", "ItemSpecifics", "ListingType", "ListingStatus", "PaginationResult", "HasMoreItems", "PageNumber"];
+  const sel = ["ItemID", "Title", "SKU", "PrimaryCategory", "Storefront", "ItemSpecifics", "ListingType", "ListingStatus", "PaginationResult", "HasMoreItems", "PageNumber"]
+    .concat(po.all ? ["ProductListingDetails"] : []);
   const body = '<?xml version="1.0" encoding="utf-8"?><GetSellerListRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
+    + (po.cat ? "<CategoryID>" + String(po.cat).replace(/\D/g, "") + "</CategoryID>" : "")
     + "<EndTimeFrom>" + from + "</EndTimeFrom><EndTimeTo>" + to + "</EndTimeTo><DetailLevel>ReturnAll</DetailLevel>"
     + "<Pagination><EntriesPerPage>" + STORE_PER_PAGE + "</EntriesPerPage><PageNumber>" + page + "</PageNumber></Pagination>"
     + sel.map((x) => "<OutputSelector>" + x + "</OutputSelector>").join("") + "</GetSellerListRequest>";
@@ -23511,10 +23522,11 @@ async function ebaySellerPage(env, run, token, page) {
   const pr = xmlTag(xml, "PaginationResult");
   const items = [];
   for (const it of storeXmlAll("Item", xmlTag(xml, "ItemArray"))) {
-    const spec = {};
+    const spec = {}, specAll = {};
     for (const nv of storeXmlAll("NameValueList", xmlTag(it, "ItemSpecifics"))) {
       const n = storeUnesc(xmlTag(nv, "Name")).trim();
       if (n && spec[n] == null) spec[n] = storeUnesc(xmlTag(nv, "Value")).trim();
+      if (po.all && n && specAll[n] == null) specAll[n] = storeXmlAll("Value", nv).map((v) => storeUnesc(v).trim()).filter(Boolean).join(", ");
     }
     const pc = xmlTag(it, "PrimaryCategory"), sf = xmlTag(it, "Storefront");
     items.push({ item_id: xmlTag(it, "ItemID"), title: storeUnesc(xmlTag(it, "Title")), sku: storeUnesc(xmlTag(it, "SKU")),
@@ -23524,6 +23536,7 @@ async function ebaySellerPage(env, run, token, page) {
       platform: spec["Platform"] || "", brand: spec["Brand"] || "",
       /* 8.225 原産国（Country of Origin・無ければ Country/Region of Manufacture）。 */
       origin: spec["Country of Origin"] || spec["Country/Region of Manufacture"] || "" });
+    if (po.all) { const last = items[items.length - 1]; last.specs = specAll; last.ean = xmlTag(xmlTag(it, "ProductListingDetails"), "EAN") || xmlTag(xmlTag(it, "ProductListingDetails"), "UPC") || ""; }
   }
   return { ok: true, items, pages: Number(xmlTag(pr, "TotalNumberOfPages") || 0), total: Number(xmlTag(pr, "TotalNumberOfEntries") || 0),
     more: /^true$/i.test(xmlTag(xml, "HasMoreItems")) };
@@ -33655,6 +33668,149 @@ async function catalogCheck(env) {
   return Object.assign(res, await saveRun(env, run));
 }
 
+/* ===== 12/20 カジの依頼：出品中のゲームの Item specifics の見回り（gspec audit・読むだけ・出品は直さない）=====
+   Paper Mario（JAN …1952）で、似た出品（Browse）から取った Sub-Genre が「Bowling, Boxing」、Rating が「M - Mature」になっていた。
+   出品中のゲーム（カテゴリ 139973）を GetSellerList（読むだけ）で全部読み、決まりで「合っていなさそう」を数える：
+     rating_us     … 日本版なのに Rating が CERO ではない（ESRB・PEGI・USK）＝日本版の箱の区分ではない
+     sub_sport     … Sub-Genre がスポーツの種目（Bowling・Boxing など）なのに Genre がスポーツ・パーティーでない
+     sub_multi     … Sub-Genre に値が2つ以上
+     series_title  … Video Game Series の語が英題に1つも無い
+   あわせて見本（引っかかった品を先に・sample 件まで）を JAN で Browse し直し、出品中の値を他の出品（自分の出品は除く・5件まで）が
+   何件支持しているかを数える（2件以上かつ最多＝ok・1件だけ＝weak・0件＝differs・誰も入れていない＝none）。
+   結果は sync_state の gspec.audit（英題・値は gql look で暗号化して見る。Actions の行は件数だけ）。 */
+const GSPEC_AUDIT = "gspec.audit";
+const GA_SPORT = /\b(bowling|boxing|baseball|basketball|football|soccer|golf|tennis|hockey|skateboarding|snowboarding|wrestling|volleyball|cricket|rugby|billiards|skiing)\b/i;
+const GA_SPORT_GENRE = /sport|party|fitness|compilation|mini.?game/i;
+const GA_STOP = { the: 1, and: 1, of: 1, series: 1, game: 1, games: 1, bros: 1, edition: 1, collection: 1 };
+function gaNorm(v) { return String(v || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
+function gaRatingSys(v) {
+  const t = String(v || "").trim();
+  if (!t) return "";
+  if (/^CERO\b|^[ABCDZ]$|^[ABCDZ]\s*[\(\-（]/i.test(t)) return "cero";
+  if (/PEGI/i.test(t)) return "pegi";
+  if (/USK/i.test(t)) return "usk";
+  if (/^(E|E10\+|T|M|AO|EC|RP)(\b|\s|-|$)|Everyone|Teen|Mature|Adults Only|Early Childhood|Rating Pending/i.test(t)) return "esrb";
+  return "other";
+}
+function gaJp(it) { return /japan|japanese|NTSC-J/i.test(String(it.title || "") + " " + String((it.specs || {})["Region Code"] || "")); }
+function gaVals(specs) {
+  const out = {};
+  for (const n of Object.keys(specs || {})) { const k = gspecKeyOf(n); if (k && !out[k]) out[k] = String(specs[n] || "").slice(0, 120); }
+  return out;
+}
+function gaReasons(it, v) {
+  const r = [];
+  const sys = gaRatingSys(v.Rating);
+  if (v.Rating && gaJp(it) && (sys === "esrb" || sys === "pegi" || sys === "usk")) r.push("rating_us");
+  if (v["Sub-Genre"] && GA_SPORT.test(v["Sub-Genre"]) && !GA_SPORT_GENRE.test(String(v.Genre || ""))) r.push("sub_sport");
+  if (v["Sub-Genre"] && String(v["Sub-Genre"]).split(/\s*[,|\/]\s*/).filter(Boolean).length >= 2) r.push("sub_multi");
+  if (v["Video Game Series"]) {
+    const ws = gaNorm(v["Video Game Series"]).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !GA_STOP[w]);
+    const tt = gaNorm(it.title);
+    if (ws.length && !ws.some((w) => tt.indexOf(w) >= 0)) r.push("series_title");
+  }
+  return r;
+}
+function gaJan(it) {
+  const e = String(it.ean || "").replace(/\D/g, "");
+  if (e.length === 13 || e.length === 12 || e.length === 8) return e;
+  const m = /(?:^|\D)(\d{13})(?:\D|$)/.exec(String(it.sku || ""));
+  return m ? m[1] : "";
+}
+/* 他の出品（自分の出品は除く・max 件）の localizedAspects を読む。 */
+async function gaBrowse(env, run, token, jan, selfId, max) {
+  const q = new URLSearchParams({ gtin: jan, limit: "20" });
+  const r = await net(run, EBAY_API + "/buy/browse/v1/item_summary/search?" + q.toString(), { headers: ebayJsonHead(token) });
+  const t = await r.text();
+  if (!r.ok) return { st: r.status, per: [] };
+  let d = {}; try { d = JSON.parse(t); } catch (e) { d = {}; }
+  const ids = [];
+  for (const x of d.itemSummaries || []) {
+    const id = String((x && x.itemId) || ""), m = /^v1\|(\d+)\|\d+$/.exec(id);
+    if (!m || m[1] === String(selfId) || ids.indexOf(id) >= 0) continue;
+    ids.push(id); if (ids.length >= max) break;
+  }
+  const per = [];
+  for (const id of ids) {
+    const r2 = await net(run, EBAY_API + "/buy/browse/v1/item/" + encodeURIComponent(id), { headers: ebayJsonHead(token) });
+    const t2 = await r2.text();
+    if (!r2.ok) continue;
+    let d2 = {}; try { d2 = JSON.parse(t2); } catch (e) { d2 = {}; }
+    per.push(gspecFromBrowseItem(d2));
+  }
+  return { st: r.status, per };
+}
+function gaSupport(listed, per) {
+  const out = {};
+  for (const k of GSPEC_KEYS) {
+    const vals = per.map((o) => String((o && o[k]) || "")).filter(Boolean);
+    const cnt = {};
+    for (const v of vals) cnt[gaNorm(v)] = (cnt[gaNorm(v)] || 0) + 1;
+    const top = Object.keys(cnt).reduce((a, b) => (!a || cnt[b] > cnt[a] ? b : a), "");
+    const lv = listed[k] ? gaNorm(gspecVal(k, listed[k])) : "";
+    const sup = lv ? (cnt[lv] || 0) : 0;
+    const conf = !lv ? "" : !vals.length ? "none" : sup === 0 ? "differs" : (sup >= 2 && sup === cnt[top]) ? "ok" : "weak";
+    out[k] = { n: vals.length, top: top ? vals.find((v) => gaNorm(v) === top) : "", topN: top ? cnt[top] : 0, sup, conf };
+  }
+  return out;
+}
+async function gspecAudit(env, sample) {
+  const run = newRun("gspec-audit");
+  const res = { ok: true, at: nowIso(), pages: 0, total: 0, games: 0, jp: 0, has: {}, flags: {}, flagged: 0, prefix: {}, rating_sys: {}, rows: [], sample: { n: 0, stats: {}, rows: [] } };
+  try {
+    const token = await ebayToken(env, run);
+    const all = [];
+    for (let page = 1; page <= 60; page++) {
+      const g = await ebaySellerPage(env, run, token, page, { cat: DUTY_GAME_CAT || "139973", all: true });
+      if (!g.ok) { res.ok = page > 1; res.error = "GetSellerList " + String(g.error || "").slice(0, 80); break; }
+      res.pages = page; res.total = g.total;
+      for (const it of g.items) if (String(it.cat) === "139973" && /^active$/i.test(it.status || "Active")) all.push(it);
+      if (!g.more || page >= (g.pages || 1)) break;
+    }
+    res.games = all.length;
+    for (const it of all) {
+      const v = gaVals(it.specs), why = gaReasons(it, v);
+      if (gaJp(it)) res.jp++;
+      for (const k of GSPEC_KEYS) if (v[k]) res.has[k] = (res.has[k] || 0) + 1;
+      const sys = gaRatingSys(v.Rating) || "none"; res.rating_sys[sys] = (res.rating_sys[sys] || 0) + 1;
+      const pf = /^W-/.test(it.sku || "") ? "W" : /^D-/.test(it.sku || "") ? "D" : "other";
+      for (const w of why) res.flags[w] = (res.flags[w] || 0) + 1;
+      if (why.length) { res.flagged++; res.prefix[pf] = (res.prefix[pf] || 0) + 1; }
+      it._v = v; it._why = why; it._pf = pf;
+      if (why.length && res.rows.length < 400) res.rows.push({ item_id: String(it.item_id), pf, jan: gaJan(it), title: String(it.title || "").slice(0, 120), vals: v, why });
+    }
+    /* 見本：引っかかった品を先に、残りは引っかからなかった品で埋める（JAN のあるものだけ）。 */
+    const want = Math.max(0, Math.min(60, Number(sample) || 0));
+    if (want) {
+      const pick = all.filter((x) => x._why.length && gaJan(x)).concat(all.filter((x) => !x._why.length && gaJan(x))).slice(0, want);
+      const b = await ebayAppToken(env, run, EBAY_BASE_SCOPE);
+      if (!b.ok) res.sample.error = "browse_token " + (b.status || 0);
+      else for (const it of pick) {
+        let br = { st: 0, per: [] };
+        try { br = await gaBrowse(env, run, b.token, gaJan(it), it.item_id, 5); } catch (e) { br.err = String((e && e.message) || e).slice(0, 60); res.sample.errs = (res.sample.errs || 0) + 1; }
+        const sup = gaSupport(it._v, br.per);
+        for (const k of GSPEC_KEYS) { const c = sup[k].conf; if (!c) continue; const s0 = res.sample.stats[k] || (res.sample.stats[k] = { ok: 0, weak: 0, differs: 0, none: 0 }); s0[c]++; }
+        res.sample.rows.push({ item_id: String(it.item_id), pf: it._pf, jan: gaJan(it), title: String(it.title || "").slice(0, 120), vals: it._v, why: it._why, others: br.per.length, st: br.st, sup });
+      }
+      res.sample.n = res.sample.rows.length;
+    }
+    run.notes.push("ゲームの Item specifics の見回り：出品中のゲーム " + res.games + "件・引っかかった " + res.flagged + "件（読むだけ）");
+  } catch (e) {
+    res.ok = false; res.error = String((e && e.message) || e).slice(0, 160); run.errors++;
+  }
+  try { await stateSet(env, GSPEC_AUDIT, JSON.stringify(res)).run(); } catch (e) { res.save_err = String((e && e.message) || e).slice(0, 80); }
+  try { await saveRun(env, run); } catch (e) {}
+  return res;
+}
+function gspecAuditInfo(r) {
+  if (!r || !r.ok) return "";
+  const f = r.flags || {}, st = r.sample || {};
+  const sx = (k) => { const s0 = (st.stats || {})[k]; return s0 ? (k + " ok" + s0.ok + "/weak" + s0.weak + "/differs" + s0.differs + "/none" + s0.none) : ""; };
+  return ("出品中のゲーム " + r.games + "件（日本版 " + r.jp + "）・引っかかった " + r.flagged + "件：Rating が CERO でない " + (f.rating_us || 0)
+    + "・Sub-Genre がスポーツの種目 " + (f.sub_sport || 0) + "・Sub-Genre が複数 " + (f.sub_multi || 0) + "・Series が英題に無い " + (f.series_title || 0)
+    + "｜見本 " + (st.n || 0) + "件 " + ["Rating", "Sub-Genre", "Video Game Series", "Genre"].map(sx).filter(Boolean).join(" ")).slice(0, 400);
+}
+
 export default {
   async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin") || "";
@@ -34939,7 +35095,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { catPreview, CAT_PREVIEW, ebayCatalogSearch, ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { gspecAudit, gspecAuditInfo, gaReasons, gaRatingSys, gaSupport, GSPEC_AUDIT, catPreview, CAT_PREVIEW, ebayCatalogSearch, ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

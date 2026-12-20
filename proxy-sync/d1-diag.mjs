@@ -1388,6 +1388,8 @@ export function catFindText(v) {
     if (r.ok && /^catalog check$/.test(String(r.q || ""))) out.push("   カタログが使えます：" + clean(r.err, 120));
     /* 8.243 gql check の結果（権限ごとの ok／エラーの名前だけ）。 */
     if (r.info && /^gql check$/.test(String(r.q || ""))) out.push("   " + clean(r.info, 300));
+    /* 12/20 gspec audit（出品中のゲームの Item specifics の見回り）：件数だけ。 */
+    if (r.info && /^gspec audit$/.test(String(r.q || ""))) out.push("   " + clean(r.info, 400));
     /* 8.193 JAN の Item specifics（段ごとの返事の番号・取れた値と取った先。Video Game Series は値を出さない）。 */
     if (r.gspec) {
       const g = r.gspec;
@@ -1811,7 +1813,7 @@ async function main() {
       const sq = op === "item" && /^\d{4}$/.test(tail)
         ? { direct: "SELECT id, state, sku, item_id, title, price, qty, item_xml, eps_json, made_at, added_at, at FROM direct_list WHERE item_id LIKE '%" + tail + "' ORDER BY at DESC LIMIT 3",
             items: "SELECT asin, cond, ebay_item_id, ebay_sku, ebay_qty, ebay_price, ebay_ship_profile, title FROM items WHERE ebay_item_id LIKE '%" + tail + "' LIMIT 3" }
-        : op === "look" ? { state: "SELECT k, v, updated_at FROM sync_state WHERE k LIKE 'ebay.gql.%' OR k = 'catalog.preview'" } : null;
+        : op === "look" ? { state: "SELECT k, v, updated_at FROM sync_state WHERE k LIKE 'ebay.gql.%' OR k = 'catalog.preview' OR k = 'gspec.audit'" } : null;
       if (!sq) console.log("  形が違います（gql item 下4桁 <公開鍵>／gql look <公開鍵>）");
       else {
         const got = {}, bad = [];
@@ -1843,6 +1845,7 @@ async function main() {
                 + ((L.rates || []).map((x) => String(x.res).replace(/[^A-Za-z0-9_.\/-]/g, "") + " " + Number(x.limit) + "回/" + Number(x.window) + "秒（残り " + Number(x.remaining) + "）").join("・") || "項目なし")));
             }
           }
+          if (r.k === "gspec.audit") console.log("  ゲームの Item specifics の見回り（" + String(v.at || "").slice(0, 19) + "Z）：出品中のゲーム " + Number(v.games || 0) + "件・引っかかった " + Number(v.flagged || 0) + "件・見本 " + Number((v.sample || {}).n || 0) + "件" + (v.ok ? "" : "・失敗"));
           if (r.k === "ebay.gql.read") console.log("  read：HTTP " + Number(v.http || 0) + "・読めた " + (v.found ? "はい" : "いいえ") + (v.same ? "・GetItem と違う項目 " + Object.keys(v.same).filter((x) => !v.same[x]).join(",") : ""));
         }
         /* 12/20 カジの依頼：入れ替えの後、eBay を呼ぶ回が新しい鍵で止まらずに動いたか（3時間・種類ごとの回数とエラーの数だけ）。 */

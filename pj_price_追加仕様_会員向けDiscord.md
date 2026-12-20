@@ -13222,3 +13222,23 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
 - 14:17 の無在庫の出品の後（3時間・242回）：eBay のトークンのエラー 0回・direct-add 22回・mw-api-verify 22回・orders 12回・inventory 3回、どれもエラー 0。
 - ps1 の直し：出品の時間を1日7回（1・3・11・14・18・20・23時の17分）・npx --yes・ログインは whoami --json の loggedIn・確かめだけの案内（2回流す）。
   gql check の結果は、公開鍵なしで Actions の出力の「gql check」の行に出る。
+
+### 11. VALIDATE の結果とカタログの下見（12/20）
+
+- 1回目（15:31）：違反1件の番号・場所が読めなかった（eBay は型の問い合わせ `__type` に「GraphQL introspection has been disabled」と答える）。
+  違反・警告の型の項目名をじかに書く形に直し、「gql validate <hash> retry」を1回だけ足した（前の回の番号が読めず・hash が同じとき）。
+- 2回目（18:31・カジの OK）：`LSTNG_CREATE_VALIDATION_ERROR`・違反1件 **`LSTNG_DUPLICATE_ERROR`**（場所 `listing`・
+  「The listing is identical to an existing listing.」・duplicateListingId＝元の出品 …7683 そのもの）。警告なし・手数料は返らない（エラーのため）。
+  → 出品中の品の写しなので「同じ出品がある」で止まる。手数料やほかの違反を見るには、まだ出していない品（下書き）で plan を作る必要がある。
+- カタログの下見（catalog preview・ユーザーのトークン・出品しない）：ゲーム10件・フィギュア10件のうちカタログに当たったのは2件、
+  **JAN が一致したのは 0/20**。フィギュア1件は別の品（米国版）に当たり Genre が変わる。→ **本番には入れない**（カジ・12/20）。下見の仕組みは残す。
+
+### 12. 出品中のゲームの Item specifics の見回り（gspec audit・12/20 カジの依頼・読むだけ）
+
+- Paper Mario（…1952）で、似た出品（Browse）から取った Sub-Genre が「Bowling, Boxing」、Rating が「M - Mature」だった。
+- Actions の cat_find **`gspec audit [見本の件数]`**：GetSellerList（カテゴリ 139973・読むだけ）で出品中のゲームを全部読み、決まりで数える。
+  rating_us（日本版なのに CERO でない）・sub_sport（Sub-Genre がスポーツの種目なのに Genre がスポーツ・パーティーでない）・
+  sub_multi（Sub-Genre が複数）・series_title（Series の語が英題に無い）。
+  見本（引っかかった品を先に・既定30件）を JAN で Browse し直し、出品中の値を他の出品（自分の出品は除く・5件まで）が何件支持するかを数える
+  （2件以上かつ最多＝ok・1件＝weak・0件＝differs・誰も入れていない＝none）。
+- 結果は sync_state の gspec.audit（英題・値は gql look で暗号化）。Actions の行は件数だけ。**出品は直さない**（直し方はカジの OK の後）。
