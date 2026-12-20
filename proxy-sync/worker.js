@@ -1987,6 +1987,8 @@ const SET_ADMIN_ONLY = ["mwRankCaps", "mwDgTypes", "mwAutoMode", "mwAutoPerHour"
   "mwNtThread", "mwNtRest", "mwSaleNote", "mwWeek",
   /* 7.129：手数料の「だめ」の自動の切り分け。【V の続き】 */
   "mwFeeWhyAuto",
+  /* 12/21 毎時7分の回でも値段だけ取り直す（既定オン）。 */
+  "mwAuto7",
   /* 8.196 出品時の開始価格の決め方（仕入値基準／Amazon基準）。どの端末でも同じ値にする。 */
   "csvStartMode"];
 const SET_LOG_MAX = 50;              // ⚙に出す履歴の件数
@@ -29202,6 +29204,68 @@ async function jobMwAuto(env, opt) {
   return Object.assign(await saveRun(env, run), res);
 }
 
+/* ===== 12/21（カジの依頼）毎時7分の回でも値段だけ取り直す（jobMwAutoPrice）=====
+   毎時37分の回（jobMwAuto）だけでは値段が1回80件まで（1日 約1,900件）で、取り直しを待つ行（6,146件）が減らなかった。
+   ・毎時 :07 の回の**いちばん最後**に、③実売価格（mwScanPrice）**だけ**を1回動かす（ASIN・可否・手数料は回さない）。
+     並び（大事な行・まだ値段の無い行を先に）も、対象と TTL（MW_AMZ_TTL_HOT_H・MW_AMZ_TTL_D）も37分の回と同じ。
+   ・ほかの処理（会員の配信・日次など）の**あと**に動くので、それらを遅らせない。
+     getItemOffersBatch（0.1回/秒）の間隔は spSlotKv（KV）で isolate をまたいで守る。
+   ・37分の回と重ならないよう、その時の **:30（MW_AUTO7_END_MIN）までに終える**。持ち時間（MW_AUTO7_MS）が
+     足りないときは件数を減らす（1回ぶん 11秒＋2.5秒が残っていなければ始めない）。
+   ・⚙「毎時7分の回でも値段を取り直す」（mwAuto7・既定オン）。⚙の自動の取り直し（mwAutoMode）がオフなら動かさない。
+   ・/mw/auto の記録に kind='cron7' で1行残す（価格の件数・**値段の**残りの件数）。 */
+const MW_AUTO7_MS = 60000;          // 7分の回の持ち時間（価格 4回＝80件ぶん＋余裕）
+const MW_AUTO7_END_MIN = 30;        // この分までに終える（37分の回と重ならない）
+function mwAuto7Deadline(t0) {
+  const hourStart = Math.floor(t0 / 3600000) * 3600000;
+  return Math.min(t0 + MW_AUTO7_MS, hourStart + MW_AUTO7_END_MIN * 60000);
+}
+async function jobMwAutoPrice(env, opt) {
+  const run = newRun("mw-auto7");
+  const o0 = opt || {};
+  const kind = "cron7";
+  const res = { ok: false, mode: "off", asin_n: 0, asin_left: 0, price_n: 0, fee_n: 0, fee_ng: 0, fee_left: 0,
+                rst_n: 0, rst_left: 0, calls: 0, left: 0, ms: 0, stopped: "", note: "", per_hour: 0, kind };
+  const t0 = Date.now();
+  const logId = await mwAutoStart(env, kind);
+  res.log_id = logId;
+  try {
+    const st = await mwAutoSettings(env);
+    res.mode = st.mode;
+    const on7 = mwNtOn(st.set || {}, "mwAuto7", true);
+    if (st.mode !== "on" || !on7) {
+      res.stopped = "off";
+      res.note = st.mode !== "on" ? "⚙の自動の取り直しがオフなので動かしません" : "⚙「毎時7分の回でも値段を取り直す」がオフなので動かしません";
+      run.notes.push("7分の回の値段の取り直し：" + res.note);
+      res.ok = true;
+    } else {
+      const dl = Number(o0.deadline) || mwAuto7Deadline(Date.now());
+      /* 37分の回と同じ件数（⚙ mwAutoPerHour と持ち時間から）。持ち時間の足りない分は mwScanPrice が時間で止める。 */
+      const plan = mwAutoPlan(st.plan ? st.plan.per : MW_AUTO_PER_HOUR, MW_AUTO_CRON_MS);
+      res.per_hour = plan.per;
+      if (Date.now() + MW_PRICE_CALL_MS + MW_FEE_CALL_MS > dl) {
+        res.stopped = "late";
+        res.note = "7分の回の値段だけ：時間が足りないので動かしません（:" + MW_AUTO7_END_MIN + " までに終えるため）";
+      } else {
+        const pr = await mwScanPrice(env, run, Object.assign({}, st.opt, { limit: plan.price, order: "auto" }), dl);
+        res.price_n = pr.done; res.left = pr.left; res.calls = pr.calls || 0;
+        res.stopped = pr.stopped ? ("価格:" + pr.stopped) : "";
+        res.note = "7分の回（値段だけ）／価格 " + res.price_n + "件（1回 " + plan.price + "件まで）／呼び出し " + res.calls
+          + "回／値段の残り " + res.left + "件" + (res.stopped ? ("／止まった理由 " + res.stopped) : "");
+      }
+      run.notes.push("MWの値段の取り直し（7分）：" + res.note);
+      res.ok = true;
+    }
+  } catch (e) {
+    run.errors++; run.notes.push("mw-auto7: " + String((e && e.message) || e));
+    res.error = String((e && e.message) || e);
+    res.stopped = res.stopped || "例外";
+  }
+  res.ms = Date.now() - t0;
+  await mwAutoLog(env, res, kind, logId);
+  return Object.assign(await saveRun(env, run), res);
+}
+
 /* ===== Amazon への登録（putListingsItem・7.90）=====
    **フラットファイル（POST_FLAT_FILE_LISTINGS_DATA）は 2025-07-31 に廃止**され、
    Feeds API では投げても fatal が返る。そこで Listings Items API で1件ずつ PUT する。
@@ -35112,6 +35176,10 @@ export default {
            戻った行の数量1を、ここで実際に eBay へ書き込む。 */
         await jobMwDrop(env, { approve: true, src: "daily" });
       }
+      /* 12/21 毎時7分の回でも値段だけ取り直す（⚙ mwAuto7・既定オン）。**この回のいちばん最後**に置く
+         （会員の配信・日次などを遅らせない）。:30 までに終える（37分の回と重ならない）。 */
+      try { await jobMwAutoPrice(env, {}); }
+      catch (e) { /* 落ちても本体は止めない */ }
     })());
   },
 };
@@ -35153,7 +35221,7 @@ export const __test = { gspecAudit, gspecAuditInfo, gaReasons, gaRatingSys, gaSu
   mwCountRun, skuFind,
   /* 7.122（【R】） */
   mwAutoRuns, mwAutoLog, mwAutoStart, mwAutoMiss, mwAutoMissN, mwAutoNextAt,
-  mwAutoShare,
+  mwAutoShare, jobMwAutoPrice, mwAuto7Deadline, MW_AUTO7_MS, MW_AUTO7_END_MIN,
   MW_AUTO_CRON_MS, MW_AUTO_CRON_MIN, MW_AUTO_MISS_WARN, MW_AUTO_SHARE,
   MW_AUTO_PER_HOUR, mwAutoPlan,
   schemaCheck, schemaFixOf, SCHEMA_TABLES, SCHEMA_ITEM_COLS,

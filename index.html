@@ -3308,6 +3308,8 @@ body.staff #syncOnHandFix{display:none !important}
           <b>仕入れタブ →「MW の写真を貼り付けて取り込む」</b>に移しました
           （貼り付け欄と同じ場所になります）。</div>
         <div class="rowv cfgprice"><label>MW候補の Amazon 価格（手数料・可否）を自動で取り直す</label><select id="mwAutoMode"><option value="off">オフ（「Amazonで調べる」を押したときだけ）</option><option value="20">オン（1時間に20件）</option><option value="50">オン（1時間に50件）</option><option value="100" selected>オン（1時間に100件）</option><option value="200">オン（1時間に200件）</option></select><div class="note2" style="margin-top:2px">pj-sync が<b>毎時37分</b>に、MW の候補の<b>JAN→ASIN の引き当て・Amazon価格と手数料・出品の可否</b>を、選んだ件数ぶんだけ取り直します（7.86／7.109）。<b>既定は オン・1時間に100件</b>です。<b>MW の在庫CSVの取り込みは手動のままです</b>（この設定では取り込みません）。優先順は <b>①見込みあり ②写真あり ③その他</b>。<b>SP-API の上限があるので、段ごとに進める上限が違います</b>（価格は1回の持ち時間で60〜80件まで）。実際に進める見込みは「候補の件数を数える」の<b>「1周（自動）」</b>に出ます。</div></div>
+        <!-- 12/21 毎時7分の回でも値段だけ取り直す（pj-sync が読む・既定オン）。 -->
+        <div class="chk cfgprice" style="margin-top:6px"><input type="checkbox" id="mwAuto7" checked><label for="mwAuto7" style="flex:1"><b>毎時7分の回でも値段を取り直す</b>（値段だけ・37分の回と同じ並びで1回80件まで。上の設定がオフなら動きません）</label></div>
         <!-- 6.162：自動の回の記録（【R】）。動いているかを見られるように。 -->
         <div class="cfgprice" style="display:flex;gap:6px;margin:2px 0">
           <button class="btn" id="mwAutoRunsBtn" style="flex:1">自動の回の記録を見る</button>
@@ -4811,6 +4813,8 @@ var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 'mwCsvStop',
                 /* 6.169（【V の続き】の4）FBA 不可も表示／切り分けの自動。 */
                 'csvMwAmzFbaNg','mwFeeWhyAuto',
+                /* 12/21 毎時7分の回でも値段だけ取り直す（既定オン・pj-sync が読む）。 */
+                'mwAuto7',
                 /* 6.170（【U の改】）在庫CSV：初めて置くか。 */
                 'mwSubInvFirst',
                 /* 6.166（【T】）そのほかの欠品も商品ごとに／週のまとめ。 */
@@ -20967,7 +20971,8 @@ function mwAutoRunLine(r){
         :(String(r.stopped||'')==='off'?'オフ（動かさなかった）'
           :'<b style="color:var(--good)">動いた</b>'))
     +'　'+esc(String(r.at_jst||r.at||''))
-    +'　'+(String(r.kind||'cron')==='cron'?'<b>自動（毎時37分）</b>':'手で押した')
+    +'　'+(String(r.kind||'cron')==='cron'?'<b>自動（毎時37分）</b>'
+          :String(r.kind)==='cron7'?'<b>自動（毎時7分・値段だけ）</b>':'手で押した')
     +(r.mode?('　⚙ '+esc(String(r.mode))
       +(+r.per_hour?('・1時間に'+(+r.per_hour)+'件'):'')):'')
     +'<br>ASIN引き '+num(+r.asin_n||0)+'件'
@@ -41477,7 +41482,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v484';   // sw.js の const V と必ず同じ値にする
+var APP_V='v485';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
