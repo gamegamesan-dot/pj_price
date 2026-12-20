@@ -38,10 +38,20 @@ globalThis.fetch=async(u,i)=>{
     const call=(o.headers||{})['X-EBAY-API-CALL-NAME'];
     if(call!=='GetSellerList')throw new Error('想定外の Trading: '+call);
     const n=Number(/<PageNumber>(\d+)</.exec(o.body)[1]);
-    if(n===1)return new Response(page(1,item('1001','W-4902370551952','Nintendo Switch Paper Mario RPG Japan Import New',spec('Genre',['Role Playing'])+spec('Sub-Genre',['Bowling','Boxing'])+spec('Rating',['M - Mature'])+spec('Platform',['Nintendo Switch']),'')
-      +item('1002','MW-ABC','PS5 God of War Ragnarok Japanese Ver.',spec('Genre',['Action & Adventure'])+spec('Rating',['CERO Z']),'4948872016476'),2),{ status:200 });
-    return new Response(page(2,item('1003','D-B0X-N-1','Some Figure Japan',spec('Rating',['M - Mature']),'','261068'),2),{ status:200 });
+    if(stripMode&&(/ProductListingDetails/.test(o.body)||(stripMode==='all'&&/<CategoryID>/.test(o.body)))){
+      const real=await globalThis.fetch.raw(o.body,n); return new Response(real.replace(/<ItemSpecifics>[\s\S]*?<\/ItemSpecifics>/g,''),{ status:200 });
+    }
+    return new Response(globalThis.fetch.raw(o.body,n),{ status:200 });
   }
+  return other(url);
+};
+let stripMode='';
+globalThis.fetch.raw=(body,n)=>{
+    if(n===1)return (page(1,item('1001','W-4902370551952','Nintendo Switch Paper Mario RPG Japan Import New',spec('Genre',['Role Playing'])+spec('Sub-Genre',['Bowling','Boxing'])+spec('Rating',['M - Mature'])+spec('Platform',['Nintendo Switch']),'')
+      +item('1002','MW-ABC','PS5 God of War Ragnarok Japanese Ver.',spec('Genre',['Action & Adventure'])+spec('Rating',['CERO Z']),'4948872016476'),2));
+    return (page(2,item('1003','D-B0X-N-1','Some Figure Japan',spec('Rating',['M - Mature']),'','261068'),2));
+};
+const other=(url)=>{
   if(/buy\/browse\/v1\/item_summary\/search/.test(url))return new Response(JSON.stringify({ itemSummaries:/gtin=4902370551952/.test(url)?[{ itemId:'v1|1001|0' },{ itemId:'v1|2001|0' },{ itemId:'v1|2002|0' }]:[{ itemId:'v1|2003|0' }] }),{ status:200 });
   if(/buy\/browse\/v1\/item\/v1%7C2001/.test(url))return new Response(JSON.stringify({ localizedAspects:[{ name:'Rating', value:'E - Everyone' },{ name:'Genre', value:'Role Playing' }] }),{ status:200 });
   if(/buy\/browse\/v1\/item\/v1%7C2002/.test(url))return new Response(JSON.stringify({ localizedAspects:[{ name:'Rating', value:'E - Everyone' },{ name:'Genre', value:'Role Playing' },{ name:'Sub-Genre', value:'Bowling, Boxing' }] }),{ status:200 });
@@ -49,6 +59,7 @@ globalThis.fetch=async(u,i)=>{
   if(/buy\/browse\/v1\/item\/v1/.test(url))return new Response(JSON.stringify({ localizedAspects:[] }),{ status:200 });
   throw new Error('想定外の通信: '+url);
 };
+const fetch0=globalThis.fetch;
 const env=makeEnv({ EBAY_CLIENT_ID:'cid', EBAY_CLIENT_SECRET:'sec', EBAY_USER_REFRESH_TOKEN:'rt' });
 const r=await W.gspecAudit(env,30);
 ok(r.ok&&r.pages===2&&r.games===2,'★全ページを読み、ゲーム（139973）の出品だけ数える（'+r.games+'件）');
@@ -68,6 +79,23 @@ ok(st.games===2&&st.rows.length===1,'結果は gspec.audit に控える');
 const info=W.gspecAuditInfo(r);
 ok(/出品中のゲーム 2件/.test(info)&&/CERO でない 1/.test(info)&&!/Paper|Mario|M - Mature|SECRET|1001|4902370551952/.test(info),'★Actions の行は件数だけ（英題・値・ID・JAN を出さない）');
 
+ok(r.mode==='cat+ean'&&r.diag.length===1,'項目が読めれば、カテゴリ＋EAN の形のまま');
+for(const [sm,want] of [['pld','cat'],['all','plain']]){
+  stripMode=sm; calls=[];
+  const r2=await W.gspecAudit(env,0);
+  ok(r2.ok&&r2.mode===want&&r2.games===2&&r2.flagged===1&&r2.diag.length===(want==='cat'?2:3),'★1ページ目で項目が空なら絞り込みを外して読み直す（'+sm+' → '+want+'）');
+}
+stripMode='never';
+globalThis.fetch.raw0=globalThis.fetch.raw;
+{
+  const keep=globalThis.fetch;
+  globalThis.fetch=async(u,i)=>{ if(/ws\/api\.dll/.test(String(u))){ return new Response(keep.raw(String((i||{}).body||''),1).replace(/<ItemSpecifics>[\s\S]*?<\/ItemSpecifics>/g,''),{ status:200 }); } return keep(u,i); };
+  globalThis.fetch.raw=keep.raw;
+  const r3=await W.gspecAudit(env,0);
+  ok(!r3.ok&&r3.error==='no_specifics'&&/項目が読めませんでした/.test(W.gspecAuditInfo(r3)),'どの形でも項目が読めなければ止めて、そう書く（0件と書かない）');
+  globalThis.fetch=keep;
+}
+stripMode='';
 await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','gspec audit 5','2026-12-20T00:00:00Z') ON CONFLICT(k) DO UPDATE SET v=excluded.v`).run();
 await W.jobCatFindKick(env);
 const lp=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='cat.find.last'`).first()).v);

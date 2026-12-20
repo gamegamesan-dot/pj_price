@@ -23507,7 +23507,7 @@ async function ebaySellerPage(env, run, token, page, opt) {
   const po = opt || {};
   const from = new Date(Date.now() - 60000).toISOString(), to = new Date(Date.now() + 119 * 86400000).toISOString();
   const sel = ["ItemID", "Title", "SKU", "PrimaryCategory", "Storefront", "ItemSpecifics", "ListingType", "ListingStatus", "PaginationResult", "HasMoreItems", "PageNumber"]
-    .concat(po.all ? ["ProductListingDetails"] : []);
+    .concat(po.pld ? ["ProductListingDetails"] : []);
   const body = '<?xml version="1.0" encoding="utf-8"?><GetSellerListRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
     + (po.cat ? "<CategoryID>" + String(po.cat).replace(/\D/g, "") + "</CategoryID>" : "")
     + "<EndTimeFrom>" + from + "</EndTimeFrom><EndTimeTo>" + to + "</EndTimeTo><DetailLevel>ReturnAll</DetailLevel>"
@@ -23521,7 +23521,9 @@ async function ebaySellerPage(env, run, token, page, opt) {
     return { ok: false, error: [xmlTag(xml, "ErrorCode"), xmlTag(xml, "ShortMessage")].filter(Boolean).join(" ").slice(0, 200) || ("HTTP" + resp.status) };
   const pr = xmlTag(xml, "PaginationResult");
   const items = [];
+  let specN = 0;
   for (const it of storeXmlAll("Item", xmlTag(xml, "ItemArray"))) {
+    if (storeXmlAll("NameValueList", xmlTag(it, "ItemSpecifics")).length) specN++;
     const spec = {}, specAll = {};
     for (const nv of storeXmlAll("NameValueList", xmlTag(it, "ItemSpecifics"))) {
       const n = storeUnesc(xmlTag(nv, "Name")).trim();
@@ -23538,7 +23540,7 @@ async function ebaySellerPage(env, run, token, page, opt) {
       origin: spec["Country of Origin"] || spec["Country/Region of Manufacture"] || "" });
     if (po.all) { const last = items[items.length - 1]; last.specs = specAll; last.ean = xmlTag(xmlTag(it, "ProductListingDetails"), "EAN") || xmlTag(xmlTag(it, "ProductListingDetails"), "UPC") || ""; }
   }
-  return { ok: true, items, pages: Number(xmlTag(pr, "TotalNumberOfPages") || 0), total: Number(xmlTag(pr, "TotalNumberOfEntries") || 0),
+  return { ok: true, items, spec_n: specN, pages: Number(xmlTag(pr, "TotalNumberOfPages") || 0), total: Number(xmlTag(pr, "TotalNumberOfEntries") || 0),
     more: /^true$/i.test(xmlTag(xml, "HasMoreItems")) };
 }
 /* いちばん新しい回の件数。 */
@@ -33760,8 +33762,19 @@ async function gspecAudit(env, sample) {
   try {
     const token = await ebayToken(env, run);
     const all = [];
-    for (let page = 1; page <= 60; page++) {
-      const g = await ebaySellerPage(env, run, token, page, { cat: DUTY_GAME_CAT || "139973", all: true });
+    /* 1ページ目で Item specifics が1件も無ければ、絞り込みを外して読み直す（本番 12/20：カテゴリ＋EAN の形で項目が空だった）。 */
+    const modes = [{ k: "cat+ean", o: { cat: DUTY_GAME_CAT, all: true, pld: true } }, { k: "cat", o: { cat: DUTY_GAME_CAT, all: true } }, { k: "plain", o: { all: true } }];
+    let mode = null, first = null;
+    res.diag = [];
+    for (const m of modes) {
+      const g = await ebaySellerPage(env, run, token, 1, m.o);
+      res.diag.push({ mode: m.k, ok: !!g.ok, items: g.ok ? g.items.length : 0, spec_n: g.ok ? (g.spec_n || 0) : 0, pages: g.ok ? (g.pages || 0) : 0, err: g.ok ? "" : String(g.error || "").replace(/[^A-Za-z0-9_ ]/g, "").slice(0, 60) });
+      if (g.ok && g.items.length && g.spec_n) { mode = m; first = g; break; }
+    }
+    res.mode = mode ? mode.k : "";
+    if (!mode) { res.ok = false; res.error = "no_specifics"; throw new Error("no_specifics"); }
+    for (let page = 1; page <= 80; page++) {
+      const g = page === 1 ? first : await ebaySellerPage(env, run, token, page, mode.o);
       if (!g.ok) { res.ok = page > 1; res.error = "GetSellerList " + String(g.error || "").slice(0, 80); break; }
       res.pages = page; res.total = g.total;
       for (const it of g.items) if (String(it.cat) === "139973" && /^active$/i.test(it.status || "Active")) all.push(it);
@@ -33809,12 +33822,14 @@ async function gspecAudit(env, sample) {
   return res;
 }
 function gspecAuditInfo(r) {
+  if (r && !r.ok && r.diag) return ("項目が読めませんでした：" + (r.diag || []).map((d) => d.mode + ":" + d.items + "/" + d.spec_n + (d.err ? " " + d.err : "")).join(",")).slice(0, 300);
   if (!r || !r.ok) return "";
   const f = r.flags || {}, st = r.sample || {};
   const sx = (k) => { const s0 = (st.stats || {})[k]; return s0 ? (k + " ok" + s0.ok + "/weak" + s0.weak + "/differs" + s0.differs + "/none" + s0.none) : ""; };
   return ("出品中のゲーム " + r.games + "件（日本版 " + r.jp + "）・引っかかった " + r.flagged + "件：Rating が CERO でない " + (f.rating_us || 0)
     + "・Sub-Genre がスポーツの種目 " + (f.sub_sport || 0) + "・Sub-Genre が複数 " + (f.sub_multi || 0) + "・Series が英題に無い " + (f.series_title || 0)
     + "｜見本 " + (st.n || 0) + "件 " + ["Rating", "Sub-Genre", "Video Game Series", "Genre"].map(sx).filter(Boolean).join(" ")
+    + "｜読み方 " + String(r.mode || "-") + " " + (r.diag || []).map((d) => d.mode + ":" + d.items + "/" + d.spec_n).join(",")
     + "｜SKU " + Object.keys(r.all_prefix || {}).map((k) => k + " " + r.all_prefix[k]).join("・")
     + "｜項目名 " + (r.names || []).slice(0, 14).map((x) => String(x[0]).replace(/[^A-Za-z0-9 &\/-]/g, "") + " " + x[1]).join("・")).slice(0, 700);
 }
