@@ -13242,3 +13242,11 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
   見本（引っかかった品を先に・既定30件）を JAN で Browse し直し、出品中の値を他の出品（自分の出品は除く・5件まで）が何件支持するかを数える
   （2件以上かつ最多＝ok・1件＝weak・0件＝differs・誰も入れていない＝none）。
 - 結果は sync_state の gspec.audit（英題・値は gql look で暗号化）。Actions の行は件数だけ。**出品は直さない**（直し方はカジの OK の後）。
+- **本番の結果（12/20 19:01・19:31）**：出品中のゲーム 1,471件（W- 1,095・D- 20・ほか 356）を読めたが、
+  GetSellerList の返事に Item specifics が**1件も入っていなかった**（カテゴリ＋EAN・カテゴリだけ・絞り込みなし の3つの形とも 100件中0件）。
+  12/14 の同じ呼び出しでは原産国（Country of Origin）が読めていた（Japan 1,069件）。コードは 12/14 から変わっていない。
+  → 1ページ目で項目が0件なら「no_specifics」で止めて、0件と書かないようにした。
+- **原産国の控え（ship_cat）**：2,215件とも origin・platform が空（12/19・12/20 の読み直しで空のまま上書き）。
+  ゲーム（139973）は空でも Japan 扱いなので値付けは変わらない。ゲーム以外は今までの計算（13.74%＋562円）に戻る。直し方はカジの OK の後。
+- 見本30件（他の出品は JAN あたり平均 2.1件）：2件以上が同じ値で多数だったのは Publisher 9/26・Genre 3/19・Release Year 7/22・
+  Rating 2/14・Sub-Genre 0/2・Series 0/7。Rating は ESRB・CERO・PEGI・文章が混ざる。
