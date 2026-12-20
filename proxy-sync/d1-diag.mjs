@@ -1618,6 +1618,22 @@ async function main() {
       if (!last) console.log("（まだ調べていません）");
       else for (const line of catFindText(last.v)) console.log(line);
     }
+    /* 12/21 MW の自動の値段の取り直し（37分の回＋7分の回）：1時間ごとの値段の件数と、いちばん新しい残りの件数（件数だけ）。 */
+    {
+      const since = new Date(Date.now() - 24 * 3600000).toISOString();
+      const ar = q("SELECT substr(at,1,13) AS h, kind, COUNT(*) AS n, SUM(price_n) AS p, MAX(id) AS mid FROM mw_auto_runs WHERE at >= '" + since + "' GROUP BY substr(at,1,13), kind ORDER BY h DESC");
+      const lr = q("SELECT kind, at, price_n, left_n, stopped, ms FROM mw_auto_runs WHERE id IN (SELECT MAX(id) FROM mw_auto_runs GROUP BY kind)");
+      if (ar.ok) {
+        console.log("\n--- MW の自動の値段の取り直し（24時間・件数だけ）---");
+        const byH = {};
+        for (const r of (ar.rows || [])) { const h = String(r.h || "").replace(/[^0-9T-]/g, ""); const b = byH[h] || (byH[h] = {}); b[String(r.kind || "").replace(/[^a-z0-9]/g, "")] = Number(r.p || 0); }
+        const hs = Object.keys(byH).sort().reverse();
+        let tot = 0;
+        for (const h of hs) { const b = byH[h]; const t = Object.keys(b).reduce((a, k) => a + b[k], 0); tot += t; console.log("  " + h + "時（UTC）：値段 " + t + "件（" + Object.keys(b).map((k) => k + " " + b[k]).join("・") + "）"); }
+        console.log("  24時間の合計：値段 " + tot + "件（" + hs.length + "時間ぶん）");
+      }
+      if (lr.ok) for (const r of (lr.rows || [])) console.log("  いちばん新しい回 " + String(r.kind || "").replace(/[^a-z0-9]/g, "") + "：" + String(r.at || "").slice(0, 19) + "Z・値段 " + Number(r.price_n || 0) + "件・残り " + Number(r.left_n || 0) + "件・" + Math.round(Number(r.ms || 0) / 1000) + "秒" + (r.stopped ? "・止まった理由 " + String(r.stopped).replace(/[^A-Za-z0-9:\u3040-\u30ff\u4e00-\u9fff／]/g, "").slice(0, 40) : ""));
+    }
     const dl = q(Q_DUTY_LOOK);
     if (dl.ok && (dl.rows || []).length) {
       console.log("\n--- 8.225 関税を原産国で分けたときの推奨売値（duty look・件数だけ）---");
