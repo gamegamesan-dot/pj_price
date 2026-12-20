@@ -23071,8 +23071,12 @@ async function jobCatFindKick(env) {
       const op = gq[1].toLowerCase(), arg = String(gq[2] || "");
       const r = op === "check" ? await gqlCheck(env) : op === "plan" ? await gqlPlan(env, arg)
         : op === "validate" ? await gqlValidate(env, arg) : await gqlRead(env, arg);
+      /* 12/20 カジの依頼：gql check は公開鍵なしでも結果が分かるように、権限ごとの ok／エラーの名前だけを行に入れる（値・商品名は入らない）。 */
+      const info = op === "check" && r && r.groups ? (Object.keys(r.groups).map((k) => k + "=" + String(r.groups[k]).replace(/[^a-z_0-9]/g, "")).join(" ")
+        + " 鍵=" + String(r.src || "").replace(/[^A-Z_]/g, "") + " EBAY_USER_REFRESH_TOKEN=" + String(r.user || "").replace(/[^a-z_0-9]/g, "")
+        + " 同じ値=" + (r.same ? "はい" : "いいえ") + (r.catalog_read ? " カタログ1件=" + String(r.catalog_read).replace(/[^a-z_0-9]/g, "") : "")).slice(0, 300) : "";
       out.rows.push({ q: "gql " + op + (arg ? (" " + (op === "validate" ? arg.slice(0, 8) : arg.slice(-4))) : ""),
-        ok: !!(r && (r.ok || r.executed)), err: String((r && (r.error ? (r.error + " " + (r.detail || "")) : "")) || "").slice(0, 120) });
+        ok: !!(r && (r.ok || r.executed)), err: String((r && (r.error ? (r.error + " " + (r.detail || "")) : "")) || "").slice(0, 120), info });
       continue;
     }
     /* 8.243 の続き「catalog check」（12/20 カジの依頼：同意で選べる一覧に commerce.catalog.readonly があった。

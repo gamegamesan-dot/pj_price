@@ -293,6 +293,12 @@ await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.
 const k=await W.jobCatFindKick(env);
 const last=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='cat.find.last'`).first()).v);
 ok(last.rows.length===2&&last.rows[0].q==='gql check'&&last.rows[0].ok&&last.rows[1].q==='gql read 7683'&&last.rows[1].ok,'「gql check」「gql read 下4桁」を15分ごとの回で');
+{
+  const D0=await import('../proxy-sync/d1-diag.mjs');
+  const tx=D0.catFindText(JSON.stringify(last)).join('\n');
+  ok(/now=ok/.test(last.rows[0].info)&&/EBAY_USER_REFRESH_TOKEN=ok/.test(last.rows[0].info)&&/同じ値=/.test(last.rows[0].info)&&/now=ok .*listing=ok/.test(tx),'★gql check は公開鍵なしでも、権限ごとの ok が Actions の出力に出る');
+  ok(!/SECRET|rt-NEW|rt-OLD|https?:/.test(last.rows[0].info),'行に鍵の値・URL は入らない');
+}
 ok(!calls.some((c)=>/taxonomy/.test(c.url)),'カテゴリの検索には回さない');
 
 console.log('--- 古いトークンが使えなくなっても同期を止めない（12/20）---');
@@ -328,6 +334,8 @@ console.log('--- tools/ebay-reconsent.ps1（PC で1回で済ませる手順）--
   ok(!/APP_ID:CERT_ID|Write-Host[^\n]*\$rt\b(?!\.Length)|Write-Host[^\n]*\$Cert|Write-Host[^\n]*\$code\b/.test(ps),'★refresh_token・Cert ID・code を画面に出さない');
   ok(/if \(\$res\['now'\] -ne 'ok'\)[\s\S]*?exit 1/.test(ps)&&ps.indexOf("$res['now'] -ne 'ok'")<ps.indexOf('wrangler secret put'),'★いまの2つの権限が取れたときだけ登録する');
   ok(ps.indexOf("'EBAY_GQL_REFRESH_TOKEN', 'EBAY_USER_REFRESH_TOKEN'")>0,'両方に登録する（GQL が先＝途中で止まっても同期は GQL で続く）');
+  ok(/npx --yes wrangler whoami --json/.test(ps)&&/"loggedIn"\\s\*:\\s\*true/.test(ps)&&!/Write-Host[^\n]*\$who/.test(ps),'★ログインは whoami --json の loggedIn で見る（終了コードでは分からない・中身は出さない）');
+  ok(/dry_run を外す・run_migrations を外す・deploy を外す/.test(ps)&&!/（dry_run を外す）で cat_find/.test(ps),'確かめだけの案内（デプロイ・マイグレーションを走らせない）');
   ok(/foreach \(\$h in 1, 3, 11, 14, 18, 20, 23\)/.test(ps),'出品の時間（1日7回・14:17 と 20:17 も）は登録しない');
   ok(!/npx (?!--yes )/.test(ps.replace(/^\s*#.*$/mg,'').replace(/'[^'\n]*'/g,"''"))&&(ps.match(/npx --yes wrangler/g)||[]).length===2,'★npx は --yes（whoami と secret put の両方）');
   const groups=/\$Groups = \[ordered\]@\{([\s\S]*?)\n\}/.exec(ps)[1];

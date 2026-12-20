@@ -87,8 +87,14 @@ foreach ($h in 1, 3, 11, 14, 18, 20, 23) {
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location (Join-Path $here '..\proxy-sync')
 # --yes：npx が「Ok to proceed? (y)」と聞くと、出力を受け取っているので見えないまま止まる。聞かずに進める。
-$null = & npx --yes wrangler whoami 2>&1
-if ($LASTEXITCODE -ne 0) { Write-Host 'wrangler にログインしていません。先に npx wrangler login をしてください。' -ForegroundColor Yellow; exit 1 }
+# wrangler 4.x の whoami は、ログインしていなくても終了コード 0 で「You are not authenticated」と出すだけなので、
+# --json の loggedIn を見る（中身にはメールアドレスなどが入るので画面に出さない）。CLOUDFLARE_API_TOKEN でも loggedIn=true になる。
+$who = (& npx --yes wrangler whoami --json 2>$null) -join "`n"
+if ($who -notmatch '"loggedIn"\s*:\s*true') {
+  Write-Host 'wrangler にログインしていません（npx wrangler login か、CLOUDFLARE_API_TOKEN を入れてから流してください）。何もしていません。' -ForegroundColor Yellow
+  exit 1
+}
+$who = $null
 
 $AppId = (Read-Host 'App ID（Client ID）を貼って Enter').Trim()
 $Cert  = (Plain (Read-Host 'Cert ID（Client Secret）を貼って Enter（画面に出ません）' -AsSecureString)).Trim()
@@ -177,6 +183,9 @@ if ($after) {
     Write-Host '登録の後の確かめで、どこかが ok ではありません。上の行を Claude に貼ってください（値は入っていません）。' -ForegroundColor Yellow
   }
 } else {
-  Write-Host '確かめを飛ばしました。Actions の deploy-pj-sync（dry_run を外す）で cat_find に「gql check」を入れて確かめてください。'
+  Write-Host '確かめを飛ばしました（管理者キーが空）。確かめだけなら、Actions の deploy-pj-sync を2回流してください：'
+  Write-Host '  1回目：dry_run を外す・run_migrations を外す・deploy を外す・cat_find に「gql check」（印を置くだけ。デプロイもマイグレーションもしない）'
+  Write-Host '  2回目（15分後）：dry_run はそのまま（オン）・run_migrations を外す・deploy を外す・cat_find に「gql check」'
+  Write-Host '          →「gql check」の行に、権限ごとの ok・EBAY_USER_REFRESH_TOKEN=ok・同じ値=はい・カタログ1件 が出る'
 }
 Write-Host '画面の結果（値は入っていません）を、そのまま Claude に貼ってください。'

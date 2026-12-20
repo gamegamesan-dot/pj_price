@@ -123,7 +123,7 @@ powershell -ExecutionPolicy Bypass -File tools\ebay-reconsent.ps1 -NoAnalytics
 
 `tools/ebay-reconsent.ps1` がすること：
 
-1. 無在庫の出品の時間（12/18 から1日7回：JST 1:17・3:17・11:17・14:17・18:17・20:17・23:17 から35分）なら、何もせずに止まる。`wrangler` にログインしているかを見る（npx は `--yes` で呼ぶ＝「Ok to proceed?」で見えないまま止まらない）
+1. 無在庫の出品の時間（12/18 から1日7回：JST 1:17・3:17・11:17・14:17・18:17・20:17・23:17 から35分）なら、何もせずに止まる。`wrangler` にログインしているかを `whoami --json` の `loggedIn` で見る（wrangler 4.x の whoami は、ログインしていなくても終了コード 0 なので）。`CLOUDFLARE_API_TOKEN` でもよい。npx は `--yes` で呼ぶ（「Ok to proceed?」で見えないまま止まらない）
 2. App ID・Cert ID・pj-sync の管理者キー（PJ_ACCESS_KEY）を聞く（Cert ID と管理者キーは画面に出ない・履歴に残らない）
 3. pj-sync に、いまの鍵が使えるかを聞く（**同意の前**）
 4. 同意の URL を組み立ててブラウザで開く → 承諾 → 戻った先の URL を**丸ごと**貼る（画面に出ない。code の取り出しは中でする）
@@ -134,6 +134,12 @@ powershell -ExecutionPolicy Bypass -File tools\ebay-reconsent.ps1 -NoAnalytics
 9. 20秒待って、pj-sync に**登録の後**を聞く：`EBAY_USER_REFRESH_TOKEN=ok`・`EBAY_GQL_REFRESH_TOKEN=あり`・`2つが同じ値=True`・権限ごとの ok・カタログを1件読めたか
 
 画面に出るのは ok／エラーの名前・文字数だけ（値は出ない）。そのまま Claude に貼ってよい。
+
+管理者キーを空にしたときの確かめ（**確かめだけ**・デプロイもマイグレーションもしない）：Actions の deploy-pj-sync を2回流す。
+
+1. dry_run を外す・run_migrations を外す・deploy を外す・cat_find に `gql check`（pj-sync に印を置くだけ）
+2. 15分後に、dry_run はそのまま（オン）・run_migrations を外す・deploy を外す・cat_find に `gql check` →
+   「gql check」の行に、権限ごとの ok・`EBAY_USER_REFRESH_TOKEN=ok`・`同じ値=はい`・`カタログ1件=…` が出る
 
 #### 古いトークンの扱い（12/20 決め直し）
 
