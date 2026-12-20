@@ -23102,9 +23102,9 @@ async function jobCatFindKick(env) {
        カタログが使えるようになったかを /catalog/check と同じ中身で見る。読むだけ）。
        Actions のログに出るので、状態の番号と eBay のエラーの名前だけ（本文・商品名は出さない）。 */
     /* 「catalog preview [件数]」…ユーザーのトークンでのカタログの照合の下見（出品はしない・読むだけ）。 */
-    const cpv = /^catalog\s+preview(?:\s+(\d{1,2}))?$/i.exec(q);
+    const cpv = /^catalog\s+preview(\s+game)?(?:\s+(\d{1,2}))?$/i.exec(q);
     if (cpv) {
-      const r = await catPreview(env, cpv[1] ? Number(cpv[1]) : 10);
+      const r = await catPreview(env, cpv[2] ? Number(cpv[2]) : 10, !!cpv[1]);
       out.rows.push({ q: "catalog preview", ok: !!r.ok, err: r.ok ? "" : String(r.error || "").slice(0, 120),
         info: r.ok ? ((r.rows || []).length + "件・違う項目のある品 " + (r.rows || []).filter((x) => (x.diff || []).length).length + "件") : "" });
       continue;
@@ -33581,12 +33581,15 @@ function catLimitsOf(d) {
           limit: Number(x.limit) || 0, remaining: Number(x.remaining) || 0, window: Number(x.timeWindow) || 0, reset: String(x.reset || "").slice(0, 30) });
   return out.slice(0, 20);
 }
-async function catPreview(env, n) {
+async function catPreview(env, n, gameOnly) {
   const run = newRun("catalog-preview");
   const res = { ok: true, at: nowIso(), rows: [], limits: {} };
   try {
     const want = Math.max(1, Math.min(10, Number(n) || 10));
-    const rs = await env.DB.prepare(`SELECT sku, item_id, title, item_xml, at FROM direct_list WHERE sku LIKE 'W-%' ORDER BY at DESC LIMIT 200`).all();
+    /* gameOnly：ゲーム（カテゴリ 139973）の出品だけ（Item specifics の Publisher・Genre・Release Year を使うのはゲーム）。 */
+    const rs = await env.DB.prepare(`SELECT sku, item_id, title, item_xml, at FROM direct_list WHERE sku LIKE 'W-%'`
+      + (gameOnly ? ` AND item_xml LIKE '%<CategoryID>139973</CategoryID>%'` : ``) + ` ORDER BY at DESC LIMIT 400`).all();
+    res.game = !!gameOnly;
     const seen = {};
     for (const r of rs.results || []) {
       const m = /^W-(\d{13})$/.exec(String(r.sku || ""));

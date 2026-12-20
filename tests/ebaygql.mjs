@@ -411,6 +411,9 @@ console.log('--- catalog preview（12/20：ユーザーのトークンでのカ�
   await envP.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','catalog preview 3','2026-12-20T00:00:00Z') ON CONFLICT(k) DO UPDATE SET v=excluded.v`).run();
   await W.jobCatFindKick(envP);
   const lp=JSON.parse((await envP.DB.prepare(`SELECT v FROM sync_state WHERE k='cat.find.last'`).first()).v);
+  reset();
+  const pg=await W.catPreview(envP,10,true);
+  ok(pg.ok&&pg.game===true&&pg.rows.length===0,'game だけ：カテゴリ 139973 の出品だけ（この試しの XML にはカテゴリが無いので0件）');
   ok(lp.rows[0].q==='catalog preview'&&lp.rows[0].ok&&/3件/.test(lp.rows[0].info)&&!/SECRET|Takara|TOMY/.test(JSON.stringify(lp.rows[0])),'Actions の cat_find から（行には件数だけ）');
 }
 
