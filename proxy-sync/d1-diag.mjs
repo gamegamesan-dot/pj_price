@@ -1869,6 +1869,12 @@ async function main() {
             console.log("  実行の記録（3時間・" + (jr.rows || []).length + "回）：eBay のトークンのエラー " + tokAll + "回・EBAY_GQL_REFRESH_TOKEN で取り直した回 " + altAll + "回");
             for (const k of ks) console.log("    " + k + "：" + by[k].n + "回・エラー " + by[k].err + (by[k].tok ? "・トークンのエラー " + by[k].tok : "") + "・最後 " + by[k].last + "Z");
           }
+          /* 12/20 GetSellerList が Item specifics を返さなくなった疑い：原産国の控え（ship_cat）を、読んだ日ごとに件数だけ。 */
+          const oc = q("SELECT substr(at,1,10) AS d, COUNT(*) AS n, SUM(CASE WHEN COALESCE(origin,'')<>'' THEN 1 ELSE 0 END) AS has, SUM(CASE WHEN COALESCE(platform,'')<>'' THEN 1 ELSE 0 END) AS plat FROM ship_cat GROUP BY substr(at,1,10) ORDER BY d DESC LIMIT 10");
+          if (!oc.ok) console.log("  原産国の控えを読めませんでした：" + maskNums(oc.err));
+          else for (const r of (oc.rows || [])) console.log("  原産国の控え " + String(r.d || "").replace(/[^0-9-]/g, "") + "：" + Number(r.n || 0) + "件・原産国あり " + Number(r.has || 0) + "・Platform あり " + Number(r.plat || 0));
+          const sa = q("SELECT k, updated_at FROM sync_state WHERE k IN ('duty.scan.at','store.last','duty.look.last')");
+          if (sa.ok) for (const r of (sa.rows || [])) console.log("  " + String(r.k).replace(/[^a-z.]/g, "") + " の更新 " + String(r.updated_at || "").slice(0, 19));
         }
         let box = "";
         try { box = competeSeal(Object.assign({ at: new Date().toISOString() }, got), gqa[3]); }
