@@ -277,6 +277,8 @@ const ALLOWED = [
   { m: "GET",  re: /^https:\/\/api\.ebay\.com\/sell\/fulfillment\/v1\/order\/\d{2}-\d{5}-\d{5}\/shipping_fulfillment$/ },
   // eBayカタログの照会（JANから候補を探す）。どちらも読み取り。
   { m: "GET",  re: /^https:\/\/api\.ebay\.com\/commerce\/catalog\/v1_beta\/product_summary\/search\?/ },
+  /* 8.243 の続き：呼び出しの上限（アプリ・ユーザー）を読むだけ（Developer Analytics API）。 */
+  { m: "GET",  re: /^https:\/\/api\.ebay\.com\/developer\/analytics\/v1_beta\/(?:user_)?rate_limit\/\?api_context=[a-z]+&api_name=[a-z]+$/ },
   /* 8.65（カジの依頼）eBay のカテゴリを⚙から足す。**読み取りだけ**。
      ・get_category_suggestions … 英語の商品名から候補を出す
      ・get_item_aspects_for_category … そのカテゴリの Item specifics（必須も）
@@ -689,8 +691,10 @@ async function ebayCatalogSearch(env, run, gtin, opt) {
   const o = opt || {};
   const g = String(gtin || "").replace(/\D/g, "");
   if (g.length < 8) return { ok: false, err: "bad_gtin", list: [], from: "" };
-  const a = await ebayAppToken(env, run, EBAY_CAT_SCOPE);
-  if (!a.ok && o.gs) gspecScope(o.gs, "catalog_token", a.status || 0);
+  if (o.gs) o.gs.gtin = g;
+  /* 8.243 の続き（下見だけ）：o.userTok なら、アプリのトークンではなく再同意で取ったユーザーのトークン（commerce.catalog.readonly）。 */
+  const a = o.userTok ? await gqlTokenFor(env, run, [EBAYGQL_CAT], "ebay:catu") : await ebayAppToken(env, run, EBAY_CAT_SCOPE);
+  if (!a.ok && o.gs) gspecScope(o.gs, "catalog_token", a.status || a.http || 0);
   if (a.ok) {
     const q = new URLSearchParams({ gtin: g, limit: "10" });
     const r = await net(run, EBAY_API + "/commerce/catalog/v1_beta/product_summary/search?"
@@ -845,6 +849,10 @@ async function gspecCatalog(env, run, token, list, gs) {
   run.pages++;
   let d = {}; try { d = JSON.parse(t); } catch (e) { d = {}; }
   gs.epid = pick.epid;
+  /* 取り違えの見張り（8.243 の続き）：検索の件数・選んだ品の JAN が引いた JAN とぴったり同じか・カタログの品名と機種。 */
+  const plat = ((d.aspects || []).find((x) => /^platform$/i.test(String((x && x.localizedName) || ""))) || {}).localizedValues || [];
+  gs.cat = { n: (list || []).length, epid: pick.epid, exact: !!(gs.gtin && (pick.gtins || []).indexOf(gs.gtin) >= 0),
+    jp: !!pick.jp, title: String(d.title || pick.title || "").slice(0, 160), platform: String(plat[0] || "").slice(0, 60) };
   gspecPut(gs, gspecFromCatalog(d), "catalog");
 }
 /* 2) Browse で見つけた出品を getItem で開く（GSPEC_BROWSE_MAX 件まで）。 */
@@ -16484,8 +16492,11 @@ async function gqlPost(env, run, token, body, write) {
 async function gqlTypes(env, run, token) {
   try {
     const r = await gqlPost(env, run, token, JSON.stringify({ query: EBAYGQL.TYPES_DOC }), false);
-    return (r.j && r.j.data) || null;
-  } catch (e) { return null; }
+    const d = (r.j && r.j.data) || null;
+    /* 答えないときの理由（GraphQL のエラーの文の頭だけ）を控える。 */
+    if (!d || !d.out) run.types_err = String((((r.j && r.j.errors) || [])[0] || {}).message || ("HTTP " + r.status)).slice(0, 160);
+    return d && d.out ? d : null;
+  } catch (e) { run.types_err = String((e && e.message) || e).slice(0, 160); return null; }
 }
 /* GetItem（読むだけ）。Item specifics・ビジネスポリシーの番号つき。 */
 async function gqlGetItem(env, run, token, itemId) {
@@ -16599,16 +16610,23 @@ async function gqlPlan(env, item) {
   } finally { try { await saveRun(env, run); } catch (e) {} }
 }
 /* POST /ebay/gql/validate {hash} … 控えた input を VALIDATE で1回だけ送る。 */
-async function gqlValidate(env, hashHead) {
+async function gqlValidate(env, hashHead, retry) {
   const run = newRun("ebay_gql_validate");
   try {
     const hp = String(hashHead || "").toLowerCase().replace(/[^0-9a-f]/g, "");
     if (hp.length < 8) return { ok: false, error: "bad_input", detail: "plan が返した hash の頭8文字以上を入れてください" };
     const done = String(await stateGet(env, GQL_DONE) || "");
+    let first = null;
     if (done) {
       let r = null;
       try { r = JSON.parse(done); } catch (e) { r = null; }
-      return { ok: false, error: "already", detail: "VALIDATE はもう1回送ってあります（1回だけの約束）", result: r };
+      /* 「gql validate <hash> retry」（12/20）：前の回の違反の番号を**読めなかった**ときだけ（こちらの読み取りの穴）、同じ plan でもう1回だけ。
+         カジの OK を取ってから流す。2回目の後は、もう送らない。 */
+      const unread = !!(r && r.executed && !r.retry && String(r.hash || "").indexOf(hp) === 0
+        && (r.violations || []).length && (r.violations || []).every((v) => !v.code));
+      if (!(retry && unread))
+        return { ok: false, error: "already", detail: retry ? "やり直しは、前の回の違反の番号が読めなかったときに1回だけです" : "VALIDATE はもう1回送ってあります（1回だけの約束）", result: r };
+      first = { at: r.at, type: r.type, error_code: r.error_code, violations: (r.violations || []).length, types_ok: !!r.types_ok };
     }
     let plan = null;
     try { plan = JSON.parse(String(await stateGet(env, GQL_PLAN) || "")); } catch (e) { plan = null; }
@@ -16626,7 +16644,8 @@ async function gqlValidate(env, hashHead) {
     const doc = EBAYGQL.validateDoc(types);
     const r = await gqlPost(env, run, tk.token, JSON.stringify({ query: doc, variables: plan.vars }), true);
     const p = EBAYGQL.parseCreate(r.j, r.status);
-    const out = Object.assign({ at: nowIso(), item_id: plan.item_id, hash: plan.hash, types_ok: !!types, src: tk.src, raw: r.raw }, p);
+    const out = Object.assign({ at: nowIso(), item_id: plan.item_id, hash: plan.hash, types_ok: !!types, types_err: run.types_err || "", src: tk.src, raw: r.raw }, p);
+    if (first) { out.retry = true; out.first = first; }
     try { await stateSet(env, GQL_LAST, JSON.stringify(out)).run(); } catch (e) {}
     if (p.executed) await stateSet(env, GQL_DONE, JSON.stringify(out)).run();
     run.notes.push("gql validate item=" + String(plan.item_id).slice(-4) + " http=" + p.http + " type=" + (p.type || "-") + " viol=" + p.violations.length
@@ -23066,11 +23085,11 @@ async function jobCatFindKick(env) {
     /* 8.243「gql check」（権限）／「gql plan 7683」（VALIDATE の下見を作る・送らない）／
        「gql validate <hash の頭8文字>」（VALIDATE を1回だけ送る・出品しない）／「gql read 7683」（sellerListings で読む）。
        結果は ebay.gql.*（中身は d1-diag の「gql look <公開鍵>」で暗号化して見る）。 */
-    const gq = /^gql\s+(check|plan|validate|read)(?:\s+([0-9a-fA-F]{4,64}))?$/i.exec(q);
+    const gq = /^gql\s+(check|plan|validate|read)(?:\s+([0-9a-fA-F]{4,64}))?(?:\s+(retry))?$/i.exec(q);
     if (gq) {
       const op = gq[1].toLowerCase(), arg = String(gq[2] || "");
       const r = op === "check" ? await gqlCheck(env) : op === "plan" ? await gqlPlan(env, arg)
-        : op === "validate" ? await gqlValidate(env, arg) : await gqlRead(env, arg);
+        : op === "validate" ? await gqlValidate(env, arg, !!gq[3]) : await gqlRead(env, arg);
       /* 12/20 カジの依頼：gql check は公開鍵なしでも結果が分かるように、権限ごとの ok／エラーの名前だけを行に入れる（値・商品名は入らない）。 */
       const info = op === "check" && r && r.groups ? (Object.keys(r.groups).map((k) => k + "=" + String(r.groups[k]).replace(/[^a-z_0-9]/g, "")).join(" ")
         + " 鍵=" + String(r.src || "").replace(/[^A-Z_]/g, "") + " EBAY_USER_REFRESH_TOKEN=" + String(r.user || "").replace(/[^a-z_0-9]/g, "")
@@ -23082,6 +23101,14 @@ async function jobCatFindKick(env) {
     /* 8.243 の続き「catalog check」（12/20 カジの依頼：同意で選べる一覧に commerce.catalog.readonly があった。
        カタログが使えるようになったかを /catalog/check と同じ中身で見る。読むだけ）。
        Actions のログに出るので、状態の番号と eBay のエラーの名前だけ（本文・商品名は出さない）。 */
+    /* 「catalog preview [件数]」…ユーザーのトークンでのカタログの照合の下見（出品はしない・読むだけ）。 */
+    const cpv = /^catalog\s+preview(?:\s+(\d{1,2}))?$/i.exec(q);
+    if (cpv) {
+      const r = await catPreview(env, cpv[1] ? Number(cpv[1]) : 10);
+      out.rows.push({ q: "catalog preview", ok: !!r.ok, err: r.ok ? "" : String(r.error || "").slice(0, 120),
+        info: r.ok ? ((r.rows || []).length + "件・違う項目のある品 " + (r.rows || []).filter((x) => (x.diff || []).length).length + "件") : "" });
+      continue;
+    }
     if (/^catalog\s+check$/i.test(q)) {
       let c = null, ce = "";
       try { c = await catalogCheck(env); } catch (e) { ce = String((e && e.message) || e).slice(0, 80); }
@@ -33538,6 +33565,67 @@ async function getCatalog(env, body) {
 }
 /* カタログのスコープが今のトークンで足りるかを確かめる。
    足りないときは eBay が返した理由をそのまま出す（再認可の判断に使う）。 */
+/* 8.243 の続き（12/20 カジの依頼）：カタログの照合をユーザーのトークンに替える前の下見（出品はしない・読むだけ）。
+   最近の出品（direct_list の W-JAN）から JAN を n 件取り、ゲームの Item specifics を
+     いま（アプリのトークン＝カタログは invalid_scope → Browse → Amazon）と、カタログあり（ユーザーのトークン → 足りない分を Browse → Amazon）
+   で取り比べる。あわせて呼び出しの上限（アプリ・ユーザー）を Developer Analytics API で読む。
+   結果は sync_state の catalog.preview（英題・値は d1-diag の gql look で暗号化して見る）。 */
+const EBAYGQL_CAT = "commerce.catalog.readonly";
+const CAT_PREVIEW = "catalog.preview";
+function catLimitsOf(d) {
+  const out = [];
+  for (const r of (d && d.rateLimits) || [])
+    for (const rs of r.resources || [])
+      for (const x of rs.rates || [])
+        out.push({ api: String(r.apiName || "").slice(0, 30), ctx: String(r.apiContext || "").slice(0, 20), res: String(rs.name || "").slice(0, 60),
+          limit: Number(x.limit) || 0, remaining: Number(x.remaining) || 0, window: Number(x.timeWindow) || 0, reset: String(x.reset || "").slice(0, 30) });
+  return out.slice(0, 20);
+}
+async function catPreview(env, n) {
+  const run = newRun("catalog-preview");
+  const res = { ok: true, at: nowIso(), rows: [], limits: {} };
+  try {
+    const want = Math.max(1, Math.min(10, Number(n) || 10));
+    const rs = await env.DB.prepare(`SELECT sku, item_id, title, item_xml, at FROM direct_list WHERE sku LIKE 'W-%' ORDER BY at DESC LIMIT 200`).all();
+    const seen = {};
+    for (const r of rs.results || []) {
+      const m = /^W-(\d{13})$/.exec(String(r.sku || ""));
+      if (!m || seen[m[1]]) continue;
+      seen[m[1]] = 1;
+      let listed = {};
+      try { const it = EBAYGQL.parseItem(String(r.item_xml || "")); for (const a of it.specs || []) { const k = gspecKeyOf(a.name); const v0 = Array.isArray(a.values) ? a.values[0] : a.value; if (k && v0) listed[k] = String(v0).slice(0, 65); } } catch (e) { listed = {}; }
+      res.rows.push({ jan: m[1], item_id: String(r.item_id || ""), title: String(r.title || "").slice(0, 120), at: String(r.at || ""), listed });
+      if (res.rows.length >= want) break;
+    }
+    for (const row of res.rows) {
+      const now = await gspecByGtin(env, run, row.jan, { amzLook: true });
+      const cg = gspecNew();
+      await ebayCatalogSearch(env, run, row.jan, { gs: cg, userTok: true });
+      const cat = await gspecByGtin(env, run, row.jan, { gs: cg, searched: true, amzLook: true });
+      const pickGs = (x) => ({ vals: x.vals, src: x.src, steps: (x.steps || []).map((s2) => s2.step + ":" + (s2.skip || s2.status)).slice(0, 12), err: x.err || "", cat: x.cat || null, need_scope: x.need_scope ? 1 : 0 });
+      row.now = pickGs(now); row.catalog = pickGs(cat);
+      row.diff = GSPEC_KEYS.filter((k) => String(now.vals[k] || "") !== String(cat.vals[k] || ""));
+    }
+    const at = await ebayAppToken(env, run, EBAY_BASE_SCOPE);
+    if (at.ok) {
+      const r1 = await net(run, EBAY_API + "/developer/analytics/v1_beta/rate_limit/?api_context=commerce&api_name=catalog", { headers: ebayJsonHead(at.token) });
+      const t1 = await r1.text(); let d1 = {}; try { d1 = JSON.parse(t1); } catch (e) { d1 = {}; }
+      res.limits.app = { http: r1.status, rates: catLimitsOf(d1) };
+    }
+    const ut = await gqlTokenFor(env, run, [EBAYGQL_CAT], "ebay:catu");
+    if (ut.ok) {
+      const r2 = await net(run, EBAY_API + "/developer/analytics/v1_beta/user_rate_limit/?api_context=commerce&api_name=catalog", { headers: ebayJsonHead(ut.token) });
+      const t2 = await r2.text(); let d2 = {}; try { d2 = JSON.parse(t2); } catch (e) { d2 = {}; }
+      res.limits.user = { http: r2.status, rates: catLimitsOf(d2) };
+    } else res.limits.user = { error: ut.error };
+    run.notes.push("カタログの下見 " + res.rows.length + "件・違う項目のある品 " + res.rows.filter((x) => (x.diff || []).length).length + "件");
+  } catch (e) {
+    res.ok = false; res.error = String((e && e.message) || e).slice(0, 160); run.errors++;
+  }
+  try { await stateSet(env, CAT_PREVIEW, JSON.stringify(res)).run(); } catch (e) {}
+  try { await saveRun(env, run); } catch (e) {}
+  return res;
+}
 async function catalogCheck(env) {
   const run = newRun("catalog-check");
   const a = await ebayAppToken(env, run, EBAY_CAT_SCOPE);
@@ -34848,7 +34936,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { catPreview, CAT_PREVIEW, ebayCatalogSearch, ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

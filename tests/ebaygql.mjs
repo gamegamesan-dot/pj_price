@@ -172,7 +172,18 @@ globalThis.fetch=async(u,i)=>{
         listingPaymentTerms:{ businessPolicy:{ businessPolicyId:'5003' } }, listingReturnTerms:{ businessPolicy:{ businessPolicyId:'5002' } } } }] } } }),{ status:200 });
     throw new Error('想定外の GraphQL');
   }
-  if(/commerce\/catalog\/v1_beta\/product_summary\/search/.test(url))return new Response(JSON.stringify({ productSummaries:[{ title:'SECRET-TITLE' }] }),{ status:200 });
+  if(/commerce\/catalog\/v1_beta\/product_summary\/search/.test(url)){
+    const jan=new URL(url).searchParams.get('gtin');
+    if(jan==='4900000000017')return new Response(JSON.stringify({ productSummaries:[{ epid:'E9', title:'Other Game', gtins:['4900000099999'] }] }),{ status:200 });
+    if(jan==='4900000000024')return new Response(JSON.stringify({ errors:[{ errorId:1 }] }),{ status:500 });
+    return new Response(JSON.stringify({ productSummaries:[{ epid:'E1', title:'SECRET-TITLE', gtins:[jan] }] }),{ status:200 });
+  }
+  if(/commerce\/catalog\/v1_beta\/product\/E/.test(url))return new Response(JSON.stringify({ title:'Cat Game Title', aspects:[{ localizedName:'Publisher', localizedValues:['Takara Tomy'] },{ localizedName:'Genre', localizedValues:['Board Game'] },{ localizedName:'Release Year', localizedValues:['2021'] },{ localizedName:'Platform', localizedValues:['Nintendo Switch'] }] }),{ status:200 });
+  if(/buy\/browse\/v1\/item_summary\/search/.test(url))return new Response(JSON.stringify({ itemSummaries:[{ itemId:'v1|111|0', epid:'E1' }] }),{ status:200 });
+  if(/buy\/browse\/v1\/item\/v1/.test(url))return new Response(JSON.stringify({ localizedAspects:[{ name:'Publisher', value:'TOMY' },{ name:'Genre', value:'Party' }] }),{ status:200 });
+  if(/api\.amazon\.com\/auth\/o2\/token/.test(url))return new Response(JSON.stringify({ access_token:'lwa', expires_in:3600 }),{ status:200 });
+  if(/sellingpartnerapi-fe\.amazon\.com\/catalog\/2022-04-01\/items/.test(url))return new Response(JSON.stringify({ items:[{ attributes:{ publisher:[{ value:'Takara Tomy' }], release_date:[{ value:'2021-11-11' }] }, summaries:[{}] }] }),{ status:200 });
+  if(/developer\/analytics\/v1_beta\/(user_)?rate_limit/.test(url))return new Response(JSON.stringify({ rateLimits:[{ apiContext:'commerce', apiName:'Catalog', resources:[{ name:'commerce.catalog.product.search', rates:[{ limit:/user_/.test(url)?5000:10000, remaining:4990, timeWindow:86400, reset:'2026-12-21T07:00:00Z' }] }] }] }),{ status:200 });
   if(/discord/.test(url)){ discord.push(String(o.body||'')); return new Response(null,{ status:204 }); }
   throw new Error('想定外の通信: '+url);
 };
@@ -287,6 +298,33 @@ reset();
 r=await call(env,'GET','/ebay/gql/last');
 ok(r.body.ok&&r.body.validated&&r.body.validated.type==='CreateListingValidationError'&&r.body.read&&r.body.check,'前の回の結果');
 
+console.log('--- 12/20：型の問い合わせに答えないとき・読めなかった回のやり直し（1回だけ）---');
+{
+  const d0=G.validateDoc(null);
+  ok(/\.\.\. on StandardListingValidationRuleViolation \{ violationCode violationDescription inputPath additionalInformation \{ name value \} \}/.test(d0)&&/\.\.\. on StandardListingWarning \{ warningCode/.test(d0),'★型の問い合わせが通らなくても、資料の形で違反・警告の番号を読む');
+  ok(G.guard(JSON.stringify({ query:d0, variables:{ input:{ options:{ operationMode:'VALIDATE' } } } }),true)==='validate','その書類も guard を通る（VALIDATE だけ）');
+  const doneRow=await env.DB.prepare(`SELECT v FROM sync_state WHERE k=?1`).bind(W.GQL_DONE).first();
+  const d1=JSON.parse(doneRow.v);
+  reset();
+  let rr=await W.gqlValidate(env,hash2.slice(0,8),true);
+  ok(rr.ok===false&&rr.error==='already'&&!gql.length,'番号を読めた回のあとは、retry でも送らない');
+  d1.violations=[{ type:'StandardListingValidationRuleViolation', code:'', msg:'', path:[], info:[] }]; d1.types_ok=false;
+  await env.DB.prepare(`UPDATE sync_state SET v=?2 WHERE k=?1`).bind(W.GQL_DONE,JSON.stringify(d1)).run();
+  reset();
+  rr=await W.gqlValidate(env,hash2.slice(0,8),false);
+  ok(rr.error==='already'&&!gql.length,'retry と書かなければ送らない');
+  reset();
+  rr=await W.gqlValidate(env,'deadbeef',true);
+  ok(rr.error==='already'&&!gql.length,'hash が違えば送らない');
+  reset();
+  rr=await W.gqlValidate(env,hash2.slice(0,8),true);
+  const sent=gql.filter((g)=>/^mutation PjValidate/.test(g.body.query));
+  ok(sent.length===1&&sent[0].body.variables.input.options.operationMode==='VALIDATE'&&rr.retry===true&&rr.first&&rr.violations[0].code==='LSTNG_ASPECT_REQUIRED','★読めなかった回のあとは、同じ plan で VALIDATE をもう1回だけ（番号が読める）');
+  reset();
+  rr=await W.gqlValidate(env,hash2.slice(0,8),true);
+  ok(rr.error==='already'&&!gql.length,'★やり直しは1回だけ');
+}
+
 console.log('--- Actions の cat_find から ---');
 reset();
 await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','gql check|gql read 7683','2026-12-19T00:00:00Z')`).run();
@@ -340,6 +378,40 @@ console.log('--- tools/ebay-reconsent.ps1（PC で1回で済ませる手順）--
   ok(!/npx (?!--yes )/.test(ps.replace(/^\s*#.*$/mg,'').replace(/'[^'\n]*'/g,"''"))&&(ps.match(/npx --yes wrangler/g)||[]).length===2,'★npx は --yes（whoami と secret put の両方）');
   const groups=/\$Groups = \[ordered\]@\{([\s\S]*?)\n\}/.exec(ps)[1];
   ok(G.SCOPE_GROUPS.filter((g)=>!g.opt).every((g)=>new RegExp('\\b'+g.k+'\\s+= @\\('+g.s.map((x)=>"'"+x.replace(/\./g,'\\.')+"'").join(', ')+'\\)').test(groups)),'確かめる組が gql check と同じ');
+}
+
+console.log('--- catalog preview（12/20：ユーザーのトークンでのカタログの下見・出品しない）---');
+{
+  const envP=makeEnv(Object.assign({},base,{ EBAY_USER_REFRESH_TOKEN:'rt-NEW', EBAY_GQL_REFRESH_TOKEN:'rt-NEW', LWA_CLIENT_ID:'l', LWA_CLIENT_SECRET:'s', SPAPI_REFRESH_TOKEN_FE:'r' }));
+  await W.ensureSchema?.(envP).catch?.(()=>{});
+  const xml=(j)=>'<Item><SKU>W-'+j+'</SKU><Title>T '+j+'</Title><ItemSpecifics><NameValueList><Name>Publisher</Name><Value>Listed Pub</Value></NameValueList></ItemSpecifics></Item>';
+  let ok1=true;
+  for(const [i,j] of [['1','4904810930822'],['2','4900000000017'],['3','4900000000024']]){
+    try{ await envP.DB.prepare(`INSERT INTO direct_list (id,state,sku,item_id,title,price,qty,item_xml,made_at,at) VALUES (?1,'added',?2,?3,?4,10,1,?5,?6,?6)`).bind('p'+i,'W-'+j,'16893513'+i+'000','T '+j,xml(j),'2026-12-20T0'+i+':00:00Z').run(); }catch(e){ ok1=false; console.log('  insert',e.message); }
+  }
+  reset(); catMode='ng';
+  const pr=await W.catPreview(envP,10);
+  ok(ok1&&pr.ok&&pr.rows.length===3,'最近の W- の出品から JAN を取る（新しい順）');
+  const by={}; for(const x of pr.rows) by[x.jan]=x;
+  const a1=by['4904810930822'];
+  ok(a1&&a1.listed.Publisher==='Listed Pub','出品したときの値も並べる');
+  ok(a1.now.vals.Publisher==='TOMY'&&a1.now.src.Publisher==='browse'&&a1.now.need_scope===1,'★いまのやり方：カタログは invalid_scope → Browse の値');
+  ok(a1.catalog.vals.Publisher==='Takara Tomy'&&a1.catalog.src.Publisher==='catalog'&&a1.catalog.vals['Release Year']==='2021'&&a1.catalog.cat.exact===true&&a1.catalog.cat.platform==='Nintendo Switch','★カタログあり：ユーザーのトークンでカタログの値・JAN がぴったり同じか・機種');
+  ok(a1.diff.indexOf('Publisher')>=0&&a1.diff.indexOf('Genre')>=0,'違う項目を並べる');
+  const a2=by['4900000000017'];
+  ok(a2.catalog.cat&&a2.catalog.cat.exact===false,'★取り違えの見張り：選んだ品の JAN が引いた JAN と違えば exact=false');
+  const a3=by['4900000000024'];
+  ok(a3.catalog.vals.Publisher==='TOMY'&&a3.catalog.src.Publisher==='browse'&&!a3.catalog.cat,'★カタログがエラーなら、いまのやり方（Browse → Amazon）に戻る');
+  const catCalls=calls.filter((c)=>/commerce\/catalog\/v1_beta\/product_summary/.test(c.url));
+  ok(catCalls.some((c)=>/tok-NEW/.test(c.headers.authorization||'')),'カタログありはユーザーのトークンで呼ぶ');
+  ok(pr.limits.user&&pr.limits.user.rates[0].limit===5000&&pr.limits.app.rates[0].limit===10000,'呼び出しの上限（アプリ・ユーザー）を読む');
+  ok(!calls.some((c)=>/ws\/api\.dll|graphqlapi/.test(c.url)||(c.method!=='GET'&&!/oauth2\/token|auth\/o2\/token/.test(c.url))),'★出品・書き込みの呼び出しはしない（読むだけ）');
+  const st=JSON.parse((await envP.DB.prepare(`SELECT v FROM sync_state WHERE k=?1`).bind(W.CAT_PREVIEW).first()).v);
+  ok(st.rows.length===3,'結果は catalog.preview に控える');
+  await envP.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','catalog preview 3','2026-12-20T00:00:00Z') ON CONFLICT(k) DO UPDATE SET v=excluded.v`).run();
+  await W.jobCatFindKick(envP);
+  const lp=JSON.parse((await envP.DB.prepare(`SELECT v FROM sync_state WHERE k='cat.find.last'`).first()).v);
+  ok(lp.rows[0].q==='catalog preview'&&lp.rows[0].ok&&/3件/.test(lp.rows[0].info)&&!/SECRET|Takara|TOMY/.test(JSON.stringify(lp.rows[0])),'Actions の cat_find から（行には件数だけ）');
 }
 
 console.log('--- catalog check（12/20：カタログが使えるようになったか）---');

@@ -1811,7 +1811,7 @@ async function main() {
       const sq = op === "item" && /^\d{4}$/.test(tail)
         ? { direct: "SELECT id, state, sku, item_id, title, price, qty, item_xml, eps_json, made_at, added_at, at FROM direct_list WHERE item_id LIKE '%" + tail + "' ORDER BY at DESC LIMIT 3",
             items: "SELECT asin, cond, ebay_item_id, ebay_sku, ebay_qty, ebay_price, ebay_ship_profile, title FROM items WHERE ebay_item_id LIKE '%" + tail + "' LIMIT 3" }
-        : op === "look" ? { state: "SELECT k, v, updated_at FROM sync_state WHERE k LIKE 'ebay.gql.%'" } : null;
+        : op === "look" ? { state: "SELECT k, v, updated_at FROM sync_state WHERE k LIKE 'ebay.gql.%' OR k = 'catalog.preview'" } : null;
       if (!sq) console.log("  形が違います（gql item 下4桁 <公開鍵>／gql look <公開鍵>）");
       else {
         const got = {}, bad = [];
@@ -1829,6 +1829,20 @@ async function main() {
             console.log("  " + r.k + "：HTTP " + Number(v.http || 0) + "・" + String(v.type || "-").replace(/[^A-Za-z]/g, "") + "・違反 "
               + (v.violations || []).map((x) => String(x.code || "").replace(/[^A-Z0-9_]/g, "") + "(" + (x.path || []).join(",").replace(/[^A-Za-z0-9_.,\[\]]/g, "") + ")").join(" ")
               + "・警告 " + (v.warnings || []).map((x) => String(x.code || "").replace(/[^A-Z0-9_]/g, "")).join(" "));
+          /* 8.243 の続き：カタログの下見（JAN は下4桁・項目の名前と数だけ。値・英題は暗号化の中）。 */
+          if (r.k === "catalog.preview") {
+            console.log("  カタログの下見（" + String(v.at || "").slice(0, 19) + "Z）：" + (v.rows || []).length + "件" + (v.ok ? "" : "・失敗 " + String(v.error || "").replace(/[^A-Za-z0-9_ ]/g, "").slice(0, 60)));
+            for (const x of (v.rows || [])) {
+              const nN = Object.keys((x.now || {}).vals || {}).length, nC = Object.keys((x.catalog || {}).vals || {}).length, c = (x.catalog || {}).cat;
+              console.log("    JAN …" + String(x.jan || "").slice(-4) + "：いま " + nN + "項目・カタログあり " + nC + "項目・違う項目 " + ((x.diff || []).join(",").replace(/[^A-Za-z ,-]/g, "") || "なし")
+                + (c ? "・カタログ " + Number(c.n || 0) + "件 JAN一致=" + (c.exact ? "はい" : "いいえ") : "・カタログで見つからない"));
+            }
+            for (const w of ["app", "user"]) {
+              const L = (v.limits || {})[w]; if (!L) continue;
+              console.log("    上限（" + (w === "app" ? "アプリ" : "ユーザー") + "）：" + (L.error ? "取れない " + String(L.error).replace(/[^a-z_0-9]/g, "") : "HTTP " + Number(L.http || 0) + "・"
+                + ((L.rates || []).map((x) => String(x.res).replace(/[^A-Za-z0-9_.\/-]/g, "") + " " + Number(x.limit) + "回/" + Number(x.window) + "秒（残り " + Number(x.remaining) + "）").join("・") || "項目なし")));
+            }
+          }
           if (r.k === "ebay.gql.read") console.log("  read：HTTP " + Number(v.http || 0) + "・読めた " + (v.found ? "はい" : "いいえ") + (v.same ? "・GetItem と違う項目 " + Object.keys(v.same).filter((x) => !v.same[x]).join(",") : ""));
         }
         /* 12/20 カジの依頼：入れ替えの後、eBay を呼ぶ回が新しい鍵で止まらずに動いたか（3時間・種類ごとの回数とエラーの数だけ）。 */

@@ -336,10 +336,13 @@
     if (!t || !Array.isArray(t.possibleTypes)) return null;
     return t.possibleTypes.map(function (x) { return str(x && x.name); }).filter(nameOk);
   }
-  /* 警告・違反の選び方。型の問い合わせが通らなければ __typename だけ（どの形でも通る）。 */
-  function pickSel(t, known) {
+  /* 警告・違反の選び方。型の問い合わせが通らなければ、eBay の資料に書いてある形（fallback）で読む。
+     12/20 本番：eBay は型の問い合わせ（__type）に答えず、__typename だけでは違反の番号が読めなかった（1回目の VALIDATE）。 */
+  var VIOL_TYPES = ["StandardListingValidationRuleViolation", "SubsidiaryListingViolation"];
+  var WARN_TYPES = ["ListingValidationWarning", "StandardListingWarning", "SubsidiaryListingWarning"];
+  function pickSel(t, known, fallback) {
     if (t && t.kind === "OBJECT") return "__typename " + (known || "");
-    var ms = membersOf(t);
+    var ms = membersOf(t) || fallback || null;
     if (!ms) return "__typename";
     return "__typename " + ms.filter(function (n) { return FIELDS[n]; }).map(function (n) { return "... on " + n + " { " + FIELDS[n] + " }"; }).join(" ");
   }
@@ -347,8 +350,8 @@
   /* createListing（VALIDATE）の書類。types は TYPES_DOC の応答の data（無ければ null）。 */
   function validateDoc(types) {
     var t = types || {};
-    var warn = pickSel(t.warn, "warningCode warningMessage");
-    var viol = pickSel(t.viol, "violationCode violationDescription inputPath");
+    var warn = pickSel(t.warn, "warningCode warningMessage", WARN_TYPES);
+    var viol = pickSel(t.viol, "violationCode violationDescription inputPath", VIOL_TYPES);
     var outs = membersOf(t.out) || ["CreateListingValidationSuccess", "CreateListingValidationError", "CreateListingSuccess"];
     var parts = [];
     if (outs.indexOf("CreateListingValidationSuccess") >= 0)
