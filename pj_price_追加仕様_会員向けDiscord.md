@@ -13212,3 +13212,13 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
   cat.find.last。ログには状態の番号と eBay のエラーの名前（invalid_scope など）だけを出す（トークン・商品名・URL は出さない）。
 - 12/20 2:00 の結果：**アプリのトークンは invalid_scope（まだ使えない）**・Browse（アプリの基本の権限）は ok。
   ユーザーの同意の一覧には commerce.catalog.readonly があるので、使うならユーザーのトークン（9つめの権限）で取る道になる（カジに相談中）。
+
+### 10. 再同意の結果（12/20）
+
+- カジが tools/ebay-reconsent.ps1 で10個の版を流した。新しいトークンで権限10個ともアクセストークンが取れ、
+  EBAY_GQL_REFRESH_TOKEN と EBAY_USER_REFRESH_TOKEN の両方に入れた（管理者キーは空＝前後の確かめは飛ばした）。
+- 本番の gql check（12/20 14:01）：権限10個とも ok・EBAY_USER_REFRESH_TOKEN=ok・2つの鍵が同じ値・**ユーザーのトークンでカタログを1件引けた**。
+  catalog check（アプリのトークン）は invalid_scope のまま。
+- 14:17 の無在庫の出品の後（3時間・242回）：eBay のトークンのエラー 0回・direct-add 22回・mw-api-verify 22回・orders 12回・inventory 3回、どれもエラー 0。
+- ps1 の直し：出品の時間を1日7回（1・3・11・14・18・20・23時の17分）・npx --yes・ログインは whoami --json の loggedIn・確かめだけの案内（2回流す）。
+  gql check の結果は、公開鍵なしで Actions の出力の「gql check」の行に出る。
