@@ -13308,3 +13308,27 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
   デプロイし、警告を出す。dry_run では「R2 の置き場所を確かめる（読むだけ）」。
 - 確かめ方：cat_find「amz check [YYYY-MM-DD HHmm]」（dry_run）で、37分の回の CSV を R2 から読み、値段の行数と mw_auto_runs の値段の件数、
   取れた行の最安値と mw_amz.low を件数だけ比べる（JAN・値段は出さない）。
+
+## 8.247 Amazon の取得結果を Google Drive に JSON で上書きする（12/22・カジの依頼）
+
+- 出力先：Google Drive のフォルダ「mercari-shops-mw」の **amazon_jan_data.json**（カジが先に1回作る）。pj-sync は Drive API の
+  **files.update（中身の差し替え・PATCH upload/drive/v3/files/{ID}?uploadType=media）だけ**を使う。新しいファイルを作る・消す呼び出しは通り道（ALLOWED）で止める。
+- 書き込みはサービスアカウント（JWT・RS256 → oauth2.googleapis.com/token・scope drive）。Secret は GOOGLE_SA_KEY（鍵の JSON そのまま）・
+  GDRIVE_AMZ_FILE_ID（ファイル ID）。Cloudflare の画面か、GitHub の Secrets ＋ deploy-pj-sync の「鍵を Worker に登録する」で入れる。
+  鍵・トークン・ファイル ID・Drive の応答の本文は、ログ・run.notes・D1・KV・ファイルに入れない（HTTP の番号とこちらで決めた理由だけ）。
+- いつ：getItemOffersBatch・searchCatalogItems を呼んだ回が終わったとき（saveRun・8.246 と同じ所）。Amazon を呼ばなかった回は書かない。
+- 中身（毎回、mw_amz の全 JAN をまるごと・**1行＝1JAN**・muse が読むので軽く）：
+  先頭に fields（各キーの意味・日本語）、updated_at（日本時間 +09:00）、last_run（type・at・asked・ok・failed）、count（＝mw_amz の行数）、items。
+  items の列：jan・asin・title（Amazon の商品名）・kind・platform・rank・mw_price・mw_stock・mw_ship_today・ebay_listed・fetched_at・run_type・low・low_n・total_offers・now_low・amazon_self・fba_n・buybox・new_n・
+  used_low・used_n・used_at・status（ok／no_asin／no_offer／failed／not_fetched＝まだ値段を取っていない）・error。
+  **安い順の出品（offers）・low_body・low_ship・now_self・now_fba は入れない**（軽くするため）。中古は mw_amz の used_* をそのまま。
+- 元：D1 の mw_amz・mw_amz_now（now_low）と、回の結果。D1 に無い「最後に取った回の種類・結果（失敗か出品なしか）・理由・出品の数」は
+  KV（amz:jan:st）に JAN ごとに控え、D1 の price_at と同じ回（かそれより新しい）ときだけ使う。D1 の表の動きと取り直しの間隔は変えない。
+- Drive に書けなくても値段の更新は止めない（run.notes に1行）。鍵がまだ無いときは Drive を呼ばず、notes にも書かない。
+- 最後の書き出し（時刻・件数・成功/失敗・大きさ・理由）は sync_state の gdrive.amz.last。GET /amz/drive で返し（鍵が入っているかは true/false だけ）、
+  ⚙「Amazon」の箱に「Drive への最後の書き出し：時刻・件数・KB・成功/失敗」を1行（v489）。
+- 12/22 追加（muse が仕入れ候補を選ぶため）：各行に kind（game／figure／other）・platform（Switch／Switch2／PS5／PS4／3DS など・ゲームでなければ空）・
+  rank（Amazon の大分類の順位・無ければ空）・mw_price（卸値・税込＝wholesale×1.1）・mw_stock（卸の在庫数・卸の一覧から消えたら 0）・
+  mw_ship_today（卸の出荷日数が 0＝即日か）・ebay_listed（無在庫の W-JAN の出品に ItemID があり、終わった印 item_end が無いか）。
+  卸の行は mw_stock の pick=1（JAN ごとに選んだ行：在庫のある行の中で安い順）。種類は MW の機種（ゲームソフトの機種なら game・figure を含めば figure）→
+  Amazon の商品の種類（ptype）の順。**卸値・卸の在庫はこの Drive のファイルにだけ出す**（ログ・run.notes・D1／KV の控え・R2 の記録には出さない）。

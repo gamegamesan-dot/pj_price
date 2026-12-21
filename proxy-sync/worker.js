@@ -325,6 +325,12 @@ const ALLOWED = [
   /* 8.186 写真の背景加工（Photoroom の Remove Background API）。お金がかかる呼び出しなので write:true の呼び出しだけ
      （POST /direct/photo/cutout だけが付ける）。キーは env.PHOTOROOM_API_KEY。 */
   { m: "POST", re: /^https:\/\/sdk\.photoroom\.com\/v1\/segment$/, write: true },
+  /* 8.247（12/22 カジの依頼）Amazon の取得結果を Google Drive の決まった1ファイル（amazon_jan_data.json）に上書きする。
+     ・サービスアカウントの鍵（env.GOOGLE_SA_KEY）でトークンを取る（oauth2.googleapis.com/token）。
+     ・Drive API の files.update（中身の差し替え・uploadType=media）だけ。**新しいファイルを作る口（POST /files）は許さない**。
+       ファイル ID は env.GDRIVE_AMZ_FILE_ID。write:true の呼び出し（gdriveAmzPut）だけが通る。 */
+  { m: "POST", re: /^https:\/\/oauth2\.googleapis\.com\/token$/ },
+  { m: "PATCH", re: /^https:\/\/www\.googleapis\.com\/upload\/drive\/v3\/files\/[A-Za-z0-9_-]{10,200}\?uploadType=media&supportsAllDrives=true$/, write: true },
   /* 為替レート（7.50）。pj_price と同じ2つの公開APIを、読み取りで見る。
      どちらも鍵が要らず、1ドル=円だけを返す。 */
   { m: "GET",  re: /^https:\/\/open\.er-api\.com\/v6\/latest\/USD$/ },
@@ -488,7 +494,13 @@ function newRun(kind) {
 }
 async function saveRun(env, run) {
   /* 8.246 Amazon（SP-API）で取ったデータを R2 に残す（失敗しても notes に1行だけ）。 */
-  if (run && run.amzLog) { try { await amzLogFlush(env, run); } catch (e) { run.notes.push("Amazon 取得の記録をファイルにできなかった"); } }
+  if (run && run.amzLog) {
+    const L = run.amzLog;
+    try { await amzLogJanFill(env, L.rows); } catch (e) { /* JAN が埋まらなくても続ける */ }
+    try { await amzLogFlush(env, run); } catch (e) { run.notes.push("Amazon 取得の記録をファイルにできなかった"); }
+    /* 8.247 Google Drive の amazon_jan_data.json を全 JAN の最新の値で上書きする（失敗しても notes に1行だけ）。 */
+    try { await gdriveAmzExport(env, run, L); } catch (e) { run.notes.push("Drive への書き出しに失敗（値段の更新は済み）"); }
+  }
   const ms = Date.now() - run.t0;
   try {
     await env.DB.prepare(
@@ -1299,6 +1311,256 @@ async function amzLogList(env, url) {
   }
   const runs = Object.values(by).sort((a, b) => (a.id < b.id ? 1 : -1));
   return { ok: true, date: d, today, days: AMZ_LOG_DAYS, runs };
+}
+/* ===== 8.247（12/22 カジの依頼）Amazon の取得結果を Google Drive に JSON で上書きする =====
+   ・Drive のフォルダ「mercari-shops-mw」の amazon_jan_data.json（カジが先に作る）を、Amazon を呼んだ回が終わるたび（saveRun）に
+     **全 JAN の最新の値でまるごと**上書きする。Drive API は files.update（中身の差し替え）だけ。新しいファイルは作らない。
+   ・鍵は Worker の Secret：GOOGLE_SA_KEY（サービスアカウントの鍵の JSON そのまま）・GDRIVE_AMZ_FILE_ID（ファイル ID）。
+     鍵・トークン・Drive の応答の本文は、ログ・run.notes・sync_state に入れない（HTTP の番号と、こちらで決めた理由だけ）。
+   ・1行＝1JAN（mw_amz の全行。count＝mw_amz の行数）。新品の値を基本に、中古は used_* の列。安い順の出品（offers）は入れない。
+     元は D1 の mw_amz・mw_amz_now と、回の結果（KV AMZ_JAN_ST に JAN ごとの「最後に取った回の種類・結果・理由・出品の数」を控える）。
+   ・muse（別の AI ツール）が読むので軽くする。先頭の "fields" に各キーの意味（日本語）。
+   ・最後の書き出し（時刻・件数・成功/失敗・大きさ）は sync_state の gdrive.amz.last（⚙ に1行）。 */
+const GDRIVE_AMZ_LAST = "gdrive.amz.last";
+const AMZ_JAN_ST = "amz:jan:st";               // KV：JAN → { t, rt, st, e, tot }（新品の値を最後に取った回）
+const GDRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
+const GDRIVE_FIELDS = {
+  updated_at: "このファイルを書き出した時刻（日本時間）",
+  last_run: "書き出しのきっかけになった回（type＝回の種類・at＝始まりの時刻・asked＝その回に Amazon に聞いた件数・ok＝取れた数・failed＝失敗の数）",
+  count: "items の行数（＝pj-sync の mw_amz の行数・1行＝1JAN）",
+  jan: "JAN",
+  asin: "Amazon の ASIN（JAN から見つからなければ空）",
+  title: "Amazon の商品名",
+  kind: "商品の種類（game＝ゲームソフト・figure＝フィギュア・other＝そのほか）",
+  platform: "ゲームの機種（Switch／Switch2／PS5／PS4／3DS など。ゲームでなければ空）",
+  rank: "Amazon の売れ筋ランキング（大分類の順位。取れないときは空）",
+  mw_price: "卸値（円・税込）",
+  mw_stock: "卸の在庫数（卸の一覧から消えたら 0）",
+  mw_ship_today: "卸が即日発送か（true／false）",
+  ebay_listed: "eBay に出品中か（無在庫の W-JAN の出品があるか・true／false）",
+  fetched_at: "新品の値段を最後に取った時刻（日本時間）",
+  run_type: "新品の値段を最後に取った回の種類（mw-auto-cron＝毎時37分・mw-auto7＝毎時7分・mw-auto-hand＝手で押した回・pricing-hot＝3時間ごとの最安値 など。分からなければ空）",
+  low: "新品の最安値（円・本体＋送料）",
+  low_n: "新品の最安値と同じ値段の出品者の数",
+  total_offers: "新品の出品の数（Amazon の数え）",
+  now_low: "すぐ発送（Amazon 本体か、在庫あり・48時間以内に発送の出品者）の新品の最安値（円）",
+  amazon_self: "Amazon 本体の出品があるか（1＝ある・0＝ない）",
+  fba_n: "FBA の出品者の数",
+  buybox: "カートの値段（円）",
+  new_n: "新品の出品者の数",
+  used_low: "中古の最安値（円・本体＋送料）",
+  used_n: "中古の出品者の数",
+  used_at: "中古の値段を最後に取った時刻（日本時間）",
+  status: "ok＝取れた／no_asin＝JAN から ASIN が見つからない／no_offer＝新品の出品が無い／failed＝Amazon から取れなかった（呼び出しの失敗）／not_fetched＝まだ値段を取っていない",
+  error: "取れなかった理由（取れたときは空）",
+};
+function gdriveJst(iso) {
+  const t = Date.parse(iso || ""); if (!isFinite(t)) return "";
+  return new Date(t + 9 * 3600000).toISOString().slice(0, 19) + "+09:00";
+}
+function gdriveIntOrNull(v) { return v == null || v === "" || !isFinite(Number(v)) ? null : Math.round(Number(v)); }
+function gdriveStOf(res) { return res === "取れた" ? "ok" : res === "出品なし" ? "no_offer" : res === "失敗" ? "failed" : ""; }
+/* その回の新品の行（getItemOffersBatch）から、JAN ごとの控えを足す。 */
+function gdriveStMerge(map, rows, kind) {
+  const m = map || {};
+  for (const r of rows || []) {
+    if (r.api !== "getItemOffersBatch" || r.cond !== "new") continue;
+    const st = gdriveStOf(r.res); if (!st) continue;
+    for (const j of String(r.jan || "").split(" ").filter(Boolean))
+      m[j] = { t: String(r.at || ""), rt: kind, st, e: String(r.why || "").slice(0, 160), tot: st === "ok" || st === "no_offer" ? gdriveIntOrNull(r.total) : null };
+  }
+  return m;
+}
+/* 8.247 の続き（muse が仕入れ候補を選ぶため）：種類・機種。MW の機種（kishu）→ Amazon の商品の種類（ptype）の順に見る。 */
+const GDRIVE_PLAT = { NS: "Switch", SW: "Switch", NS2: "Switch2", NS2H: "Switch2", P5: "PS5", PS5: "PS5", P4: "PS4", PS4: "PS4",
+  "3DS": "3DS", DS: "DS", PV: "PSVita", PP: "PSP", P3: "PS3", P2: "PS2", PS: "PS", WU: "WiiU", WII: "Wii", XB: "Xbox", XBX: "Xbox",
+  X3: "Xbox360", GC: "GC", WIN: "PC", PCC: "PC", "68": "PC" };
+function gdriveKindOf(kishu, ptype) {
+  const k = String(kishu || "").trim(), K = k.toUpperCase(), pt = String(ptype || "");
+  if (MW_GAME_SOFT_KISHU.test(K) || MW_GAME_KISHU_W[k] || MW_GAME_KISHU_W[K]) return "game";
+  if (/figure|フィギュア/i.test(k) || /FIGURE/i.test(pt)) return "figure";
+  if (!k && /VIDEO_GAME/i.test(pt)) return "game";
+  return "other";
+}
+function gdrivePlatOf(kishu, kind) {
+  if (kind !== "game") return "";
+  return GDRIVE_PLAT[String(kishu || "").trim().toUpperCase()] || "";
+}
+/* 卸の行（mw_stock で JAN ごとに選んだ行 pick=1）→ 卸値（税込）・在庫数・即日発送か。 */
+function gdriveMwOf(m) {
+  if (!m) return { mw_price: null, mw_stock: null, mw_ship_today: null };
+  const gone = !!m.gone_at;
+  return { mw_price: Number(m.wholesale) > 0 ? Math.round(Number(m.wholesale) * 1.1) : null,
+    mw_stock: gone ? 0 : Math.max(0, Math.round(Number(m.stock) || 0)),
+    mw_ship_today: !gone && m.ship_days != null && Number(m.ship_days) === 0 };
+}
+/* mw_amz の1行（＋mw_amz_now・控え）→ items の1行。ex … { mw: 卸の行, listed: eBay に出品中か }。 */
+function gdriveItemOf(r, now, s, ex) {
+  const asin = String(r.asin || "");
+  const pa = String(r.price_at || "");
+  const fresh = !!(s && s.t && (!pa || s.t >= pa));      // 控えが D1 の値と同じ回（かそれより新しい）
+  let status, error = "";
+  if (!/^[A-Z0-9]{10}$/.test(asin)) { status = "no_asin"; error = String(r.err || "") || "JAN から ASIN が見つかりません"; }
+  else if (fresh) { status = s.st; error = s.st === "ok" ? "" : (s.e || String(r.err || "")); }
+  else if (!pa) status = "not_fetched";
+  else if (Number(r.low) > 0) status = "ok";
+  else { status = "no_offer"; error = String(r.err || ""); }
+  const e = ex || {};
+  const kishu = e.mw ? e.mw.kishu : "";
+  const kind = gdriveKindOf(kishu, r.ptype);
+  const mw = gdriveMwOf(e.mw);
+  return {
+    jan: String(r.jan || ""), asin: /^[A-Z0-9]{10}$/.test(asin) ? asin : "", title: String(r.name || ""),
+    kind, platform: gdrivePlatOf(kishu, kind), rank: Number(r.rank) > 0 ? Math.round(Number(r.rank)) : null,
+    mw_price: mw.mw_price, mw_stock: mw.mw_stock, mw_ship_today: mw.mw_ship_today, ebay_listed: !!e.listed,
+    fetched_at: gdriveJst(fresh && s.t > pa ? s.t : pa), run_type: fresh ? String(s.rt || "") : "",
+    low: Number(r.low) > 0 ? Math.round(Number(r.low)) : null, low_n: gdriveIntOrNull(r.low_n),
+    total_offers: fresh && s.tot != null ? s.tot : null,
+    now_low: now && Number(now.low) > 0 ? Math.round(Number(now.low)) : null,
+    amazon_self: r.amz == null ? null : (Number(r.amz) ? 1 : 0), fba_n: gdriveIntOrNull(r.fba_n),
+    buybox: Number(r.buybox) > 0 ? Math.round(Number(r.buybox)) : null, new_n: gdriveIntOrNull(r.new_n),
+    used_low: Number(r.used_low) > 0 ? Math.round(Number(r.used_low)) : null, used_n: gdriveIntOrNull(r.used_n),
+    used_at: gdriveJst(r.used_at), status, error: String(error || "").slice(0, 160),
+  };
+}
+/* 書き出す中身（文字列）。 */
+async function gdriveAmzBody(env, run, L, map) {
+  const rows = [];
+  let last = "";
+  for (let i = 0; i < 100; i++) {
+    const q = await env.DB.prepare(`SELECT jan, asin, name, rank, ptype, low, low_n, new_n, buybox, amz, fba_n, err, price_at, used_low, used_n, used_at
+      FROM mw_amz WHERE jan > ?1 ORDER BY jan LIMIT 5000`).bind(last).all();
+    const part = (q && q.results) || [];
+    for (const x of part) rows.push(x);
+    if (part.length < 5000) break;
+    last = String(part[part.length - 1].jan);
+  }
+  const now = {};
+  try {
+    const q = await env.DB.prepare(`SELECT jan, low FROM mw_amz_now`).all();
+    for (const x of (q && q.results) || []) now[String(x.jan)] = x;
+  } catch (e) { /* 表が無ければ now_low は空 */ }
+  /* 卸の行（JAN ごとに選んだ1行）。卸値・在庫は**この Drive のファイルにだけ**出す（ログ・notes・D1 の控えには出さない）。 */
+  const mw = {};
+  let lastId = 0;
+  for (let i = 0; i < 100; i++) {
+    const q = await env.DB.prepare(`SELECT id, jan, kishu, wholesale, stock, ship_days, gone_at FROM mw_stock WHERE pick=1 AND id > ?1 ORDER BY id LIMIT 5000`)
+      .bind(lastId).all();
+    const part = (q && q.results) || [];
+    for (const x of part) { const j = String(x.jan); if (!mw[j] || (mw[j].gone_at && !x.gone_at)) mw[j] = x; }
+    if (part.length < 5000) break;
+    lastId = Number(part[part.length - 1].id);
+  }
+  /* eBay に出品中か：無在庫の W-JAN の出品（items に ItemID があり、終わった印 item_end が無い）。 */
+  const listed = {};
+  try {
+    const ended = {};
+    try { const e = await env.DB.prepare(`SELECT item_id FROM item_end`).all(); for (const x of (e && e.results) || []) ended[String(x.item_id)] = 1; } catch (e) { /* 表が無ければ見ない */ }
+    const q = await env.DB.prepare(`SELECT ebay_sku, ebay_item_id FROM items WHERE ebay_sku LIKE 'W-%' AND COALESCE(ebay_item_id,'') <> ''`).all();
+    for (const x of (q && q.results) || []) if (!ended[String(x.ebay_item_id)]) listed[String(x.ebay_sku).slice(2)] = true;
+  } catch (e) { /* 読めなければ false のまま */ }
+  const cnt = { asked: 0, ok: 0, failed: 0 };
+  for (const r of (L && L.rows) || []) { cnt.asked++; if (r.res === "取れた") cnt.ok++; else if (r.res === "失敗") cnt.failed++; }
+  const items = rows.map((r) => gdriveItemOf(r, now[String(r.jan)], map[String(r.jan)], { mw: mw[String(r.jan)], listed: !!listed[String(r.jan)] }));
+  const out = {
+    fields: GDRIVE_FIELDS,                      // 先頭に各キーの意味（muse が読む）
+    updated_at: gdriveJst(nowIso()),
+    last_run: { type: amzLogKind(run), at: gdriveJst(run && run.startedAt), asked: cnt.asked, ok: cnt.ok, failed: cnt.failed },
+    count: items.length,
+    items,
+  };
+  return { text: JSON.stringify(out), count: items.length, jans: items.map((x) => x.jan) };
+}
+/* サービスアカウントの鍵でトークンを取る（JWT・RS256）。鍵とトークンはどこにも残さない。 */
+function gdriveB64u(buf) {
+  const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let s = ""; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function gdriveToken(env, run) {
+  let k = null;
+  try { k = JSON.parse(String(env.GOOGLE_SA_KEY || "")); } catch (e) { k = null; }
+  if (!k || !k.client_email || !k.private_key) return { ok: false, why: "鍵（GOOGLE_SA_KEY）の形が違います" };
+  const pem = String(k.private_key).replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+  let der;
+  try { der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0)); } catch (e) { return { ok: false, why: "鍵（GOOGLE_SA_KEY）の private_key が読めません" }; }
+  let key;
+  try { key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]); }
+  catch (e) { return { ok: false, why: "鍵（GOOGLE_SA_KEY）の private_key が読めません" }; }
+  const iat = Math.floor(Date.now() / 1000);
+  const enc = new TextEncoder();
+  const head = gdriveB64u(enc.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const claim = gdriveB64u(enc.encode(JSON.stringify({ iss: k.client_email, scope: GDRIVE_SCOPE,
+    aud: "https://oauth2.googleapis.com/token", iat, exp: iat + 3600 })));
+  const sig = gdriveB64u(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, enc.encode(head + "." + claim)));
+  const resp = await net(run, "https://oauth2.googleapis.com/token", { method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: head + "." + claim + "." + sig }).toString() });
+  const t = await resp.text();
+  if (!resp.ok) return { ok: false, http: resp.status, why: "トークンが取れません（HTTP " + resp.status + "・鍵が無効か、消されたかもしれません）" };
+  let d = null; try { d = JSON.parse(t); } catch (e) { d = null; }
+  if (!d || !d.access_token) return { ok: false, http: resp.status, why: "トークンが返りませんでした" };
+  return { ok: true, token: String(d.access_token) };
+}
+function gdriveWhy(status) {
+  if (status === 401) return "Drive が鍵を受け付けません（HTTP 401）";
+  if (status === 403) return "書く権限がありません（HTTP 403・フォルダをサービスアカウントに「編集者」で共有したか、Drive API を有効にしたか）";
+  if (status === 404) return "ファイルが見つかりません（HTTP 404・GDRIVE_AMZ_FILE_ID と、フォルダの共有を確かめてください）";
+  if (status === 429) return "Drive の上限（HTTP 429）";
+  return "Drive が受け付けませんでした（HTTP " + status + "）";
+}
+/* files.update（中身の差し替え）。新しいファイルは作らない。 */
+async function gdriveAmzPut(env, run, token, text) {
+  const id = String(env.GDRIVE_AMZ_FILE_ID || "").trim();
+  if (!/^[A-Za-z0-9_-]{10,200}$/.test(id)) return { ok: false, why: "ファイル ID（GDRIVE_AMZ_FILE_ID）の形が違います" };
+  const resp = await net(run, "https://www.googleapis.com/upload/drive/v3/files/" + id + "?uploadType=media&supportsAllDrives=true", {
+    method: "PATCH", write: true,
+    headers: { "authorization": "Bearer " + token, "content-type": "application/json; charset=UTF-8" }, body: text });
+  try { await resp.text(); } catch (e) { /* 本文は使わない */ }
+  if (!resp.ok) return { ok: false, http: resp.status, why: gdriveWhy(resp.status) };
+  return { ok: true, http: resp.status };
+}
+async function gdriveAmzExport(env, run, L) {
+  if (!L || (!L.calls && !(L.rows || []).length)) return null;
+  const kind = amzLogKind(run);
+  /* JAN ごとの控え（その回の結果）は、Drive の鍵が無くても足しておく（あとで鍵を入れたときに使う）。 */
+  let map = {};
+  try { map = JSON.parse(await env.SYNC_CACHE.get(AMZ_JAN_ST) || "{}") || {}; } catch (e) { map = {}; }
+  gdriveStMerge(map, L.rows, kind);
+  const has = !!(env.GOOGLE_SA_KEY && env.GDRIVE_AMZ_FILE_ID);
+  const rec = { at: nowIso(), run_type: kind, ok: false, count: 0, bytes: 0, http: 0, why: "" };
+  let body = null;
+  try {
+    body = await gdriveAmzBody(env, run, L, map);
+    rec.count = body.count;
+    rec.bytes = new TextEncoder().encode(body.text).length;
+    /* 控えは mw_amz にある JAN だけに絞って戻す（大きくしない）。 */
+    const keep = {};
+    for (const j of body.jans) if (map[j]) keep[j] = map[j];
+    map = keep;
+  } catch (e) { rec.why = "中身を作れませんでした"; }
+  try { await env.SYNC_CACHE.put(AMZ_JAN_ST, JSON.stringify(map)); } catch (e) { /* 控えが残らなくても続ける */ }
+  if (!has) {
+    rec.why = "Drive の鍵（GOOGLE_SA_KEY・GDRIVE_AMZ_FILE_ID）がまだ入っていません";
+  } else if (body) {
+    try {
+      const tk = await gdriveToken(env, run);
+      if (!tk.ok) { rec.http = tk.http || 0; rec.why = tk.why; }
+      else {
+        const p = await gdriveAmzPut(env, run, tk.token, body.text);
+        rec.ok = !!p.ok; rec.http = p.http || 0; rec.why = p.ok ? "" : p.why;
+      }
+    } catch (e) { rec.why = "Drive に通信できませんでした"; }
+    if (!rec.ok) run.notes.push("Drive への書き出しに失敗（値段の更新は済み）：" + rec.why);
+  }
+  try { await stateSet(env, GDRIVE_AMZ_LAST, JSON.stringify(rec)).run(); } catch (e) { /* 記録が残らなくても続ける */ }
+  return rec;
+}
+/* GET /amz/drive：最後の書き出し（⚙ の1行）。鍵が入っているかは true/false だけ。 */
+async function gdriveAmzLast(env) {
+  let last = null;
+  try { last = JSON.parse(await stateGet(env, GDRIVE_AMZ_LAST) || "null"); } catch (e) { last = null; }
+  return { ok: true, last, key_set: !!env.GOOGLE_SA_KEY, file_set: !!env.GDRIVE_AMZ_FILE_ID };
 }
 /* GET /amz/log/file?key=amz/...：ファイルをそのまま返す（作業者キーが要る・決まった形の名前だけ）。 */
 async function amzLogFile(env, url, origin) {
@@ -35031,6 +35293,9 @@ export default {
         return json(await amzLogList(env, url), 200, origin);
       if (request.method === "GET" && url.pathname === "/amz/log/file")
         return await amzLogFile(env, url, origin);
+      /* 8.247 Google Drive への最後の書き出し（⚙ の1行）。 */
+      if (request.method === "GET" && url.pathname === "/amz/drive")
+        return json(await gdriveAmzLast(env), 200, origin);
       /* 7.122（【R】）：自動の回の記録と、いまの様子（見るだけ）。 */
       if (request.method === "GET" && url.pathname === "/mw/auto")
         return json(await mwAutoRuns(env, url), 200, origin);
@@ -35533,7 +35798,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { amazonLowest, spCall, saveRun, newRun, amzLogOf, amzLogCall, amzLogCatalogRows, amzLogOfferRows, amzLogCsv, amzLogKind, amzLogKey, amzLogJanFill, amzLogFlush, amzLogPrune, amzLogList, amzLogFile, AMZ_LOG_COLS, AMZ_LOG_DAYS, AMZ_LOG_API, mwScanPrice, jobMwAuto, jobMwAutoPrice, gspecAudit, gspecAuditInfo, gaReasons, gaRatingSys, gaSupport, GSPEC_AUDIT, catPreview, CAT_PREVIEW, ebayCatalogSearch, ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipTrackRead, shipToOf, shipMoney, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { gdriveKindOf, gdrivePlatOf, gdriveMwOf, gdriveAmzExport, gdriveAmzBody, gdriveItemOf, gdriveStMerge, gdriveToken, gdriveAmzPut, gdriveAmzLast, GDRIVE_FIELDS, GDRIVE_AMZ_LAST, AMZ_JAN_ST, amazonLowest, spCall, saveRun, newRun, amzLogOf, amzLogCall, amzLogCatalogRows, amzLogOfferRows, amzLogCsv, amzLogKind, amzLogKey, amzLogJanFill, amzLogFlush, amzLogPrune, amzLogList, amzLogFile, AMZ_LOG_COLS, AMZ_LOG_DAYS, AMZ_LOG_API, mwScanPrice, jobMwAuto, jobMwAutoPrice, gspecAudit, gspecAuditInfo, gaReasons, gaRatingSys, gaSupport, GSPEC_AUDIT, catPreview, CAT_PREVIEW, ebayCatalogSearch, ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipTrackRead, shipToOf, shipMoney, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

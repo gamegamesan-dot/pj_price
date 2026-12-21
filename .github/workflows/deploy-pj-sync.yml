@@ -312,6 +312,10 @@ jobs:
           # 8.243（カジの依頼）Listing API（GraphQL）の下調べ用の eBay の refresh_token（README 1-3c の再同意で取り直したもの）。
           # いまの EBAY_USER_REFRESH_TOKEN とは別の名前に入れる（いまの動きを変えない）。空なら飛ばす（値は出さない）。
           EBAY_GQL_REFRESH_TOKEN: ${{ secrets.EBAY_GQL_REFRESH_TOKEN }}
+          # 8.247（カジの依頼）Amazon の取得結果を Google Drive に上書きする：サービスアカウントの鍵（JSON そのまま）とファイル ID。
+          # Cloudflare の画面で直接入れてもよい。空なら飛ばす（値は出さない）。
+          GOOGLE_SA_KEY: ${{ secrets.GOOGLE_SA_KEY }}
+          GDRIVE_AMZ_FILE_ID: ${{ secrets.GDRIVE_AMZ_FILE_ID }}
         run: |
           set -o pipefail
           put() {
@@ -336,6 +340,8 @@ jobs:
           put DISCORD_PUBLIC_KEY
           put PHOTOROOM_API_KEY
           put EBAY_GQL_REFRESH_TOKEN
+          put GOOGLE_SA_KEY
+          put GDRIVE_AMZ_FILE_ID
 
       # ---- 8.103 MW の在庫CSV：いますぐ取り込む印・取り込みの記録（読むだけ）----
       - name: MW の在庫CSV をいますぐ取り込む印を置く

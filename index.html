@@ -3334,6 +3334,11 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="note2 cfgprice" id="mwAutoRunNote" style="margin-top:2px"></div>
         <div class="note2 cfgprice" id="mwAutoNote" style="margin-top:2px"></div>
         <div class="cfgprice" id="mwAutoRuns"></div>
+        <!-- 8.247（12/22 カジの依頼）Amazon の取得結果を Google Drive（mercari-shops-mw / amazon_jan_data.json）に上書きした最後の結果。 -->
+        <div class="note2 cfgprice" style="margin-top:6px;display:flex;gap:6px;align-items:center">
+          <span id="gdriveLast" style="flex:1 1 auto;min-width:0">Drive への最後の書き出し：（まだ読んでいません）</span>
+          <button class="btn" id="gdriveLastBtn" style="flex:0 0 auto;padding:4px 10px;font-size:12px">読む</button>
+        </div>
       </div>
     </details>
   </section>
@@ -21652,6 +21657,9 @@ $('mwDgTypeBtn').onclick=mwDgTypeLoad;
 $('mwPutLogBtn').onclick=mwPutLogShow;
 /* ⚙：自動の取り直しの記録（6.162・【R】）。 */
 $('mwAutoRunsBtn').onclick=mwAutoRunsShow;
+/* 8.247 ⚙：Drive への最後の書き出し。Amazon の箱を開いたときにも読む。 */
+$('gdriveLastBtn').onclick=function(){ gdriveLastLoad(); };
+if($('cfgAmzBox'))$('cfgAmzBox').addEventListener('toggle',function(){ if(this.open&&syncRole==='admin')gdriveLastLoad(); });
 /* 8.246 Amazon 取得の記録（仕入れタブ）。 */
 if($('amzLogDate')&&!$('amzLogDate').value)$('amzLogDate').value=amzLogToday();
 $('amzLogLoad').onclick=function(){ amzLogLoad(); };
@@ -29105,6 +29113,26 @@ function amzLogDl(btn){
     document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },1000);
     btn.disabled=false; btn.textContent=lab; return name;
   })['catch'](function(e){ btn.disabled=false; btn.textContent=lab; $('amzLogNote').textContent='⚠ ダウンロードできませんでした：'+e.message; return null; });
+}
+/* ===== 8.247 ⚙：Google Drive への最後の書き出し（時刻・件数・成功/失敗・大きさ）を1行 ===== */
+function gdriveLastText(d){
+  var l=d&&d.last;
+  if(!l)return 'Drive への最後の書き出し：まだありません'+((d&&(!d.key_set||!d.file_set))?'（Worker の Secret に GOOGLE_SA_KEY・GDRIVE_AMZ_FILE_ID がまだ入っていません）':'');
+  var t=new Date(Date.parse(l.at)+9*3600000).toISOString().slice(0,16).replace('T',' ');
+  var kb=Math.max(0,Math.round((+l.bytes||0)/1024));
+  return 'Drive への最後の書き出し：'+t+'・'+num(+l.count||0)+'件・'+num(kb)+' KB・'
+    +(l.ok?'成功':'失敗（'+String(l.why||'')+'）')+(l.run_type?'（'+(typeof amzLogKindJa==='function'?amzLogKindJa(l.run_type):l.run_type)+'）':'');
+}
+function gdriveLastLoad(){
+  var el=$('gdriveLast'); if(!el)return Promise.resolve(null);
+  if(!syncUrl()||!syncApiKey()){ el.textContent='Drive への最後の書き出し：pj-sync のURLとキーを入れてください'; return Promise.resolve(null); }
+  el.textContent='Drive への最後の書き出し：読んでいます…';
+  return dpGet('/amz/drive').then(function(d){
+    if(!d||!d.ok){ el.textContent='Drive への最後の書き出し：読めませんでした'; return d; }
+    el.textContent=gdriveLastText(d);
+    el.style.color=(d.last&&!d.last.ok)?'var(--bad)':'';
+    return d;
+  })['catch'](function(e){ el.textContent='Drive への最後の書き出し：読めませんでした（'+e.message+'）'; return null; });
 }
 function trkCopy(btn){
   var t=(TRK.info&&TRK.info.ship_to)||{}, k=btn.getAttribute('data-k');
@@ -41593,7 +41621,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v488';   // sw.js の const V と必ず同じ値にする
+var APP_V='v489';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
