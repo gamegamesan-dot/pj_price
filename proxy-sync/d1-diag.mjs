@@ -531,13 +531,14 @@ export function shipKeyMask(k) { return String(k || "").replace(/\d[\d-]{5,}(\d{
 export const SHIP_TRACK_REC_KEYS = ["order_id", "carrier", "tracking", "at", "at_jst", "result", "ack", "force", "err", "confirmed"];
 export function shipPiiCount(runs, state, piiRows, stateN) {
   const out = { check: 0, send: 0, note_ok: 0, note_odd: 0, note_pii: 0, state_n: Number(stateN || 0), state_pii: (piiRows || []).length,
-    state_pii_keys: (piiRows || []).map((r) => shipKeyMask(r.k)).slice(0, 20), last4: {}, track_n: 0, track_odd_keys: [], track_bad: 0 };
-  const CHK = /^ship track check \d{4} lines=\d+ tracking=\d+$/, SND = /^ship track send \d{4} \S+ \S{1,4} -> \S+/;
+    state_pii_keys: (piiRows || []).map((r) => shipKeyMask(r.k) + (r.w != null ? "［" + SHIP_PII_WORDS.filter((w, i) => Number(r["w" + i])).join("・")
+      + (r.updated_at ? "・" + String(r.updated_at).replace(/[^0-9TZ:.-]/g, "").slice(0, 19) : "") + "］" : "")).slice(0, 20), last4: {}, track_n: 0, track_odd_keys: [], track_bad: 0 };
+  const CHK = /^ship track check …?\d{4} lines=\d+ tracking=\d+$/, SND = /^ship track send …?\d{4} \S+ …?\S{1,4} -> \S+$/;
   for (const r of runs || []) {
     const kind = String(r.kind || ""), note = String(r.note || "");
     if (kind === "ship_track_check") out.check++; else if (kind === "ship_track_send") out.send++; else continue;
     if (SHIP_PII_RE.test(note)) out.note_pii++;
-    const m4 = /^ship track (?:check|send) (\d{4})/.exec(note.split(" / ").find((x) => /^ship track /.test(x)) || "");
+    const m4 = /^ship track (?:check|send) …?(\d{4})/.exec(note.split(" / ").find((x) => /^ship track /.test(x)) || "");
     if (m4) out.last4[m4[1]] = (out.last4[m4[1]] || 0) + 1;
     const parts = note.split(" / ").filter(Boolean);
     const mine = parts.filter((x) => /^ship track /.test(x));
@@ -1687,7 +1688,7 @@ async function main() {
       const rr = q("SELECT kind, note FROM sync_runs WHERE kind IN ('ship_track_check','ship_track_send') AND started_at >= '" + since + "'");
       const sr = q("SELECT k, v FROM sync_state WHERE k LIKE 'ship.track.%' AND k NOT LIKE 'ship.track.lock.%'");
       const like = SHIP_PII_WORDS.map((w) => "v LIKE '%" + w + "%'").join(" OR ");
-      const sp = q("SELECT k FROM sync_state WHERE " + like);
+      const sp = q("SELECT k, updated_at, 1 AS w, " + SHIP_PII_WORDS.map((w, i) => "(v LIKE '%" + w + "%') AS w" + i).join(", ") + " FROM sync_state WHERE " + like);
       const sn = q("SELECT COUNT(*) AS n FROM sync_state");
       console.log("\n--- 8.245 届け先が D1 に残っていないか（件数だけ）---");
       const bad = [rr, sr, sp, sn].find((x) => !x.ok);

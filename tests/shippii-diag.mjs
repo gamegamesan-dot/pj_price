@@ -4,9 +4,9 @@ import { shipPiiCount, shipPiiText, shipKeyMask, SHIP_PII_RE } from '../proxy-sy
 const T=harness('d1-diag：届け先が D1 に残っていないか（8.245）');
 const ok=T.ok;
 const runs=[
-  { kind:'ship_track_check', note:'ship track check 6890 lines=1 tracking=0' },
-  { kind:'ship_track_check', note:'eBay のトークンを取り直しました / ship track check 6890 lines=2 tracking=1' },
-  { kind:'ship_track_send', note:'ship track send 6890 JapanPost 785J -> Success' },
+  { kind:'ship_track_check', note:'ship track check …6890 lines=1 tracking=0' },
+  { kind:'ship_track_check', note:'eBay のトークンを取り直しました / ship track check …6890 lines=2 tracking=1' },
+  { kind:'ship_track_send', note:'ship track send …6890 JapanPost …785J -> Success' },
   { kind:'other', note:'fullName Jane' },
 ];
 const state=[
@@ -27,5 +27,7 @@ const txt=shipPiiText(bad,'2026-12-21T00:00:00Z').join('\n');
 console.log(txt);
 ok(!/Jane|15545-73482/.test(txt)&&/…3482/.test(txt),'★出力に中身・注文番号の全部を出さない（下4桁だけ）');
 ok(shipKeyMask('ship.track.18-15574-66890')==='ship.track.…6890','キーの注文番号は下4桁');
+const kw=shipPiiCount([],[],[{ k:'price.check.last', updated_at:'2026-12-21T15:00:00Z', w:1, w0:0, w8:1 }],1);
+ok(kw.state_pii_keys[0]==='price.check.last［shipTo・2026-12-21T15:00:00］','引っかかったキーは、どの項目名か・いつ書いたかだけ出す（'+kw.state_pii_keys[0]+'）');
 ok(SHIP_PII_RE.test('"addressLine1"')&&!SHIP_PII_RE.test('ship track check 6890 lines=1 tracking=0'),'項目名で見分ける');
 T.done();
