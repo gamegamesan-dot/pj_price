@@ -13266,3 +13266,17 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
   37分の回が飛んだかの見張り（mwAutoMiss）は今までどおり kind='cron' だけを見る。
 - 無在庫の出品（direct-add・mw-api-verify）は SP-API を呼ばないので、出品の時間に重なっても取り合わない。
 - d1-diag（dry_run）に「MW の自動の値段の取り直し（24時間・件数だけ）」を出す（1時間ごとの値段の件数・種類ごとのいちばん新しい残り）。
+
+## 8.245 追跡番号の［確かめる］で、発送ラベル用に届け先を出す（12/21・カジの依頼）
+
+- POST /ship/track/check（shipTrackRead に withShipTo=true を渡すのは check だけ）で、getOrder の
+  fulfillmentStartInstructions[0].shippingStep.shipTo から ship_to（full_name・line1・line2・city・state・postal・country・phone）を返す。
+  あわせて lines[].cost（lineItemCost）と total・subtotal・delivery（pricingSummary）を返す。値は USD
+  （eBay が円に直していて convertedFromCurrency が USD のときは convertedFromValue を使う）。
+- **届け先はその場で返すだけ**。D1（sync_state の ship.track.* 控えを含む）・run.notes・ログには入れない（run.notes は今までどおり注文番号の下4桁と件数だけ）。
+  /ship/track/send は ship_to を返さず、控えにも入れない。買い手の ID・メールは返さない。
+- 認証は今までの /ship/track/check と同じ（作業者キーが要る）。「発送待ち」の一覧（国コードだけ）は変えない。
+- 画面：［確かめる］の結果に商品ごとの値段・注文の合計、その下に「届け先」（項目ごとに［コピー］）と
+  「国際郵便マイページ用の並び」（住所1＝addressLine2（部屋番号など）・住所2＝addressLine1（番地・通り））。
+  addressLine2 が空のときは注意を出す。届け先は画面のあいだだけ（TRK.info）。端末の控え pj.trk.log には入れない。注文番号を変えると消える。
+- 画面の版 v486。

@@ -28988,8 +28988,11 @@ function trkInfoHtml(d){
     +'<div>注文 <b>'+esc(String(d.order_id||''))+'</b>　送り先の国 <b>'+esc(String(d.country||'—'))+'</b>　発送の状態 <b>'+esc(st||'—')+'</b>'
     +(d.paid?('　支払い '+esc(String(d.paid))):'')+'</div>'
     +(d.lines||[]).map(function(l){
-      return '<div class="note2" style="margin:2px 0">・'+esc(String(l.title||''))+'　SKU '+esc(String(l.sku||'—'))+'　×'+esc(String(l.qty||1))+'</div>';
+      return '<div class="note2" style="margin:2px 0">・'+esc(String(l.title||''))+'　SKU '+esc(String(l.sku||'—'))+'　×'+esc(String(l.qty||1))
+        +(l.cost?'　<b>'+esc(trkMoney(l.cost))+'</b>':'')+'</div>';
     }).join('');
+  if(d.total)h+='<div class="note2">注文の合計 <b>'+esc(trkMoney(d.total))+'</b>'
+    +(d.subtotal||d.delivery?'（'+[d.subtotal?'商品 '+esc(trkMoney(d.subtotal)):'',d.delivery?'送料 '+esc(trkMoney(d.delivery)):''].filter(Boolean).join('・')+'）':'')+'</div>';
   var tr=d.tracking||[];
   h+='<div class="note2">入っている追跡番号：'+(tr.length?tr.map(function(x){
       return '<b>'+esc(String(x.number||''))+'</b>（'+esc(String(x.carrier||''))+'）'; }).join('・'):'まだありません')+'</div>';
@@ -28998,7 +29001,34 @@ function trkInfoHtml(d){
   if(d.carriers&&!d.carriers.ok)h+='<div class="note2">eBay の配送会社の一覧が読めませんでした（日本郵便はそのまま送れます）。</div>';
   else if(d.carriers&&!d.carriers.speedpak)h+='<div class="note2">eBay の配送会社の一覧に SpeedPAK がありません。</div>';
   (d.warn||[]).forEach(function(w){ h+='<div style="color:var(--bad)"><b>'+esc(String(w))+'</b></div>'; });
-  return h+'</div>';
+  return h+trkShipToHtml(d.ship_to)+'</div>';
+}
+// 届け先（発送ラベル用）。/ship/track/check がその場で返したものを出すだけ。端末にも pj-sync にも残さない（TRK.info は画面のあいだだけ）
+function trkMoney(m){ m=m||{}; var v=String(m.value==null?'':m.value), c=String(m.currency||'');
+  return c==='USD'?'$'+v:(v+(c?' '+c:'')); }
+var TRK_SHIP_F=[['full_name','名前'],['line1','住所1（addressLine1・番地・通り）'],['line2','住所2（addressLine2・部屋番号など）'],['city','市（City）'],
+  ['state','州（State）'],['postal','郵便番号'],['country','国'],['phone','電話']];
+// 国際郵便マイページの並び：住所1＝addressLine2（部屋番号など）、住所2＝addressLine1（番地・通り）
+var TRK_SHIP_JP=[['full_name','名前'],['line2','住所1（＝addressLine2）'],['line1','住所2（＝addressLine1）'],['city','市'],
+  ['state','州'],['postal','郵便番号'],['country','国'],['phone','電話']];
+function trkShipRows(t,fields,grp){
+  return fields.map(function(f){ var v=String(t[f[0]]||'');
+    return '<div class="trkSR" style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid #eee">'
+      +'<div class="note2" style="flex:0 0 7.5em;font-size:12px;line-height:1.3">'+esc(f[1])+'</div>'
+      +'<div class="trkSV" style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere;font-weight:bold">'+(v?esc(v):'<span class="note2" style="font-weight:normal">（空）</span>')+'</div>'
+      +'<div style="flex:0 0 auto">'+(v?'<button type="button" class="trkCp" data-g="'+grp+'" data-k="'+f[0]+'" onclick="trkCopy(this)" style="white-space:nowrap">コピー</button>':'')+'</div></div>'; }).join('');
+}
+function trkShipToHtml(t){
+  if(!t||typeof t!=='object')return '';
+  return '<div id="trkShipTo" style="margin-top:6px;border-top:1px dashed #ccc;padding-top:4px"><div><b>届け先</b>（発送ラベル用・この画面に出すだけで、どこにも残しません）</div>'
+    +'<div class="trkSG">'+trkShipRows(t,TRK_SHIP_F,'e')+'</div>'
+    +'<div style="margin-top:6px"><b>国際郵便マイページ用の並び</b></div>'
+    +(t.line2?'':'<div class="note2">addressLine2 が空です（住所1 が空になるので、マイページで住所1が要るときは addressLine1 を住所1に入れてください）。</div>')
+    +'<div class="trkSG">'+trkShipRows(t,TRK_SHIP_JP,'j')+'</div></div>';
+}
+function trkCopy(btn){
+  var t=(TRK.info&&TRK.info.ship_to)||{}, k=btn.getAttribute('data-k');
+  copyText(String(t[k]||''),btn,'コピー');
 }
 function trkCheckGo(){
   if(!syncUrl()||!syncApiKey()){ trkSay('pj-sync のURLとキーを⚙設定に入れてください。',1); return Promise.resolve(null); }
@@ -41482,7 +41512,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v485';   // sw.js の const V と必ず同じ値にする
+var APP_V='v486';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

@@ -29,7 +29,10 @@ await p.evaluate(({OID})=>{
       if(body.orderId!==OID)return res({ ok:false, error:'not_found', detail:'その注文番号の注文が見つかりません' });
       const tr=window.__mode.tracking;
       return res({ ok:true, order_id:OID, status:tr.length?'FULFILLED':'NOT_STARTED', status_ja:tr.length?'発送済み':'未発送', paid:'PAID', cancel:'',
-        country:'US', service:'JP_EMS', lines:[{ title:'Test Figure Nendoroid', sku:'W-4573173320011', qty:1, item_id:'257890123456' }],
+        country:'US', service:'JP_EMS', lines:[{ title:'Test Figure Nendoroid', sku:'W-4573173320011', qty:1, item_id:'257890123456', cost:{ value:'54.30', currency:'USD' } }],
+        total:{ value:'79.80', currency:'USD' }, subtotal:{ value:'54.30', currency:'USD' }, delivery:{ value:'25.50', currency:'USD' },
+        ship_to:{ full_name:'Jane Q Buyer', line1:'123 Test Street', line2:window.__mode.noLine2?'':'Apt 9Z', city:'Springfield', state:'IL',
+          postal:'62704', country:'US', phone:'2175550123' },
         tracking:tr, tracking_read:true, carriers:{ ok:true, n:3, japanpost:true, speedpak:'SpeedPAK' },
         sent:null, warn:tr.length?['すでに追跡番号が入っています（上書きするときは「上書きする」に印を付けて送ります）']:[], can_send:true });
     }
@@ -166,5 +169,43 @@ console.log('=== ⑧ スマホの幅 ===');
   ok(t.r<=t.w+1&&t.sw<=t.cw+1,'★★★390px の幅で横にはみ出さない');
   ok(t.send>200,'［送る］は指で押せる大きさ');
 }
+
+console.log('=== ⑨ 届け先（発送ラベル用）===');
+await p.evaluate(()=>{ window.__clip=[]; try{ Object.defineProperty(navigator,'clipboard',{ configurable:true,
+  value:{ writeText:(t)=>{ window.__clip.push(String(t)); return Promise.resolve(); } } }); }catch(e){} });
+await p.fill('#trkOrder',OID);
+await p.click('#trkCheck');
+await p.waitForFunction(()=>!!document.getElementById('trkShipTo'),null,{timeout:5000});
+{
+  const t=await p.evaluate(()=>{ const rows=(i)=>[...document.querySelectorAll('#trkShipTo .trkSG')[i].querySelectorAll('.trkSR')].map((r)=>r.children[0].textContent+'='+r.children[1].textContent);
+    return { info:$('trkInfo').textContent.replace(/\s+/g,' '), e:rows(0), j:rows(1), btn:document.querySelectorAll('#trkShipTo button.trkCp').length,
+      ls:JSON.stringify(Object.keys(localStorage).map((k)=>localStorage.getItem(k))) }; });
+  console.log('   '+t.j.join(' | '));
+  ok(/\$54\.30/.test(t.info)&&/注文の合計 \$79\.80/.test(t.info)&&/商品 \$54\.30/.test(t.info)&&/送料 \$25\.50/.test(t.info),'★★★商品ごとの値段と注文の合計（USD）を出す');
+  ok(/届け先/.test(t.info),'★★★［確かめる］の結果の下に「届け先」');
+  ok(t.e.join('|')==='名前=Jane Q Buyer|住所1（addressLine1・番地・通り）=123 Test Street|住所2（addressLine2・部屋番号など）=Apt 9Z|市（City）=Springfield|州（State）=IL|郵便番号=62704|国=US|電話=2175550123','★★★名前・住所・市・州・郵便番号・国・電話');
+  ok(t.j.join('|')==='名前=Jane Q Buyer|住所1（＝addressLine2）=Apt 9Z|住所2（＝addressLine1）=123 Test Street|市=Springfield|州=IL|郵便番号=62704|国=US|電話=2175550123','★★★国際郵便マイページの並び（住所1＝addressLine2・住所2＝addressLine1）');
+  ok(t.btn===16,'★★★項目ごとに［コピー］（'+t.btn+'）');
+  ok(!/Jane|Test Street|Apt 9Z|62704|2175550123|Springfield/.test(t.ls),'★★★端末（localStorage）に届け先を残さない');
+}
+await p.click('#trkShipTo button[data-g="j"][data-k="line2"]');
+await p.click('#trkShipTo button[data-g="e"][data-k="phone"]');
+{
+  const t=await p.evaluate(()=>({ clip:window.__clip.slice(), b:document.querySelector('#trkShipTo button[data-g="e"][data-k="phone"]').textContent }));
+  ok(t.clip[0]==='Apt 9Z'&&t.clip[1]==='2175550123','★★★［コピー］でその項目だけ写す（'+t.clip.join(',')+'）');
+  ok(/コピーしました/.test(t.b),'写したら「コピーしました」');
+}
+{
+  const t=await p.evaluate(()=>{ const b=$('trkBox').getBoundingClientRect();
+    return { w:document.documentElement.clientWidth, r:b.right, sw:$('trkBox').scrollWidth, cw:$('trkBox').clientWidth }; });
+  if(process.env.SHOT)await p.locator('#trkInfo').screenshot({ path:process.env.SHOT });
+  ok(t.r<=t.w+1&&t.sw<=t.cw+1,'★★★届け先を出しても 390px の幅で横にはみ出さない');
+}
+await p.evaluate(()=>{ window.__mode.noLine2=1; });
+await p.click('#trkCheck');
+await p.waitForFunction(()=>/addressLine2 が空です/.test($('trkInfo').textContent),null,{timeout:5000});
+ok(await p.evaluate(()=>!document.querySelector('#trkShipTo button[data-k="line2"]')),'addressLine2 が空なら、そのコピーは出さずに注意を出す');
+await p.fill('#trkOrder','26-15545-73483');
+ok(await p.evaluate(()=>!document.getElementById('trkShipTo')&&TRK.info===null),'★★★注文番号を変えると届け先は消える');
 await T.done();
 })();

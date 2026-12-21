@@ -1,7 +1,7 @@
 /* Worker：追跡番号を eBay に API で入れる（8.239・カジの依頼・12/18）
 
    ・POST /ship/track/check … getOrder（読むだけ）で注文を引く。商品名・SKU・数量・国・発送の状態・入っている追跡番号を返す
-     **氏名・住所・買い手の ID は返さない・控えない**
+     **氏名・住所・買い手の ID は控えない**。12/21 から届け先（氏名・住所・電話）と値段は**返すだけ**（発送ラベル用・控えない）
    ・POST /ship/track/send … CompleteSale（Shipped=true・ShipmentTrackingDetails）で送る
      すでに追跡番号が入っている注文は force:true が無いかぎり止まる（上書きしない）
    ・CompleteSale は write:true を付けた呼び出しだけが許可リストを通る
@@ -27,7 +27,8 @@ const ORDER=()=>({ orderId:OID, legacyOrderId:'1234-5678', creationDate:'2026-12
   buyer:{ username:BUYER, buyerRegistrationAddress:{ fullName:NAME } },
   fulfillmentStartInstructions:[{ shippingStep:{ shippingServiceCode:'JP_EMS',
     shipTo:{ fullName:NAME, primaryPhone:{ phoneNumber:'5551234567' }, email:'buyer@example.com',
-      contactAddress:{ addressLine1:STREET, city:'Springfield', stateOrProvince:'IL', postalCode:'62704', countryCode:'US' } } } }],
+      contactAddress:{ addressLine1:STREET, addressLine2:'Apt 9Z', city:'Springfield', stateOrProvince:'IL', postalCode:'62704', countryCode:'US' } } } }],
+  pricingSummary:{ priceSubtotal:{ value:'61.20', currency:'USD' }, deliveryCost:{ value:'15.00', currency:'USD' }, total:{ value:'76.20', currency:'USD' } },
   lineItems:[{ lineItemId:'10001', legacyItemId:'257890123456', sku:'W-4573173320011', title:'Test Figure Nendoroid',
     quantity:1, lineItemFulfillmentStatus:'NOT_STARTED', lineItemCost:{ value:'61.20', currency:'USD' } }] });
 globalThis.fetch=async(u,i)=>{
@@ -151,10 +152,20 @@ ok(r.body.lines.length===1&&r.body.lines[0].title==='Test Figure Nendoroid'&&r.b
 ok(Array.isArray(r.body.tracking)&&r.body.tracking.length===0,'まだ追跡番号は入っていない');
 ok(r.body.carriers.ok&&r.body.carriers.japanpost&&r.body.carriers.speedpak==='SpeedPAK','eBay の配送会社の一覧に JapanPost と SpeedPAK がある');
 let txt=JSON.stringify(r.body);
-ok(txt.indexOf(NAME)<0&&txt.indexOf(STREET)<0&&txt.indexOf(BUYER)<0&&txt.indexOf('62704')<0&&txt.indexOf('5551234567')<0&&txt.indexOf('buyer@example.com')<0,
-  '氏名・住所・郵便番号・電話・メール・買い手の ID は返さない');
-let db=JSON.stringify(((await env.DB.prepare(`SELECT k,v FROM sync_state`).all()).results||[]))+await notes(env);
-ok(db.indexOf(NAME)<0&&db.indexOf(STREET)<0&&db.indexOf(BUYER)<0,'D1 にも控えない');
+const st=r.body.ship_to||{};
+ok(st.full_name===NAME&&st.line1===STREET&&st.line2==='Apt 9Z'&&st.city==='Springfield'&&st.state==='IL'&&st.postal==='62704'&&st.country==='US'&&st.phone==='5551234567',
+  '★12/21 届け先（氏名・住所1/2・市・州・郵便番号・国・電話）を返す（発送ラベル用）');
+ok(r.body.lines[0].cost&&r.body.lines[0].cost.value==='61.20'&&r.body.lines[0].cost.currency==='USD'&&r.body.total&&r.body.total.value==='76.20'&&r.body.delivery.value==='15.00','★行ごとの lineItemCost（USD）と注文の合計');
+ok(txt.indexOf(BUYER)<0&&txt.indexOf('buyer@example.com')<0,'買い手の ID・メールは返さない');
+const allDb=async(e)=>{
+  const tb=((await e.DB.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all()).results||[]).map((x)=>x.name).filter((n)=>!/^sqlite_|^_cf/.test(n));
+  let out='';
+  for(const n of tb){ try{ out+=JSON.stringify(((await e.DB.prepare('SELECT * FROM "'+n+'"').all()).results||[])); }catch(err){} }
+  return out;
+};
+let db=await allDb(env);
+ok([NAME,STREET,'Apt 9Z','62704','5551234567','Springfield',BUYER].every((x)=>db.indexOf(x)<0),'★★★D1（どの表にも・sync_state・sync_runs のメモ）に氏名・住所・電話を控えない');
+ok(r.body.ok&&W.shipToOf({ shipTo:{} }).full_name===''&&W.shipMoney({ value:'9000', currency:'JPY', convertedFromValue:'61.20', convertedFromCurrency:'USD' }).value==='61.20','円に直された金額は元の USD を出す');
 ok(trading.every((t)=>t.call!=='CompleteSale'),'確かめるだけでは CompleteSale を呼ばない');
 ok(calls.every((x)=>x.method==='GET'||/ws\/api\.dll|oauth2/.test(x.url)),'eBay の注文は GET で読むだけ');
 ok((await notes(env)).indexOf(OID)<0,'ログに注文番号の全部を出さない');
@@ -195,6 +206,9 @@ let log=(await call(env,'/ship/track/log')).body;
 ok(log.ok&&log.rows.length===1&&log.rows[0].tracking===JP_OK,'送った控えを /ship/track/log で読める');
 db=JSON.stringify(((await env.DB.prepare(`SELECT k,v FROM sync_state`).all()).results||[]));
 ok(db.indexOf(NAME)<0&&db.indexOf(STREET)<0&&db.indexOf(BUYER)<0&&db.indexOf('62704')<0,'控えに買い手の情報は入らない');
+ok(!r.body.ship_to&&JSON.stringify(r.body).indexOf(NAME)<0&&JSON.stringify(r.body).indexOf(STREET)<0,'★送る（/ship/track/send）の返事には届け先を入れない');
+db=await allDb(env);
+ok([NAME,STREET,'Apt 9Z','62704','5551234567','Springfield'].every((x)=>db.indexOf(x)<0),'★★★送ったあとも、D1 のどの表にも届け先は入らない');
 let nt=await notes(env);
 ok(nt.indexOf(OID)<0&&nt.indexOf(JP_OK)<0&&/…3482/.test(nt)&&/…85JP/.test(nt),'ログは注文番号・追跡番号の下4桁だけ');
 ok(nt.indexOf('tok-SECRET')<0&&nt.indexOf('rt-SECRET')<0,'ログにトークンを出さない');
