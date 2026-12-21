@@ -13284,3 +13284,27 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
 - d1-diag（dry_run）に「8.245 届け先が D1 に残っていないか（件数だけ）」：24時間の ship_track_check／send の run.notes が決まった形（下4桁・件数）か、
   sync_state に届け先の項目名（addressLine・fullName・primaryPhone・postalCode・shipTo など）を含む行が無いか、ship.track.* の控えに決まった項目以外のキーが無いか。中身は出さない。
 - v487：マイページ用の並びだけ、州・郵便番号・国を大文字にし、カナダの郵便番号は「A2V 2V6」（3文字＋空白＋3文字）で出す（［コピー］も同じ形）。元の届け先の表示は買い手の入力のまま。
+
+## 8.246 Amazon（SP-API）で取ったデータを、回ごとにファイルで残す（12/22・カジの依頼）
+
+- getItemOffersBatch・searchCatalogItems を呼んだ回（jobMwAuto の37分の回・手で押した回、7分の回、syncPricingHot、画面から押した回など
+  **saveRun で終わるすべての回**）で、その回に取った全商品の結果を1つの CSV に、元の応答を .json.gz（呼び出しごとの配列：時刻・API・道・要求・状態・応答）にして
+  R2（バケット **pj-amz-log**・結び付け AMZ_LOG・公開しない）に置く。名前は amz/YYYY-MM-DD/HHmm_回の種類.csv／.json.gz（日本時間・回の始まり。
+  同じ分に同じ種類があれば HHmmss）。回の種類：mw-auto-cron・mw-auto-hand・mw-auto7・pricing-hot・ほかは run の kind。
+- 集め方：spCall（SP-API の1か所）が2つの API の応答の原文を記録に回し（呼ぶ側に返す形は変えない）、amazonLowest が要求した商品ごとに1行を作る。
+  searchCatalogItems は要求した識別子（JAN／ASIN）ごとに1行。**回の終わり（saveRun）**に R2 へ書く。
+- CSV の列：取得時刻・回の種類・API・JAN・ASIN・状態（新品/中古）・結果・最安値・最安の本体・送料・最安の人数・出品者数・すぐ発送の最安値・
+  Amazon本体・FBA数・カートの値段・新品の出品数・安い順の出品（値段(状態)・最大10件）・失敗した理由。BOM つき UTF-8。
+  結果は 取れた／出品なし（カタログは 見つからない）／失敗。**呼んだが取れなかった商品も「失敗」と理由（HTTP の番号・Amazon のエラー）**。
+  最安値は mw_amz.low に入れる値と同じ（amazonLowest の low）。JAN が分からない回（ASIN だけで取った回）は mw_amz・skus の JAN で埋める。
+- **D1（mw_amz・mw_amz_now）の動きと取り直しの間隔は変えない**。R2 が無い・置けないときも値段の更新は止めず、run.notes に1行だけ。
+  キー・トークンはファイルにもログにも入れない（アクセストークンは見出しにだけあり、記録には道・要求の本文・応答だけを入れる）。
+  元の応答は1回 48MB（圧縮前）まで。超えたぶんは数だけ（raw_cut）。
+- 30日（AMZ_LOG_DAYS）より古い日の amz/YYYY-MM-DD/ は毎時7分の回のいちばん最後で消す（1回 3,000ファイルまで）。
+- GET /amz/log?date=YYYY-MM-DD（回の一覧：時刻・種類・件数・取れた・出品なし・失敗・値段の行・カタログの行・呼び出し・大きさ）と
+  GET /amz/log/file?key=（ダウンロード・決まった形の名前だけ）。**作業者キーでも見られる**（キーが無ければ 401）。
+- 画面（v488）：仕入れタブのいちばん下に「Amazon 取得の記録」。日付を選んで回を新しい順に並べ、CSV／JSON のボタンで保存する（キーは見出しで送る）。
+- デプロイ（deploy-pj-sync.yml）：R2 の pj-amz-log が無ければ作ってから AMZ_LOG に結び付ける。作れない（トークンに R2 の権限が無い）ときは結び付けずに
+  デプロイし、警告を出す。dry_run では「R2 の置き場所を確かめる（読むだけ）」。
+- 確かめ方：cat_find「amz check [YYYY-MM-DD HHmm]」（dry_run）で、37分の回の CSV を R2 から読み、値段の行数と mw_auto_runs の値段の件数、
+  取れた行の最安値と mw_amz.low を件数だけ比べる（JAN・値段は出さない）。

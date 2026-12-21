@@ -522,6 +522,50 @@ export function autoRowsAll(q) {
    #その他 の機種の記号ごとの商品名の言葉（数だけ・商品名は出さない） ===== */
 export const Q_AUTO_WHY = "SELECT v FROM sync_state WHERE k = 'sub.auto.why'";
 const Q3_BINS = [["none", "分からない"], ["q1", "1〜2"], ["q3", "3〜9"], ["q10", "10〜29"], ["q30", "30以上"]];
+/* 8.246 Amazon 取得の記録（R2 の CSV）と D1（mw_amz）の突き合わせ（cat_find "amz check [YYYY-MM-DD HHmm]"・件数だけ）。 */
+export function amzCsvParse(t) {
+  t = String(t || "").replace(/^\ufeff/, ""); const out = []; let row = [], cur = "", q = false;
+  for (let i = 0; i < t.length; i++) { const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true; else if (c === ",") { row.push(cur); cur = ""; }
+    else if (c === "\r") {} else if (c === "\n") { row.push(cur); out.push(row); row = []; cur = ""; } else cur += c; }
+  if (cur || row.length) { row.push(cur); out.push(row); }
+  const head = out.shift() || [];
+  return out.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i] == null ? "" : r[i]])));
+}
+/* 記録の回（mw_auto_runs の1行）からファイルの名前の候補（日本時間・その分と1分前）。 */
+export function amzCheckKeys(atIso, kind) {
+  const t = Date.parse(atIso || ""); if (!isFinite(t)) return [];
+  return [0, 60000].map((d) => { const j = new Date(t - d + 9 * 3600000).toISOString();
+    return "amz/" + j.slice(0, 10) + "/" + j.slice(11, 13) + j.slice(14, 16) + "_" + kind + ".csv"; });
+}
+/* rows … CSV の行。db … { jan: { low, price_at } }。endIso … その回の終わり（これより後に取り直した行は「後の回で取り直した」）。 */
+export function amzCheckCompare(rows, db, endIso) {
+  const c = { rows: rows.length, offer: 0, cat: 0, by: {}, cmp: 0, same: 0, diff: 0, later: 0, nodb: 0 };
+  for (const r of rows) {
+    const api = r["API"] === "searchCatalogItems" ? "cat" : "offer"; c[api]++;
+    const k = api + ":" + (r["結果"] || "?"); c.by[k] = (c.by[k] || 0) + 1;
+    if (api !== "offer" || r["結果"] !== "取れた") continue;
+    const jans = String(r["JAN"] || "").split(" ").filter(Boolean);
+    const x = jans.map((j) => db[j]).find(Boolean);
+    if (!x) { c.nodb++; continue; }
+    c.cmp++;
+    if (String(Math.round(Number(x.low || 0))) === String(r["最安値"])) c.same++;
+    else if (endIso && String(x.price_at || "") > endIso) c.later++;
+    else c.diff++;
+  }
+  return c;
+}
+export function amzCheckLines(c, run, key) {
+  const by = Object.keys(c.by).sort().map((k) => k.replace(/^offer:/, "値段・").replace(/^cat:/, "カタログ・") + " " + c.by[k]).join("・");
+  return [
+    "  回：" + String(run.at || "").slice(0, 19) + "Z（" + run.kind + "）・mw_auto_runs の件数 ASIN引き " + run.asin_n + "・値段 " + run.price_n + "・呼び出し " + run.calls,
+    "  ファイル：" + key.replace(/^amz\//, "") + "（" + c.rows + "行＝値段 " + c.offer + "行＋カタログ " + c.cat + "行）",
+    "  結果ごと：" + (by || "なし"),
+    "  値段の行数と mw_auto_runs の値段の件数：" + (c.offer === Number(run.price_n || 0) ? "合う" : "合わない") + "（" + c.offer + " と " + run.price_n + "）",
+    "  取れた行の最安値と mw_amz.low：比べた " + c.cmp + "行・同じ " + c.same + "・違う " + c.diff + "・後の回で取り直し済み " + c.later + "・mw_amz に無い " + c.nodb,
+  ];
+}
 /* 8.245 届け先が D1 に残っていないかを数える（件数とキーの名前だけ・中身は出さない）。
    runs：ship_track_check / ship_track_send の sync_runs（note だけ）。state：sync_state の行（k・v）。 */
 export const SHIP_PII_WORDS = ["addressLine", "fullName", "full_name", "contactAddress", "primaryPhone", "phoneNumber", "postalCode", "stateOrProvince", "shipTo", "ship_to"];
@@ -1681,6 +1725,43 @@ async function main() {
         console.log("  24時間の合計：値段 " + tot + "件（" + hs.length + "時間ぶん）");
       }
       if (lr.ok) for (const r of (lr.rows || [])) console.log("  いちばん新しい回 " + String(r.kind || "").replace(/[^a-z0-9]/g, "") + "：" + String(r.at || "").slice(0, 19) + "Z・値段 " + Number(r.price_n || 0) + "件・残り " + Number(r.left_n || 0) + "件・" + Math.round(Number(r.ms || 0) / 1000) + "秒" + (r.stopped ? "・止まった理由 " + String(r.stopped).replace(/[^A-Za-z0-9:\u3040-\u30ff\u4e00-\u9fff／]/g, "").slice(0, 40) : ""));
+    }
+    /* 8.246 Amazon 取得の記録（R2）と D1 の突き合わせ（cat_find "amz check [YYYY-MM-DD HHmm]"）。中身（JAN・値段）は出さない。 */
+    if (/^\s*amz\s+check\b/i.test(String(process.env.CAT_FIND || ""))) {
+      console.log("\n--- 8.246 Amazon 取得の記録（R2）と D1 の突き合わせ（件数だけ）---");
+      const arg = /(\d{4}-\d{2}-\d{2})\s+(\d{4})/.exec(String(process.env.CAT_FIND || ""));
+      const rr = q("SELECT id, created_at AS at, at AS end_at, kind, price_n, asin_n, calls, left_n, ms, note FROM mw_auto_runs WHERE kind='cron' ORDER BY id DESC LIMIT 6");
+      const runs = rr.ok ? (rr.rows || []).filter((r) => !/走っています/.test(String(r.note || ""))) : [];
+      let run = runs[0] || null;
+      if (arg) run = runs.find((r) => amzCheckKeys(r.at, "mw-auto-cron").some((k) => k.indexOf(arg[1] + "/" + arg[2]) >= 0)) || null;
+      if (!run) console.log("  37分の回の記録が見つかりません" + (rr.ok ? "" : "：" + clean(rr.err, 160)));
+      else {
+        const fs = await import("node:fs"); const os = await import("node:os");
+        const tmp = path.join(os.tmpdir(), "amzlog-check.csv");
+        let key = "", got = false, why = "";
+        for (const k of amzCheckKeys(run.at, "mw-auto-cron")) {
+          try { fs.unlinkSync(tmp); } catch (e) {}
+          const g = spawnSync(process.execPath, [how.path, "r2", "object", "get", "pj-amz-log/" + k, "--file", tmp, local ? "--local" : "--remote"],
+            { encoding: "utf8", windowsHide: true });
+          if (g.status === 0 && fs.existsSync(tmp)) { key = k; got = true; break; }
+          why = clean(String(g.stderr || g.stdout || "").replace(/\s+/g, " "), 160);
+        }
+        if (!got) console.log("  ファイルが読めません（" + amzCheckKeys(run.at, "mw-auto-cron").map((k) => k.replace(/^amz\//, "")).join("・") + "）：" + why);
+        else {
+          const rows = amzCsvParse(fs.readFileSync(tmp, "utf8"));
+          try { fs.unlinkSync(tmp); } catch (e) {}
+          const jans = [...new Set(rows.filter((r) => r["API"] !== "searchCatalogItems" && r["結果"] === "取れた")
+            .flatMap((r) => String(r["JAN"] || "").split(" ")).filter((j) => /^\d{8,14}$/.test(j)))];
+          const db = {};
+          for (let i = 0; i < jans.length; i += 90) {
+            const d = q("SELECT jan, low, price_at FROM mw_amz WHERE jan IN (" + jans.slice(i, i + 90).map((j) => "'" + j + "'").join(",") + ")");
+            if (d.ok) for (const x of d.rows || []) db[String(x.jan)] = x;
+          }
+          /* mw_auto_runs の at は終わった時刻（created_at が始まり）。終わりから1分あとより後に取り直した行は「後の回」。 */
+          const end = new Date((Date.parse(run.end_at) || (Date.parse(run.at) + Math.max(0, Number(run.ms || 0)))) + 60000).toISOString();
+          for (const line of amzCheckLines(amzCheckCompare(rows, db, end), run, key)) console.log(line);
+        }
+      }
     }
     /* 8.245 届け先が D1 に残っていないか（24時間・件数だけ）。 */
     {

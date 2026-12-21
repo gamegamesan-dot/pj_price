@@ -1732,6 +1732,22 @@ body.staff #syncOnHandFix{display:none !important}
     </div>
   </section>
 
+  <!-- 8.246（12/22 カジの依頼）Amazon（SP-API）で取ったデータの記録。回ごとの CSV と元の応答（JSON）を pj-sync の R2 に30日分。
+       作業者キーでも見られる（キーが無ければ pj-sync が答えない）。 -->
+  <section data-toc="Amazon 取得の記録" id="amzLogSec">
+    <div class="h">Amazon 取得の記録</div>
+    <div class="body">
+      <div class="note2" style="margin:0 0 4px">pj-sync が Amazon から値段（getItemOffersBatch）や商品（searchCatalogItems）を取った回ごとに、
+        取った全商品の結果を <b>CSV</b>（1行＝1商品×状態・取れなかった商品は「失敗」）に、元の応答を <b>JSON（gzip）</b>に残しています（30日分）。</div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <input type="date" id="amzLogDate" style="flex:1 1 auto;min-width:0">
+        <button class="btn" id="amzLogLoad" style="flex:0 0 auto">記録を読む</button>
+      </div>
+      <div class="note2" id="amzLogNote" style="margin-top:4px"></div>
+      <div id="amzLogList" style="margin-top:4px"></div>
+    </div>
+  </section>
+
   </div>
 
   <!-- ===== 8.187（カジの依頼）eBay タブ：無在庫（MW）=====
@@ -21636,6 +21652,11 @@ $('mwDgTypeBtn').onclick=mwDgTypeLoad;
 $('mwPutLogBtn').onclick=mwPutLogShow;
 /* ⚙：自動の取り直しの記録（6.162・【R】）。 */
 $('mwAutoRunsBtn').onclick=mwAutoRunsShow;
+/* 8.246 Amazon 取得の記録（仕入れタブ）。 */
+if($('amzLogDate')&&!$('amzLogDate').value)$('amzLogDate').value=amzLogToday();
+$('amzLogLoad').onclick=function(){ amzLogLoad(); };
+$('amzLogDate').addEventListener('change',function(){ amzLogLoad(); });
+$('amzLogList').addEventListener('click',function(e){ var t=e.target; if(t&&t.classList&&t.classList.contains('amzLogDl'))amzLogDl(t); });
 $('mwAutoNow').onclick=mwAutoRunNow;
 /* ⚙：在庫CSVの自動取り込み（6.160・【P】）。 */
 $('mwCsvNow').onclick=mwCsvRunNow;
@@ -29034,6 +29055,56 @@ function trkShipToHtml(t){
     +'<div style="margin-top:6px"><b>国際郵便マイページ用の並び</b></div>'
     +(t.line2?'':'<div class="note2">addressLine2 が空です（住所1 が空になるので、マイページで住所1が要るときは addressLine1 を住所1に入れてください）。</div>')
     +'<div class="trkSG">'+trkShipRows(trkMypage(t),TRK_SHIP_JP,'j')+'</div></div>';
+}
+/* ===== 8.246 Amazon 取得の記録（仕入れタブ）=====
+   GET /amz/log?date= で回の一覧（時刻・種類・件数・失敗数）、GET /amz/log/file?key= でファイル（キーは見出しで送る）。 */
+var AMZLOG_KIND={ 'mw-auto-cron':'自動（毎時37分）', 'mw-auto-hand':'手で押した（MW の自動の回）', 'mw-auto7':'自動（毎時7分・値段だけ）',
+  'pricing-hot':'3時間ごとの最安値', 'pricing':'価格の同期' };
+function amzLogKindJa(k){ return AMZLOG_KIND[k]||String(k||''); }
+function amzLogToday(){ return new Date(Date.now()+9*3600000).toISOString().slice(0,10); }
+function amzLogSize(n){ n=+n||0; return n>=1048576?(Math.round(n/104857.6)/10)+' MB':(n>=1024?Math.round(n/1024)+' KB':n+' B'); }
+function amzLogHtml(d){
+  var rs=(d&&d.runs)||[];
+  if(!rs.length)return '<div class="note2">この日の記録はありません。</div>';
+  return rs.map(function(r){
+    var hm=String(r.hhmm||''); var t=hm.slice(0,2)+':'+hm.slice(2,4)+(hm.length>4?':'+hm.slice(4,6):'');
+    return '<div class="amzLogRow" style="border-top:1px solid #ddd;padding:4px 0">'
+      +'<div><b>'+esc(t)+'</b>　'+esc(amzLogKindJa(r.kind))+'　<span class="note2">'+esc(String(r.kind||''))+'</span></div>'
+      +'<div class="note2">件数 <b>'+num(+r.rows||0)+'</b>（取れた '+num(+r.ok||0)+'・出品なし／見つからない '+num(+r.none||0)
+      +'・<span style="'+((+r.fail)?'color:var(--bad);font-weight:bold':'')+'">失敗 '+num(+r.fail||0)+'</span>）'
+      +'　値段 '+num(+r.offer||0)+'行・カタログ '+num(+r.cat||0)+'行・呼び出し '+num(+r.calls||0)+'回'
+      +((+r.raw_cut)?'　<span style="color:var(--bad)">JSON に入れなかった呼び出し '+num(+r.raw_cut)+'回</span>':'')+'</div>'
+      +'<div style="display:flex;gap:6px;margin-top:2px">'
+      +(r.csv?'<button type="button" class="btn amzLogDl" data-key="'+esc(r.csv)+'" style="flex:1">CSV（'+esc(amzLogSize(r.csv_size))+'）</button>':'')
+      +(r.json?'<button type="button" class="btn amzLogDl" data-key="'+esc(r.json)+'" style="flex:1">JSON（'+esc(amzLogSize(r.json_size))+'）</button>':'')
+      +'</div></div>';
+  }).join('');
+}
+function amzLogLoad(){
+  if(!syncUrl()||!syncApiKey()){ $('amzLogNote').textContent='pj-sync のURLとキーを⚙設定に入れてください（作業者キーでも見られます）。'; return Promise.resolve(null); }
+  var el=$('amzLogDate'); if(el&&!el.value)el.value=amzLogToday();
+  var d=(el&&el.value)||amzLogToday();
+  $('amzLogNote').textContent='読んでいます…';
+  return dpGet('/amz/log?date='+encodeURIComponent(d)).then(function(r){
+    if(!r||!r.ok){ $('amzLogNote').textContent='⚠ 読めませんでした：'+String((r||{}).detail||(r||{}).error||''); $('amzLogList').innerHTML=''; return r; }
+    $('amzLogNote').textContent=r.date+' の記録 '+(r.runs||[]).length+'回（日本時間・新しい順。'+(+r.days||30)+'日より前は自動で消えます）';
+    $('amzLogList').innerHTML=amzLogHtml(r);
+    return r;
+  })['catch'](function(e){ $('amzLogNote').textContent='⚠ '+e.message; return null; });
+}
+function amzLogDl(btn){
+  var key=btn.getAttribute('data-key')||''; if(!key)return Promise.resolve(null);
+  var name=key.replace(/^amz\//,'').replace(/\//g,'_');
+  var lab=btn.textContent; btn.disabled=true; btn.textContent='取っています…';
+  csvSecretFill();
+  return fetch(syncUrl()+'/amz/log/file?key='+encodeURIComponent(key),{ headers:{'X-PJ-Key':syncApiKey()} }).then(function(res){
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    return res.blob();
+  }).then(function(b){
+    var a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=name;
+    document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },1000);
+    btn.disabled=false; btn.textContent=lab; return name;
+  })['catch'](function(e){ btn.disabled=false; btn.textContent=lab; $('amzLogNote').textContent='⚠ ダウンロードできませんでした：'+e.message; return null; });
 }
 function trkCopy(btn){
   var t=(TRK.info&&TRK.info.ship_to)||{}, k=btn.getAttribute('data-k');
@@ -41522,7 +41593,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v487';   // sw.js の const V と必ず同じ値にする
+var APP_V='v488';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
