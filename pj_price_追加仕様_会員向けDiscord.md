@@ -13287,6 +13287,11 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
 
 ## 8.246 Amazon（SP-API）で取ったデータを、回ごとにファイルで残す（12/22・カジの依頼）
 
+> **12/22 取りやめ（カジ）**：R2（バケット pj-amz-log）は使わない。R2 に書く処理（CSV・json.gz・30日の掃除）、`/amz/log`・`/amz/log/file`、
+> 仕入れタブの「Amazon 取得の記録」の欄、実行の記録（run.notes）の「保存先（R2 の pj-amz-log）が無い」の1行、デプロイで R2 を作って結び付ける手順、
+> d1-diag の `amz check` を外した（v490）。getItemOffersBatch・searchCatalogItems の結果を**回の中で行に集める**ところ（メモリだけ）は、
+> 8.247 の Drive 書き出しに使うので残す。以下は当時の仕様の控え。
+
 - getItemOffersBatch・searchCatalogItems を呼んだ回（jobMwAuto の37分の回・手で押した回、7分の回、syncPricingHot、画面から押した回など
   **saveRun で終わるすべての回**）で、その回に取った全商品の結果を1つの CSV に、元の応答を .json.gz（呼び出しごとの配列：時刻・API・道・要求・状態・応答）にして
   R2（バケット **pj-amz-log**・結び付け AMZ_LOG・公開しない）に置く。名前は amz/YYYY-MM-DD/HHmm_回の種類.csv／.json.gz（日本時間・回の始まり。

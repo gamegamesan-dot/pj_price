@@ -164,6 +164,7 @@ for(const [lab,extra,dm,re] of [['Drive が 403',{},403,/書く権限があり�
   const note=String((await env.DB.prepare(`SELECT note FROM sync_runs WHERE kind='mw-auto7' ORDER BY id DESC LIMIT 1`).first()).note);
   const last=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='gdrive.amz.last'`).first()).v);
   ok(!gcalls.length&&!/Drive/.test(note)&&last.ok===false&&/まだ入っていません/.test(last.why)&&last.count===47,'鍵がまだ無いときは Drive を呼ばず、⚙ に「まだ入っていません」（notes には書かない）');
+  ok(!/保存先|pj-amz-log|R2/.test(note),'★★R2 の「保存先が無い」の行も出ない（12/22 R2 は取りやめ）');
 }
 
 console.log('=== ④ /amz/drive（⚙ の1行）・通り道の決まり ===');

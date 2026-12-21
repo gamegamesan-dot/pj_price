@@ -242,20 +242,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           exit "$CODE"
 
-      # ---- 8.246 R2（Amazon 取得の記録の置き場所）があるかを見る（読むだけ・dry_run のとき）----
-      - name: R2 の置き場所を確かめる（読むだけ）
-        if: inputs.dry_run
-        continue-on-error: true
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if node ../node_modules/wrangler/bin/wrangler.js r2 bucket info pj-amz-log > /dev/null 2>&1; then
-            echo "R2 pj-amz-log：あります"
-          else
-            echo "R2 pj-amz-log：まだ無いか、読めません（デプロイのときに作ります）"
-          fi
-
       # ---- デプロイ ----
       - name: pj-sync をデプロイ
         id: deploy
@@ -265,15 +251,6 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -o pipefail
-          # 8.246 Amazon 取得の記録の置き場所（R2 のバケット pj-amz-log・公開しない）。無ければ作る。
-          # 作れない（トークンに R2 の権限が無いなど）ときは結び付けずにデプロイする（記録がファイルにならないだけで、値段の更新は止めない）。
-          W="node ../node_modules/wrangler/bin/wrangler.js"
-          if $W r2 bucket info pj-amz-log > /dev/null 2>&1 || $W r2 bucket create pj-amz-log > /dev/null 2>&1; then
-            printf '\n[[r2_buckets]]\nbinding = "AMZ_LOG"\nbucket_name = "pj-amz-log"\n' >> wrangler.toml
-            echo "R2 pj-amz-log：あります。AMZ_LOG に結び付けてデプロイします"
-          else
-            echo "::warning::R2 pj-amz-log を作れませんでした（Cloudflare の API トークンに R2 の編集の権限が要ります）。結び付けずにデプロイします"
-          fi
           node ../node_modules/wrangler/bin/wrangler.js deploy | tee dep.log
           # 版（Version ID）を控える。出なければ空のまま。
           VER="$(grep -oE 'Version ID: *[0-9a-f-]+' dep.log | tail -n 1 \

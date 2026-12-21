@@ -28,6 +28,6 @@ console.log('   '+JSON.stringify(v));
 ok(v.o1==='JP'&&v.o2==='','★★★出品CSV タブ：適用した出品は Japan の計算・印の無い出品（ゲーム以外の Japan）は今までの計算のまま');
 ok(v.t1===v.tj&&v.t1<v.t2,'★★★売値の自動反映に送る目標：適用した出品は Japan の計算（今までの計算で上げ戻さない）');
 ok(v.before===true&&v.after===false,'★pj-sync の一覧が変わったら見直す');
-ok(v.app==='v489','版は v489');
+ok(v.app==='v490','版は v490');
 await T.done();
 })();

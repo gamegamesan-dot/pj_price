@@ -493,11 +493,11 @@ function newRun(kind) {
            subrequests: 0, pages: 0, skus: 0, rows: 0, events: 0, errors: 0, notes: [] };
 }
 async function saveRun(env, run) {
-  /* 8.246 Amazon（SP-API）で取ったデータを R2 に残す（失敗しても notes に1行だけ）。 */
+  /* 8.246 で集めた Amazon（SP-API）の取得結果（回の中だけ・メモリ）。12/22 R2 への保存は取りやめ（ファイルにはしない）。 */
   if (run && run.amzLog) {
     const L = run.amzLog;
+    run.amzLog = null;
     try { await amzLogJanFill(env, L.rows); } catch (e) { /* JAN が埋まらなくても続ける */ }
-    try { await amzLogFlush(env, run); } catch (e) { run.notes.push("Amazon 取得の記録をファイルにできなかった"); }
     /* 8.247 Google Drive の amazon_jan_data.json を全 JAN の最新の値で上書きする（失敗しても notes に1行だけ）。 */
     try { await gdriveAmzExport(env, run, L); } catch (e) { run.notes.push("Drive への書き出しに失敗（値段の更新は済み）"); }
   }
@@ -992,20 +992,18 @@ async function lwaToken(env, run) {
 
 /* SP-API を叩く。上限（429/QuotaExceeded）は待って再試行する。
    戻りは { ok, status, data, quota }。生の応答は返さない（必要な項目だけ上位で取る）。 */
-/* 8.246（12/22 カジの依頼）getItemOffersBatch・searchCatalogItems は、応答の原文も記録（amzLogCall）に回す。
-   呼ぶ側には今までどおりの形で返す（raw は記録に渡したあと消す）。 */
+/* 8.246 getItemOffersBatch・searchCatalogItems は、取れたかどうかを回の中の記録（amzLogCall）に回す（8.247 の Drive 用）。
+   12/22 R2 への保存は取りやめ。応答の原文は持たない。呼ぶ側には今までどおりの形で返す。 */
 async function spCall(env, run, path, opt) {
   const o = opt || {};
   const r = await spCall0(env, run, path, o);
   if (AMZ_LOG_API[o.label]) {
-    try { await amzLogCall(run, o.label, path, o.body, r); } catch (e) { /* 記録の失敗で本処理を止めない */ }
+    try { amzLogCall(run, o.label, path, o.body, r); } catch (e) { /* 記録の失敗で本処理を止めない */ }
   }
-  delete r.raw; delete r.rawJson;
   return r;
 }
 async function spCall0(env, run, path, opt) {
   const o = opt || {};
-  const keep = !!AMZ_LOG_API[o.label];
   const token = await lwaToken(env, run);
   const url = SP_HOST + path;
   const headers = { "x-amz-access-token": token, "accept": "application/json" };
@@ -1025,9 +1023,7 @@ async function spCall0(env, run, path, opt) {
     if (resp.ok) {
       let data = null;
       try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
-      const r = { ok: true, status: resp.status, data, quota: false };
-      if (keep) { r.raw = text; r.rawJson = data != null; }
-      return r;
+      return { ok: true, status: resp.status, data, quota: false };
     }
     if (isQuota(resp.status, text) && i < SP_RETRY) {
       run.notes.push(o.label + " " + resp.status + " 上限。" + SP_BACKOFF[i] + "ms待って再試行");
@@ -1037,32 +1033,21 @@ async function spCall0(env, run, path, opt) {
     const emsg = spErr(text);
     run.errors++;
     run.notes.push(o.label + " -> " + resp.status + " " + emsg);
-    const r = { ok: false, status: resp.status, data: null,
-                quota: isQuota(resp.status, text), err: emsg };
-    if (keep) { r.raw = text; try { JSON.parse(text); r.rawJson = true; } catch (e) { r.rawJson = false; } }
-    return r;
+    return { ok: false, status: resp.status, data: null,
+             quota: isQuota(resp.status, text), err: emsg };
   }
   return { ok: false, status: 429, data: null, quota: true, err: "quota" };
 }
 
-/* ===== 8.246（12/22 カジの依頼）Amazon（SP-API）で取ったデータを、回ごとにファイルで残す =====
-   ・getItemOffersBatch・searchCatalogItems を呼んだ回は、その回に取った全商品の結果を1つの CSV（1行＝1商品×状態）にして
-     R2（env.AMZ_LOG・バケット pj-amz-log）に置く。元の応答（JSON）も同じ回の別ファイル（gzip）に置く。
-     ファイル名は amz/YYYY-MM-DD/HHmm_回の種類.csv と .json.gz（日本時間・回の始まり）。
-   ・呼んだが取れなかった商品も「失敗」の行として残す（出品が無いのか、取れなかったのかを分ける）。
-   ・書くのは回の終わり（saveRun）。R2 に置けなくても値段の更新は止めない（run.notes に1行）。
-   ・D1 の表（mw_amz・mw_amz_now）の動きと、取り直しの間隔は変えない（記録を足すだけ）。
-   ・キー・トークンは入れない（呼んだ道・要求の本文・応答だけ。アクセストークンは見出しにしか無い）。
-   ・30日（AMZ_LOG_DAYS）より古い日のファイルは毎時7分の回で消す（amzLogPrune）。 */
+/* ===== 8.246 Amazon（SP-API）で取った結果を、回の中で1行＝1商品×状態に集める =====
+   ・getItemOffersBatch・searchCatalogItems を呼んだ回は、取れた／出品なし／失敗を行にしておき、回の終わり（saveRun）で
+     8.247 の Drive 書き出しに使う（回の中だけ・メモリ）。
+   ・12/22（カジ）R2（pj-amz-log）にファイルで残すのは取りやめ。ファイル・一覧・30日の掃除は無い。
+   ・D1 の表（mw_amz・mw_amz_now）の動きと、取り直しの間隔は変えない。 */
 const AMZ_LOG_API = { getItemOffersBatch: 1, searchCatalogItems: 1 };
-const AMZ_LOG_DAYS = 30;
-const AMZ_LOG_RAW_MAX = 48 * 1024 * 1024;   // 元の応答は1回でこの大きさ（圧縮前）まで。超えたぶんは数だけ残す
-const AMZ_LOG_PRUNE_MAX = 3000;             // 1回で消すファイルの数の上限
-const AMZ_LOG_COLS = ["取得時刻", "回の種類", "API", "JAN", "ASIN", "状態", "結果", "最安値", "最安の本体", "送料",
-  "最安の人数", "出品者数", "すぐ発送の最安値", "Amazon本体", "FBA数", "カートの値段", "新品の出品数", "安い順の出品", "失敗した理由"];
 function amzLogOf(run) {
   if (!run || typeof run !== "object") return null;
-  if (!run.amzLog) Object.defineProperty(run, "amzLog", { value: { rows: [], calls: 0, rawN: 0, rawBytes: 0, rawCut: 0, rawErr: "", w: null, buf: null },
+  if (!run.amzLog) Object.defineProperty(run, "amzLog", { value: { rows: [], calls: 0 },
     writable: true, enumerable: false, configurable: true });
   return run.amzLog;
 }
@@ -1071,33 +1056,12 @@ function amzLogWhy(r) {
   const x = r || {};
   return ((x.status ? "HTTP " + x.status : "通信できませんでした") + (x.quota ? "（上限）" : "") + (x.err ? " " + String(x.err) : "")).slice(0, 200);
 }
-async function amzLogCall(run, label, path, body, r) {
+function amzLogCall(run, label, path, body, r) {
   const L = amzLogOf(run);
   if (!L) return;
   L.calls++;
   const at = nowIso();
   r.logAt = at;
-  try {
-    const raw = r.raw;
-    let req = "null";
-    if (body) { try { JSON.parse(body); req = String(body); } catch (e) { req = JSON.stringify(String(body)); } }
-    const txt = "{\"at\":" + JSON.stringify(at) + ",\"api\":" + JSON.stringify(label) + ",\"path\":" + JSON.stringify(String(path))
-      + ",\"request\":" + req + ",\"status\":" + Number(r.status || 0) + ",\"ok\":" + (r.ok ? "true" : "false")
-      + (r.err ? ",\"err\":" + JSON.stringify(String(r.err)) : "")
-      + ",\"response\":" + (raw == null || raw === "" ? "null" : (r.rawJson ? String(raw) : JSON.stringify(String(raw)))) + "}";
-    if (L.rawBytes + txt.length > AMZ_LOG_RAW_MAX) L.rawCut++;
-    else {
-      if (!L.w) {
-        const cs = new CompressionStream("gzip");
-        L.w = cs.writable.getWriter();
-        L.buf = new Response(cs.readable).arrayBuffer();
-        L.enc = new TextEncoder();
-        await L.w.write(L.enc.encode("[\n"));
-      }
-      await L.w.write(L.enc.encode((L.rawN ? ",\n" : "") + txt));
-      L.rawN++; L.rawBytes += txt.length;
-    }
-  } catch (e) { L.rawErr = String((e && e.message) || e).slice(0, 120); }
   if (label === "searchCatalogItems") amzLogCatalogRows(L, at, path, r);
 }
 /* searchCatalogItems：要求した識別子（JAN か ASIN）ごとに1行。 */
@@ -1170,36 +1134,8 @@ function amzLogOfferRows(run, part, r, got, info) {
     L.rows.push(row);
   }
 }
-function amzCsvCell(v) {
-  const t = v == null ? "" : String(v);
-  return /[",\r\n]/.test(t) ? "\"" + t.replace(/"/g, "\"\"") + "\"" : t;
-}
-function amzLogCsv(rows, kind) {
-  const n = (v) => (v == null || v === "" || !isFinite(Number(v))) ? "" : String(Math.round(Number(v)));
-  const n0 = (v) => (v == null || v === "") ? "" : n(v);
-  const lines = [AMZ_LOG_COLS.join(",")];
-  for (const r of rows) {
-    const ok = r.res === "取れた" && r.api === "getItemOffersBatch";
-    const part = r.api === "getItemOffersBatch" && (ok || r.res === "出品なし");
-    lines.push([
-      amzJst(r.at).slice(0, 19).replace("T", " "), kind, r.api, r.jan || "", r.asin || "",
-      r.cond === "new" ? "新品" : (r.cond === "used" ? "中古" : ""), r.res || "",
-      ok ? n(r.low) : "", ok ? n0(r.lowB) : "", ok ? n0(r.lowS) : "", ok ? n0(r.lowN) : "",
-      part ? n0(r.total) : "", ok && Number(r.nowLow) > 0 ? n(r.nowLow) : "",
-      part ? (Number(r.amz) ? "あり" : "なし") : "", part ? n0(r.fba) : "",
-      part && Number(r.buy) > 0 ? n(r.buy) : "", part ? n0(r.newN) : "",
-      ok ? (r.offers || []).slice(0, 10).map((o) => n(o.p) + "(" + (o.c || "?") + ")").join(" / ") : "",
-      r.why || "",
-    ].map(amzCsvCell).join(","));
-  }
-  return "\ufeff" + lines.join("\r\n") + "\r\n";
-}
-/* 回の種類（ファイル名・CSV の列）：英数字と - だけ。 */
+/* 回の種類（Drive の run_type）：英数字と - だけ。 */
 function amzLogKind(run) { return String((run && (run.amzKind || run.kind)) || "run").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "run"; }
-function amzLogKey(run) {
-  const j = amzJst(run && run.startedAt);
-  return "amz/" + j.slice(0, 10) + "/" + j.slice(11, 13) + j.slice(14, 16) + "_" + amzLogKind(run);
-}
 /* JAN の分からない行（ASIN だけで取った回）は、mw_amz と skus の JAN で埋める（読むだけ）。 */
 async function amzLogJanFill(env, rows) {
   const want = [...new Set(rows.filter((r) => !r.jan && r.asin && /^[A-Z0-9]{10}$/.test(r.asin)).map((r) => r.asin))];
@@ -1222,95 +1158,6 @@ async function amzLogJanFill(env, rows) {
     }
   }
   for (const r of rows) if (!r.jan && map[r.asin]) r.jan = map[r.asin].slice(0, 3).join(" ");
-}
-/* 回の終わりに R2 へ書く（saveRun から）。書けなくても例外は出さない（notes に1行）。 */
-async function amzLogFlush(env, run) {
-  const L = run && run.amzLog;
-  if (!L || (!L.rows.length && !L.rawN && !L.calls)) return null;
-  run.amzLog = null;
-  let gz = null;
-  try { if (L.w) { await L.w.write(L.enc.encode("\n]\n")); await L.w.close(); gz = await L.buf; } }
-  catch (e) { L.rawErr = String((e && e.message) || e).slice(0, 120); gz = null; }
-  if (!env.AMZ_LOG || typeof env.AMZ_LOG.put !== "function") {
-    run.notes.push("Amazon 取得の記録：保存先（R2 の pj-amz-log）が無いのでファイルにしなかった（" + L.rows.length + "行）");
-    return { ok: false, why: "no_bucket" };
-  }
-  try {
-    await amzLogJanFill(env, L.rows);
-    const kind = amzLogKind(run);
-    let key = amzLogKey(run);
-    /* 同じ分に同じ種類の回がもうあれば、秒まで付ける。 */
-    try { if (await env.AMZ_LOG.head(key + ".csv")) key = key.replace(/\/(\d{4})_/, "/$1" + amzJst(run.startedAt).slice(17, 19) + "_"); } catch (e) {}
-    const cnt = { ok: 0, none: 0, fail: 0, cat: 0, offer: 0 };
-    for (const r of L.rows) {
-      if (r.api === "searchCatalogItems") cnt.cat++; else cnt.offer++;
-      if (r.res === "失敗") cnt.fail++; else if (r.res === "取れた") cnt.ok++; else cnt.none++;
-    }
-    const meta = { kind, at: String(run.startedAt || ""), rows: String(L.rows.length), ok: String(cnt.ok), none: String(cnt.none),
-      fail: String(cnt.fail), offer: String(cnt.offer), cat: String(cnt.cat), calls: String(L.calls),
-      raw: String(L.rawN), raw_cut: String(L.rawCut) };
-    await env.AMZ_LOG.put(key + ".csv", amzLogCsv(L.rows, kind),
-      { httpMetadata: { contentType: "text/csv; charset=utf-8" }, customMetadata: meta });
-    if (gz) await env.AMZ_LOG.put(key + ".json.gz", gz,
-      { httpMetadata: { contentType: "application/gzip" }, customMetadata: meta });
-    if (L.rawCut) run.notes.push("Amazon 取得の記録：元の応答が大きいので " + L.rawCut + "回ぶんは JSON に入れなかった");
-    if (L.rawErr) run.notes.push("Amazon 取得の記録：元の応答（JSON）を作れなかった " + L.rawErr);
-    return { ok: true, key, rows: L.rows.length };
-  } catch (e) {
-    run.notes.push("Amazon 取得の記録をファイルにできなかった（値段の更新は済み）：" + String((e && e.message) || e).slice(0, 120));
-    return { ok: false, why: "put" };
-  }
-}
-/* 30日より古い日の amz/YYYY-MM-DD/ を消す（毎時7分の回）。 */
-async function amzLogPrune(env, nowMs) {
-  const B = env.AMZ_LOG;
-  if (!B || typeof B.list !== "function") return { ok: false, why: "no_bucket" };
-  const cut = amzJst(new Date((nowMs || Date.now()) - AMZ_LOG_DAYS * 86400000).toISOString()).slice(0, 10);
-  const out = { ok: true, days: 0, deleted: 0 };
-  const top = await B.list({ prefix: "amz/", delimiter: "/" });
-  const days = ((top && top.delimitedPrefixes) || []).map((p) => String(p).slice(4, 14)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d < cut).sort();
-  for (const d of days) {
-    let cursor;
-    do {
-      const l = await B.list({ prefix: "amz/" + d + "/", cursor, limit: 1000 });
-      const keys = ((l && l.objects) || []).map((o) => o.key);
-      if (keys.length) { await B.delete(keys); out.deleted += keys.length; }
-      cursor = l && l.truncated ? l.cursor : undefined;
-      if (out.deleted >= AMZ_LOG_PRUNE_MAX) return out;
-    } while (cursor);
-    out.days++;
-  }
-  return out;
-}
-/* GET /amz/log?date=YYYY-MM-DD：その日の回の一覧（新しい順）。date が無ければ今日（日本時間）。 */
-async function amzLogList(env, url) {
-  const B = env.AMZ_LOG;
-  const today = amzJst(nowIso()).slice(0, 10);
-  let d = String((url && url.searchParams.get("date")) || "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) d = today;
-  if (!B || typeof B.list !== "function") return { ok: false, error: "no_bucket", detail: "保存先（R2 の pj-amz-log）がまだありません", date: d, days: AMZ_LOG_DAYS };
-  const objs = [];
-  let cursor;
-  do {
-    const l = await B.list({ prefix: "amz/" + d + "/", cursor, limit: 1000, include: ["customMetadata", "httpMetadata"] });
-    for (const o of (l && l.objects) || []) objs.push(o);
-    cursor = l && l.truncated ? l.cursor : undefined;
-  } while (cursor && objs.length < 5000);
-  const by = {};
-  for (const o of objs) {
-    const m = /^amz\/\d{4}-\d{2}-\d{2}\/(\d{4,6})_([a-z0-9-]+)\.(csv|json\.gz)$/.exec(String(o.key));
-    if (!m) continue;
-    const id = m[1] + "_" + m[2];
-    const x = by[id] || (by[id] = { id, hhmm: m[1], kind: m[2], csv: "", json: "", csv_size: 0, json_size: 0 });
-    const md = o.customMetadata || {};
-    if (m[3] === "csv") {
-      x.csv = o.key; x.csv_size = Number(o.size || 0);
-      for (const k of ["rows", "ok", "none", "fail", "offer", "cat", "calls", "raw_cut"]) x[k] = Number(md[k] || 0);
-      x.at = String(md.at || "");
-    } else { x.json = o.key; x.json_size = Number(o.size || 0); }
-  }
-  const runs = Object.values(by).sort((a, b) => (a.id < b.id ? 1 : -1));
-  return { ok: true, date: d, today, days: AMZ_LOG_DAYS, runs };
 }
 /* ===== 8.247（12/22 カジの依頼）Amazon の取得結果を Google Drive に JSON で上書きする =====
    ・Drive のフォルダ「mercari-shops-mw」の amazon_jan_data.json（カジが先に作る）を、Amazon を呼んだ回が終わるたび（saveRun）に
@@ -1561,21 +1408,6 @@ async function gdriveAmzLast(env) {
   let last = null;
   try { last = JSON.parse(await stateGet(env, GDRIVE_AMZ_LAST) || "null"); } catch (e) { last = null; }
   return { ok: true, last, key_set: !!env.GOOGLE_SA_KEY, file_set: !!env.GDRIVE_AMZ_FILE_ID };
-}
-/* GET /amz/log/file?key=amz/...：ファイルをそのまま返す（作業者キーが要る・決まった形の名前だけ）。 */
-async function amzLogFile(env, url, origin) {
-  const key = String((url && url.searchParams.get("key")) || "");
-  if (!/^amz\/\d{4}-\d{2}-\d{2}\/\d{4,6}_[a-z0-9-]+\.(csv|json\.gz)$/.test(key))
-    return json({ ok: false, error: "bad_key" }, 400, origin);
-  if (!env.AMZ_LOG) return json({ ok: false, error: "no_bucket" }, 404, origin);
-  const o = await env.AMZ_LOG.get(key);
-  if (!o) return json({ ok: false, error: "not_found" }, 404, origin);
-  const name = key.slice(4).replace(/\//g, "_");
-  const h = new Headers(corsHeaders(origin));
-  h.set("content-type", /\.csv$/.test(key) ? "text/csv; charset=utf-8" : "application/gzip");
-  h.set("content-disposition", "attachment; filename=\"" + name + "\"");
-  h.set("cache-control", "no-store");
-  return new Response(o.body, { status: 200, headers: h });
 }
 
 /* FBAの注文（AFN）。LastUpdatedAfter 以降の差分。購入者情報は要求しない
@@ -35288,11 +35120,6 @@ export default {
         return json(await mwCsvResume(env), 200, origin);
       if (request.method === "GET" && url.pathname === "/mw/ptypes")
         return json(await mwPtypeList(env, url), 200, origin);
-      /* 8.246 Amazon 取得の記録（R2）：回の一覧とファイル（作業者キーでも見られる）。 */
-      if (request.method === "GET" && url.pathname === "/amz/log")
-        return json(await amzLogList(env, url), 200, origin);
-      if (request.method === "GET" && url.pathname === "/amz/log/file")
-        return await amzLogFile(env, url, origin);
       /* 8.247 Google Drive への最後の書き出し（⚙ の1行）。 */
       if (request.method === "GET" && url.pathname === "/amz/drive")
         return json(await gdriveAmzLast(env), 200, origin);
@@ -35789,16 +35616,13 @@ export default {
          （会員の配信・日次などを遅らせない）。:30 までに終える（37分の回と重ならない）。 */
       try { await jobMwAutoPrice(env, {}); }
       catch (e) { /* 落ちても本体は止めない */ }
-      /* 8.246 Amazon 取得の記録（R2）の30日より古い日を消す。 */
-      try { await amzLogPrune(env, Date.now()); }
-      catch (e) { /* 落ちても本体は止めない */ }
     })());
   },
 };
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { gdriveKindOf, gdrivePlatOf, gdriveMwOf, gdriveAmzExport, gdriveAmzBody, gdriveItemOf, gdriveStMerge, gdriveToken, gdriveAmzPut, gdriveAmzLast, GDRIVE_FIELDS, GDRIVE_AMZ_LAST, AMZ_JAN_ST, amazonLowest, spCall, saveRun, newRun, amzLogOf, amzLogCall, amzLogCatalogRows, amzLogOfferRows, amzLogCsv, amzLogKind, amzLogKey, amzLogJanFill, amzLogFlush, amzLogPrune, amzLogList, amzLogFile, AMZ_LOG_COLS, AMZ_LOG_DAYS, AMZ_LOG_API, mwScanPrice, jobMwAuto, jobMwAutoPrice, gspecAudit, gspecAuditInfo, gaReasons, gaRatingSys, gaSupport, GSPEC_AUDIT, catPreview, CAT_PREVIEW, ebayCatalogSearch, ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipTrackRead, shipToOf, shipMoney, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { gdriveKindOf, gdrivePlatOf, gdriveMwOf, gdriveAmzExport, gdriveAmzBody, gdriveItemOf, gdriveStMerge, gdriveToken, gdriveAmzPut, gdriveAmzLast, GDRIVE_FIELDS, GDRIVE_AMZ_LAST, AMZ_JAN_ST, amazonLowest, spCall, saveRun, newRun, amzLogOf, amzLogCall, amzLogCatalogRows, amzLogOfferRows, amzLogKind, amzLogJanFill, AMZ_LOG_API, mwScanPrice, jobMwAuto, jobMwAutoPrice, gspecAudit, gspecAuditInfo, gaReasons, gaRatingSys, gaSupport, GSPEC_AUDIT, catPreview, CAT_PREVIEW, ebayCatalogSearch, ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipTrackRead, shipToOf, shipMoney, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,
