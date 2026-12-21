@@ -13280,3 +13280,7 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
   「国際郵便マイページ用の並び」（住所1＝addressLine2（部屋番号など）・住所2＝addressLine1（番地・通り））。
   addressLine2 が空のときは注意を出す。届け先は画面のあいだだけ（TRK.info）。端末の控え pj.trk.log には入れない。注文番号を変えると消える。
 - 画面の版 v486。
+- 12/22 本番の注文1件（下4桁 6890）で、名前・住所・電話・値段（$29.93）・［コピー］14個・マイページの並び・addressLine2 が空の注意が出た（カジが確かめた）。
+- d1-diag（dry_run）に「8.245 届け先が D1 に残っていないか（件数だけ）」：24時間の ship_track_check／send の run.notes が決まった形（下4桁・件数）か、
+  sync_state に届け先の項目名（addressLine・fullName・primaryPhone・postalCode・shipTo など）を含む行が無いか、ship.track.* の控えに決まった項目以外のキーが無いか。中身は出さない。
+- v487：マイページ用の並びだけ、州・郵便番号・国を大文字にし、カナダの郵便番号は「A2V 2V6」（3文字＋空白＋3文字）で出す（［コピー］も同じ形）。元の届け先の表示は買い手の入力のまま。

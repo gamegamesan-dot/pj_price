@@ -31,7 +31,8 @@ await p.evaluate(({OID})=>{
       return res({ ok:true, order_id:OID, status:tr.length?'FULFILLED':'NOT_STARTED', status_ja:tr.length?'発送済み':'未発送', paid:'PAID', cancel:'',
         country:'US', service:'JP_EMS', lines:[{ title:'Test Figure Nendoroid', sku:'W-4573173320011', qty:1, item_id:'257890123456', cost:{ value:'54.30', currency:'USD' } }],
         total:{ value:'79.80', currency:'USD' }, subtotal:{ value:'54.30', currency:'USD' }, delivery:{ value:'25.50', currency:'USD' },
-        ship_to:{ full_name:'Jane Q Buyer', line1:'123 Test Street', line2:window.__mode.noLine2?'':'Apt 9Z', city:'Springfield', state:'IL',
+        ship_to:window.__mode.ca?{ full_name:'jean test', line1:'12 test rd', line2:'', city:'st. john test', state:'nl', postal:'a2v2v6', country:'CA', phone:'7095550100' }
+          :{ full_name:'Jane Q Buyer', line1:'123 Test Street', line2:window.__mode.noLine2?'':'Apt 9Z', city:'Springfield', state:'IL',
           postal:'62704', country:'US', phone:'2175550123' },
         tracking:tr, tracking_read:true, carriers:{ ok:true, n:3, japanpost:true, speedpak:'SpeedPAK' },
         sent:null, warn:tr.length?['すでに追跡番号が入っています（上書きするときは「上書きする」に印を付けて送ります）']:[], can_send:true });
@@ -205,6 +206,27 @@ await p.evaluate(()=>{ window.__mode.noLine2=1; });
 await p.click('#trkCheck');
 await p.waitForFunction(()=>/addressLine2 が空です/.test($('trkInfo').textContent),null,{timeout:5000});
 ok(await p.evaluate(()=>!document.querySelector('#trkShipTo button[data-k="line2"]')),'addressLine2 が空なら、そのコピーは出さずに注意を出す');
+console.log('=== ⑩ マイページ用の並び：大文字・カナダの郵便番号 ===');
+await p.evaluate(()=>{ window.__mode.ca=1; window.__clip=[]; });
+await p.click('#trkCheck');
+await p.waitForFunction(()=>/a2v2v6/.test($('trkInfo').textContent),null,{timeout:5000});
+{
+  const t=await p.evaluate(()=>{ const rows=(i)=>[...document.querySelectorAll('#trkShipTo .trkSG')[i].querySelectorAll('.trkSR')].map((r)=>r.children[1].textContent);
+    return { e:rows(0), j:rows(1) }; });
+  console.log('   '+t.j.join(' | '));
+  ok(t.e[4]==='nl'&&t.e[5]==='a2v2v6'&&t.e[3]==='st. john test','★★★元の届け先は買い手の入力のまま');
+  ok(t.j[4]==='NL'&&t.j[5]==='A2V 2V6'&&t.j[6]==='CA','★★★マイページ用は 州・国を大文字、カナダの郵便番号は「A2V 2V6」');
+  ok(t.j[3]==='st. john test'&&t.j[0]==='jean test','名前・市はそのまま');
+}
+await p.click('#trkShipTo button[data-g="j"][data-k="postal"]');
+await p.click('#trkShipTo button[data-g="e"][data-k="postal"]');
+await p.click('#trkShipTo button[data-g="j"][data-k="state"]');
+ok(await p.evaluate(()=>window.__clip.join('|')==='A2V 2V6|a2v2v6|NL'),'★★★［コピー］もマイページ用は直した形・元の欄は元のまま');
+{
+  const r=await p.evaluate(()=>[trkMypage({ country:'CA', postal:'A2V-2V6' }).postal, trkMypage({ country:'CA', postal:'a2v 2v6' }).postal,
+    trkMypage({ country:'CA', postal:'12345' }).postal, trkMypage({ country:'us', state:'ca', postal:'62704-1234' }).postal, trkMypage({ country:'gb', postal:'sw1a 1aa' }).postal]);
+  ok(r.join('|')==='A2V 2V6|A2V 2V6|12345|62704-1234|SW1A 1AA','郵便番号の形：カナダは 3＋空白＋3、形が違えば大文字にするだけ（'+r.join(',')+'）');
+}
 await p.fill('#trkOrder','26-15545-73483');
 ok(await p.evaluate(()=>!document.getElementById('trkShipTo')&&TRK.info===null),'★★★注文番号を変えると届け先は消える');
 await T.done();

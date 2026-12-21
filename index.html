@@ -29011,6 +29011,15 @@ var TRK_SHIP_F=[['full_name','名前'],['line1','住所1（addressLine1・番地
 // 国際郵便マイページの並び：住所1＝addressLine2（部屋番号など）、住所2＝addressLine1（番地・通り）
 var TRK_SHIP_JP=[['full_name','名前'],['line2','住所1（＝addressLine2）'],['line1','住所2（＝addressLine1）'],['city','市'],
   ['state','州'],['postal','郵便番号'],['country','国'],['phone','電話']];
+// マイページ用：州・郵便番号・国を大文字。カナダの郵便番号は「A2V 2V6」（3文字＋空白＋3文字）。元の届け先（t）は変えない
+function trkMypage(t){
+  var o={}, k; t=t||{}; for(k in t)if(Object.prototype.hasOwnProperty.call(t,k))o[k]=t[k];
+  o.state=String(o.state||'').toUpperCase(); o.country=String(o.country||'').toUpperCase();
+  var pc=String(o.postal||'').toUpperCase();
+  if(o.country==='CA'){ var z=pc.replace(/[\s-]+/g,''); if(/^[A-Z]\d[A-Z]\d[A-Z]\d$/.test(z))pc=z.slice(0,3)+' '+z.slice(3); }
+  o.postal=pc;
+  return o;
+}
 function trkShipRows(t,fields,grp){
   return fields.map(function(f){ var v=String(t[f[0]]||'');
     return '<div class="trkSR" style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid #eee">'
@@ -29024,10 +29033,11 @@ function trkShipToHtml(t){
     +'<div class="trkSG">'+trkShipRows(t,TRK_SHIP_F,'e')+'</div>'
     +'<div style="margin-top:6px"><b>国際郵便マイページ用の並び</b></div>'
     +(t.line2?'':'<div class="note2">addressLine2 が空です（住所1 が空になるので、マイページで住所1が要るときは addressLine1 を住所1に入れてください）。</div>')
-    +'<div class="trkSG">'+trkShipRows(t,TRK_SHIP_JP,'j')+'</div></div>';
+    +'<div class="trkSG">'+trkShipRows(trkMypage(t),TRK_SHIP_JP,'j')+'</div></div>';
 }
 function trkCopy(btn){
   var t=(TRK.info&&TRK.info.ship_to)||{}, k=btn.getAttribute('data-k');
+  if(btn.getAttribute('data-g')==='j')t=trkMypage(t);
   copyText(String(t[k]||''),btn,'コピー');
 }
 function trkCheckGo(){
@@ -41512,7 +41522,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v486';   // sw.js の const V と必ず同じ値にする
+var APP_V='v487';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

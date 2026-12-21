@@ -522,6 +522,53 @@ export function autoRowsAll(q) {
    #その他 の機種の記号ごとの商品名の言葉（数だけ・商品名は出さない） ===== */
 export const Q_AUTO_WHY = "SELECT v FROM sync_state WHERE k = 'sub.auto.why'";
 const Q3_BINS = [["none", "分からない"], ["q1", "1〜2"], ["q3", "3〜9"], ["q10", "10〜29"], ["q30", "30以上"]];
+/* 8.245 届け先が D1 に残っていないかを数える（件数とキーの名前だけ・中身は出さない）。
+   runs：ship_track_check / ship_track_send の sync_runs（note だけ）。state：sync_state の行（k・v）。 */
+export const SHIP_PII_WORDS = ["addressLine", "fullName", "full_name", "contactAddress", "primaryPhone", "phoneNumber", "postalCode", "stateOrProvince", "shipTo", "ship_to"];
+export const SHIP_PII_RE = new RegExp(SHIP_PII_WORDS.join("|"), "i");
+/* sync_state のキーを出すとき、注文番号らしい数字は下4桁だけにする。 */
+export function shipKeyMask(k) { return String(k || "").replace(/\d[\d-]{5,}(\d{4})/g, "…$1").replace(/[^A-Za-z0-9_.…-]/g, "").slice(0, 60); }
+export const SHIP_TRACK_REC_KEYS = ["order_id", "carrier", "tracking", "at", "at_jst", "result", "ack", "force", "err", "confirmed"];
+export function shipPiiCount(runs, state, piiRows, stateN) {
+  const out = { check: 0, send: 0, note_ok: 0, note_odd: 0, note_pii: 0, state_n: Number(stateN || 0), state_pii: (piiRows || []).length,
+    state_pii_keys: (piiRows || []).map((r) => shipKeyMask(r.k)).slice(0, 20), last4: {}, track_n: 0, track_odd_keys: [], track_bad: 0 };
+  const CHK = /^ship track check \d{4} lines=\d+ tracking=\d+$/, SND = /^ship track send \d{4} \S+ \S{1,4} -> \S+/;
+  for (const r of runs || []) {
+    const kind = String(r.kind || ""), note = String(r.note || "");
+    if (kind === "ship_track_check") out.check++; else if (kind === "ship_track_send") out.send++; else continue;
+    if (SHIP_PII_RE.test(note)) out.note_pii++;
+    const m4 = /^ship track (?:check|send) (\d{4})/.exec(note.split(" / ").find((x) => /^ship track /.test(x)) || "");
+    if (m4) out.last4[m4[1]] = (out.last4[m4[1]] || 0) + 1;
+    const parts = note.split(" / ").filter(Boolean);
+    const mine = parts.filter((x) => /^ship track /.test(x));
+    if (mine.length && mine.every((x) => CHK.test(x) || SND.test(x))) out.note_ok++; else out.note_odd++;
+  }
+  const odd = new Set();
+  for (const r of state || []) {
+    const k = String(r.k || ""), v = String(r.v == null ? "" : r.v);
+    if (SHIP_PII_RE.test(v) && !(piiRows || []).find((x) => x.k === k)) { out.state_pii++; out.state_pii_keys.push(shipKeyMask(k)); }
+    if (!/^ship\.track\./.test(k) || /^ship\.track\.lock\./.test(k)) continue;
+    out.track_n++;
+    let j = null; try { j = JSON.parse(v); } catch (e) { out.track_bad++; continue; }
+    const recs = Array.isArray(j) ? j : [j];
+    for (const x of recs) {
+      if (!x || typeof x !== "object") continue;
+      for (const key of Object.keys(x)) if (!SHIP_TRACK_REC_KEYS.includes(key)) odd.add(String(key).replace(/[^A-Za-z0-9_]/g, "").slice(0, 30));
+    }
+  }
+  out.track_odd_keys = [...odd];
+  return out;
+}
+export function shipPiiText(c, since) {
+  return [
+    "  対象：" + since + " から。sync_runs の ship_track_check " + c.check + "回・ship_track_send " + c.send + "回",
+    "  注文番号の下4桁ごとの回数：" + (Object.keys(c.last4).map((k) => k + " " + c.last4[k] + "回").join("・") || "なし"),
+    "  run.notes：決まった形（注文番号の下4桁・件数だけ）" + c.note_ok + "回・それ以外 " + c.note_odd + "回・届け先らしい言葉 " + c.note_pii + "回",
+    "  sync_state：" + c.state_n + "行のうち、届け先の項目名（addressLine・fullName・primaryPhone・postalCode・shipTo など）を含む行 " + c.state_pii + "行"
+      + (c.state_pii_keys.length ? "（キー " + c.state_pii_keys.join(",") + "）" : ""),
+    "  追跡番号の控え（ship.track.*・lock を除く）：" + c.track_n + "行・決まった項目以外のキー " + (c.track_odd_keys.length ? c.track_odd_keys.join(",") : "なし") + "・読めない行 " + c.track_bad,
+  ];
+}
 function q3Text(m) {
   const x = m || {};
   if (!Object.keys(x).length) return "（控えなし）";
@@ -1633,6 +1680,19 @@ async function main() {
         console.log("  24時間の合計：値段 " + tot + "件（" + hs.length + "時間ぶん）");
       }
       if (lr.ok) for (const r of (lr.rows || [])) console.log("  いちばん新しい回 " + String(r.kind || "").replace(/[^a-z0-9]/g, "") + "：" + String(r.at || "").slice(0, 19) + "Z・値段 " + Number(r.price_n || 0) + "件・残り " + Number(r.left_n || 0) + "件・" + Math.round(Number(r.ms || 0) / 1000) + "秒" + (r.stopped ? "・止まった理由 " + String(r.stopped).replace(/[^A-Za-z0-9:\u3040-\u30ff\u4e00-\u9fff／]/g, "").slice(0, 40) : ""));
+    }
+    /* 8.245 届け先が D1 に残っていないか（24時間・件数だけ）。 */
+    {
+      const since = new Date(Date.now() - 24 * 3600000).toISOString().slice(0, 19);
+      const rr = q("SELECT kind, note FROM sync_runs WHERE kind IN ('ship_track_check','ship_track_send') AND started_at >= '" + since + "'");
+      const sr = q("SELECT k, v FROM sync_state WHERE k LIKE 'ship.track.%' AND k NOT LIKE 'ship.track.lock.%'");
+      const like = SHIP_PII_WORDS.map((w) => "v LIKE '%" + w + "%'").join(" OR ");
+      const sp = q("SELECT k FROM sync_state WHERE " + like);
+      const sn = q("SELECT COUNT(*) AS n FROM sync_state");
+      console.log("\n--- 8.245 届け先が D1 に残っていないか（件数だけ）---");
+      const bad = [rr, sr, sp, sn].find((x) => !x.ok);
+      if (bad) console.log("  読めませんでした：" + clean(bad.err, 200));
+      else for (const line of shipPiiText(shipPiiCount(rr.rows || [], sr.rows || [], sp.rows || [], Number(((sn.rows || [])[0] || {}).n || 0)), since + "Z")) console.log(line);
     }
     const dl = q(Q_DUTY_LOOK);
     if (dl.ok && (dl.rows || []).length) {
