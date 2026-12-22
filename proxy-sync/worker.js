@@ -3712,12 +3712,14 @@ async function ebayLink(env, body) {
     await saveRun(env, run));
 }
 /* GetItem を1件だけ（CustomLabel・題・数量・売値・出品の状態）。 */
-async function ebayGetOne(env, run, token, itemId) {
+async function ebayGetOne(env, run, token, itemId, opt) {
+  /* 12/23 opt.specs … Item specifics も読む（出品の様子を見る：Brand・原産国）。ほかの呼び方は今までどおり読まない。 */
+  const withSpecs = !!(opt && opt.specs);
   const body = '<?xml version="1.0" encoding="utf-8"?>'
     + '<GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents">'
     + "<ItemID>" + esc(itemId) + "</ItemID>"
     + "<DetailLevel>ReturnAll</DetailLevel>"
-    + "<IncludeItemSpecifics>false</IncludeItemSpecifics>"
+    + "<IncludeItemSpecifics>" + (withSpecs ? "true" : "false") + "</IncludeItemSpecifics>"
     + "<IncludeWatchCount>true</IncludeWatchCount>"
     + "</GetItemRequest>";
   const resp = await net(run, EBAY_API + "/ws/api.dll", {
@@ -3763,6 +3765,11 @@ async function ebayGetOne(env, run, token, itemId) {
            hide: /^true$/i.test(String(xmlTag(xml, "HideFromSearch") || "")),
            hide_why: String(xmlTag(xml, "ReasonHideFromSearch") || "").trim(),
            vars: xml.indexOf("<Variations>") >= 0,
+           /* 12/23 Brand・原産国（Country of Origin、無ければ Country/Region of Manufacture）。opt.specs のときだけ。 */
+           ...(withSpecs ? (() => {
+             const sp = regionSpecsOf(xml), v = (n) => { const x = sp.find((y) => String(y.name).toLowerCase() === n); return x ? String(x.values[0] || "") : ""; };
+             return { brand: v("brand"), origin: v("country of origin") || v("country/region of manufacture"), origin_mfr: v("country/region of manufacture") };
+           })() : {}),
            type: String(xmlTag(xml, "ListingType") || "").trim(),
            end: String(xmlTag(xml, "EndTime") || "").trim(),
            /* 8.181 オークションの入札の数。 */
@@ -15431,9 +15438,11 @@ async function itemLook(env, ids) {
     for (const id of (ids || []).slice(0, ITEM_LOOK_MAX)) {
       const x = { id: id, held: !!held[id] };
       let got = null;
-      if (token) { try { got = await ebayGetOne(env, run, token, id); } catch (e) { got = null; } }
+      if (token) { try { got = await ebayGetOne(env, run, token, id, { specs: true }); } catch (e) { got = null; } }
       if (got && got.ok) {
         x.eb = { status: got.status, qty: got.qty, price: got.price, cat: got.cat, prof: got.ship_profile,
+                 brand: String(got.brand || "").slice(0, 60), origin: String(got.origin || "").slice(0, 40),
+                 origin_mfr: String(got.origin_mfr || "").slice(0, 40),
                  profiles: got.profiles, oos: got.oos, hide: got.hide, hide_why: got.hide_why.slice(0, 60),
                  vars: got.vars, type: got.type, end: got.end, bo: got.bo };
         if (got.cat && catOk)

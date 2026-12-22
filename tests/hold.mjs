@@ -29,7 +29,7 @@ const { worker, T:W }=await loadWorker('hold');
 
 
 /* ---- 偽の eBay ---- */
-let sent=[], reads=[], notes=[], catOf={}, getFail=false, extraOf={};
+let sent=[], reads=[], notes=[], catOf={}, getFail=false, extraOf={}, getBodies=[];
 globalThis.fetch=async(u,i)=>{
   const url=String(u);
   if(/identity\/v1\/oauth2\/token/.test(url))return new Response(JSON.stringify({ access_token:'tok', expires_in:7200 }),{status:200});
@@ -37,7 +37,7 @@ globalThis.fetch=async(u,i)=>{
     const call=(i.headers||{})['X-EBAY-API-CALL-NAME'], body=String(i.body||'');
     if(call==='GetItem'){
       const id=(/<ItemID>(\d+)<\/ItemID>/.exec(body)||[])[1]||'';
-      reads.push(id);
+      reads.push(id); getBodies.push(body);
       if(getFail)return new Response('<GetItemResponse><Ack>Failure</Ack><Errors><ErrorCode>1</ErrorCode><ShortMessage>x</ShortMessage></Errors></GetItemResponse>',{status:200});
       return new Response('<?xml version="1.0"?><GetItemResponse><Ack>Success</Ack><Item>'
         +'<PrimaryCategory><CategoryID>'+(catOf[id]||'139973')+'</CategoryID></PrimaryCategory><SKU>W-X</SKU><Quantity>1</Quantity>'
@@ -344,10 +344,12 @@ console.log('=== ⑨ 出品の様子を見る（Actions の印 → 15分ごと�
   await api(e,'/hold/add',{ ids:[ID(63)] });
   catOf[ID(61)]='171831'; catOf[ID(62)]='171831'; catOf[ID(63)]='171831';
   extraOf[ID(61)]='<SellerProfiles><SellerShippingProfile><ShippingProfileName>W2000-MW-POUCH</ShippingProfileName></SellerShippingProfile></SellerProfiles><ListingType>FixedPriceItem</ListingType><BestOfferDetails><BestOfferEnabled>true</BestOfferEnabled></BestOfferDetails>';
-  extraOf[ID(62)]='<OutOfStockControl>true</OutOfStockControl><HideFromSearch>true</HideFromSearch><ReasonHideFromSearch>OutOfStock</ReasonHideFromSearch><ListingType>FixedPriceItem</ListingType>';
+  /* 12/23 Item specifics（Brand・原産国）。61 は Country of Origin、62 は Country/Region of Manufacture だけ。 */
+  extraOf[ID(61)]+='<ItemSpecifics><NameValueList><Name>Brand</Name><Value>Keys Factory</Value></NameValueList><NameValueList><Name>Country of Origin</Name><Value>Japan</Value></NameValueList></ItemSpecifics>';
+  extraOf[ID(62)]='<ItemSpecifics><NameValueList><Name>Country/Region of Manufacture</Name><Value>China</Value></NameValueList></ItemSpecifics><OutOfStockControl>true</OutOfStockControl><HideFromSearch>true</HideFromSearch><ReasonHideFromSearch>OutOfStock</ReasonHideFromSearch><ListingType>FixedPriceItem</ListingType>';
   /* 印を置く（d1-diag と同じ文）→ 15分ごとの回が拾う。 */
   e.DB._db.exec(DIAG.itemLookKickSql([ID(61),ID(62),ID(63),'999999999'],'2026-11-30T06:00:00.000Z'));
-  sent=[]; reads=[];
+  sent=[]; reads=[]; getBodies=[];
   const o=await W.jobItemLookKick(e);
   const again=await W.jobItemLookKick(e);
   ok(o.ok&&o.rows.length===4&&again.skip==='no_kick','★★印があれば1回だけ見る（印は消す）');
@@ -361,6 +363,9 @@ console.log('=== ⑨ 出品の様子を見る（Actions の印 → 15分ごと�
   ok(r63.held&&r63.pj.act==='',`★登録済みの出品も、決まりで何もしない（ポリシーが専用のものではない）`);
   ok(r62.pj.p0===base.price&&r62.pj.pr===need&&r62.pj.pf===needF,'★★ポリシーが専用のものでない出品にも、いつもの売値と決まりの売値を出す（ポリシーを変えたときの目安）');
   ok(!o.rows[3].known&&o.rows[3].eb,'★pj が知らない出品も、eBay の様子は出す');
+  ok(getBodies.length>0&&getBodies.every((b)=>/<IncludeItemSpecifics>true<\/IncludeItemSpecifics>/.test(b)),'★★★12/23 出品の様子を見るときは Item specifics も読む（GetItem・読むだけ）');
+  ok(r61.eb.brand==='Keys Factory'&&r61.eb.origin==='Japan'&&r62.eb.brand===''&&r62.eb.origin==='China'&&r62.eb.origin_mfr==='China'&&r63.eb.origin==='',
+     '★★★12/23 Brand と原産国（Country of Origin、無ければ Country/Region of Manufacture）を控える');
   const saved=(await e.DB.prepare(`SELECT v FROM sync_state WHERE k='item.look.last'`).first()).v;
   const lines=DIAG.itemLookText(saved);
   lines.forEach((l)=>console.log('   '+l));

@@ -135,8 +135,9 @@ console.log('\n=== ⑤ 「JAN:」だけの行を記録する ===');
   await p.waitForTimeout(500);
   const post=await p.evaluate(()=>(window.__q.filter((x)=>x.u==='picng'&&x.m==='POST')[0]||{}).b);
   console.log('   送った '+JSON.stringify(post));
-  ok(post&&post.jans.indexOf(J4)>=0&&post.jans.indexOf(J1)>=0,
+  ok(post&&post.jans.indexOf(J4)>=0,
      '★★★候補の JAN（MW に写真が無い）を記録に送る');
+  ok(post.jans.indexOf(J1)<0,'★★7日以内に記録してある JAN（J1）は送り直さない（12/23・候補に入れないので）');
   ok(post.jans.indexOf(J2)<0,'★★使える写真がもうある JAN は送らない');
   ok(post.jans.indexOf('4902370551234')<0,'★★★pj の候補に無い JAN は送らない');
   const q=await p.evaluate(()=>window.__q.map((x)=>x.u+':'+x.m));
@@ -158,6 +159,76 @@ await p.waitForTimeout(700);
      '★★★使える写真が無ければ、7日間は後ろに回すと言う');
   ok(t.q.indexOf('picng:GET')>=0,'★★記録の一覧を読み直す');
 }
+console.log('\n=== ⑦ 12/23 相場を見ずに出す（入）：後回し・未調査・調べられなかったも「写真なし」に回す ===');
+const J5='4902370560005', J6='4902370560006', J7='4902370560007', J8='4902370560008';
+const ROWS2=[R(J5,{ mkt_at:null, mkt_n:null, mkt_low:null, mkt_low_any:null }),       // 未調査（none）
+  R(J6,{ mkt_n:5, mkt_low:5, mkt_low_any:5 }),                                        // 後回し（high）
+  R(J7,{ mkt_err:'timeout' }),                                                        // 調べられなかった（err）
+  R(J8,{ mkt_at:null, mkt_n:null, mkt_low:null, mkt_low_any:null })];                 // 未調査・記録なし
+const LIST2={ ok:true, n:4, rows:ROWS2, mkt:{ seen:4, hit:2, none:2, left:0, over:1.15 },
+  last:{ at:'2026-12-22T16:00:00Z', at_jst:'2026-12-23 01:00' }, limit:500 };
+const NG2={ ok:true, days:7, n:3, rows:[J5,J6,J7].map((j)=>({ jan:j, why:'none', long:0, n:0, name:'商品'+j.slice(-3),
+  at:day(-1), at_jst:'12/22 01:43', until:day(6), until_jst:'12/29 01:43' })) };
+const sect2=async(gate)=>{
+  await setup({ list:LIST2, ng:NG2 });
+  return await p.evaluate(([L,N,gate])=>{
+    $('mwNoGate').checked=gate;
+    mwPicNg={}; mwPicNgList=N.rows; N.rows.forEach((x)=>{ mwPicNg[x.jan]=x; });
+    mwRows=L.rows; mwMkt=L.mkt; mwListRender();
+    const html=$('csvMwList').innerHTML;
+    const cl=$('csvMwList').cloneNode(true);
+    ['mwPicNgSect','mwPicNgBox'].forEach((id)=>{ const e=cl.querySelector('#'+id); if(e)e.remove(); });
+    const outside=cl.textContent;
+    const s=$('mwPicNgSect');
+    const c=mwPicCand();
+    const sp=mwPicSplit(L.rows.map((r)=>({ jan:r.jan, ids:['10900001'] })));
+    let td=null; try{ td=ebMwTodayData().cand; }catch(e){}
+    return { gate:mwNoGateOn(), sect:s?s.textContent.replace(/\s+/g,' '):'', html:html, outside:outside,
+      ok:Object.keys(c.ok).sort(), ng:Object.keys(c.ng||{}).sort(),
+      take:sp.take.map((x)=>x.jan).sort(), picng:(sp.picng||[]).map((x)=>x.jan).sort(), out:sp.out.map((x)=>x.jan).sort(), td:td };
+  },[LIST2,NG2,gate]);
+};
+{
+  const a=await sect2(true);
+  console.log('   入：'+a.sect.slice(0,160)+' / 候補 '+a.ok.join(',')+' / 飛ばす '+a.picng.join(','));
+  ok(a.gate===true,'（入のとき）');
+  ok(/写真なし（7日間は後ろ） 3件/.test(a.sect)&&/商品005/.test(a.sect)&&/商品006/.test(a.sect)&&/商品007/.test(a.sect),
+     '★★★入：未調査（none）・後回し（high）・調べられなかった（err）の記録のある3件を「写真なし（7日間は後ろ）」に回す');
+  const outside=a.outside;
+  ok(!/商品005|商品006|商品007/.test(outside)&&/商品008/.test(outside),
+     '★★★入：その3件は元の区分（後回し・未調査・調べられなかった）に出さない。記録の無い未調査（J8）はそのまま');
+  ok(a.ok.join()===J8&&a.ng.join()===[J5,J6,J7].join(),
+     '★★★入：定期の出品の作業が写真を取りに行く候補（mwPicCand）に、7日以内の「写真なし」の JAN を入れない');
+  ok(a.take.join()===J8&&a.picng.join()===[J5,J6,J7].join()&&!a.out.length,
+     '★★★入：貼った一覧からも取り込まない（「写真なし（7日間）で飛ばす」に分ける）');
+  ok(a.td&&a.td.picng===3&&a.td.none===1&&a.td.high===0&&a.td.err===0,
+     '★★入：今日の自動出品の状況の「残っている候補」にも数えない（写真なし 3件と分けて出す）');
+}
+{
+  const b=await sect2(false);
+  console.log('   切：'+b.sect.slice(0,120)+' / 候補 '+b.ok.join(','));
+  ok(b.gate===false,'（切のとき）');
+  ok(!b.sect,'★★★切：後回し・未調査・調べられなかったは「写真なし」に回さない（今までどおり）');
+  ok(/商品005/.test(b.html)&&/商品006/.test(b.html)&&/商品007/.test(b.html),
+     '★★★切：元の区分に出す（今までどおり）');
+  ok(!b.ok.length&&!b.ng.length,'★★切：写真を取りに行く候補に入らないのも今までどおり（相場で止める区分）');
+}
+{
+  /* 切でも、①出品候補の行に記録があれば今までどおり回す。 */
+  await setup({ list:LIST, ng:NG });
+  const c=await p.evaluate(([L,N])=>{
+    $('mwNoGate').checked=false;
+    mwPicNg={}; mwPicNgList=N.rows; N.rows.forEach((x)=>{ mwPicNg[x.jan]=x; });
+    mwRows=L.rows; mwMkt=L.mkt; mwListRender();
+    const s=$('mwPicNgSect'); const k=mwPicCand();
+    return { sect:s?s.textContent.replace(/\s+/g,' '):'', ok:Object.keys(k.ok).sort(), ng:Object.keys(k.ng||{}).sort() };
+  },[LIST,NG]);
+  ok(/写真なし（7日間は後ろ） 2件/.test(c.sect),'★★切：①出品候補・②相場なしの記録のある行は今までどおり「写真なし」に回す');
+  ok(c.ng.join()===[J3,J1].sort().join()&&c.ok.indexOf(J1)<0&&c.ok.indexOf(J4)>=0,
+     '★★切：その行も写真を取りに行く候補に入れない（J4 は候補のまま）');
+  await p.evaluate(()=>{ $('mwNoGate').checked=true; });
+}
+
 /* 記録が無ければ「写真なし」の区分は出ない。 */
 await setup({ list:LIST, ng:{ ok:true, days:7, n:0, rows:[] } });
 await p.evaluate((L)=>{ mwPicNg={}; mwPicNgList=[]; mwRows=L.rows; mwMkt=L.mkt; mwListRender(); },LIST);

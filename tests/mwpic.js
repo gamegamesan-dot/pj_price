@@ -229,11 +229,11 @@ q=await mwPage(ctx,'https://matchingworld.asia/buy/?mode=detail&hits=100',
          BOX(0,'TATSUJIN','4988611920015') ]));
 r=await run(q);
 console.log('   '+JSON.stringify({clip:r.clip,msg:r.msg.slice(0,120)}));
-ok(r.clip==='4573419410549:10958868\n4902370554922:10970132',
-   '★★★一覧でも、行ごとに JAN と写真を組にしてまとめてコピーする');
-ok(/2件/.test(r.msg),'★★★組にできた件数を出す');
-ok(/写真が無い・組にできなかった 2件/.test(r.msg),
-   '★★★No Image の商品の件数も知らせる');
+ok(r.clip==='4573419410549:10958868\n4902370554922:10970132\n4934529000011:\n4988611920015:',
+   '★★★一覧でも、行ごとに JAN と写真を組にしてまとめてコピーする（12/23 写真の無い JAN は「JAN:」だけの行で後ろに）');
+ok(/4件（写真 2枚）/.test(r.msg),'★★★件数と写真の枚数を出す');
+ok(/写真が無い 2件（JAN だけ入れました）/.test(r.msg),
+   '★★★No Image の商品の件数も知らせる（JAN だけ入れたこと）');
 await q.close();
 
 console.log('\n=== 100件でも1回で ===');

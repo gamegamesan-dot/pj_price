@@ -2007,6 +2007,8 @@ async function main() {
         picng: "SELECT jan, why, long_px, n, at, created_at FROM mw_pic_ng ORDER BY at DESC LIMIT 2000",
         img: "SELECT jan, pos, ok, long_px, at FROM mw_img WHERE at >= '" + since + "' ORDER BY at LIMIT 5000",
         runs: "SELECT kind, started_at, note FROM sync_runs WHERE started_at >= '" + since + "' AND kind IN ('mw-img','mw-img-del') ORDER BY id LIMIT 2000",
+        /* 出品の様子（GetItem・読むだけ）の結果。Brand・原産国も入る（12/23）。 */
+        look: "SELECT k, v, updated_at FROM sync_state WHERE k IN ('item.look.kick','item.look.last')",
       };
       const got = {}, bad = [];
       for (const k of Object.keys(sq)) { const r = q(sq[k]); got[k] = r.ok ? (r.rows || []) : []; if (!r.ok) bad.push(k + " " + maskNums(r.err)); }
@@ -2014,6 +2016,14 @@ async function main() {
       const live = got.kf.filter((r) => Number(r.ebay_qty) > 0);
       const jp = got.kf.filter((r) => /japan/i.test(String(r.origin || "")));
       console.log("  Keys Factory の出品の控え " + got.kf.length + "件（数量1以上 " + live.length + "件）・原産国 Japan " + jp.length + "件（数量1以上 " + jp.filter((r) => Number(r.ebay_qty) > 0).length + "件）");
+      /* dry_run でなければ、Keys Factory の出品（ItemID）を「出品の様子を見る」（GetItem・読むだけ）に置く。15分ごとの回が1回だけ読む。 */
+      const kids = [...new Set(got.kf.map((r) => String(r.item_id || "")).filter((x) => /^\d{9,15}$/.test(x)))].slice(0, 40);
+      if (process.env.CAT_KICK === "false") console.log("  出品の様子を見る印：dry_run なので置きませんでした（" + kids.length + "件）");
+      else if (kids.length) {
+        const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+          local ? "--local" : "--remote", "--command", itemLookKickSql(kids, new Date().toISOString())], { encoding: "utf8", windowsHide: true });
+        console.log(r.status === 0 ? ("  出品の様子を見る印を " + kids.length + "件置きました（GetItem・読むだけ。15分ごとの回が拾います）") : ("  印を置けませんでした（終了コード " + r.status + "）"));
+      }
       const pn = got.picng.filter((r) => String(r.at || "") >= since);
       console.log("  写真なしの記録 " + got.picng.length + "件（うち 12/23 0:00 JST 以降 " + pn.length + "件）・12/23 0:00 JST 以降の写真の取り込み " + new Set(got.img.map((r) => r.jan)).size + "JAN・mw-img の実行 " + got.runs.length + "回");
       let box = "";

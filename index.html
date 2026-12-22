@@ -3425,6 +3425,8 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="note2" style="margin-top:2px">カテゴリ番号を入れると、その番号をそのまま足せます。英語の商品名を入れると eBay のカテゴリ候補が出ます。足すときに<b>そのカテゴリで必須の Item specifics</b> も eBay から取って控え、列ヘッダと「不備」の判定に使います。はじめから入っている3つ（ゲーム・フィギュア2つ）は外せません。足したカテゴリは、行のカテゴリ選択と「出品文」の「eBayカテゴリ」にも出ます。</div>
       <!-- 8.70：メーカーごとの原産国と英語のブランド名。MW の「社」（メーカー名）で引く。 -->
       <div class="rowv"><label>メーカーごとの原産国</label><textarea id="csvMakerOrigin" rows="3" placeholder="キーズファクトリー,Japan,Keys Factory" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8">キーズファクトリー,Japan,Keys Factory</textarea><div class="note2" style="margin-top:2px">1行に「メーカー名,原産国,英語のブランド名（省略可）」。メーカー名は <b>MW の商品名の末尾の【 】</b>（例「…【キーズファクトリー 】」）から読みます（在庫CSVの「社」は売主のコードなので使いません）。読めない行は、行のカードの「メーカー」の欄に手で入れられます。行の原産国が空のとき、この表にあればその値を入れ、カードに「原産国：メーカーの既定」と出します。ブランド名を書いておくと、空の行の <b>C:Brand</b> にも入ります。<b>表に無いメーカーの無在庫の行は、原産国を空のままにして「不備」で止めます</b>（推測で入れません）。</div></div>
+      <!-- 12/23（カジの依頼）原産国を確かめるまで、新しい出品を止めるメーカー。出品中の品（ItemID のある行）は変えない。 -->
+      <div class="rowv"><label>新しい出品を止めるメーカー</label><textarea id="csvMakerHold" rows="2" placeholder="キーズファクトリー,原産国を確認中" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8">キーズファクトリー,原産国を確認中（旧カードポッドはポケモンセンターオンラインで中国。箱の表示を確かめるまで出しません）</textarea><div class="note2" style="margin-top:2px">1行に「メーカー名,理由」。メーカー名は上の表と同じ読み方（MW の商品名の末尾の【 】・行のカードの「メーカー」の欄）。表の英語のブランド名（Keys Factory など）が Brand に入っている行も止めます。<b>まだ出品していない行</b>だけを、出品リストに入れない・書き出さない（API で出品しない）で止めます。出品中の品は変えません。確かめ終わったら、その行を消してください。</div></div>
       <!-- 8.232：発売元（Publisher）の英語名。Amazon の日本語の表記を英語に置き換える。直した名前は自動で足す。 -->
       <div class="rowv"><label for="csvPubEn">発売元の英語名（Publisher）</label><textarea id="csvPubEn" rows="3" placeholder="テイクツー・インタラクティブ・ジャパン,Take-Two Interactive Japan" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea><div class="note2" style="margin-top:2px">1行に「日本語の発売元名,英語の名前」。ゲームの Publisher が Amazon の日本語の表記で入ったとき、この表（無ければ任天堂・カプコンなど既定の15社）で英語に置き換えます。表に無い名前は「英語に直してください」と出るので、Item specifics の欄で直すと<b>その組がここに自動で足され</b>、次からは自動で直ります。</div></div>
         <div class="note2" id="ebCatNote" style="margin-top:2px"></div>
@@ -8490,6 +8492,36 @@ function csvMakerInfo(r){
     if(makerKey(m)===k&&!o.brand)o.brand=MAKER_BRAND[m]; });
   return (o.origin||o.brand)?o:null;
 }
+/* 12/23（カジの依頼）⚙「新しい出品を止めるメーカー」（1行に「メーカー名,理由」）。 */
+function csvMakerHoldRows(){
+  var el=$('csvMakerHold'), out=[], seen={};
+  if(el)String(el.value||'').split(/\r?\n/).forEach(function(ln){
+    var t=String(ln).replace(/[\u3001\uff0c\t]/g,','), i=t.indexOf(',');
+    var nm=String(i>=0?t.slice(0,i):t).trim(); if(!nm)return;
+    var k=makerKey(nm); if(!k||seen[k])return;
+    seen[k]=1;
+    /* そのメーカーの英語のブランド名（⚙の原産国の表・ひな形）。Brand が同じ行も止める。 */
+    var br={};
+    csvMakerRows().forEach(function(x){ if(x.key===k&&x.brand)br[makerKey(x.brand)]=1; });
+    Object.keys(MAKER_BRAND).forEach(function(m){ if(makerKey(m)===k)br[makerKey(MAKER_BRAND[m])]=1; });
+    out.push({ maker:nm, key:k, why:String(i>=0?t.slice(i+1):'').trim(), brands:br });
+  });
+  return out;
+}
+/* 行（出品リストの行・MW の候補の行）が止めるメーカーなら理由を返す。違えば ''。 */
+function csvMakerHoldOf(r){
+  var hs=csvMakerHoldRows(); if(!hs.length)return '';
+  var mk=makerKey(csvMakerOf(r));
+  var sp=(r&&r.specs)||{};
+  var bk=makerKey(sp.brand||((sp.aspects||{}).Brand)||'');
+  for(var i=0;i<hs.length;i++){
+    var h=hs[i];
+    if((mk&&mk===h.key)||(bk&&(bk===h.key||h.brands[bk])))
+      return '新しい出品を止めるメーカー（'+h.maker+'）'+(h.why?('：'+h.why):'');
+  }
+  return '';
+}
+window.csvMakerHoldOf=csvMakerHoldOf;
 /* ブランドが空の行に、メーカーの英語名を入れる。入れたら true。 */
 function csvBrandFill(r){
   var sp=r.specs=r.specs||{};
@@ -9299,7 +9331,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'csvShipProfile','csvShipProfileRe','csvRetProfile','csvPayProfile','csvLocation',
                  'csvImgBase','csvImgToken','csvTitleApi','csvTitleKey',
                  'csvGenreOrigin','csvCostMin',
-                 'csvCatCustom','csvMakerOrigin','csvPubEn','mwCatRules',
+                 'csvCatCustom','csvMakerOrigin','csvMakerHold','csvPubEn','mwCatRules',
                  'syncApi','syncKey','syncWeight','syncWeightGame','syncTol',
                  'syncSoldCut','syncDropMax','syncLimit','csvWeightCart','csvSort',
                  // フィギュアのみ（箱なし・封筒で送る）
@@ -9488,7 +9520,8 @@ function csvLoad(){
   try{ var b=JSON.parse(lsGet(CSV_LOG_KEY)||'[]');  csvLog =Array.isArray(b)?b:[];  }catch(e){ csvLog=[]; }
   try{ var o=JSON.parse(lsGet(CSV_CFG_KEY)||'{}');
        CSV_CFG_IDS.forEach(function(id){
-         if(o[id]!==undefined&&o[id]!==''){ $(id).value=o[id]; csvSecretKeep(id,o[id]); } });
+         /* 12/23 「新しい出品を止めるメーカー」は空にしたら空のまま（既定に戻さない）。 */
+         if(o[id]!==undefined&&(o[id]!==''||id==='csvMakerHold')){ $(id).value=o[id]; csvSecretKeep(id,o[id]); } });
        csvCfgChecks().forEach(function(id){
          var el=$(id);
          if(el&&typeof o[id]==='boolean')el.checked=o[id]; });
@@ -14691,11 +14724,13 @@ function ebMwTodayData(){
   try{
     if(typeof mwRows!=='undefined'&&mwRows&&mwRows.length&&typeof mwMktJudge==='function'){
       var inList={}; csvList.forEach(function(r){ if(r.jan)inList[String(r.jan)]=1; });
-      var c={ ok:0, nomkt:0, nomkt700:0, high:0, none:0, err:0, all:0 };
+      var c={ ok:0, nomkt:0, nomkt700:0, high:0, none:0, err:0, picng:0, all:0 };
       mwRows.forEach(function(r){
         if(inList[String(r.jan||'')])return;
         var rec=mwRec(r); if(!rec)return;
         var k=(mwMktJudge(r,rec)||{}).k||''; c.all++;
+        /* 12/23 写真なし（7日間）の行は候補に数えない（出品候補の画面と同じ分け方）。 */
+        if(typeof mwPicNgOf==='function'&&mwPicNgOf(r)&&mwPicNgK(k)){ c.picng++; return; }
         if(c[k]!==undefined)c[k]++;
         if(k==='nomkt'&&(+rec.profit||0)>=700)c.nomkt700++;
       });
@@ -14731,7 +14766,7 @@ function ebMwTodayRender(){
     +d.err.slice(0,20).map(function(r){ return li(esc(String(r.titleJa||r.titleEn||r.jan||'').slice(0,40))+'：<span style="color:var(--bad)">'+esc(String(r.uploadErr||'').slice(0,160))+'</span>'); }).join('')
     +(d.err.length>20?li('ほか '+(d.err.length-20)+'件'):'')+'</ul>';
   if(d.cand)h+='<div style="margin:6px 0 2px;font-size:13px"><b>残っている候補</b>（取り込んだ候補一覧から・出品リストにある JAN は除く）</div>'
-    +'<div style="font-size:12.5px">出品候補 <b>'+d.cand.ok+'</b>・相場なし '+d.cand.nomkt+'（うち利益 ¥700 以上 <b>'+d.cand.nomkt700+'</b>）・後回し '+d.cand.high+'・未調査 '+d.cand.none+(d.cand.err?('・調べられなかった '+d.cand.err):'')+'</div>';
+    +'<div style="font-size:12.5px">出品候補 <b>'+d.cand.ok+'</b>・相場なし '+d.cand.nomkt+'（うち利益 ¥700 以上 <b>'+d.cand.nomkt700+'</b>）・後回し '+d.cand.high+'・未調査 '+d.cand.none+(d.cand.err?('・調べられなかった '+d.cand.err):'')+(d.cand.picng?('・写真なし（7日間） '+d.cand.picng):'')+'</div>';
   else h+='<div class="note2" style="margin:6px 0 0">残っている候補の数は、下の「候補一覧を取り込む」のあとに出ます。</div>';
   el.innerHTML=h;
 }
@@ -14756,6 +14791,8 @@ function csvIssues(r){
   if(!r.catFixed&&r.src==='sedori'&&!r.catDone)a.push('カテゴリ未振分');
   /* 8.211 MW の社のコードが Brand・英題・出品文に入っていたら書き出さない。 */
   var mwc=mwCodeIssue(r); if(mwc)a.push(mwc);
+  /* 12/23 ⚙「新しい出品を止めるメーカー」。まだ出品していない行だけ（出品中の品は変えない）。 */
+  if(!String(r.itemId||'').trim()){ var mh=csvMakerHoldOf(r); if(mh)a.push(mh); }
   /* 8.210 カテゴリが空（MW の周辺機器で決まっていない）の行は書き出さない。 */
   if(!String(r.cat||'').trim())a.push('カテゴリを確かめてください'+(r.catPickWhy?('（'+r.catPickWhy+'）'):''));
   if(r.cat==='139973'){ if(!r.specs.gameName)a.push('Game Name なし');
@@ -22444,6 +22481,8 @@ function mwPushWhy(r){
   var pre=mwPreOf(r);
   if(pre)return '予約品（発売日 '+pre+'）：発売日まで'+mwPreDaysJs()+'日以上あるあいだは出しません';
   if(!((+r.pics_ok||0)>0))return '写真なし（先に写真を取り込んでください）';
+  /* 12/23 ⚙「新しい出品を止めるメーカー」（キーズファクトリーの原産国を確かめるまで）。 */
+  var mh=csvMakerHoldOf(r); if(mh)return mh;
   if(mwMisBad(r))return '商品違いの疑い（MW と Amazon の商品名・値段を見比べてください）';
   var rec=mwRec(r);
   if(!rec)return '値段を出せません（卸値が読めません）';
@@ -32629,7 +32668,7 @@ function mwMarkCode(){
    /* その箱の中にある JAN（重複は1つに）。1つだけなら、その箱の商品の JAN。 */
    +'var JS=function(t){var a=(String(t||"").match(J)||[]),o=[],i2;'
    +'for(i2=0;i2<a.length;i2++)if(o.indexOf(a[i2])<0)o.push(a[i2]);return o;};'
-   +'var ps=[],ids={},bad=0,used={},mks={};'
+   +'var ps=[],ids={},bad=0,used={},mks={},amb={};'
    +'var es=D.querySelectorAll("img,a,source");'
    +'for(var i=0;i<es.length;i++){var e=es[i];'
    +'var u=e.getAttribute("src")||e.getAttribute("data-src")'
@@ -32645,16 +32684,19 @@ function mwMarkCode(){
    +'var mm=b.textContent.match(/【[^】]+】/g);'
    +'if(mm)mk=mm.pop().slice(1,-1).trim();'
    +'break;}'
-   +'if(o2.length>1)break;'
+   /* 12/23 2つ以上の JAN が出た箱の JAN は「写真なし」にもしない（写真があるかもしれない）。 */
+   +'if(o2.length>1){for(var a2=0;a2<o2.length;a2++)amb[o2[a2]]=1;break;}'
    +'b=b.parentElement;n++;}'
    +'if(!j)j=q;'
    +'if(!j){bad++;continue;}'
    +'if(q&&j!==q){bad++;continue;}'
    +'ids[id]=1;used[j]=1;ps.push({id:id,jan:j});if(mk)mks[j]=mk;}'
    /* 画面に出ている JAN のうち、写真と組にできなかったもの（No Image など）。 */
-   +'var all=JS(D.body?D.body.textContent:""),none=0,i3;'
-   +'for(i3=0;i3<all.length;i3++)if(!used[all[i3]])none++;'
-   +'if(!ps.length){alert("この画面からは「JAN と写真」の組が分かりませんでした"'
+   +'var all=JS(D.body?D.body.textContent:""),none=0,i3,E=[];'
+   /* 12/23 写真と組にできなかった JAN は「JAN:」（番号なし）の行にして一緒にコピーする（pj が「写真なし（7日）」に記録する）。
+      JAN で検索した画面では、その JAN だけ。 */
+   +'for(i3=0;i3<all.length;i3++)if(!used[all[i3]]){none++;if(!amb[all[i3]]&&(!q||all[i3]===q))E.push(all[i3]);}'
+   +'if(!ps.length&&!E.length){alert("この画面からは「JAN と写真」の組が分かりませんでした"'
    +'+(all.length?("（JAN は"+all.length+"件見えています。写真が無い商品かもしれません）"):"")'
    +'+"。\\n商品が並んでいる画面（詳細検索の一覧）か、'
    +'JAN で検索した画面で押してください。");return;}'
@@ -32662,6 +32704,7 @@ function mwMarkCode(){
    +'(g[ps[x].jan]=g[ps[x].jan]||[]).push(ps[x].id);}'
    +'var out=[];for(var k2 in g)out.push(k2+":"+g[k2].slice(0,12).join(".")'
    +'+(mks[k2]?("#"+mks[k2]):""));'
+   +'for(i3=0;i3<E.length;i3++)out.push(E[i3]+":");'
    /* 100件でも貼りやすいよう、1行1件（改行区切り）にする。 */
    +'var S=out.join("\\n");'
    /* 知らせの枠。コピーできた／できないをここに出す。 */
@@ -32680,7 +32723,8 @@ function mwMarkCode(){
    +'x.onclick=function(){d.remove();};'
    +'d.appendChild(m);d.appendChild(t);d.appendChild(x);D.body.appendChild(d);'
    +'var okm="コピーしました："+out.length+"件（写真 "+ps.length+"枚）"'
-   +'+(none?("／写真が無い・組にできなかった "+none+"件"):"")'
+   +'+(E.length?("／写真が無い "+E.length+"件（JAN だけ入れました）"):"")'
+   +'+(none>E.length?("／組にできなかった "+(none-E.length)+"件"):"")'
    +'+(bad?("／読み取れなかった写真 "+bad+"枚"):"")'
    +'+"。pj に戻って「MW の写真を貼り付けて取り込む」に貼り付けてください。";'
    +'var ngm="下の枠を長押しして「コピー」を選び、pj に戻って'
@@ -32951,7 +32995,7 @@ function mwPicParse(h){
    すでに写真がある JAN は**上書きしない**（already）。
    返り：{ ok, has, name, n, buy } */
 function mwPicCand(){
-  var ok={}, has={}, name={}, buy={}, n=0;
+  var ok={}, has={}, name={}, buy={}, ng={}, n=0;
   var jof=function(r){ return String((r||{}).jan||'').replace(/\D/g,''); };
   var mark=function(r,isOk){
     var j=jof(r);
@@ -32968,7 +33012,10 @@ function mwPicCand(){
       try{ k=mwMktJudge(r,mwRec(r)).k; }catch(e){ k=''; }
       /* 8.195 相場を見ずに出すときは、後回し・未調査・調べられなかった行も写真を取る候補にする。 */
       /* 8.225 先に出す品（mw.prio）は区分に関係なく写真を取る。 */
-      mark(r,(k==='ok'||k==='mktok'||k==='nomkt'||(mwNoGateOn()&&(k==='high'||k==='none'||k==='err'))||!!mwPrioOf(r&&r.jan)));
+      var c=(k==='ok'||k==='mktok'||k==='nomkt'||(mwNoGateOn()&&(k==='high'||k==='none'||k==='err'))||!!mwPrioOf(r&&r.jan));
+      /* 12/23 7日以内の「写真なし」の JAN は写真を取りに行かない（定期の出品の作業もここで選ぶ）。7日たてば記録が消えて戻る。 */
+      if(c&&mwPicNgOf(r)){ var jn=jof(r); if(jn.length===13)ng[jn]=1; c=false; }
+      mark(r,c);
     });
   }catch(e){}
   /* 刈取（Amazon FBA）の「仕入れる」の印。 */
@@ -32989,14 +33036,17 @@ function mwPicCand(){
       mark(r,true);
     });
   }catch(e){}
-  return { ok:ok, has:has, name:name, buy:buy, n:n };
+  /* 「仕入れる」の印で入った JAN は ng から外す（刈取の品は写真なしでも取りに行く・今までどおり）。 */
+  Object.keys(ng).forEach(function(j){ if(ok[j])delete ng[j]; });
+  return { ok:ok, has:has, name:name, buy:buy, ng:ng, n:n };
 }
 /* 貼られたものを3つに分ける。
    take=取り込む／out=候補外（捨てる）／already=すでに写真あり（触らない） */
 function mwPicSplit(got){
   var c=mwPicCand();
-  var out={ take:[], out:[], already:[], cand:c.n, name:c.name, buy:c.buy };
+  var out={ take:[], out:[], already:[], picng:[], cand:c.n, name:c.name, buy:c.buy };
   (got||[]).forEach(function(x){
+    if(c.ng&&c.ng[x.jan]){ out.picng.push(x); return; }     // 12/23 写真なし（7日間）は取り込まない
     if(!c.ok[x.jan]){ out.out.push(x); return; }
     if(c.has[x.jan]){ out.already.push(x); return; }
     out.take.push(x);
@@ -33036,6 +33086,8 @@ function mwPicInNote(){
       +sp.out.length+'件</span>'):'')
     +(sp.already.length?('　<span style="opacity:.8">すでに写真あり '
       +sp.already.length+'件</span>'):'')
+    +(sp.picng.length?('　<span style="opacity:.8">写真なし（'+mwPicNgDays+'日間）で飛ばす '
+      +sp.picng.length+'件</span>'):'')
     +'<br><span style="opacity:.75">取り込むのは'
     +'<b>① 出品候補（相場の115%以内）・② 相場なし・「仕入れる」の印</b>の'
     +'JAN だけです。③後回し・④未調査は捨てます。'
@@ -33176,6 +33228,7 @@ function mwPicWork(list){
       +'<b>取り込んだ '+tookN+'件</b>'
       +'／候補外 '+((sp.out||[]).length)+'件'
       +'／すでに写真あり '+((sp.already||[]).length)+'件'
+      +(((sp.picng||[]).length)?('／写真なし（'+mwPicNgDays+'日間）で飛ばした '+sp.picng.length+'件'):'')
       +'／失敗 '+ng+'件'
       +'　<span style="opacity:.8">（控えた写真 '+ok+'枚）</span>'
       +(q.length?('<br><b>残り '+q.length+'件</b>（「続きを取り込む」で再開できます）')
@@ -33395,6 +33448,13 @@ function mwPicNgOf(r){
   if(Date.parse(String(x.until||''))<Date.now())return null;
   return x;
 }
+/* 12/23（カジの依頼）「写真なし（7日間）」で後ろに回す区分。今までは①出品候補・相場に合わせれば出せる・②相場なしだけ。
+   ⚙「相場を見ずに出す」（mwNoGateOn）が入のときは、出品できる区分になる後回し（high）・未調査（none）・調べられなかった（err）も回す。
+   切のときは今までどおり（high・none・err はもともと出品しないので、元の区分に置いたまま）。 */
+function mwPicNgK(k){
+  if(k==='ok'||k==='mktok'||k==='nomkt')return true;
+  return mwNoGateOn()&&(k==='high'||k==='none'||k==='err');
+}
 function mwPicNgWhy(x){
   return (x&&x.why==='small')?('長辺 '+(+x.long||0)+'px（500px 未満）')
                              :'MW に写真がありません';
@@ -33475,8 +33535,8 @@ function mwListRender(){
     var rec=mwRec(r);
     var o={ r:r, rec:rec, j:mwMktJudge(r,rec), ng:mwNoteHit(r), pn:mwPicNgOf(r) };
     if(!rec){ ng.push(o); return; }
-    /* 8.90 写真が使えなかった JAN は、①②（ok でも）に入れず後ろに回す。 */
-    if(o.pn&&(o.j.k==='ok'||o.j.k==='mktok'||o.j.k==='nomkt')){ g.picng.push(o); return; }
+    /* 8.90 写真が使えなかった JAN は、①②（ok でも）に入れず後ろに回す。12/23 入のときは後回し・未調査・調べられなかったも（mwPicNgK）。 */
+    if(o.pn&&mwPicNgK(o.j.k)){ g.picng.push(o); return; }
     if(o.j.k==='ok')g.ok.push(o);
     else if(o.j.k==='mktok')g.mktok.push(o);     // 8.96 相場に合わせれば出せる
     else if(o.j.k==='nomkt')g.nomkt.push(o);
@@ -33629,7 +33689,7 @@ function mwListRender(){
     +(g.picng.length?('<details data-box="1" id="mwPicNgSect" style="margin-top:10px">'
       +'<summary class="note2" style="margin:0;cursor:pointer">'
       +'写真なし（'+mwPicNgDays+'日間は後ろ） '+g.picng.length+'件</summary>'
-      +'<div class="note2" style="margin:4px 0">相場では出品候補ですが、写真が使えなかった'
+      +'<div class="note2" style="margin:4px 0">出品できる区分ですが'+(mwNoGateOn()?'（相場を見ずに出す：入なので、後回し・未調査・調べられなかったも含む）':'')+'、写真が使えなかった'
       +'（長辺 500px 未満・MW に写真が無い）ので、'+mwPicNgDays+'日間は後ろに回しています。'
       +'写真が取れれば元の区分に戻ります。</div>'
       +listMoreHtml('mwpicng',g.picng.map(line),'',10)+'</details>'):'')
@@ -41554,7 +41614,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v490';   // sw.js の const V と必ず同じ値にする
+var APP_V='v491';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
