@@ -1682,6 +1682,37 @@ async function main() {
       }
       if (lr.ok) for (const r of (lr.rows || [])) console.log("  いちばん新しい回 " + String(r.kind || "").replace(/[^a-z0-9]/g, "") + "：" + String(r.at || "").slice(0, 19) + "Z・値段 " + Number(r.price_n || 0) + "件・残り " + Number(r.left_n || 0) + "件・" + Math.round(Number(r.ms || 0) / 1000) + "秒" + (r.stopped ? "・止まった理由 " + String(r.stopped).replace(/[^A-Za-z0-9:\u3040-\u30ff\u4e00-\u9fff／]/g, "").slice(0, 40) : ""));
     }
+    /* 8.247 Google Drive への書き出しの記録（読むだけ）。理由はこちらで決めた文だけ。長い英数字（ID・鍵らしいもの）は下4桁にする。 */
+    {
+      console.log("\n--- 8.247 Google Drive への書き出し（読むだけ）---");
+      const m4 = (t) => String(t || "").replace(/\b(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}/g, (x) => "…" + x.slice(-4)).slice(0, 200);
+      const g = q("SELECT v, updated_at FROM sync_state WHERE k = 'gdrive.amz.last'");
+      const v = g.ok && g.rows && g.rows[0] ? g.rows[0] : null;
+      if (!v) console.log("  最後の書き出しの記録：まだありません（Drive の書き出しを持つ版で、Amazon を呼んだ回がまだ終わっていない）" + (g.ok ? "" : "：" + clean(g.err, 160)));
+      else {
+        let l = null; try { l = JSON.parse(v.v); } catch (e) { l = null; }
+        if (!l) console.log("  最後の書き出しの記録が読めません");
+        else console.log("  最後の書き出し：" + String(l.at || "").slice(0, 19) + "Z・回 " + String(l.run_type || "").replace(/[^a-z0-9-]/g, "")
+          + "・" + (l.ok ? "成功" : "失敗") + "・" + Number(l.count || 0) + "件・" + Math.round(Number(l.bytes || 0) / 1024) + " KB・HTTP " + Number(l.http || 0)
+          + (l.why ? "・理由 " + m4(l.why) : ""));
+      }
+      const since = new Date(Date.now() - 12 * 3600000).toISOString().slice(0, 19);
+      const rr = q("SELECT kind, started_at, note FROM sync_runs WHERE started_at >= '" + since + "' AND note LIKE '%Drive%' ORDER BY id DESC LIMIT 400");
+      if (!rr.ok) console.log("  sync_runs が読めません：" + clean(rr.err, 160));
+      else {
+        const by = {};
+        for (const r of rr.rows || []) for (const n of String(r.note || "").split(" / ")) {
+          const mm = /Drive への書き出しに失敗[^]*/.exec(n); if (!mm) continue;
+          const k = m4(mm[0]); by[k] = (by[k] || 0) + 1;
+        }
+        console.log("  12時間の sync_runs で Drive の失敗の行がある回：" + (rr.rows || []).length + "回");
+        for (const k of Object.keys(by)) console.log("    " + by[k] + "回：" + k);
+        const first = (rr.rows || []).slice(-1)[0], lastR = (rr.rows || [])[0];
+        if (lastR) console.log("    いちばん古い " + String(first.started_at).slice(0, 19) + "Z（" + clean(first.kind, 30) + "）・いちばん新しい " + String(lastR.started_at).slice(0, 19) + "Z（" + clean(lastR.kind, 30) + "）");
+      }
+      const ar = q("SELECT kind, created_at, price_n, calls FROM mw_auto_runs WHERE created_at >= '" + since + "' ORDER BY id DESC LIMIT 4");
+      if (ar.ok) for (const r of ar.rows || []) console.log("  MW の自動の回 " + String(r.kind || "").replace(/[^a-z0-9]/g, "") + "：" + String(r.created_at || "").slice(0, 19) + "Z・値段 " + Number(r.price_n || 0) + "件・呼び出し " + Number(r.calls || 0));
+    }
     /* 8.245 届け先が D1 に残っていないか（24時間・件数だけ）。 */
     {
       const since = new Date(Date.now() - 24 * 3600000).toISOString().slice(0, 19);
