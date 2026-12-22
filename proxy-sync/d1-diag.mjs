@@ -1991,6 +1991,37 @@ async function main() {
         if (box) for (const line of competeLines(box)) console.log(line);
       }
     }
+    /* 12/23 カジの依頼「keys look <公開鍵>」（読むだけ）：
+       ・Brand が Keys Factory（キーズファクトリー）の出品（ship_cat の Brand・原産国と items の ItemID・SKU・売値・数量・配送ポリシー）
+       ・写真なしの記録（mw_pic_ng）と、12/22 15:00Z（12/23 0:00 JST）からの写真の取り込み（mw_img・mw-img の実行の記録）
+       ログには件数だけ（JAN・ItemID・売値・英題は暗号文の中だけ）。 */
+    const kla = /^\s*keys\s+look\s+([A-Za-z0-9+\/=_-]{100,})\s*$/i.exec(String(process.env.CAT_FIND || ""));
+    if (kla) {
+      console.log("\n--- 12/23 キーズファクトリーの出品と、写真なしの記録（keys look・読むだけ）---");
+      const since = "2026-12-22T15:00:00";
+      const sq = {
+        kf: "SELECT i.ebay_item_id AS item_id, s.brand, s.sku AS sc_sku, s.scan, c.origin, c.title AS sc_title, c.at AS sc_at, i.ebay_sku, i.ebay_qty, i.ebay_price, i.ebay_ship_profile, i.title, i.asin"
+          + " FROM items i LEFT JOIN store_cat s ON s.item_id = i.ebay_item_id LEFT JOIN ship_cat c ON c.item_id = i.ebay_item_id"
+          + " WHERE COALESCE(i.ebay_item_id,'') <> '' AND (lower(COALESCE(s.brand,'')) LIKE '%keys%factory%' OR COALESCE(s.brand,'') LIKE '%キーズ%'"
+          + " OR lower(COALESCE(c.title,'')) LIKE '%keys factory%' OR lower(COALESCE(i.title,'')) LIKE '%keys factory%' OR COALESCE(i.title,'') LIKE '%キーズファクトリー%') LIMIT 2000",
+        picng: "SELECT jan, why, long_px, n, at, created_at FROM mw_pic_ng ORDER BY at DESC LIMIT 2000",
+        img: "SELECT jan, pos, ok, long_px, at FROM mw_img WHERE at >= '" + since + "' ORDER BY at LIMIT 5000",
+        runs: "SELECT kind, started_at, note FROM sync_runs WHERE started_at >= '" + since + "' AND kind IN ('mw-img','mw-img-del') ORDER BY id LIMIT 2000",
+      };
+      const got = {}, bad = [];
+      for (const k of Object.keys(sq)) { const r = q(sq[k]); got[k] = r.ok ? (r.rows || []) : []; if (!r.ok) bad.push(k + " " + maskNums(r.err)); }
+      if (bad.length) console.log("  読めなかった表があります：" + bad.join("／"));
+      const live = got.kf.filter((r) => Number(r.ebay_qty) > 0);
+      const jp = got.kf.filter((r) => /japan/i.test(String(r.origin || "")));
+      console.log("  Keys Factory の出品の控え " + got.kf.length + "件（数量1以上 " + live.length + "件）・原産国 Japan " + jp.length + "件（数量1以上 " + jp.filter((r) => Number(r.ebay_qty) > 0).length + "件）");
+      const pn = got.picng.filter((r) => String(r.at || "") >= since);
+      console.log("  写真なしの記録 " + got.picng.length + "件（うち 12/23 0:00 JST 以降 " + pn.length + "件）・12/23 0:00 JST 以降の写真の取り込み " + new Set(got.img.map((r) => r.jan)).size + "JAN・mw-img の実行 " + got.runs.length + "回");
+      let box = "";
+      try { box = competeSeal(Object.assign({ at: new Date().toISOString() }, got), kla[1]); }
+      catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
+      console.log("  " + Object.keys(got).map((k) => k + " " + got[k].length + "行").join("・") + "を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）");
+      if (box) for (const line of competeLines(box)) console.log(line);
+    }
     const cpa = competeArg(process.env.CAT_FIND);
     if (cpa) {
       console.log("\n--- 8.223 よそのセラーとの突き合わせ（compete " + cpa.op + "）---");
