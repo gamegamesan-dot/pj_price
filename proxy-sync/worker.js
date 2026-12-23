@@ -2086,6 +2086,8 @@ async function notifyRaw(env, run, text, embeds, opt) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+    /* 8.249 試しの1通：Discord の返事の番号（HTTP の状態）と時刻を呼び手に返す（宛先は返さない）。 */
+    if (opt && opt.res) { opt.res.status = resp.status; opt.res.sent_at = nowIso(); }
     if (resp.ok) return true;
     if (resp.status === 429 && i < 3) {
       let wait = 1;
@@ -2931,7 +2933,10 @@ async function jobSoldTestKick(env) {
   const res = { at: nowIso(), has: !!env.DISCORD_SOLD_WEBHOOK_URL, sent: false, why: "" };
   if (!res.has) res.why = "DISCORD_SOLD_WEBHOOK_URL がありません（送っていません）";
   else {
-    res.sent = !!(await notify(env, run, "（試し）eBay が売れた知らせの専用チャンネルの確かめです。これからは売れた知らせ・MW 無在庫の「どこで買うか」はここに届きます（#一般 には出しません）。", { sold: true }));
+    /* 注文・在庫・通知済みの記録（events・buy_note）は読まない・変えない。送り方は売れた知らせと同じ（opt.sold）。 */
+    const r = {};
+    res.sent = !!(await notify(env, run, "テスト送信です。実際の注文ではありません。（eBay が売れた知らせの専用チャンネルの確かめ。これからは売れた知らせ・MW 無在庫の「どこで買うか」はここに届き、#一般 には出しません）", { sold: true, res: r }));
+    res.status = r.status || 0; res.sent_at = r.sent_at || "";
     if (!res.sent) res.why = run.notes.join(" / ").slice(0, 120) || "送れませんでした";
   }
   try { await stateSet(env, SOLD_TEST_LAST, JSON.stringify(res)).run(); } catch (e) {}

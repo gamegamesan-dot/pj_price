@@ -13383,5 +13383,5 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
   - `jobBuyNote` の「MW 無在庫が売れました」（W- の「どこで買うか」）
 - 決まり：秘密があるときは**専用チャンネルだけ**（送れなくても #一般・管理用には出さず、次の回にやり直す）。無いときは今までどおりの送り先（登録もれで知らせが消えないように）
 - 変えないもの：海外向け Shopify の注文（`osOrderHook`）の送り先（buy の宛先）・知らせの文・Discord の過去のメッセージ
-- 試しの1通：Actions の「カテゴリ候補を調べる」に `sold test`（dry_run でなければ印を置き、15分ごとの回が専用チャンネルに1通。dry_run で流すと前の試しの結果。宛先は出さない）
-- 試験：`tests/soldhook.mjs`（25件）
+- 試しの1通（文に「テスト送信です。実際の注文ではありません」・Discord の返事の番号と送った時刻を控える・events などの記録は変えない）：Actions の「カテゴリ候補を調べる」に `sold test`（dry_run でなければ印を置き、15分ごとの回が専用チャンネルに1通。dry_run で流すと前の試しの結果。宛先は出さない）
+- 試験：`tests/soldhook.mjs`（26件）

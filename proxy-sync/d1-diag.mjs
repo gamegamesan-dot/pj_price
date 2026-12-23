@@ -2006,7 +2006,7 @@ async function main() {
         else {
           let o = {};
           try { o = JSON.parse(r.v || "{}"); } catch (e) { o = {}; }
-          console.log("  前の試し：" + (o.at || r.updated_at) + "・宛先 " + (o.has ? "あり" : "なし") + "・" + (o.sent ? "届けました（Discord が受け取った）" : ("送れませんでした" + (o.why ? "（" + String(o.why).replace(/https?:\/\/\S+/g, "（URL）") + "）" : ""))));
+          console.log("  前の試し：" + (o.at || r.updated_at) + "・宛先 " + (o.has ? "あり" : "なし") + "・" + (o.sent ? ("届けました（Discord の返事 " + (o.status || "?") + "・送った時刻 " + (o.sent_at || "?") + "）") : ("送れませんでした" + (o.why ? "（" + String(o.why).replace(/https?:\/\/\S+/g, "（URL）") + "）" : ""))));
         }
       }
       if (!rows.length) console.log("  まだ試していません");
