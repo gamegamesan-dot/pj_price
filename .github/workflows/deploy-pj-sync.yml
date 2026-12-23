@@ -280,6 +280,9 @@ jobs:
           # 8.99（カジの依頼）MW 無在庫が売れたときの「どこで買うか」の送り先
           # （管理用）。空なら DISCORD_OPS_WEBHOOK_URL → 社内用の順に使う。
           DISCORD_BUY_WEBHOOK_URL: ${{ secrets.DISCORD_BUY_WEBHOOK_URL }}
+          # 8.249（カジの依頼 12/24）eBay が売れた知らせの専用チャンネル（EBAY_SOLD・EBAY_SOLD_UNMATCHED・
+          # MW 無在庫の「どこで買うか」）。空なら飛ばす（値は出さない）。無ければ今までどおりの送り先。
+          DISCORD_SOLD_WEBHOOK_URL: ${{ secrets.DISCORD_SOLD_WEBHOOK_URL }}
           # 8.125（段2）モニターのボタン：Discord のアプリの公開鍵（/dc/hook の署名を確かめる）。
           # 空なら飛ばす（値は出さない）。
           DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
@@ -314,6 +317,7 @@ jobs:
           put SHOPIFY_CLIENT_SECRET
           put DISCORD_OPS_WEBHOOK_URL
           put DISCORD_BUY_WEBHOOK_URL
+          put DISCORD_SOLD_WEBHOOK_URL
           put DISCORD_PUBLIC_KEY
           put PHOTOROOM_API_KEY
           put EBAY_GQL_REFRESH_TOKEN

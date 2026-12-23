@@ -247,6 +247,7 @@ npx wrangler secret put DISCORD_BOT_TOKEN       # 会員向けの配信（8.11�
 npx wrangler secret put SHOPIFY_CLIENT_ID        # 会員向けの自動配信（8.80・Shopify に会員用の商品を作る）
 npx wrangler secret put SHOPIFY_CLIENT_SECRET    # 同上（SHOPIFY_WEBHOOK_SECRET と同じアプリなら省ける）
 npx wrangler secret put DISCORD_OPS_WEBHOOK_URL  # 自動配信の報告の宛先（8.80・無ければ DISCORD_WEBHOOK_URL に出す）
+npx wrangler secret put DISCORD_SOLD_WEBHOOK_URL # eBay が売れた知らせの専用チャンネル（8.249・売れた知らせと MW 無在庫の「どこで買うか」はここだけ。無ければ今までどおり）
 npx wrangler secret put PHOTOROOM_API_KEY        # 写真の背景加工の Photoroom（8.186・無ければ端末での加工のまま。頭が sandbox_ なら試し用）
 ```
 
@@ -285,6 +286,8 @@ Actions から Worker に移す**。値はどこにも表示されない。
 >   と、8.80（会員向けの自動配信）の **`SHOPIFY_CLIENT_ID`**・
 >   **`SHOPIFY_CLIENT_SECRET`**・**`DISCORD_OPS_WEBHOOK_URL`**。
 >   8.186 からは写真の背景加工の **`PHOTOROOM_API_KEY`** も入れ直せる。
+>   8.249 からは売れた知らせの専用チャンネルの **`DISCORD_SOLD_WEBHOOK_URL`** も入れ直せる
+>   （入れたら Actions の「カテゴリ候補を調べる」に `sold test` で試しの1通・dry_run で流すと結果）。
 > ・Actions の記録に出るのは**名前と文字数だけ**（値は出ない）。
 > ・GitHub の Secrets が空の鍵は**飛ばす**（消したいときは
 >   Cloudflare の画面で消す）。

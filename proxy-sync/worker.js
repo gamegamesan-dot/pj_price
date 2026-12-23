@@ -24,6 +24,10 @@
  *   DISCORD_PUBLIC_KEY       … Discord のアプリの公開鍵（8.125・ボタンの口 /dc/hook の署名を確かめる）
  *   DISCORD_BUY_WEBHOOK_URL  … MW 無在庫が売れたときの「どこで買うか」の送り先（8.99・管理用。
  *                              無ければ DISCORD_OPS_WEBHOOK_URL → DISCORD_WEBHOOK_URL）
+ *   DISCORD_SOLD_WEBHOOK_URL … eBay が売れた知らせの専用チャンネル（8.249・12/24 カジの依頼）。
+ *                              EBAY_SOLD・EBAY_SOLD_UNMATCHED と「MW 無在庫が売れました」（jobBuyNote）を
+ *                              ここ**だけ**に送る（送れなくても #一般 には出さず、次の回にやり直す）。
+ *                              無ければ今までどおりの送り先。海外向け Shopify の注文（osOrderHook）は変えない
  *   SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET … Shopify の管理 API（8.80・
  *                              会員用の商品を作る。Dev Dashboard のアプリ。
  *                              SECRET が無ければ SHOPIFY_WEBHOOK_SECRET を使う
@@ -2053,7 +2057,9 @@ async function notifyRaw(env, run, text, embeds, opt) {
   /* 8.80 会員向けの自動配信の報告は、**運営専用のチャンネル**に出す
      （opt.ops）。専用の宛先（DISCORD_OPS_WEBHOOK_URL）があればそこへ、
      無ければ今までの社内用の宛先へ出す。宛先はログにも文にも出さない。 */
-  const base = ((opt && opt.buy)
+  /* 8.249 売れた知らせ（opt.sold）は専用チャンネルがあればそこだけ（ほかの宛先には落とさない）。 */
+  const sold = (opt && opt.sold) ? String(env.DISCORD_SOLD_WEBHOOK_URL || "") : "";
+  const base = sold || ((opt && opt.buy)
       ? (env.DISCORD_BUY_WEBHOOK_URL || env.DISCORD_OPS_WEBHOOK_URL) : "")
     || ((opt && opt.ops) ? env.DISCORD_OPS_WEBHOOK_URL : "")
     || env.DISCORD_WEBHOOK_URL;
@@ -2880,24 +2886,56 @@ async function flushEvents(env, run, onlyImmediate) {
   const rows = (r && r.results) || [];
   const pick = rows.filter((x) => !onlyImmediate || EV_IMMEDIATE[x.type]);
   if (!pick.length) return 0;
-  /* 「要仕入れ」（無在庫が売れた）は手を動かす必要があるので、通知の先頭に出す。
-     それ以外の並びは今までどおり（イベントのid順）。 */
-  const made = pick.map((x) => {
-    let d = {};
-    try { d = JSON.parse(x.detail || "{}"); } catch (e) { d = {}; }
-    const f = EV_TEXT[x.type];
-    const text = f ? f(d) : x.type;
-    return { urgent: x.type === "EBAY_SOLD" && !!(d.dropship || d.amz_drop), text };
-  });
-  const lines = made.filter((m) => m.urgent).concat(made.filter((m) => !m.urgent))
-    .map((m) => "・" + m.text);
-  const ok = await notify(env, run, lines.join("\n"));
-  if (!ok) return 0;
-  const at = nowIso();
-  await runBatch(env, run, pick.map((x) =>
-    env.DB.prepare("UPDATE events SET notified_at=?1 WHERE id=?2").bind(at, x.id)));
-  run.events += pick.length;
-  return pick.length;
+  /* 8.249 DISCORD_SOLD_WEBHOOK_URL があれば、売れた知らせ（EBAY_SOLD・EBAY_SOLD_UNMATCHED）を
+     専用チャンネルへ、残りを今までどおり #一般 へ、2通に分けて送る。notified_at は送れた側の行だけ
+     （片方が失敗しても、もう片方を二重に送らない）。無ければ今までどおり1通にまとめて #一般 へ。 */
+  const groups = env.DISCORD_SOLD_WEBHOOK_URL
+    ? [{ rows: pick.filter((x) => SOLD_EV[x.type]), opt: { sold: true } },
+       { rows: pick.filter((x) => !SOLD_EV[x.type]), opt: undefined }]
+    : [{ rows: pick, opt: undefined }];
+  let n = 0;
+  for (const g of groups) {
+    if (!g.rows.length) continue;
+    /* 「要仕入れ」（無在庫が売れた）は手を動かす必要があるので、通知の先頭に出す。
+       それ以外の並びは今までどおり（イベントのid順）。 */
+    const made = g.rows.map((x) => {
+      let d = {};
+      try { d = JSON.parse(x.detail || "{}"); } catch (e) { d = {}; }
+      const f = EV_TEXT[x.type];
+      const text = f ? f(d) : x.type;
+      return { urgent: x.type === "EBAY_SOLD" && !!(d.dropship || d.amz_drop), text };
+    });
+    const lines = made.filter((m) => m.urgent).concat(made.filter((m) => !m.urgent))
+      .map((m) => "・" + m.text);
+    const ok = await notify(env, run, lines.join("\n"), g.opt);
+    if (!ok) continue;
+    const at = nowIso();
+    await runBatch(env, run, g.rows.map((x) =>
+      env.DB.prepare("UPDATE events SET notified_at=?1 WHERE id=?2").bind(at, x.id)));
+    run.events += g.rows.length;
+    n += g.rows.length;
+  }
+  return n;
+}
+/* 8.249 売れた知らせの専用チャンネルに送る種類。 */
+const SOLD_EV = { EBAY_SOLD: 1, EBAY_SOLD_UNMATCHED: 1 };
+/* 8.249 専用チャンネルに試しの知らせを1通（Actions の「sold test」が置く印を15分ごとの回が1回だけ拾う）。
+   宛先が無ければ送らない（#一般 には出さない）。結果は sold.test.last に（宛先は書かない）。 */
+const SOLD_TEST_KICK = "sold.test.kick", SOLD_TEST_LAST = "sold.test.last";
+async function jobSoldTestKick(env) {
+  let k = "";
+  try { k = String(await stateGet(env, SOLD_TEST_KICK) || ""); } catch (e) { k = ""; }
+  if (!k) return { ok: true, skip: "no_kick" };
+  try { await env.DB.prepare(`DELETE FROM sync_state WHERE k=?1`).bind(SOLD_TEST_KICK).run(); } catch (e) {}
+  const run = { errors: 0, notes: [] };
+  const res = { at: nowIso(), has: !!env.DISCORD_SOLD_WEBHOOK_URL, sent: false, why: "" };
+  if (!res.has) res.why = "DISCORD_SOLD_WEBHOOK_URL がありません（送っていません）";
+  else {
+    res.sent = !!(await notify(env, run, "（試し）eBay が売れた知らせの専用チャンネルの確かめです。これからは売れた知らせ・MW 無在庫の「どこで買うか」はここに届きます（#一般 には出しません）。", { sold: true }));
+    if (!res.sent) res.why = run.notes.join(" / ").slice(0, 120) || "送れませんでした";
+  }
+  try { await stateSet(env, SOLD_TEST_LAST, JSON.stringify(res)).run(); } catch (e) {}
+  return res;
 }
 
 /* ---- 取り込みの本体 ---- */
@@ -12475,7 +12513,7 @@ async function buyEbayOrders(env, run, ids) {
 }
 /* 送り先が1つも無いか。 */
 function buyHookOk(env) {
-  return !!(env.DISCORD_BUY_WEBHOOK_URL || env.DISCORD_OPS_WEBHOOK_URL || env.DISCORD_WEBHOOK_URL);
+  return !!(env.DISCORD_SOLD_WEBHOOK_URL || env.DISCORD_BUY_WEBHOOK_URL || env.DISCORD_OPS_WEBHOOK_URL || env.DISCORD_WEBHOOK_URL);
 }
 async function jobBuyNote(env, run, o) {
   const opt = o || {};
@@ -12611,7 +12649,8 @@ async function jobBuyNote(env, run, o) {
       }
     }
     x.pick = buyPick(x);
-    const sent = await notifyRaw(env, run, buyNoteText(x), null, { buy: true });
+    /* 8.249 専用チャンネルがあればそこだけ（無ければ今までどおり buy の宛先）。 */
+    const sent = await notifyRaw(env, run, buyNoteText(x), null, { buy: true, sold: true });
     if (!sent) { res.failed++; continue; }              // 送れなければ控えない（次の回）
     await rec("sent", { qty: li.qty, usd: li.usd, pick: x.pick, mwCost: mwCost,
                         amzCost: x.amz.low }).run();
@@ -35434,6 +35473,8 @@ export default {
         try { await jobShipPolicyKick(env); } catch (e) { /* 止めない */ }
         /* 8.130 Actions の「出品の様子を見る」の印があれば（無ければ何もしない）。 */
         try { await jobItemLookKick(env); } catch (e) { /* 止めない */ }
+        /* 8.249 Actions の「sold test」の印があれば、売れた知らせの専用チャンネルに試しの1通（無ければ何もしない）。 */
+        try { await jobSoldTestKick(env); } catch (e) { /* 止めない */ }
         /* 8.176 手動追加の MW の品（⚙ mwManualOn・停止・在庫CSV に出てきたか）を MW の表に当てる。 */
         try { await mwManualSync(env, null); } catch (e) { /* 止めない */ }
         /* 8.179 Actions の「カテゴリ候補を調べる」の印があれば（読むだけ）。 */
@@ -35689,7 +35730,7 @@ export const __test = { gdriveKindOf, gdrivePlatOf, gdriveMwOf, gdriveAmzExport,
   /* 8.126 Discord に送る文の URL のすぐ後ろ。 */
   urlGap, dcTextSafe, subNoMemHook, osOrderHook, osLatest,
   /* 8.127 手で直した出品（自動で触らない）・関税の高い種類。 */
-  holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats, dutyFeeOf, itemLook, jobItemLookKick, ebayGetOne,
+  holdSet, holdIdsOf, holdList, holdAdd, holdDel, itemCats, dutyFeeOf, itemLook, jobItemLookKick, ebayGetOne, jobSoldTestKick, flushEvents,
   shipPolSet, jobShipPolicyKick, shipPolBody,
   /* 8.132 無料の人に見せる商品（10点）。 */
   subFreeCfg, subFreePlan, jobSubFree, jobSubFreeTick, subFreePeek, SUB_FREE_NOTE, subFreeHead,

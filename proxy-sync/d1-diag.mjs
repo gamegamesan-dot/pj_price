@@ -1162,6 +1162,8 @@ export function subWhyText(v) {
 export function catFindKickSql(v, now) {
   /* 8.214 の続き：「store skip」「pics ng」は Discord に送るだけ（pj-sync に頼むことは無い）。 */
   if (/^\s*(store\s+skip|pics\s+ng)\s*$/i.test(String(v || ""))) return "";
+  /* 8.249 sold test・12/23 keys look はそれぞれの口で扱う（カテゴリ候補の印は置かない）。 */
+  if (/^\s*(sold\s+test\s*$|keys\s+look\b)/i.test(String(v || ""))) return "";
   /* 8.217「cat books [SKU]」も読むだけ。 */
   if (/^\s*cat\s+books\b/i.test(String(v || ""))) return "";
   /* 8.221「item show」は読むだけ（前の item fix の結果を Discord に送り直す）。 */
@@ -1989,6 +1991,31 @@ async function main() {
         catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
         console.log("  " + Object.keys(got).map((k) => k + " " + got[k].length + "行").join("・") + "を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）");
         if (box) for (const line of competeLines(box)) console.log(line);
+      }
+    }
+    /* 8.249「sold test」：売れた知らせの専用チャンネルに試しの1通（dry_run でなければ印を置く）と、前の試しの結果。
+       宛先（URL）は出さない（D1 にも無い）。 */
+    if (/^\s*sold\s+test\s*$/i.test(String(process.env.CAT_FIND || ""))) {
+      console.log("\n--- 8.249 売れた知らせの専用チャンネル（sold test）---");
+      const q = spawnSync(process.execPath, [how.path, "d1", "execute", db, local ? "--local" : "--remote", "--json", "--command",
+        "SELECT k, v, updated_at FROM sync_state WHERE k IN ('sold.test.kick','sold.test.last')"], { encoding: "utf8", windowsHide: true });
+      let rows = [];
+      try { rows = (JSON.parse(q.stdout)[0] || {}).results || []; } catch (e) { rows = []; }
+      for (const r of rows) {
+        if (r.k === "sold.test.kick") console.log("  印が残っています（" + r.updated_at + "・15分ごとの回がまだ拾っていません）");
+        else {
+          let o = {};
+          try { o = JSON.parse(r.v || "{}"); } catch (e) { o = {}; }
+          console.log("  前の試し：" + (o.at || r.updated_at) + "・宛先 " + (o.has ? "あり" : "なし") + "・" + (o.sent ? "届けました（Discord が受け取った）" : ("送れませんでした" + (o.why ? "（" + String(o.why).replace(/https?:\/\/\S+/g, "（URL）") + "）" : ""))));
+        }
+      }
+      if (!rows.length) console.log("  まだ試していません");
+      if (process.env.CAT_KICK === "false") console.log("  印：dry_run なので置きませんでした");
+      else {
+        const r = spawnSync(process.execPath, [how.path, "d1", "execute", db, local ? "--local" : "--remote", "--command",
+          "INSERT INTO sync_state (k,v,updated_at) VALUES ('sold.test.kick','1','" + new Date().toISOString() + "') ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at"],
+          { encoding: "utf8", windowsHide: true });
+        console.log(r.status === 0 ? "  試しの1通の印を置きました（15分ごとの回が送ります）" : ("  印を置けませんでした（終了コード " + r.status + "）"));
       }
     }
     /* 12/23 カジの依頼「keys look <公開鍵>」（読むだけ）：

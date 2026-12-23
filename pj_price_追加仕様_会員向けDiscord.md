@@ -13373,3 +13373,15 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
 | `tests/mwpic.js` | 80 | ブックマークレット：写真の無い JAN を「JAN:」の行で一緒にコピー・組にできなかった JAN は入れない |
 | `tests/makerholdui.js` | 12 | ⚙ の既定・MW の候補を入れない・まだ出品していない行は書き出さない・出品中は変えない・Brand でも止める・空にすれば止めない |
 | `tests/hold.mjs` | 94 | 出品の様子を見る：GetItem で Item specifics も読み、Brand・原産国を控える |
+
+## 8.249 eBay が売れた知らせを専用チャンネルだけに（12/24 カジの依頼）
+
+- 新しい秘密 **`DISCORD_SOLD_WEBHOOK_URL`**（GitHub の Secrets・Actions の「鍵を Worker に登録する」で pj-sync に入れる。値は出さない）
+- 専用チャンネルに送るもの
+  - `flushEvents` の **EBAY_SOLD・EBAY_SOLD_UNMATCHED**。ほかの種類（OVERSELL_RISK・RESERVED_ONLY・RESTOCK_LOSS・FBA_SOLD など）とは**2通に分け**、残りは今までどおり #一般。「要仕入れ」を先頭に出す並びはそのまま
+  - notified_at は**送れた側の行だけ**に入れる（片方が失敗しても、もう片方は二重に送らない。失敗した側だけ次の回に送る）
+  - `jobBuyNote` の「MW 無在庫が売れました」（W- の「どこで買うか」）
+- 決まり：秘密があるときは**専用チャンネルだけ**（送れなくても #一般・管理用には出さず、次の回にやり直す）。無いときは今までどおりの送り先（登録もれで知らせが消えないように）
+- 変えないもの：海外向け Shopify の注文（`osOrderHook`）の送り先（buy の宛先）・知らせの文・Discord の過去のメッセージ
+- 試しの1通：Actions の「カテゴリ候補を調べる」に `sold test`（dry_run でなければ印を置き、15分ごとの回が専用チャンネルに1通。dry_run で流すと前の試しの結果。宛先は出さない）
+- 試験：`tests/soldhook.mjs`（25件）
