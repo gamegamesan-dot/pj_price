@@ -35473,8 +35473,6 @@ export default {
         try { await jobShipPolicyKick(env); } catch (e) { /* 止めない */ }
         /* 8.130 Actions の「出品の様子を見る」の印があれば（無ければ何もしない）。 */
         try { await jobItemLookKick(env); } catch (e) { /* 止めない */ }
-        /* 8.249 Actions の「sold test」の印があれば、売れた知らせの専用チャンネルに試しの1通（無ければ何もしない）。 */
-        try { await jobSoldTestKick(env); } catch (e) { /* 止めない */ }
         /* 8.176 手動追加の MW の品（⚙ mwManualOn・停止・在庫CSV に出てきたか）を MW の表に当てる。 */
         try { await mwManualSync(env, null); } catch (e) { /* 止めない */ }
         /* 8.179 Actions の「カテゴリ候補を調べる」の印があれば（読むだけ）。 */
@@ -35497,6 +35495,8 @@ export default {
         try { await jobMonRoleWatch(env, {}); } catch (e) { /* 止めない */ }
         /* 8.125 モニターの見回り（終わる人のロールを外す・知らせ）。対象がいなければ何もしない。 */
         try { await jobMonTick(env, {}); } catch (e) { /* 止めない */ }
+        /* 8.249 Actions の「sold test」の印があれば、売れた知らせの専用チャンネルに試しの1通（無ければ何もしない）。 */
+        try { await jobSoldTestKick(env); } catch (e) { /* 止めない */ }
         /* 8.224 2027-01-01 0:00（日本時間）に自動処理の広告料率を 8% に切り替える（1回だけ・値付けの処理より先に）。 */
         try { await jobAdSwitch(env); } catch (e) { /* 止めない */ }
         /* 8.225 出品の原産国を読む（20時間ごと・Actions の「duty look」なら読み終わったら一覧を Discord に）。 */
