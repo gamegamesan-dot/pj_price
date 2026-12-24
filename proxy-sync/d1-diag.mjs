@@ -1165,7 +1165,7 @@ export function catFindKickSql(v, now) {
   /* 8.249 sold test・12/23 keys look はそれぞれの口で扱う（カテゴリ候補の印は置かない）。 */
   if (/^\s*(sold\s+test\s*$|keys\s+look\b)/i.test(String(v || ""))) return "";
   /* 12/24「jpfix look <公開鍵>」「jpfix ok」もそれぞれの口で扱う。 */
-  if (/^\s*jpfix\s+(look|ok)\b/i.test(String(v || ""))) return "";
+  if (/^\s*jpfix\s+(look|ok|dump)\b/i.test(String(v || ""))) return "";
   /* 8.217「cat books [SKU]」も読むだけ。 */
   if (/^\s*cat\s+books\b/i.test(String(v || ""))) return "";
   /* 8.221「item show」は読むだけ（前の item fix の結果を Discord に送り直す）。 */
@@ -1998,8 +1998,35 @@ async function main() {
     /* 12/24（カジの依頼）Japan の 0% をゲームソフトだけにした直しで売値が変わる W- の一覧。
        「jpfix look <公開鍵>」… dry_run でなければ一覧を作る印を置く（15分ごとの回が作る・eBay には書かない）。前の一覧があれば暗号化して出す（ログには件数だけ）。
        「jpfix ok」… カジの OK のあと。dry_run でなければ duty.jpfix.ok を置く（段取り D がこの品も新しい式で判断する＝売値を上げる・数量0がありうる）。 */
-    const jfa = /^\s*jpfix\s+(look|ok)(?:\s+([A-Za-z0-9+\/=_-]{100,}))?\s*$/i.exec(String(process.env.CAT_FIND || ""));
-    if (jfa) {
+    const jfa = /^\s*jpfix\s+(look|ok|dump)(?:\s+([A-Za-z0-9+\/=_-]{100,}))?\s*$/i.exec(String(process.env.CAT_FIND || ""));
+    /* 「jpfix dump <公開鍵>」（読むだけ）：pj-sync をまだ出していないときに、同じ一覧を手元で作るための控え
+       （W- の出品・ship_cat・MW・相場・Amazon・手で直した出品・⚙）。ログには件数だけ・中身は暗号文の中だけ。 */
+    if (jfa && jfa[1].toLowerCase() === "dump" && jfa[2]) {
+      console.log("\n--- 12/24 Japan でゲームソフトでない W- の一覧を手元で作る控え（jpfix dump・読むだけ）---");
+      const W_ = "(SELECT ebay_sku FROM items WHERE scope='ebay' AND COALESCE(ebay_item_id,'')<>'' AND ebay_sku LIKE 'W-%')";
+      const hasJ = (t) => "EXISTS (SELECT 1 FROM items i WHERE i.scope='ebay' AND COALESCE(i.ebay_item_id,'')<>'' AND i.ebay_sku LIKE 'W-' || " + t + ".jan || '%')";
+      const sq = {
+        items: "SELECT * FROM items WHERE ebay_sku IN " + W_ + " AND scope='ebay' AND COALESCE(ebay_item_id,'')<>''",
+        ship_cat: "SELECT * FROM ship_cat WHERE item_id IN (SELECT ebay_item_id FROM items WHERE ebay_sku LIKE 'W-%' AND COALESCE(ebay_item_id,'')<>'')",
+        mw_stock: "SELECT * FROM mw_stock m WHERE " + hasJ("m"),
+        mw_market: "SELECT * FROM mw_market m WHERE " + hasJ("m"),
+        mw_amz: "SELECT * FROM mw_amz m WHERE " + hasJ("m"),
+        mw_amz_now: "SELECT * FROM mw_amz_now m WHERE " + hasJ("m"),
+        mw_same: "SELECT * FROM mw_same m WHERE " + hasJ("m"),
+        skus: "SELECT * FROM skus WHERE asin IN (SELECT asin FROM items WHERE ebay_sku LIKE 'W-%')",
+        auto_hold: "SELECT * FROM auto_hold",
+        sync_state: "SELECT k, v, updated_at FROM sync_state WHERE k IN ('ui.settings','settings','fx.usdjpy','duty.jpfix.ok','mw.prio')",
+      };
+      const got = {}, bad = [];
+      for (const k of Object.keys(sq)) { const r = q(sq[k]); got[k] = r.ok ? (r.rows || []) : []; if (!r.ok) bad.push(k + " " + maskNums(r.err)); }
+      if (bad.length) console.log("  読めなかった表があります：" + bad.join("／"));
+      let box = "";
+      try { box = competeSeal(Object.assign({ at: new Date().toISOString() }, got), jfa[2]); }
+      catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
+      console.log("  " + Object.keys(got).map((k) => k + " " + got[k].length + "行").join("・") + "を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）");
+      if (box) for (const line of competeLines(box)) console.log(line);
+    }
+    if (jfa && jfa[1].toLowerCase() !== "dump") {
       console.log("\n--- 12/24 Japan でゲームソフトでない W- の売値の直し（jpfix " + jfa[1].toLowerCase() + "）---");
       const exec = (sql, json) => spawnSync(process.execPath, [how.path, "d1", "execute", db, local ? "--local" : "--remote"].concat(json ? ["--json"] : []).concat(["--command", sql]), { encoding: "utf8", windowsHide: true });
       const q = exec("SELECT k, v, updated_at FROM sync_state WHERE k IN ('duty.jpfix.kick','duty.jpfix.last','duty.jpfix.ok')", true);
