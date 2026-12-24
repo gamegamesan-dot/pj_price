@@ -24,10 +24,10 @@ ok(W.dutyGamePlat('Nintendo Switch','','')==='NS'&&W.dutyGamePlat('Nintendo Swit
 ok(W.dutyGamePlat('Nintendo 3DS','','')==='OT'&&W.dutyGamePlat('Sony PlayStation 3','','')==='OT'&&W.dutyGamePlat('','PV','')==='OT','★★ほかの機種（3DS・PS3・Vita）は下げない');
 ok(W.dutyGamePlat('','NS2','')==='NS2'&&W.dutyGamePlat('','','空の軌跡 ［PS5版］')==='P5'&&W.dutyGamePlat('','','ゲーム［Switch2版］')==='NS2','★Platform が無ければ MW の機種 → 題');
 const r0={ asin:'B0X', cond:'new', ebay_price:99.99, weight_g:150, cost_yen:10000 };
-const rvOld=PR.rvTarget(S,r0), rvJ=PR.rvTarget(PR.forOrigin(S,'JP'),r0), rvFlag=PR.rvTarget(S,Object.assign({},r0,{ duty_o:'JP' }));
+const rvOld=PR.rvTarget(S,r0), rvJ=PR.rvTarget(PR.forOrigin(S,'JP',true),r0), rvFlag=PR.rvTarget(S,Object.assign({},r0,{ duty_o:'JP' }));
 console.log('   売値の目標：今まで $'+rvOld.rv_want+'・Japan $'+rvJ.rv_want+'・印あり $'+rvFlag.rv_want);
 ok(rvFlag.rv_want===rvJ.rv_want&&rvFlag.rv_want<rvOld.rv_want&&rvFlag.rv_floor===rvJ.rv_floor,'★★★印（duty_o=JP）の出品は、自動反映の目標も Japan の計算');
-ok(PR.recOf(S,Object.assign({},r0,{ duty_o:'JP' })).price===PR.recOf(PR.forOrigin(S,'JP'),r0).price&&PR.recOf(S,r0).price===rvOld.rv_want,'★印の無い出品は今までの計算のまま');
+ok(PR.recOf(S,Object.assign({},r0,{ duty_o:'JP' })).price===PR.recOf(PR.forOrigin(S,'JP',true),r0).price&&PR.recOf(S,r0).price===rvOld.rv_want,'★印の無い出品は今までの計算のまま');
 const cap=W.dutyCapTargets(S,Object.assign({},r0,{ duty_o:'JP', rv_want:rvOld.rv_want, rv_floor:90 }));
 ok(cap.rv_want===rvJ.rv_want&&cap.rv_floor===rvJ.rv_floor,'★★★古い画面から届いた目標（今までの計算）でも、印の出品は Japan の目標より上げない');
 const cap2=W.dutyCapTargets(S,Object.assign({},r0,{ rv_want:rvOld.rv_want }));

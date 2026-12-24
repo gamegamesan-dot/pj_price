@@ -66,6 +66,9 @@ if(!globalThis.__pjUrlWatch){
 /* 8.224 年明けの広告料率の切り替え（2027-01-01 0:00 日本時間）。今までの試験は 6% のまま見るので遠い先にずらす
    （切り替えの試験 tests/adswitch.mjs だけ本当の時刻に戻す）。 */
 if(!process.env.PJ_AD_SWITCH_AT)process.env.PJ_AD_SWITCH_AT='9999-01-01T00:00:00.000Z';
+/* 12/24 米国関税の通常の式の切り替え（2027-01-21 日本時間）。今までの試験は 13.74%＋¥562 のまま見るので遠い先にずらす
+   （⚙ の日付が空のときだけ効く。切り替えの試験 tests/jpgameonly.mjs は本当の日付に戻す）。 */
+if(!process.env.PJ_US_DUTY_AT)process.env.PJ_US_DUTY_AT='9999-01-01';
 export const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 export const WORKER=path.join(ROOT,'proxy-sync/worker.js');
 export const SCHEMA=path.join(ROOT,'proxy-sync/schema.sql');

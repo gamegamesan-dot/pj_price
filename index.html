@@ -2857,8 +2857,14 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="chk"><input type="checkbox" id="dutyShip"><label for="dutyShip" style="flex:1">関税の課税ベースに送料を含む</label></div>
       <!-- 8.225（カジの依頼）米国あての関税を原産国で分ける。決まりは shared/pricing.js（originOf・forOrigin）。 -->
       <div class="row"><label for="dutyOrigin">関税を原産国で分ける</label>
-        <select id="dutyOrigin" style="flex:0 0 auto"><option value="on">入（Japan は関税0%＋Zonos ¥799）</option><option value="off">切（全部 13.74%＋¥562）</option></select></div>
-      <div class="note2" style="margin-top:0">出品の「Country of Origin」が <b>Japan</b> の品は米国あての関税 0%・Zonos の手数料 ¥799、<b>China・ほかの国</b>は上の 13.74%＋¥562。原産国が入っていない品は、ゲームソフト（カテゴリ 139973）なら Japan、それ以外は 13.74%＋¥562。使うのは<b>新しい出品の CSV と MW 無在庫（W-）の段取り D</b>で、ほかの自動処理（Amazon 無在庫・再調達の追従・自動値下げ）は今までの計算のままです。</div>
+        <select id="dutyOrigin" style="flex:0 0 auto"><option value="on">入（Japan のゲームソフトは関税0%＋Zonos ¥799）</option><option value="off">切（全部 通常の式）</option></select></div>
+      <div class="note2" style="margin-top:0">出品の「Country of Origin」が <b>Japan</b> で、かつ<b>ゲームソフト（カテゴリ 139973）</b>の品だけ、米国あての関税 0%・Zonos の手数料 ¥799。<b>ほかの種類は Japan でも通常の式</b>（日本製のプラモデルにも 12.5% かかった・Zonos の実績 2026-12）。China・ほかの国も通常の式。原産国が入っていないゲームソフトは Japan とみなします。使うのは<b>新しい出品の CSV と MW 無在庫（W-）の段取り D</b>で、ほかの自動処理（Amazon 無在庫・再調達の追従・自動値下げ）は今までの計算のままです。</div>
+      <!-- 12/24（カジの依頼）通常の式の切り替え（Zonos の手数料の割引が終わる日から）。決まりは shared/pricing.js（settings）。 -->
+      <div class="row"><label for="dutyNewAt">通常の式を切り替える日</label><input type="text" id="dutyNewAt" placeholder="2027-01-21" inputmode="numeric" style="flex:0 0 7.5em"></div>
+      <div class="row"><label for="dutyNewRate">切り替え後の関税</label><input type="number" id="dutyNewRate" placeholder="12.5" step="0.1" inputmode="decimal"><span class="unit">%</span></div>
+      <div class="row"><label for="dutyNewFee">切り替え後の手数料（固定）</label><input type="number" id="dutyNewFee" placeholder="799" step="1" inputmode="numeric"><span class="unit">円</span></div>
+      <div class="row"><label for="dutyNewFeePct">切り替え後の手数料（関税に対して）</label><input type="number" id="dutyNewFeePct" placeholder="10.15" step="0.05" inputmode="decimal"><span class="unit">%</span></div>
+      <div class="note2" style="margin-top:0" id="dutyNewNote">その日（日本時間の 0:00）から、通常の式を <b>関税 12.5% ＋ 手数料（¥799 ＋ 関税の 10.15%）</b>にします（Zonos の実績：関税 2,020円のとき通常の手数料 1,004円）。それまでは 13.74%＋¥562（1月20日までの割引の手数料）。割引が延びたら日付を変えてください。空の欄は既定（2027-01-21・12.5%・¥799・10.15%）。pj-sync も同じ値を使います。</div>
       <!-- 8.127（カジの依頼）アメリカの関税が高い種類（ポーチ類など）。決まりは shared/dutyrule.js の1か所。 -->
       <div class="rowv"><label for="dutyKinds">アメリカの関税が高い種類（専用の配送ポリシーと値上げ）</label><textarea id="dutyKinds" rows="3" placeholder="171831|W2000-MW-POUCH|25|55|3" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
       <div class="note2" style="margin-top:0">1行に <code>eBay のカテゴリ番号|配送ポリシー名|アメリカの送料($)|関税率(%)|手数料($)</code>。<b>初期値</b>は <code>171831|W2000-MW-POUCH|25|55|3</code>（ポーチ類・中国製の布製ケース）で、<b>ここに書いた行は初期値に重ねます</b>（同じカテゴリ番号の行はここが勝ち、書いていない初期値は残ります。関税率を 0 にした行は「その種類は決まりなし」）。この種類は、<b>（アメリカの送料＋値上げ分）×（1−eBay の手数料率）≧ 売値×関税率＋手数料</b>を満たす売値にします（値上げ分＝いつもの売値に足すぶん。eBay の手数料率は上の「落札手数料」＋「国際手数料」）。満たす売値が相場の上限を超える商品は出しません。pj-sync は、この種類の出品が<b>専用の配送ポリシーで出ているときだけ</b>、数量を戻す・売値を直すことをします（ほかのポリシーで出ている行は、自動では変えません）。</div>
@@ -2872,7 +2878,7 @@ body.staff #syncOnHandFix{display:none !important}
       </div>
       </div><!-- /ebayOnly -->
     <div class="note" id="ebayNote">
-      為替は実勢より低い値を入れると安全側に出ます。手数料率は実際の取引明細と突き合わせて調整してください。米国関税・通関手数料は Zonos 実測（2026-09-05）の固定値で、米国宛のみ加算されます。設定は自動保存されます。
+      為替は実勢より低い値を入れると安全側に出ます。手数料率は実際の取引明細と突き合わせて調整してください。米国関税・通関手数料は Zonos 実測（2026-09-05）の値で、米国宛のみ加算されます（2027-01-21 からは下の「切り替え後」の式）。設定は自動保存されます。
     </div>
       <hr style="border:0;border-top:1px solid var(--line);margin:10px 0">
       <div class="cfgsub">Amazonの方が得なときの下限（Amazon同等ライン）</div>
@@ -4656,6 +4662,8 @@ var ADV_SUB=['subHour','subDomain',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
              /* 8.127 アメリカの関税が高い種類（pj-sync も読む）。8.225 関税を原産国で分ける。 */
              'dutyKinds','dutyOrigin',
+             /* 12/24 通常の式の切り替え（pj-sync も読む）。 */
+             'dutyNewAt','dutyNewRate','dutyNewFee','dutyNewFeePct',
              /* 8.18 今日の配信の案（振り分けの決まり）。
                 8.21 通常版でない言葉（足す分）。pj-sync も同じ判定を使う。 */
              'subStockPct','subWantQty','subQtyDays','subNormalNg',
@@ -5398,7 +5406,10 @@ function pricingBase(){
     csvReviewAbs:$('csvReviewAbs').value, csvReviewPct:$('csvReviewPct').value,
     csvReviewZero:$('csvReviewZero').checked,
     csvMarkStep:$('csvMarkStep').value, csvMarkTimes:$('csvMarkTimes').value,
-    amzFeeRate:$('amzFeeRate').value, amzFbaFee:$('amzFbaFee').value };
+    amzFeeRate:$('amzFeeRate').value, amzFbaFee:$('amzFbaFee').value,
+    /* 12/24 米国関税の通常の式の切り替え（空なら shared/pricing.js の既定）。 */
+    dutyNewAt:(($('dutyNewAt')||{}).value)||'', dutyNewRate:(($('dutyNewRate')||{}).value)||'',
+    dutyNewFee:(($('dutyNewFee')||{}).value)||'', dutyNewFeePct:(($('dutyNewFeePct')||{}).value)||'' };
 }
 /* 自動の処理・出品CSV・販売連携が使う設定（広告料率は「自動処理の広告料率」）。 */
 function pricingSettings(){
@@ -9424,6 +9435,8 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
              'shipSvcEco','shipSvcStd','shipEmsUsd',
                  /* 8.127 アメリカの関税が高い種類。8.225 関税を原産国で分ける。 */
                  'dutyKinds','dutyOrigin',
+                 /* 12/24 通常の式の切り替え。 */
+                 'dutyNewAt','dutyNewRate','dutyNewFee','dutyNewFeePct',
                  /* 8.18 今日の配信の案（振り分けの決まり）。
                     8.21 通常版でない言葉（足す分）。 */
                  'subStockPct','subWantQty','subQtyDays','subNormalNg',
@@ -10162,16 +10175,18 @@ function csvPriceFor(cost,weight,flat,origin){
   try{ return PJP.priceFor(csvOriginS(pricingSettings(),origin),cost,weight,flat); }
   catch(e){ return {price:0,floor:0,be:0,zone:0,profit:0}; }
 }
-/* 8.225 関税を原産国で分ける（⚙ dutyOrigin・既定は入）。Japan の品だけ米国あての関税 0%・Zonos の手数料 ¥799。 */
+/* 8.225 関税を原産国で分ける（⚙ dutyOrigin・既定は入）。12/24 Japan のゲームソフトだけ米国あての関税 0%・Zonos の手数料 ¥799
+   （csvPriceOrigin・mwOriginOf は、ゲームソフトのときだけ 'JP' を返す）。 */
 function csvDutyOriginOn(){ var el=$('dutyOrigin'); return !el||String(el.value||'on')!=='off'; }
-function csvOriginS(S,origin){ return (origin==='JP'&&csvDutyOriginOn())?PJP.forOrigin(S,'JP'):S; }
+function csvOriginS(S,origin){ return (origin==='JP'&&csvDutyOriginOn())?PJP.forOrigin(S,'JP',true):S; }
 /* 出品リストの行の原産国。ゲームソフト（139973）は CSV でも Country of Origin を Japan にしている
    （8.226 パッケージが別の国の表記と分かっていて手で選んだ品は、その国）。 */
 function csvOriginOf(r){
   if(!r)return '';
   var cat=String(r.cat||'');
   if(cat==='139973')return PJP.originCode(csvGameOrigin(r))||'JP';
-  return PJP.originOf(((r.specs||{}).origin)||'',cat);
+  /* 12/24 ゲームソフトでない品は Japan でも通常の式（日本製のプラモデルにも 12.5% かかった）。 */
+  return '';
 }
 /* 8.225 値付けに使う原産国。**この版より前に出品した行（ItemID があって印が無い行）は今までの計算のまま**
    （今出ている品の売値はカジが一覧を見てから決める）。ItemID が付く前に値付けした行に印（dutyO）を付け、
@@ -29385,7 +29400,7 @@ function memTagSay(sy){
 }
 /* 8.127 ⚙「アメリカの関税が高い種類」を変えたら、出品リストの売値を計算し直す。 */
 document.addEventListener('change',function(e){
-  var t=e.target; if(!t||(t.id!=='dutyKinds'&&t.id!=='dutyOrigin'))return;
+  var t=e.target; if(!t||!/^(dutyKinds|dutyOrigin|dutyNewAt|dutyNewRate|dutyNewFee|dutyNewFeePct)$/.test(t.id))return;
   try{ csvList.forEach(csvRecalc); csvSaveList(); csvRender(); }catch(e2){}
 });
 /* ===== 8.132（段A・カジの依頼）無料のチャンネル（毎日10点）=====
@@ -41614,7 +41629,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v491';   // sw.js の const V と必ず同じ値にする
+var APP_V='v492';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

@@ -13385,3 +13385,15 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
 - 変えないもの：海外向け Shopify の注文（`osOrderHook`）の送り先（buy の宛先）・知らせの文・Discord の過去のメッセージ
 - 試しの1通（文に「テスト送信です。実際の注文ではありません」・Discord の返事の番号と送った時刻を控える・events などの記録は変えない）：Actions の「カテゴリ候補を調べる」に `sold test`（dry_run でなければ印を置き、15分ごとの回が専用チャンネルに1通。dry_run で流すと前の試しの結果。宛先は出さない）
 - 試験：`tests/soldhook.mjs`（26件）
+
+## 8.250 米国関税の「Japan は0%」をゲームソフトだけにする／通常の式を 2027-01-21 から切り替える（12/24 カジの依頼）
+
+**分かったこと（Zonos の実績）**：日本製のプラモデル（HS 9503.00）にも 12.5% かかった（申告 6,897円→関税 862円・16,477円→2,060円）。0% だったのはゲームソフト（HS 8523）だけ。手数料は関税 2,020円のとき通常 1,004円（割引後 384円・1月20日まで）。ソフトの通常の手数料 799円から、通常＝799円＋関税の約10%。
+
+1. **Japan の 0% はゲームソフトだけ**（shared/pricing.js `forOrigin(S, origin, game)`・`usDutyEst(S, 円, origin, game)`）。原産国が Japan で、かつゲームソフト（カテゴリ 139973。カテゴリが分からない W- は MW の機種がゲームソフト）のときだけ「関税 0%＋¥799」。ほかの種類は Japan でも通常の式。画面の出品リストはゲームソフトの行だけ Japan の計算（`csvOriginOf`）。⚙ dutyOrigin の説明も直した。
+2. **通常の式の切り替え**：⚙「通常の式を切り替える日」（dutyNewAt・既定 2027-01-21・日本時間 0:00）から、関税 dutyNewRate（12.5%）＋手数料（dutyNewFee ¥799＋関税の dutyNewFeePct 10.15%）＝ 申告額 × 12.5% × 1.1015 ＋ ¥799。それまでは今までの 13.74%＋¥562。空の欄は既定。⚙ の値は pj-sync にも送り、`pricingS` が同じ値を `PRICING.settings` に渡す（pj と pj-sync は同じ式）。ゲームソフトの手数料も ⚙ の手数料の固定分。
+3. **pj-sync**：段取り D（`originS`）・duty look（`dutyLookList`）・発送記録の見込み（`jobDutyRealTick`・ぜんぶがゲームソフトのときだけ 0% の見込み）も同じ決まり。`dutyRealJudge` は、Japan でも関税の入る見込みなら通常の判定。
+4. **今の 0% の計算で値付けした出品中の W-**（Japan でゲームソフトでない品）は、カジの OK まで段取り D が今までの計算のまま（`duty.jpfix.ok` が無いあいだは `originS(..., legacyJp)`）。eBay の売値・数量はこの直しでは変えない。
+   - Actions「cat_find: `jpfix look <公開鍵>`」：dry_run でなければ一覧を作る印（`duty.jpfix.kick`）を置き、15分ごとの回が `jpFixList` で一覧を作って `duty.jpfix.last` に控える（eBay には書かない）。前の一覧があれば暗号化して出す（ログには件数だけ）。一覧の一行：今の売値・今までの計算での判断・直した式（今日〜1/20）での判断と推奨売値・1/21 からの式での判断と推奨売値（段取り D と同じ `mwDropPlan`）。
+   - Actions「cat_find: `jpfix ok`」（カジの OK のあとだけ・dry_run でないとき）：`duty.jpfix.ok` を置く。次の段取り D から、この品も新しい式で判断する（下限を割る品は売値を上げる）。
+5. 画面は v492。試験：tests/jpgameonly.mjs（50件）・dutyoriginui.js（⚙ の切り替え）。今までの試験は tests/lib が切り替えの日を遠い先にずらす（`PJ_US_DUTY_AT`）。

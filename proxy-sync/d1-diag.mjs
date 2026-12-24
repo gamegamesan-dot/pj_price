@@ -1164,6 +1164,8 @@ export function catFindKickSql(v, now) {
   if (/^\s*(store\s+skip|pics\s+ng)\s*$/i.test(String(v || ""))) return "";
   /* 8.249 sold test・12/23 keys look はそれぞれの口で扱う（カテゴリ候補の印は置かない）。 */
   if (/^\s*(sold\s+test\s*$|keys\s+look\b)/i.test(String(v || ""))) return "";
+  /* 12/24「jpfix look <公開鍵>」「jpfix ok」もそれぞれの口で扱う。 */
+  if (/^\s*jpfix\s+(look|ok)\b/i.test(String(v || ""))) return "";
   /* 8.217「cat books [SKU]」も読むだけ。 */
   if (/^\s*cat\s+books\b/i.test(String(v || ""))) return "";
   /* 8.221「item show」は読むだけ（前の item fix の結果を Discord に送り直す）。 */
@@ -1991,6 +1993,45 @@ async function main() {
         catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
         console.log("  " + Object.keys(got).map((k) => k + " " + got[k].length + "行").join("・") + "を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）");
         if (box) for (const line of competeLines(box)) console.log(line);
+      }
+    }
+    /* 12/24（カジの依頼）Japan の 0% をゲームソフトだけにした直しで売値が変わる W- の一覧。
+       「jpfix look <公開鍵>」… dry_run でなければ一覧を作る印を置く（15分ごとの回が作る・eBay には書かない）。前の一覧があれば暗号化して出す（ログには件数だけ）。
+       「jpfix ok」… カジの OK のあと。dry_run でなければ duty.jpfix.ok を置く（段取り D がこの品も新しい式で判断する＝売値を上げる・数量0がありうる）。 */
+    const jfa = /^\s*jpfix\s+(look|ok)(?:\s+([A-Za-z0-9+\/=_-]{100,}))?\s*$/i.exec(String(process.env.CAT_FIND || ""));
+    if (jfa) {
+      console.log("\n--- 12/24 Japan でゲームソフトでない W- の売値の直し（jpfix " + jfa[1].toLowerCase() + "）---");
+      const exec = (sql, json) => spawnSync(process.execPath, [how.path, "d1", "execute", db, local ? "--local" : "--remote"].concat(json ? ["--json"] : []).concat(["--command", sql]), { encoding: "utf8", windowsHide: true });
+      const q = exec("SELECT k, v, updated_at FROM sync_state WHERE k IN ('duty.jpfix.kick','duty.jpfix.last','duty.jpfix.ok')", true);
+      let rows = [];
+      try { rows = (JSON.parse(q.stdout)[0] || {}).results || []; } catch (e) { rows = []; }
+      const by = {};
+      for (const r of rows) by[r.k] = r;
+      console.log("  カジの OK：" + (by["duty.jpfix.ok"] ? ("あり（" + by["duty.jpfix.ok"].updated_at + "）") : "まだ（段取り D はこの品を今までの計算のまま）"));
+      if (by["duty.jpfix.kick"]) console.log("  一覧を作る印が残っています（" + by["duty.jpfix.kick"].updated_at + "）");
+      let L = null;
+      try { L = by["duty.jpfix.last"] ? JSON.parse(by["duty.jpfix.last"].v || "null") : null; } catch (e) { L = null; }
+      if (L && L.err) console.log("  前の一覧：作れませんでした（" + maskNums(L.err) + "）");
+      else if (L) {
+        const ups = (L.rows || []).filter((x) => x.fix && (x.fix.act === "up" || x.fix.act === "restock")).length;
+        const zs = (L.rows || []).filter((x) => x.fix && x.fix.act === "zero").length;
+        console.log("  前の一覧：" + L.at + "・W- " + L.n + "件のうち Japan " + L.jp + "件（ゲームソフト " + L.game + "件・関税の高い種類 " + L.rule + "件）・直しの対象 " + (L.rows || []).length + "件（売値を上げる " + ups + "件・数量0 " + zs + "件）");
+      }
+      if (jfa[1].toLowerCase() === "look") {
+        if (L && jfa[2]) {
+          let box = "";
+          try { box = competeSeal(L, jfa[2]); } catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
+          if (box) { console.log("  一覧を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）"); for (const line of competeLines(box)) console.log(line); }
+        }
+        if (process.env.CAT_KICK === "false") console.log("  一覧を作る印：dry_run なので置きませんでした");
+        else {
+          const r = exec("INSERT INTO sync_state (k,v,updated_at) VALUES ('duty.jpfix.kick','1','" + new Date().toISOString() + "') ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at");
+          console.log(r.status === 0 ? "  一覧を作る印を置きました（15分ごとの回が作ります・eBay には書きません）" : ("  印を置けませんでした（終了コード " + r.status + "）"));
+        }
+      } else if (process.env.CAT_KICK === "false") console.log("  OK の印：dry_run なので置きませんでした");
+      else {
+        const r = exec("INSERT INTO sync_state (k,v,updated_at) VALUES ('duty.jpfix.ok','1','" + new Date().toISOString() + "') ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at");
+        console.log(r.status === 0 ? "  OK の印を置きました（次の段取り D から、この品も新しい式で判断します）" : ("  印を置けませんでした（終了コード " + r.status + "）"));
       }
     }
     /* 8.249「sold test」：売れた知らせの専用チャンネルに試しの1通（dry_run でなければ印を置く）と、前の試しの結果。

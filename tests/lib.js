@@ -68,6 +68,8 @@ function harness(title){
     /* 8.224 年明けの広告料率の切り替え（2027-01-01 0:00 日本時間）。今までの試験は 6% のまま見るので遠い先にずらす
        （opt.adSwitchAt を渡した試験だけ、その時刻で切り替える）。 */
     await ctx.addInitScript('window.PJ_AD_SWITCH_AT='+JSON.stringify(String((opt&&opt.adSwitchAt)||'9999-01-01T00:00:00.000Z'))+';');
+    /* 12/24 米国関税の通常の式の切り替え（2027-01-21）。今までの確認は 13.74%＋¥562 のまま見るので遠い先にずらす。 */
+    await ctx.addInitScript('window.PJ_US_DUTY_AT='+JSON.stringify(String((opt&&opt.usDutyAt)||'9999-01-01'))+';');
     /* 8.124：⚙は「ふだん使う」が既定で、固定の設定の欄は隠れている。
        今までの確認は**欄そのものの動き**を見るものなので、既定は「すべて」にして開く
        （まだ何も控えていないときだけ入れる＝試験が自分で入れた値は消さない）。

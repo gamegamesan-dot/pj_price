@@ -22,7 +22,7 @@ const S=W.pricingS(ST,160.36);
 console.log('=== ① 決まり（shared/pricing.js）===');
 ok(PR.originCode('Japan')==='JP'&&PR.originCode(' japan ')==='JP'&&PR.originCode('China')==='CN'&&PR.originCode('Taiwan')==='OT'&&PR.originCode('')==='','★原産国の値 → JP／CN／OT／空');
 ok(PR.originOf('','139973')==='JP'&&PR.originOf('','261068')===''&&PR.originOf('China','139973')==='CN','★★原産国なし：ゲームソフトのカテゴリ（139973）は Japan・ほかは今までの計算・入っていればその国');
-const SJ=PR.forOrigin(S,'JP');
+const SJ=PR.forOrigin(S,'JP',true);
 ok(SJ.usDutyRate===0&&SJ.usDutyFixed===799&&S.usDutyRate===undefined,'★★★Japan：関税 0%・Zonos 手数料 ¥799（元の設定は変えない）');
 ok(PR.forOrigin(S,'CN')===S&&PR.forOrigin(S,'')===S,'★★China・原産国なしは今までの計算のまま（同じ設定）');
 const pOld=PR.priceFor(S,10000,150,0), pJ=PR.priceFor(SJ,10000,150,0), pC=PR.priceFor(PR.forOrigin(S,'CN'),10000,150,0);
@@ -30,10 +30,10 @@ console.log('   仕入れ ¥10,000：今まで $'+pOld.price+'・Japan $'+pJ.pri
 ok(pJ.price<pOld.price&&pC.price===pOld.price,'★★★推奨売値：Japan は下がる・China は変わらない');
 const mJ=PR.model(SJ,{ cost:10000, weight:150, flat:0 });
 ok(Math.round(mJ.zoneProfit(pJ.price,4).duty)===799,'★米国あての関税は手数料 ¥799 だけ');
-const e1=PR.usDutyEst(S,30149,'CN'), e2=PR.usDutyEst(S,30149,'JP'), e3=PR.usDutyEst(S,30149,'');
+const e1=PR.usDutyEst(S,30149,'CN'), e2=PR.usDutyEst(S,30149,'JP',true), e3=PR.usDutyEst(S,30149,'');
 ok(e1.duty===3769&&e1.total===Math.round(30149*0.1374+562)&&e1.fee===e1.total-e1.duty,'★★見込み（China）：関税 12.5%＋手数料（合わせて 13.74%＋¥562）');
 ok(e2.duty===0&&e2.fee===799&&e2.total===799&&e3.total===e1.total,'★★見込み（Japan）：関税 0・手数料 ¥799／原産国なしは今までの計算');
-ok(PR.forOrigin(Object.assign({},S,{ zonosJpFee:257 }),'JP').usDutyFixed===257,'⚙ zonosJpFee があればその額（既定 ¥799・割引は見込まない）');
+ok(PR.forOrigin(Object.assign({},S,{ zonosJpFee:257 }),'JP',true).usDutyFixed===257,'⚙ zonosJpFee があればその額（既定 ¥799・割引は見込まない）');
 
 console.log('\n=== ② Worker：原産国の決め方 ===');
 ok(W.originOfRow({ cat:'139973', origin:'' },null)==='JP'&&W.originOfRow({ cat:'139973', origin:'China' },null)==='CN','★★ship_cat の控え：ゲームソフトで空なら Japan・入っていればその国');
@@ -105,9 +105,9 @@ ok(calls.every((c)=>c==='GetSellerList'),'★★★eBay には読むだけ（売
 }
 
 console.log('\n=== ④ 発送記録の実際の関税と見込みの突き合わせ ===');
-const dj=W.dutyRealJudge(PR.usDutyEst(S,16036,'JP'),2800);
+const dj=W.dutyRealJudge(PR.usDutyEst(S,16036,'JP',true),2800);
 ok(dj.bad&&dj.kind==='jp_duty','★★★Japan 扱いの品に関税がかかった（¥799 の見込みに ¥2,800）→ 知らせる');
-ok(!W.dutyRealJudge(PR.usDutyEst(S,16036,'JP'),799).bad&&!W.dutyRealJudge(PR.usDutyEst(S,16036,'JP'),850).bad,'★Japan：手数料だけ（¥799 前後）は知らせない');
+ok(!W.dutyRealJudge(PR.usDutyEst(S,16036,'JP',true),799).bad&&!W.dutyRealJudge(PR.usDutyEst(S,16036,'JP',true),850).bad,'★Japan：手数料だけ（¥799 前後）は知らせない');
 const ec=PR.usDutyEst(S,16036,'CN');
 ok(!W.dutyRealJudge(ec,ec.total+100).bad&&W.dutyRealJudge(ec,ec.total+1500).bad&&W.dutyRealJudge(ec,799).kind==='low','★★China：見込みに近ければ知らせない・大きくずれたら知らせる');
 await env.DB.prepare(`INSERT INTO ship (order_id,state,tracking,duty,usd,country,done_at,at,created_at) VALUES ('11-00001-00001','done','EZ1',2800,100,'US',?1,?1,?1)`).bind(new Date().toISOString()).run();

@@ -37,7 +37,7 @@ await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('ui.settin
   .bind(JSON.stringify({ at:new Date().toISOString(), settings:ST })).run();
 await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('fx.usdjpy',?1,'x')`).bind(JSON.stringify({ rate:160, at:new Date().toISOString() })).run().catch(()=>{});
 
-const recJ=PR.priceFor(PR.forOrigin(S,'JP'),2200,150,0).price, recOld=PR.priceFor(S,2200,150,0).price, recFig=PR.priceFor(S,3000,400,0).price;
+const recJ=PR.priceFor(PR.forOrigin(S,'JP',true),2200,150,0).price, recOld=PR.priceFor(S,2200,150,0).price, recFig=PR.priceFor(S,3000,400,0).price;
 const p13=PR.model(Object.assign({},S,{ shipCharge:13 }),{ cost:2200, weight:150, flat:0 });
 /* 米国あての利益がちょうど下限の少し上になる売値（$15 なら割らない・$13 なら割る）。 */
 const m15=PR.model(S,{ cost:3000, weight:400, flat:0 }), c4=m15.zoneCoef(4);
@@ -117,7 +117,7 @@ console.log('\n=== ⑤ 再調達中なのに在庫がありそうなゲームソ
 const env2=makeEnv({ EBAY_CLIENT_ID:'cid', EBAY_CLIENT_SECRET:'sec', EBAY_USER_REFRESH_TOKEN:'rt' });
 await env2.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('ui.settings',?1,'x')`).bind(JSON.stringify({ at:new Date().toISOString(), settings:ST })).run();
 await env2.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('fx.usdjpy',?1,'x')`).bind(JSON.stringify({ rate:160, at:new Date().toISOString() })).run().catch(()=>{});
-const SJ=PR.forOrigin(S,'JP');
+const SJ=PR.forOrigin(S,'JP',true);
 const amzRec=PR.priceFor(SJ,3039,160,0).price, costRec=PR.priceFor(SJ,2200,160,0), costFloor=costRec.floor;
 console.log('   Amazon 最安値で $'+amzRec+'・仕入 2,200円で $'+costRec.price+'（最低利益の線 $'+costFloor+'）');
 const rs=[

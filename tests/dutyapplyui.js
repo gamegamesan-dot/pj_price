@@ -16,7 +16,7 @@ const v=await p.evaluate(()=>{
   const g={ id:'r1', itemId:'500000000001', cat:'139973', specs:{}, cost:10000, weight:150 };
   const f={ id:'r2', itemId:'500000000002', cat:'261068', specs:{ origin:'Japan' }, cost:10000, weight:150 };
   const S=pricingSettings();
-  const t1=PJP.rvTarget(S,syncData.items[0]), t2=PJP.rvTarget(S,syncData.items[1]), tj=PJP.rvTarget(PJP.forOrigin(S,'JP'),syncData.items[1]);
+  const t1=PJP.rvTarget(S,syncData.items[0]), t2=PJP.rvTarget(S,syncData.items[1]), tj=PJP.rvTarget(PJP.forOrigin(S,'JP',true),syncData.items[1]);
   const before=csvDutyApplied('500000000001');
   syncData={ at:syncData.at, items:syncData.items.slice(1) };      // 一覧が変わったら作り直す
   const after=csvDutyApplied('500000000001');
@@ -28,6 +28,6 @@ console.log('   '+JSON.stringify(v));
 ok(v.o1==='JP'&&v.o2==='','★★★出品CSV タブ：適用した出品は Japan の計算・印の無い出品（ゲーム以外の Japan）は今までの計算のまま');
 ok(v.t1===v.tj&&v.t1<v.t2,'★★★売値の自動反映に送る目標：適用した出品は Japan の計算（今までの計算で上げ戻さない）');
 ok(v.before===true&&v.after===false,'★pj-sync の一覧が変わったら見直す');
-ok(v.app==='v491','版は v491');
+ok(v.app==='v492','版は v492');
 await T.done();
 })();

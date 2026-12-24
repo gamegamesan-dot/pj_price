@@ -53,6 +53,14 @@
      ・関税の高い種類（shared/dutyrule.js・ポーチなど）は別の決まりのまま */
   var ZONOS_JP_FEE_JPY = 799;
   var GAME_SOFT_CATS = { "139973": true };
+  /* 12/24（カジの依頼）Zonos の実績で、日本製でもプラモデル（HS 9503.00）には 12.5% かかった（申告 6,897円→関税 862円・16,477円→2,060円）。
+     0% だったのはゲームソフト（HS 8523）だけ。→ 「関税0%＋¥799」は **原産国が Japan で、かつゲームソフト（139973）** のときだけ。
+     ほかの種類は Japan でも通常の式。
+     通常の式は、Zonos の手数料の割引（1月20日まで）が終わる **2027-01-21 0:00（日本時間）から**
+       関税 12.5% ＋ 手数料（¥799 ＋ 関税の 10.15%）＝ 申告額 × 12.5% × 1.1015 ＋ ¥799
+     に切り替える（実績：関税 2,020円のとき通常の手数料 1,004円）。それまでは今までの 13.74%＋¥562。
+     率・金額・日付は ⚙（dutyNewRate・dutyNewFee・dutyNewFeePct・dutyNewAt）で変えられる（割引が延びることもあるため）。 */
+  var DUTY_NEW = { at: "2027-01-21", rate: 12.5, fee: 799, feePct: 10.15 };
   /* 切手を額面より安く買って支払う場合の原価率（2026-09-11 実勢の12%引き）。
      バイヤーへの請求送料は額面のままで、この割引は自社の原価計算にだけ効く。 */
   var STAMP_DISCOUNT = 0.88;
@@ -106,6 +114,9 @@
     csvMarkTimes: 10,      // 値下げの回数
     amzFeeRate: 15,        // Amazon販売手数料（%）
     amzFbaFee: 400,        // FBA配送代行手数料（円）
+    dutyNewRate: DUTY_NEW.rate,     // 12/24 切り替え後の米国関税（%）
+    dutyNewFee: DUTY_NEW.fee,       // 12/24 切り替え後の Zonos の手数料の固定分（円）
+    dutyNewFeePct: DUTY_NEW.feePct, // 12/24 切り替え後の Zonos の手数料の、関税に対する率（%）
     buySrc: "auto"         // 仕入れ先 auto / amazon / mw（いまは Amazon だけ）
   };
   var NUM_KEYS = ["fx", "fxc", "fee", "intlFee", "adRate", "feeTax", "fixed", "pack",
@@ -113,7 +124,7 @@
                   "syncTol", "csvLooseAmz", "syncWeight", "syncWeightGame",
                   "csvWeightCart", "csvWeightLoose", "csvShipLoose", "syncSoldCut",
                   "csvReviewAbs", "csvReviewPct", "csvMarkStep", "csvMarkTimes",
-                  "amzFeeRate", "amzFbaFee"];
+                  "amzFeeRate", "amzFbaFee", "dutyNewRate", "dutyNewFee", "dutyNewFeePct"];
   var BOOL_KEYS = ["dutyShip", "taxRefund", "stampDisc",
                    "syncSkipAcc", "csvReviewZero"];
   var MODES = { auto: 1, yen: 1, rate: 1 };
@@ -141,7 +152,30 @@
     s.targetMode = MODES[m] ? m : DEFAULTS.targetMode;
     var bs = String(src.buySrc || "");
     s.buySrc = BUY_SRCS_OK[bs] ? bs : ROW_DEFAULTS.buySrc;
+    /* 12/24 米国関税の通常の式の切り替え（日付を過ぎたら新しい式を S に入れる。model・forOrigin はそれを使う）。 */
+    s.dutyNewAt = dutyNewAtOf(src.dutyNewAt);
+    var nowMs = Number(src.nowMs);
+    if (!(nowMs > 0)) nowMs = Date.now();
+    s.dutyNew = nowMs >= dutyNewAtMs(s.dutyNewAt);
+    if (s.dutyNew) {
+      s.usDutyRate = (s.dutyNewRate / 100) * (1 + s.dutyNewFeePct / 100);
+      s.usDutyFixed = s.dutyNewFee;
+    }
     return s;
+  }
+  /* 切り替えの日（YYYY-MM-DD・日本時間の 0:00）。形が違えば既定。試験は PJ_US_DUTY_AT で日付をずらす（tests/lib が遠い先にする）。 */
+  function dutyNewAtOf(v) {
+    var t = String(v === null || v === undefined ? "" : v).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(t) && isFinite(Date.parse(t + "T00:00:00+09:00"))) return t;
+    try {
+      if (typeof process !== "undefined" && process.env && process.env.PJ_US_DUTY_AT) return String(process.env.PJ_US_DUTY_AT);
+    } catch (e) { /* ブラウザ */ }
+    try { if (typeof window !== "undefined" && window.PJ_US_DUTY_AT) return String(window.PJ_US_DUTY_AT); } catch (e) { /* なし */ }
+    return DUTY_NEW.at;
+  }
+  function dutyNewAtMs(day) {
+    var ms = Date.parse(String(day) + "T00:00:00+09:00");
+    return isFinite(ms) ? ms : Date.parse(DUTY_NEW.at + "T00:00:00+09:00");
   }
 
   /* ================= 小さな道具 ================= */
@@ -709,7 +743,8 @@
   /* ================= 8.225 原産国 =================
      originCode … Item specifics の「Country of Origin」（Country/Region of Manufacture）の値を JP／CN／OT（ほか）にそろえる。空は ""。
      originOf   … 値が無ければ、ゲームソフトのカテゴリ（139973）は JP、それ以外は ""（今までどおり）。
-     forOrigin  … JP の品だけ、米国あての関税を 0%・固定を Zonos の手数料にした設定の写しを返す（ほかは S をそのまま）。 */
+     forOrigin  … JP の品で、かつゲームソフト（game＝true かカテゴリ 139973）のときだけ、米国あての関税を 0%・固定を Zonos の手数料にした
+                  設定の写しを返す（ほかは S をそのまま＝通常の式）。12/24：日本製でもプラモデルなどは 12.5% かかったため。 */
   function originCode(v) {
     var t = String(v === null || v === undefined ? "" : v).trim().toLowerCase();
     if (!t || t === "does not apply" || t === "unknown" || t === "n/a") return "";
@@ -724,33 +759,54 @@
   }
   /* 8.227 関税の直しを適用した出品（r.duty_o === "JP"）は、自動処理も画面も Japan の計算（関税0%＋Zonos の手数料）で見る。
      ほかの出品は S のまま（今までの計算）。 */
+  /* duty_o は 8.227 のゲームソフトの値下げだけが付ける印なので、ゲームソフトとして扱う。 */
   function rowS(S, r) {
     if (!S || S.origin === "JP" || !r || String(r.duty_o || "") !== "JP") return S;
-    return forOrigin(S, "JP");
+    return forOrigin(S, "JP", true);
   }
-  function forOrigin(S, origin) {
-    if (!S || String(origin || "") !== "JP") return S;
+  function isGameSoft(game) {
+    if (game === true) return true;
+    if (game === false || game === null || game === undefined) return false;
+    return !!GAME_SOFT_CATS[String(game).replace(/\D/g, "")];
+  }
+  /* ゲームソフトの Zonos の手数料（円）。zonosJpFee が入っていればそれ、無ければ ⚙ の手数料の固定分（既定 799）。 */
+  function jpGameFee(S) {
+    var z = S ? S.zonosJpFee : undefined;
+    var fee = Number(z);
+    if (z !== "" && z !== null && z !== undefined && isFinite(fee) && fee >= 0) return fee;
+    var f2 = Number(S && S.dutyNewFee);
+    return (isFinite(f2) && f2 >= 0 && S && S.dutyNewFee !== "" && S.dutyNewFee !== null && S.dutyNewFee !== undefined) ? f2 : ZONOS_JP_FEE_JPY;
+  }
+  function forOrigin(S, origin, game) {
+    if (!S || String(origin || "") !== "JP" || !isGameSoft(game)) return S;
     var o = {}, k;
     for (k in S) if (Object.prototype.hasOwnProperty.call(S, k)) o[k] = S[k];
-    var fee = Number(S.zonosJpFee);
     o.usDutyRate = 0;
-    o.usDutyFixed = (isFinite(fee) && fee >= 0 && S.zonosJpFee !== "" && S.zonosJpFee !== null && S.zonosJpFee !== undefined) ? fee : ZONOS_JP_FEE_JPY;
+    o.usDutyFixed = jpGameFee(S);
     o.origin = "JP";
     return o;
   }
-  /* 申告額（円）に対する関税・手数料の見込み（米国あて）。{ duty, fee, total, origin } */
-  function usDutyEst(S, declaredYen, origin) {
+  /* 通常の式の中身（関税の率・手数料の固定分・手数料の関税に対する率）。切り替え前は 12.5%＋（¥562＋申告額の1.24%）。 */
+  function dutyParts(S) {
+    if (S && S.dutyNew) return { rate: (Number(S.dutyNewRate) || 0) / 100, fee: Number(S.dutyNewFee) || 0, feeOfDuty: (Number(S.dutyNewFeePct) || 0) / 100, nu: true };
+    return { rate: 0.125, fee: US_DUTY_FIXED_JPY, feeOfDecl: US_DUTY_RATE - 0.125, nu: false };
+  }
+  /* 申告額（円）に対する関税・手数料の見込み（米国あて）。{ duty, fee, total, origin }
+     game … ゲームソフトか（true かカテゴリ）。Japan でもゲームソフトでなければ通常の式。 */
+  function usDutyEst(S, declaredYen, origin, game) {
     var y = Number(declaredYen) || 0;
-    if (String(origin || "") === "JP") {
-      var f = forOrigin(S || {}, "JP").usDutyFixed;
+    if (String(origin || "") === "JP" && isGameSoft(game)) {
+      var f = jpGameFee(S || {});
       return { duty: 0, fee: Math.round(f), total: Math.round(f), origin: "JP" };
     }
-    var duty = Math.round(y * 0.125), all = Math.round(y * US_DUTY_RATE + US_DUTY_FIXED_JPY);
-    return { duty: duty, fee: all - duty, total: all, origin: origin || "" };
+    var p = dutyParts(S), duty = Math.round(y * p.rate), fee;
+    if (p.nu) fee = Math.round(p.fee + y * p.rate * p.feeOfDuty);
+    else fee = Math.round(y * US_DUTY_RATE + US_DUTY_FIXED_JPY) - duty;
+    return { duty: duty, fee: fee, total: duty + fee, origin: origin || "" };
   }
 
   var API = {
-    VERSION: "3.3.0",
+    VERSION: "3.4.0",
     C: C, DEFAULTS: DEFAULTS, ROW_DEFAULTS: ROW_DEFAULTS,
     settings: settings,
     ceil2: ceil2, round2: round2, feeBreak: feeBreak,
@@ -773,7 +829,9 @@
     buyAmazon: buyAmazon, buyMw: buyMw, buySource: buySource,
     skKeepOff: skKeepOff, skRelist: skRelist,
     /* 8.225 原産国 */
-    originCode: originCode, originOf: originOf, forOrigin: forOrigin, usDutyEst: usDutyEst, rowS: rowS
+    originCode: originCode, originOf: originOf, forOrigin: forOrigin, usDutyEst: usDutyEst, rowS: rowS,
+    /* 12/24 Japan の 0% はゲームソフトだけ・通常の式の切り替え */
+    isGameSoft: isGameSoft, dutyParts: dutyParts, DUTY_NEW: DUTY_NEW, dutyNewAtMs: dutyNewAtMs
   };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   if (typeof globalThis !== "undefined") globalThis.PJ_PRICING = API;

@@ -26,7 +26,8 @@ let v=await p.evaluate(()=>{
 console.log('   '+JSON.stringify(v));
 ok(v.on==='on','★★⚙「関税を原産国で分ける」は既定 入');
 ok(v.jp<v.no&&v.off===v.no,'★★★Japan の推奨売値は下がる・切なら今までの計算');
-ok(v.g==='JP'&&v.gc==='JP'&&v.f==='CN'&&v.fj==='JP'&&v.fn==='','★★出品リストの行：ゲームソフトは Japan（CSV も Japan で出す）・ほかは Country of Origin の値');
+/* 12/24 Japan の 0% はゲームソフトだけ。ゲームソフトでない品は Japan でも通常の式（値付けの原産国は空）。 */
+ok(v.g==='JP'&&v.gc==='JP'&&v.f===''&&v.fj===''&&v.fn==='','★★出品リストの行：ゲームソフトは Japan（CSV も Japan で出す）・ゲームソフトでない品は Japan でも通常の式（12/24）');
 ok(v.mw==='JP'&&v.mh===''&&v.ma==='','★MW の候補：機種がソフトなら Japan・ハード・周辺機器は今までの計算');
 ok(v.keys===2,'⚙の値は端末の保存・pj-sync との同期の両方に入る');
 v=await p.evaluate(()=>{
@@ -72,5 +73,19 @@ ok(v.b.mode==='sold'&&Math.abs(v.b.sold-(v.totB-1))<0.01&&v.b.start<v.recB&&v.b.
 ok(v.c.mode===''&&v.c.prio===1,'★★相手の売値−$1 だと利益 ¥600 に届かないなら推奨売値のまま');
 v=await p.evaluate(()=>{ mwPrioSort([],null); return { n:mwPrioN() }; });
 ok(v.n===0,'pj-sync が返さなければ（期限切れ・未設定）今までどおり');
+console.log('\n=== 12/24 ⚙ 通常の式の切り替え（日付・率・金額）===');
+v=await p.evaluate(()=>{
+  const a=pricingSettings(), pa=csvPriceFor(3000,400,0,'').price;
+  $('dutyNewAt').value='2020-01-01';
+  const b=pricingSettings(), pb=csvPriceFor(3000,400,0,'').price;
+  $('dutyNewFee').value='900';
+  const c=pricingSettings(), pc=csvPriceFor(3000,400,0,'').price, g=csvPriceFor(3000,150,0,'JP').price;
+  $('dutyNewAt').value=''; $('dutyNewFee').value='';
+  return { a:[a.dutyNew,a.usDutyFixed], b:[b.dutyNew,b.usDutyFixed,b.usDutyRate], c:[c.usDutyFixed], pa, pb, pc, g, gFix:PJP.forOrigin(c,'JP',true).usDutyFixed };
+});
+console.log('   '+JSON.stringify(v));
+ok(v.a[0]===false&&v.b[0]===true&&v.b[1]===799&&Math.abs(v.b[2]-0.125*1.1015)<1e-9,'★★★⚙ の日付を過ぎたら 12.5%＋（¥799＋関税の10.15%）・それまでは今までの式');
+ok(v.pb>v.pa&&v.pc>v.pb&&v.c[0]===900,'★★⚙ の金額を変えると推奨売値も変わる');
+ok(v.gFix===900,'★Japan のゲームソフトの手数料も ⚙ の手数料の固定分');
 await T.done();
 })();
