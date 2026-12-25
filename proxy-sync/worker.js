@@ -92,6 +92,8 @@ import EBAYGQL from "../shared/ebaygql.js";
 import SHIPQ from "../shared/shipq.js";
 /* 8.127 アメリカの関税が高い種類の決まり（配送ポリシー・値上げ分）。 */
 import DUTYRULE from "../shared/dutyrule.js";
+/* 12/25 トレカの未開封 BOX（MW の機種 TTBX）の決まり（画面と同じ1か所）。 */
+import TTBX from "../shared/ttbx.js";
 /* 8.132 無料の人に見せる商品（10点）の選び方。 */
 import SUBFREE from "../shared/subfree.js";
 
@@ -23685,6 +23687,15 @@ async function jobCatFindKick(env) {
       continue;
     }
     /* 「catalog preview [件数]」…ユーザーのトークンでのカタログの照合の下見（出品はしない・読むだけ）。 */
+    /* 12/25「cat need 183454」：カテゴリの Item specifics（必須とそれ以外の名前・読むだけ・登録はしない）。 */
+    const cnd = /^cat\s+need\s+(\d{3,8})$/i.exec(q);
+    if (cnd) {
+      const r = await ebayCatAspects(env, cnd[1]);
+      out.rows.push({ q: "cat need " + cnd[1], ok: !!r.ok, err: r.ok ? "" : String(r.detail || r.error || "").slice(0, 120),
+        need: (r.need || []).slice(0, 30), opt: (r.opt || []).slice(0, 40),
+        vals: (r.all || []).filter((x) => x.need).map((x) => ({ name: x.name, vals: (x.vals || []).slice(0, 12) })) });
+      continue;
+    }
     const cpv = /^catalog\s+preview(\s+game)?(?:\s+(\d{1,2}))?$/i.exec(q);
     if (cpv) {
       const r = await catPreview(env, cpv[2] ? Number(cpv[2]) : 10, !!cpv[1]);
@@ -31693,7 +31704,7 @@ function mwMktPick(d) {
   }
   return out;
 }
-async function mwMktOne(env, run, jan) {
+async function mwMktOne(env, run, jan, kishu) {
   const g = String(jan || "").replace(/\D/g, "");
   if (g.length !== 13) return { ok: false, err: "bad_gtin" };
   const a = await ebayAppToken(env, run, EBAY_BASE_SCOPE);
@@ -31710,6 +31721,14 @@ async function mwMktOne(env, run, jan) {
   }
   run.pages++;
   let d = {}; try { d = JSON.parse(t); } catch (e) { d = {}; }
+  /* 12/25 TTBX（トレカの未開封 BOX）は、題で 1 パック・バラ・カートン・開封済み・英語版を外した BOX だけで最安値を出す。
+     見分けられない出品が最安の BOX より安ければ「要確認」（err＝ttbx_chk:…・1日後に調べ直す）。n は BOX の数。 */
+  if (TTBX.isTtbx(kishu)) {
+    const b = TTBX.pickMarket((d && d.itemSummaries) || []);
+    if (b.chk) return { ok: false, err: TTBX.chkErr(b.chk), ttbx: b };
+    return { ok: true, n: b.n_box, n_new: b.n_box, low: b.low, low_item: b.low_item, low_ship: b.low_ship, low_any: b.low,
+             cur: b.cur, title: b.title, item_id: b.item_id, item_url: b.item_url, no_ship: b.no_ship, ttbx: b };
+  }
   return Object.assign({ ok: true }, mwMktPick(d));
 }
 /* ---- POST /mw/market ----
@@ -31731,7 +31750,7 @@ async function mwMarketRun(env, body) {
        写真があるのに相場が未調査だと、出品リストに入れられず止まるため。
        そのあとは今までどおり古い順（NULL が先）。 */
     const pick = await env.DB.prepare(
-      `SELECT s.jan AS jan, m.checked_at AS checked_at,
+      `SELECT s.jan AS jan, m.checked_at AS checked_at, s.kishu AS kishu,
               (SELECT COUNT(*) FROM mw_img g WHERE g.jan = s.jan AND g.ok = 1)
                 AS pics_ok
          FROM mw_stock s LEFT JOIN mw_market m ON m.jan = s.jan
@@ -31763,7 +31782,7 @@ async function mwMarketRun(env, body) {
       if (Date.now() - t0 > MW_MKT_DEADLINE_MS) { res.stopped = "time"; break; }
       if (res.done) await sleep(MW_MKT_GAP_MS);
       let g;
-      try { g = await mwMktOne(env, run, row.jan); }
+      try { g = await mwMktOne(env, run, row.jan, row.kishu); }
       catch (e) { g = { ok: false, err: "exception: " + String((e && e.message) || e).slice(0, 80) }; }
       res.done++; res.calls++;
       if (!row.checked_at) res.never_done = (res.never_done || 0) + 1;
@@ -31776,6 +31795,7 @@ async function mwMarketRun(env, body) {
              VALUES (?1,?2,?3,?3)
            ON CONFLICT(jan) DO UPDATE SET err=excluded.err,
              checked_at=excluded.checked_at`).bind(row.jan, String(g.err), at));
+        if (TTBX.isChk(g.err)) res.chk = (Number(res.chk) || 0) + 1;
         if (/^browse_(429|500|503)/.test(String(g.err))) { res.stopped = "ebay"; break; }
         continue;
       }
@@ -31813,6 +31833,25 @@ async function mwMarketRun(env, body) {
   return Object.assign(await saveRun(env, run), res);
 }
 
+/* 12/25（カジの依頼）TTBX（トレカの未開封 BOX）の相場を自動で調べ直す（15分ごとの回）。
+   MW の在庫 2点以上・発売済みの TTBX のうち、相場が無い／7日より古い（取れなかったものは1日後）JAN だけを、
+   画面の「eBayの相場を調べる」と同じ口（mwMarketRun：1回の上限・呼び出しの間隔・時間の上限が同じ）で調べる。
+   ⚙「対象の機種」に TTBX が無くても調べる（候補にするかは shared/ttbx.js の judge が決める）。調べる行が無ければ何もしない。 */
+const TTBX_MKT_STOCK_MIN = 2;
+async function jobTtbxMkt(env, nowMs) {
+  const t = Number(nowMs) || Date.now();
+  const okOld = new Date(t - MW_MKT_TTL_D * 86400000).toISOString();
+  const errOld = new Date(t - MW_MKT_ERR_TTL_H * 3600000).toISOString();
+  const q = mwWhere({ kishu: TTBX.KISHU, stock_min: TTBX_MKT_STOCK_MIN, pre_cut: await mwPreOpt(env) });
+  const w = q.w.replace(/\b(gone_at|pick|kishu|cond|ship_days|stock|note|rel_ymd)\b/g, "s.$1");
+  const c = await env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM mw_stock s LEFT JOIN mw_market m ON m.jan = s.jan
+      WHERE ${w} AND (m.checked_at IS NULL
+        OR (COALESCE(m.err,'')='' AND m.checked_at < ?${q.bind.length + 1})
+        OR (COALESCE(m.err,'')<>'' AND m.checked_at < ?${q.bind.length + 2}))`).bind(...q.bind, okOld, errOld).first();
+  if (!(Number((c && c.n) || 0) > 0)) return { ok: true, skip: "fresh" };
+  return await mwMarketRun(env, { kishu: TTBX.KISHU, stock_min: TTBX_MKT_STOCK_MIN });
+}
 /* 8.225（カジの決定・12/14）作業 PC の無在庫出品で先に出す品（cat_find「compete prio <暗号文>」で D1 に置く）。
    { jan → 相手の売値（送料込みの総額$） }。期限（until）を過ぎたら空（古い相手の売値で出さない）。 */
 const MW_PRIO_KEY = "mw.prio";
@@ -35597,6 +35636,8 @@ export default {
         try { await jobDutyLookTick(env, false); } catch (e) { /* 止めない */ }
         /* 12/24 Japan でゲームソフトでない W- の売値の直しの一覧（Actions の「jpfix look」の印があるときだけ・eBay には書かない）。 */
         try { await jobJpFixTick(env); } catch (e) { /* 止めない */ }
+        /* 12/25 TTBX（トレカの未開封 BOX）の相場が無い／7日より古いものを調べ直す（無ければ何もしない）。 */
+        try { await jobTtbxMkt(env); } catch (e) { /* 止めない */ }
         /* 8.227 ゲームソフトの値下げ（「duty apply game」の予定を15分ごとに少しずつ）・一覧に無かった出品を GetItem で確かめる。 */
         try { await jobDutyApplyTick(env); } catch (e) { /* 止めない */ }
         try { await jobItemEndTick(env); } catch (e) { /* 止めない */ }
@@ -35768,7 +35809,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { jpFixList, jobJpFixTick, dutyGameRow, DUTY_JPFIX_OK, DUTY_JPFIX_KICK, DUTY_JPFIX_LAST, gdriveKindOf, gdrivePlatOf, gdriveMwOf, gdriveAmzExport, gdriveAmzBody, gdriveItemOf, gdriveStMerge, gdriveToken, gdriveAmzPut, gdriveAmzLast, GDRIVE_FIELDS, GDRIVE_AMZ_LAST, AMZ_JAN_ST, amazonLowest, spCall, saveRun, newRun, amzLogOf, amzLogCall, amzLogCatalogRows, amzLogOfferRows, amzLogKind, amzLogJanFill, AMZ_LOG_API, mwScanPrice, jobMwAuto, jobMwAutoPrice, gspecAudit, gspecAuditInfo, gaReasons, gaRatingSys, gaSupport, GSPEC_AUDIT, catPreview, CAT_PREVIEW, ebayCatalogSearch, ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipTrackRead, shipToOf, shipMoney, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+export const __test = { jobTtbxMkt, mwMktOne, mwMarketRun, TTBX, jpFixList, jobJpFixTick, dutyGameRow, DUTY_JPFIX_OK, DUTY_JPFIX_KICK, DUTY_JPFIX_LAST, gdriveKindOf, gdrivePlatOf, gdriveMwOf, gdriveAmzExport, gdriveAmzBody, gdriveItemOf, gdriveStMerge, gdriveToken, gdriveAmzPut, gdriveAmzLast, GDRIVE_FIELDS, GDRIVE_AMZ_LAST, AMZ_JAN_ST, amazonLowest, spCall, saveRun, newRun, amzLogOf, amzLogCall, amzLogCatalogRows, amzLogOfferRows, amzLogKind, amzLogJanFill, AMZ_LOG_API, mwScanPrice, jobMwAuto, jobMwAutoPrice, gspecAudit, gspecAuditInfo, gaReasons, gaRatingSys, gaSupport, GSPEC_AUDIT, catPreview, CAT_PREVIEW, ebayCatalogSearch, ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipTrackRead, shipToOf, shipMoney, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,
