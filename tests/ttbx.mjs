@@ -94,7 +94,7 @@ let r=await put('/mw/stock',{ at:'2026-12-01T00:00:00Z', part:1, parts:1,
   rows:[row(A),row(B),row(C),row(S1,{ stock:1 }),row(N,{ kishu:'NS', name:'ゲーム' })] });
 ok(r.ok===true,'候補5件（TTBX 4・NS 1）');
 calls=[];
-let j=await W.jobTtbxMkt(env);
+let j=await W.jobTtbxMkt(env,0,'2000-01-01T00:00:00Z');
 console.log('   '+JSON.stringify({ done:j.done, hit:j.hit, none:j.none, failed:j.failed, chk:j.chk, calls:calls.length }));
 ok(calls.length===3&&calls.indexOf(S1)<0&&calls.indexOf(N)<0,'★★TTBX の在庫2点以上だけを自動で調べる（在庫1・ほかの機種は調べない）');
 const mk=async(x)=>await env.DB.prepare(`SELECT n, low, err, title FROM mw_market WHERE jan=?1`).bind(x).first();
@@ -103,13 +103,17 @@ ok(a&&+a.low===105&&+a.n===1&&a.err==='','★★★1パックを外した BOX �
 ok(b&&/^ttbx_chk:/.test(b.err)&&b.low===null,'★★★見分けられない安い出品があれば要確認（err＝ttbx_chk）');
 ok(c&&+c.n===0&&c.err==='','英語版だけなら相場なし');
 calls=[];
-j=await W.jobTtbxMkt(env);
+j=await W.jobTtbxMkt(env,0,'2000-01-01T00:00:00Z');
 ok(j.skip==='fresh'&&calls.length===0,'★調べたばかりなら何もしない（eBay を呼ばない）');
 await env.DB.prepare(`UPDATE mw_market SET checked_at=?1 WHERE jan=?2`).bind(new Date(Date.now()-8*864e5).toISOString(),A).run();
 await env.DB.prepare(`UPDATE mw_market SET checked_at=?1 WHERE jan=?2`).bind(new Date(Date.now()-25*3600e3).toISOString(),B).run();
 calls=[];
-j=await W.jobTtbxMkt(env);
+j=await W.jobTtbxMkt(env,0,'2000-01-01T00:00:00Z');
 ok(calls.indexOf(A)>=0&&calls.indexOf(B)>=0&&calls.indexOf(C)<0,'★★7日より古い相場・1日たった要確認は調べ直す');
+await env.DB.prepare(`UPDATE mw_market SET checked_at=?1 WHERE jan=?2`).bind('2026-12-20T00:00:00Z',C).run();
+calls=[];
+j=await W.jobTtbxMkt(env);
+ok(calls.indexOf(C)>=0&&W.TTBX_BOX_FROM==='2026-12-25T13:00:00Z','★★BOX だけで出す前（12/25 13:00Z より前）に調べた TTBX の相場は、7日以内でも1回取り直す');
 console.log('=== ⑤ ほかの機種の相場の調べ方は変わらない ===');
 calls=[];
 const d=await put('/mw/market',{ limit:10, kishu:'NS' });
