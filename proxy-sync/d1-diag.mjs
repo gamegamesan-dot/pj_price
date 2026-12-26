@@ -1237,7 +1237,8 @@ export const Q_MKT = {
   state: "SELECT CASE WHEN m.jan IS NULL THEN 'never' WHEN COALESCE(m.err,'')<>'' THEN 'err' WHEN m.checked_at < ?1 THEN 'stale' ELSE 'fresh' END AS k,"
     + " CASE WHEN (SELECT COUNT(*) FROM mw_img g WHERE g.jan = s.jan AND g.ok = 1) > 0 THEN 1 ELSE 0 END AS pics, COUNT(*) AS n"
     + " FROM mw_stock s LEFT JOIN mw_market m ON m.jan = s.jan WHERE s.gone_at IS NULL AND s.pick = 1 AND s.cond = '新品' GROUP BY k, pics",
-  errs: "SELECT m.err AS err, COUNT(*) AS n FROM mw_stock s JOIN mw_market m ON m.jan = s.jan WHERE s.gone_at IS NULL AND s.pick = 1 AND COALESCE(m.err,'')<>'' GROUP BY m.err ORDER BY n DESC LIMIT 10",
+  /* 12/26 TTBX の要確認（ttbx_chk:…）は理由の後ろに eBay の出品の題が入るので、ログには「TTBX 要確認」とだけ数える。 */
+  errs: "SELECT CASE WHEN m.err LIKE 'ttbx_chk:%' THEN 'TTBX 要確認' ELSE m.err END AS err, COUNT(*) AS n FROM mw_stock s JOIN mw_market m ON m.jan = s.jan WHERE s.gone_at IS NULL AND s.pick = 1 AND COALESCE(m.err,'')<>'' GROUP BY 1 ORDER BY n DESC LIMIT 10",
   runs: "SELECT at, asked, done, hit, none, failed, left_n, note FROM mw_mkt_runs ORDER BY rowid DESC LIMIT 10",
   dup: "SELECT COUNT(*) AS n FROM (SELECT jan FROM mw_stock WHERE gone_at IS NULL AND pick = 1 GROUP BY jan HAVING COUNT(*) > 1)",
 };

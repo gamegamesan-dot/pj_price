@@ -1906,7 +1906,7 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="row"><label for="mwMktMaxDays">この日数より古い相場は使わない</label><input type="number" id="mwMktMaxDays" value="14" step="1" min="1" max="90" inputmode="numeric"><span class="unit">日</span></div>
       <div class="note2" style="margin:0 0 2px">後回し（相場の115%超）の候補のうち、<b>eBay の最安値（送料込みの総額）から米国向けの請求送料を引いた値段</b>で出しても利益がこの下限以上になる商品を「<b>相場に合わせれば出せる</b>」にします。出品リストに入れると、売値は自動で「相場で出す」になります（行の「目標利益に戻す」で戻せます）。相場がこの日数より古い商品・最低売値を下回る商品は後回しのままです。</div>
       <!-- 12/25（カジの依頼）トレカの未開封 BOX（MW の機種 TTBX）は「相場で黒字の品だけ」（決まりは shared/ttbx.js）。 -->
-      <div class="row"><label for="mwTtbxMinProfit">TTBX（トレカの BOX）の利益の下限</label><input type="number" id="mwTtbxMinProfit" value="0" step="50" min="0" inputmode="numeric"><span class="unit">円</span></div>
+      <div class="row"><label for="mwTtbxMinProfit">TTBX（トレカの BOX）の利益の下限</label><input type="number" id="mwTtbxMinProfit" value="600" step="50" min="0" inputmode="numeric"><span class="unit">円</span></div>
       <div class="row"><label for="mwTtbxWeight">TTBX の既定重量</label><input type="number" id="mwTtbxWeight" value="600" step="10" min="1" inputmode="numeric"><span class="unit">g</span></div>
       <div class="note2" style="margin:0 0 2px">トレカの未開封 BOX（MW の機種 <b>TTBX</b>）は、⚙「相場を見ずに出す」に関係なく、<b>相場で黒字の品だけ</b>を候補にします：eBay の未開封の日本語版 BOX の最安値（送料込み・<b>7日以内</b>に調べたもの）以下の総額で出し、そのときの利益（関税・手数料・広告費を引いたあと）が<b>この下限より大きい</b>品・MW の在庫2点以上・発売済みの品だけです。1パック・バラ・カートン・開封済み・英語版の出品は最安値に使わず、見分けられないときは「要確認」で出しません。重さは Amazon の重さ＋梱包、無ければこの既定重量です。</div>
       <div class="rowv"><label>備考の注意する言葉</label><input type="text" id="mwNoteNg" value="ダメージ,引き上げ,箱潰れ,訳あり,難あり,ジャンク,外箱不良,パッケージ不良"><div class="note2" style="margin-top:2px">この言葉が備考に入っている行は「<b>状態に注意</b>」の印を付け、<b>既定では候補から外します</b>。カンマで並べます。</div></div>
@@ -21956,7 +21956,8 @@ function mwMktOkOf(r,rec){
    決まりは shared/ttbx.js の judge の1か所（候補の一覧・出品リストに入れるとき・書き出し／API で出す直前の不備で同じものを使う）。
    ・相場（未開封の日本語版 BOX の最安値・送料込み）が7日以内に調べてある
    ・売値＋請求送料（米国向け）が最安値以下。超えるなら最安値−請求送料（切り捨て）の売値
-   ・その売値の利益（関税・eBay の手数料・広告費を引いたあと。米国と基準の地帯の低いほう）が⚙の下限より大きい（既定 0円）
+   ・その売値の利益（関税・eBay の手数料・広告費を引いたあと。米国と基準の地帯の低いほう）が⚙の下限より大きい（既定 600円。
+     12/26 カジの決定：段取り D は下限利益を割る出品を目標利益の売値まで上げるので、D に TTBX の決まりを入れるまでは 600 のまま）
    ・MW の在庫 2点以上・発売済み（予約品でない）
    相場なし・未調査・調べられなかった・要確認・古い相場・赤字は出さない。 */
 function mwIsTtbx(r){ return PJ_TTBX.isTtbx((r||{}).kishu!=null?(r||{}).kishu:(r||{}).mwKishu); }

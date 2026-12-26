@@ -34,7 +34,7 @@ const it=(id,title,p,ship,cond)=>({ itemId:'v1|'+id+'|0', title, condition:cond|
     it(3,'Pokemon 151 Booster Box Japanese Sealed',120,0), it(4,'Pokemon 151 Booster Box English',70,5), it(5,'Pokemon 151 Booster Box Japanese Sealed',60,10,'Used') ]);
   ok(m.low===105&&m.low_item===90&&m.low_ship===15&&m.n_box===2&&m.n_bad===2&&!m.chk,'★★★1パック・英語版・中古を外した最安値 $105（$90＋送料 $15）・BOX 2件');
   const c=X.pickMarket([ it(1,'Pokemon 151 Booster Box Japanese Sealed',90,15), it(2,'Pokemon 151 Booster Box',50,10) ]);
-  ok(!!c.chk&&c.low===null,'★★★見分けられない出品が最安の BOX より安ければ要確認（最安値を出さない）');
+  ok(!!c.chk&&c.low===null&&/Pokemon 151 Booster Box$/.test(c.chk)&&c.chk_title==='Pokemon 151 Booster Box','★★★見分けられない出品が最安の BOX より安ければ要確認（最安値を出さない・理由と題を控える）');
   const c2=X.pickMarket([ it(1,'Pokemon 151 Booster Box Japanese Sealed',40,15), it(2,'Pokemon 151 Booster Box',50,10) ]);
   ok(!c2.chk&&c2.low===55,'見分けられない出品が最安の BOX より高ければ使わないだけ（$55）');
   const e=X.pickMarket([ it(1,'Pokemon 151 1 pack Japanese',5,2) ]);
@@ -56,6 +56,7 @@ console.log('=== ③ judge（1つの関数）===');
   ok(!r.ok&&r.k==='loss','★★★赤字は出さない');
   r=J({ profitAt:()=>0 });
   ok(!r.ok&&r.k==='loss','★★利益0円は出さない（0円より大きいこと）');
+  ok(X.DEF.minProfit===600&&!J({ profitAt:()=>600 }).ok&&J({ profitAt:()=>601 }).ok,'★★既定の下限は ¥600（600円ちょうどは出さない）');
   r=J({ minProfit:5000 });
   ok(!r.ok&&r.k==='loss','★⚙の下限');
   ok(J({ stock:1 }).k==='stock'&&J({ pre:'2027/01/30' }).k==='pre','在庫2点未満・予約品は出さない');

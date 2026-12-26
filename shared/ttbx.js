@@ -9,7 +9,7 @@
        mkt: { at（調べた時刻）, n（出品数）, low（最安値の総額・ドル）, err（調べられなかった理由・'ttbx_chk:…' は要確認）},
        price（いつもの売値・商品代）, ship（米国向けの請求送料）,
        profitAt(商品代) → 円（関税・手数料・広告費を引いたあとの利益。米国と基準の地帯の低いほう）,
-       minProfit（⚙ 既定 0・この額より大きいこと）, mktDays（既定 7）, minStock（既定 2）, nowMs }
+       minProfit（⚙ 既定 600・この額より大きいこと。12/26 カジの決定：段取り D に TTBX の決まりを入れるまでは 600）, mktDays（既定 7）, minStock（既定 2）, nowMs }
      返り { ok, k, why, price（出す商品代）, total, profit, low, capped（相場に合わせて下げたか）}
      k … ok／stock／pre／none（未調査）／err（調べられなかった）／chk（要確認）／nomkt（相場なし）／old（7日より古い）／noprice／loss
    pickMarket(itemSummaries) … eBay の検索結果（Browse API）から、未開封の日本語版 BOX だけで最安値を出す。
@@ -17,7 +17,7 @@
 (function () {
   "use strict";
   var KISHU = "TTBX";
-  var DEF = { mktDays: 7, minStock: 2, minProfit: 0, weight: 600 };
+  var DEF = { mktDays: 7, minStock: 2, minProfit: 600, weight: 600 };
   var CHK = "ttbx_chk:";
 
   function isTtbx(kishu) { return String(kishu === null || kishu === undefined ? "" : kishu).trim().toUpperCase() === KISHU; }
@@ -74,7 +74,8 @@
       if (r.kind.k === "bad") { out.n_bad++; out.bad[r.kind.why] = (out.bad[r.kind.why] || 0) + 1; continue; }
       if (r.kind.k === "unk") {
         /* 最安の BOX より安い（＝先に来た）見分けられない出品があれば、最安値に使わずに止める。 */
-        if (out.low === null && !out.chk) out.chk = r.kind.why + "（$" + r.tot.toFixed(2) + "）";
+        /* 12/26 カジの依頼：理由と、その出品の題も控える（画面・一覧で見せる）。 */
+        if (out.low === null && !out.chk) { out.chk = r.kind.why + "（$" + r.tot.toFixed(2) + "）｜" + String(r.x.title || "").slice(0, 120); out.chk_title = String(r.x.title || "").slice(0, 120); }
         continue;
       }
       out.n_box++;
@@ -90,7 +91,7 @@
     if (out.chk) { out.low = null; out.low_item = null; out.low_ship = null; out.low_any = null; }
     return out;
   }
-  function chkErr(why) { return CHK + String(why || "").slice(0, 80); }
+  function chkErr(why) { return CHK + String(why || "").slice(0, 240); }
   function isChk(err) { return String(err || "").indexOf(CHK) === 0; }
   function chkWhy(err) { return String(err || "").slice(CHK.length); }
 

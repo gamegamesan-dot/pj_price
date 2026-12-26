@@ -51,7 +51,7 @@ let v=await p.evaluate(()=>{
   const noGate=mwNoGateOn();
   const w=mwWeightOf(b);
   const rec0=mwRec(b);
-  return { noGate, w:w.g, wSrc:w.src, ship:rec0.ship, price:rec0.price,
+  return { min:$('mwTtbxMinProfit').value, noGate, w:w.g, wSrc:w.src, ship:rec0.ship, price:rec0.price,
     none:J(R({})), err:J(R({ mkt_at:d(1), mkt_err:'browse_500' })), nomkt:J(R({ mkt_at:d(1), mkt_n:0 })),
     chk:J(R({ mkt_err:'ttbx_chk:日本語版か分からない（$60.00）', mkt_at:d(1) })),
     old:J(R({ mkt_at:d(8), mkt_n:3, mkt_low:200 })),
@@ -63,6 +63,7 @@ let v=await p.evaluate(()=>{
     amzw:mwWeightOf(R({ amz_g:500 })).g };
 });
 console.log('   既定重量 '+v.w+'g（'+v.wSrc+'）・請求送料 $'+v.ship+'・目標の売値 $'+v.price);
+ok(v.min==='600','★★⚙ TTBX の利益の下限は既定 ¥600（12/26 カジの決定）');
 ok(v.noGate===true,'⚙「相場を見ずに出す」は入のまま（ほかの機種の動きは変えない）');
 ok(v.w===600&&v.wSrc==='def','★★TTBX の既定重量は 600g（⚙）');
 ok(v.amzw>500,'Amazon の重さがあれば Amazon の重さ＋梱包（'+v.amzw+'g）');
@@ -87,7 +88,7 @@ v=await p.evaluate(()=>{
   const j=mwTtbxJudge(r,mwRec(r));
   $('mwTtbxMinProfit').value=String(j.profit+1);
   const hi=mwMktJudge(r,mwRec(r)).k;
-  $('mwTtbxMinProfit').value='0';
+  $('mwTtbxMinProfit').value='600';
   const lr=mwListRow0(r,[],1);
   /* 書き出しの直前：候補一覧の相場で当て直す。 */
   const keep=mwRows; mwRows=[r];
