@@ -183,7 +183,7 @@ console.log('=== ④ 書き出し済みの印と「まだ書き出していな�
 }
 await p.evaluate(()=>{
   csvList.push(Object.assign({},csvRowById('w1'),{ id:'w9',
-    jan:'4902370550009', osAt:'', expAt:'' }));
+    jan:'4902370550009', titleEn:'Game Title 9', osAt:'', expAt:'' }));   // 8.254 別の品なので英題も別
   csvSaveList(); csvRender();
 });
 await p.click('#csvPickNew');
