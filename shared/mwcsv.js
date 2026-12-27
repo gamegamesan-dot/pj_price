@@ -60,6 +60,54 @@
     if (m) return +m[1];
     return null;                                         // 読めない
   }
+  /* ===== 8.252（カジの依頼・12/27）出荷日が「12/29」「1/7(木)」のように**日付1つだけ**の品 =====
+     shipDays は今までどおり 99 を返す（CSV を読んだときの値・行のハッシュは変えない）。
+     日付から出す営業日数は毎日変わるので、pj-sync が shipDateDays で計算して ship_days に入れる。
+     ・読むのは「12/29」「1/7(木)」「2027/1/25」と、その後ろに「出荷」「発送」が付いたものだけ。
+       「頃」「予定」「以降」「入荷」「中旬」などほかの文字が1つでも付いたら読まない（99 のまま）
+     ・年が無いときは今日以降でいちばん近い年。半年より先になるもの＝過ぎた日付とみなして 99
+     ・曜日が書いてあって日付と合わないものは 99
+     ・休みは土日・日本の祝日・年末年始（12/30〜1/3）。書いてある日そのものは、休みでも出荷する日として数える
+     ・祝日の表（2028年まで）を越える日付は 99（推測で数えない） */
+  var SHIP_HOL = ("2026-12-31 2027-01-01 2027-01-11 2027-02-11 2027-02-23 2027-03-22 2027-04-29 2027-05-03 2027-05-04 2027-05-05 "
+    + "2027-07-19 2027-08-11 2027-09-20 2027-09-23 2027-10-11 2027-11-03 2027-11-23 "
+    + "2028-01-10 2028-02-11 2028-02-23 2028-03-20 2028-05-03 2028-05-04 2028-05-05 "
+    + "2028-07-17 2028-08-11 2028-09-18 2028-09-22 2028-10-09 2028-11-03 2028-11-23").split(" ");
+  var SHIP_HOL_END = "2028-12-31";
+  var SHIP_DATE_RE = /^(?:(20\d\d)\s*\/\s*)?(\d{1,2})\s*\/\s*(\d{1,2})\s*(?:\(\s*([日月火水木金土])(?:曜日?)?\s*\))?\s*(?:に?\s*(?:出荷|発送))?$/;
+  function shipDateM(t) {
+    return SHIP_DATE_RE.exec(norm(t).replace(/／/g, "/").replace(/（/g, "(").replace(/）/g, ")"));
+  }
+  function isShipDate(t) { return !!shipDateM(t); }
+  function dayStr(ms) { return new Date(ms).toISOString().slice(0, 10); }
+  /* 日本時間の今日（YYYY-MM-DD）。 */
+  function jstToday(nowMs) { return dayStr((nowMs === undefined ? Date.now() : nowMs) + 9 * 3600000); }
+  function shipOff(ms) {
+    var w = new Date(ms).getUTCDay(), s = dayStr(ms), md = s.slice(5);
+    return w === 0 || w === 6 || md >= "12-30" || md <= "01-03" || SHIP_HOL.indexOf(s) >= 0;
+  }
+  /* 文字 → 日付（YYYY-MM-DD）。読めない・過ぎた・曜日が合わないなら ''。today は YYYY-MM-DD。 */
+  function shipDateOf(t, today) {
+    var m = shipDateM(t), t0 = Date.parse(today + "T00:00:00Z");
+    if (!m || !isFinite(t0)) return "";
+    var mo = +m[2], d = +m[3], y = m[1] ? +m[1] : +today.slice(0, 4);
+    var ms = Date.UTC(y, mo - 1, d);
+    if (!m[1] && ms < t0) ms = Date.UTC(y + 1, mo - 1, d);
+    var x = new Date(ms);
+    if (x.getUTCMonth() !== mo - 1 || x.getUTCDate() !== d) return "";      // 2/30 など
+    if (ms < t0 || ms - t0 > 183 * 86400000) return "";
+    if (m[4] && "日月火水木金土".charAt(x.getUTCDay()) !== m[4]) return "";
+    return dayStr(ms) > SHIP_HOL_END ? "" : dayStr(ms);
+  }
+  /* 今日からその日までの営業日数（今日＝0）。日付1つに決まらない文字は 99。 */
+  function shipDateDays(t, today) {
+    var to = shipDateOf(t, today);
+    if (!to) return 99;
+    var n = 0, end = Date.parse(to + "T00:00:00Z");
+    for (var ms = Date.parse(today + "T00:00:00Z") + 86400000; ms <= end; ms += 86400000)
+      if (ms === end || !shipOff(ms)) n++;
+    return Math.min(99, n);
+  }
   /* 8.220（カジの報告・12/13）99 になる出荷日の文字の種類。99 は MW の文字ではなく「無在庫に使わない」印なので、
      知らせと記録には、どの書き方だったか（予約・入荷未定・日付など）を添える。 */
   function shipKind(t) {
@@ -242,6 +290,7 @@
 
   var API = {
     norm: norm, shipDays: shipDays, shipKind: shipKind,
+    isShipDate: isShipDate, shipDateOf: shipDateOf, shipDateDays: shipDateDays, jstToday: jstToday,
     splitLine: splitLine, lines: lines, parse: parse,
     makerOf: makerOf, nameNoMaker: nameNoMaker,
     SJIS_LABELS: SJIS_LABELS, sjisOk: sjisOk, garbled: garbled, decode: decode
