@@ -22,7 +22,9 @@ const v=await p.evaluate(()=>{
   const cd1=J(cd), artOk=csvAspectVal(lrc,'Artist');
   const keep=mwRows; mwRows=[win];
   const lr=mwListRow0(win,[],1); lr.price=rec.price;
-  const o={ noGate:mwNoGateOn(), w:mwWeightOf(b), amzw:mwWeightOf(R({ amz_g:120 })).g, cdw:mwWeightOf(cd).g, big:mwWeightOf(R({ name:'amiibo トリプルセット' })).g, ns:mwWeightOf(R({ kishu:'NS' })).g,
+  const packOld=$('csvPackFig').value; $('csvPackFig').value='250'; const l1=mwListRow0(b,[],3), l2=mwListRow0(cd,[],4); csvRecalc(l1); csvRecalc(l2);
+  const wl=[l1.weight,l2.weight,l1.price===rec.price||l1.price>0]; $('csvPackFig').value='999'; const wl2=[mwListRow0(b,[],5).weight,mwListRow0(cd,[],6).weight]; $('csvPackFig').value=packOld;
+  const o={ wl, wl2, noGate:mwNoGateOn(), w:mwWeightOf(b), amzw:mwWeightOf(R({ amz_g:120 })).g, cdw:mwWeightOf(cd).g, big:mwWeightOf(R({ name:'amiibo トリプルセット' })).g, ns:mwWeightOf(R({ kishu:'NS' })).g,
     cat:[mwCatOf(b),mwCatOf(cd),mwCatOf(R({ kishu:'figure' }))], none:J(b), win:J(win), high:J(R({ mkt_at:d(1), mkt_n:3, mkt_low:Math.round(tot/1.2*100)/100 })),
     card:J(R({ name:'どうぶつの森amiiboカード 第5弾（25パック入りBOX)', mkt_at:d(1), mkt_n:3, mkt_low:900 })), s1:J(R({ stock:1, mkt_at:d(1), mkt_n:3, mkt_low:200 })),
     cd0, cd1, artAi, artOk, brand:csvAspectVal(lr,'Brand'),
@@ -40,6 +42,7 @@ ok(/Artist/.test(v.cd0.why)&&v.cd1.k==='ok','★★★CD は⚙の表に Artist 
 ok(v.artAi===''&&v.artOk==='Checked Artist','★★★英題づくりが入れた Artist は使わない');
 ok(v.brand==='Nintendo','amiibo の Brand は Nintendo');
 ok(v.w.g===250&&v.amzw===220&&v.cdw===200&&v.big===400&&v.ns===150,'重さ（amiibo 250・Amazon 120＋100・CD 200・セット 400・ゲームは今までどおり）');
+ok(v.wl[0]===250&&v.wl[1]===200&&v.wl2.join()==='250,200','★★★出品リストの行も amiibo 250g・CD 200g のまま（⚙の梱包マージン 250g を足さない・変えても同じ）');
 ok(v.cat[0]==='182180'&&v.cat[1]==='176984'&&v.cat[2]==='261055','カテゴリ');
 ok(v.i0==='','★書き出しの直前：決まりに合えば通す');
 ok(/115%/.test(v.i1)&&/182180/.test(v.i2)&&/候補一覧/.test(v.i3)&&/182180/.test(v.iss),'★★★書き出し・API の直前にも止める');

@@ -11,7 +11,8 @@
   "use strict";
   var KINDS = { "amiibo": "amiibo", "cd-gm": "CD" };
   var CAT = { "amiibo": "182180", "CD": "176984" };
-  /* 重さ（g）。def … Amazon の重さが無いときの合計（梱包こみ）。pack … Amazon の重さに足す梱包。big … 2体以上・大型の amiibo（⚙の既定重量のまま）。 */
+  /* 重さ（g）。def … Amazon の重さが無いときの**梱包込みの総重量**（12/28 カジの確認。⚙の梱包マージンも pack も足さない）。
+     pack … Amazon の重さがあるときだけ足す梱包（⚙の梱包マージンの代わり）。2体以上・大型の amiibo は⚙の既定重量のまま（isBig）。 */
   var W = { "amiibo": { def: 250, pack: 100 }, "CD": { def: 200, pack: 60 } };
   var DEF = { mktDays: 7, minStock: 2, over: 1.15, shipMax: 4 };
 
@@ -33,6 +34,12 @@
     return W[k].def;
   }
   function packOf(kishu) { var k = kindOf(kishu); return k ? W[k].pack : null; }
+  /* 発送の総重量（g）。amzG … Amazon の重さ。amiibo・CD でない・既定を当てない品は 0。 */
+  function weightOf(kishu, name, amzG) {
+    var k = kindOf(kishu), a = Math.round(num(amzG, 0));
+    if (!k) return 0;
+    return a > 0 ? a + W[k].pack : weightDef(kishu, name);
+  }
 
   /* ⚙の表（1行に「JAN,Artist」）から Artist を読む。無ければ ''。 */
   function artistOf(text, jan) {
@@ -85,7 +92,7 @@
   }
 
   var API = { KISHU: ["amiibo", "CD-GM"], CAT: CAT, W: W, DEF: DEF, WHY: WHY, kindOf: kindOf, isCard: isCard, isBig: isBig,
-              weightDef: weightDef, packOf: packOf, artistOf: artistOf, judge: judge };
+              weightDef: weightDef, weightOf: weightOf, packOf: packOf, artistOf: artistOf, judge: judge };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   if (typeof globalThis !== "undefined") globalThis.PJ_AMCD = API;
 })();

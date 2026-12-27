@@ -40351,7 +40351,7 @@ function syncMwDropHtml(r){
   /* 重さは pj-sync が返した Amazon の重量に、⚙の梱包マージンを足して出す。
      手で直した重さが items にあればそれを優先する（7.112 と同じ決め方）。 */
   var w=mwWeightOf({ wHand:+r.weight_g||0, amz_g:+o.amz_g||0,
-                     amz_g_src:o.amz_g_src, kishu:o.kishu });
+                     amz_g_src:o.amz_g_src, kishu:o.kishu, mw_name:o.name });
   t+='<br>'+esc(mwWeightText(w));
   if(o.amz_at)t+='　<span style="opacity:.7">Amazon 最安値 '+esc(jstText(o.amz_at))+'</span>';
   if(Number(o.gone||0))

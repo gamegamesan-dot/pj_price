@@ -99,14 +99,19 @@
     if (m[4] && "日月火水木金土".charAt(x.getUTCDay()) !== m[4]) return "";
     return dayStr(ms) > SHIP_HOL_END ? "" : dayStr(ms);
   }
-  /* 今日からその日までの営業日数（今日＝0）。日付1つに決まらない文字は 99。 */
+  /* 今日からその日までの日数（今日＝0）。日付1つに決まらない文字は 99。
+     12/28（カジの依頼）日本の営業日と eBay の平日の**多いほう**。eBay は日本の祝日・年末年始も発送までの日数に数えるので、
+     平日（月〜金）で数えても間に合う品だけにする。 */
   function shipDateDays(t, today) {
     var to = shipDateOf(t, today);
     if (!to) return 99;
-    var n = 0, end = Date.parse(to + "T00:00:00Z");
-    for (var ms = Date.parse(today + "T00:00:00Z") + 86400000; ms <= end; ms += 86400000)
+    var n = 0, e = 0, end = Date.parse(to + "T00:00:00Z");
+    for (var ms = Date.parse(today + "T00:00:00Z") + 86400000; ms <= end; ms += 86400000) {
+      var w = new Date(ms).getUTCDay();
       if (ms === end || !shipOff(ms)) n++;
-    return Math.min(99, n);
+      if (ms === end || (w !== 0 && w !== 6)) e++;
+    }
+    return Math.min(99, Math.max(n, e));
   }
   /* 8.220（カジの報告・12/13）99 になる出荷日の文字の種類。99 は MW の文字ではなく「無在庫に使わない」印なので、
      知らせと記録には、どの書き方だったか（予約・入荷未定・日付など）を添える。 */
