@@ -1,0 +1,47 @@
+/* 画面：amiibo と CD-GM は shared/amcd.js の決まりの品だけ（8.253・12/27 カジの依頼）。⚙「相場を見ずに出す」が入でも同じ。 */
+const { harness } = require('./lib');
+const T = harness('画面：amiibo と CD-GM の決まり');
+const ok = T.ok;
+(async()=>{
+const p=await T.open();
+await p.waitForTimeout(300);
+const v=await p.evaluate(()=>{
+  $('fx').value='156.00'; $('baseProfit').value='600'; $('linkRate').value='9'; $('shipCharge').value='15.00'; $('mwShipFee').value='176';
+  ebCats=(ebCats||[]).concat([{ code:'182180', name:'Toys to Life', need:['Brand'], opt:[], tpl:'261055' },{ code:'176984', name:'CDs', need:['Artist','Release Title'], opt:[], tpl:'261055' }]);
+  const d=(n)=>new Date(Date.now()-n*864e5).toISOString();
+  const b={ jan:'4900000000001', sha:'X', kishu:'amiibo', name:'amiibo テスト（テストシリーズ）', cond:'新品', wholesale:1800, list_price:1980, stock:5, ship_days:1, pics_ok:3, release:'' };
+  const R=(o)=>Object.assign({},b,o), J=(r)=>{ const j=mwMktJudge(r,mwRec(r)); return { k:j.k, label:j.label, why:mwPushWhy(r) }; };
+  const rec=mwRec(b), tot=rec.price+rec.ship;
+  const win=R({ mkt_at:d(1), mkt_n:3, mkt_low:Math.round(tot*100)/100 });
+  const cd=R({ jan:'4900000000009', kishu:'CD-GM', name:'テスト SOUND', mkt_at:d(1), mkt_n:3, mkt_low:200 });
+  $('mwCdArtist').value='';
+  const cd0=J(cd);
+  const lrc=mwListRow0(cd,[],2); lrc.specs={ aspects:{ Artist:'AI が入れた名前', 'Release Title':'T' } };
+  const artAi=csvAspectVal(lrc,'Artist');
+  $('mwCdArtist').value='4900000000009,Checked Artist';
+  const cd1=J(cd), artOk=csvAspectVal(lrc,'Artist');
+  const keep=mwRows; mwRows=[win];
+  const lr=mwListRow0(win,[],1); lr.price=rec.price;
+  const o={ noGate:mwNoGateOn(), w:mwWeightOf(b), amzw:mwWeightOf(R({ amz_g:120 })).g, cdw:mwWeightOf(cd).g, big:mwWeightOf(R({ name:'amiibo トリプルセット' })).g, ns:mwWeightOf(R({ kishu:'NS' })).g,
+    cat:[mwCatOf(b),mwCatOf(cd),mwCatOf(R({ kishu:'figure' }))], none:J(b), win:J(win), high:J(R({ mkt_at:d(1), mkt_n:3, mkt_low:Math.round(tot/1.2*100)/100 })),
+    card:J(R({ name:'どうぶつの森amiiboカード 第5弾（25パック入りBOX)', mkt_at:d(1), mkt_n:3, mkt_low:900 })), s1:J(R({ stock:1, mkt_at:d(1), mkt_n:3, mkt_low:200 })),
+    cd0, cd1, artAi, artOk, brand:csvAspectVal(lr,'Brand'),
+    i0:csvTtbxIssue(lr), i1:csvTtbxIssue(Object.assign({},lr,{ price:rec.price*2 })), i2:csvTtbxIssue(Object.assign({},lr,{ cat:'261055' })), iss:csvIssues(Object.assign({},lr,{ cat:'261055' })).join('／') };
+  mwRows=[]; o.i3=csvTtbxIssue(lr); mwRows=keep; return o;
+});
+console.log('   '+JSON.stringify(v));
+ok(v.noGate===true,'⚙「相場を見ずに出す」は入');
+ok(v.none.k==='ttbx'&&/まだ調べて/.test(v.none.why),'★★★未調査は出さない（相場を見ずに出す：入でも）');
+ok(v.win.k==='ok'&&v.win.why==='','★★相場の範囲で黒字の品は候補');
+ok(v.high.k==='ttbx'&&/115%/.test(v.high.why),'★★★115%を超えたら出さない');
+ok(/カード・BOX/.test(v.card.why),'★★amiibo カードの BOX は出さない');
+ok(/2点/.test(v.s1.why),'★在庫1点は出さない');
+ok(/Artist/.test(v.cd0.why)&&v.cd1.k==='ok','★★★CD は⚙の表に Artist がある品だけ');
+ok(v.artAi===''&&v.artOk==='Checked Artist','★★★英題づくりが入れた Artist は使わない');
+ok(v.brand==='Nintendo','amiibo の Brand は Nintendo');
+ok(v.w.g===250&&v.amzw===220&&v.cdw===200&&v.big===400&&v.ns===150,'重さ（amiibo 250・Amazon 120＋100・CD 200・セット 400・ゲームは今までどおり）');
+ok(v.cat[0]==='182180'&&v.cat[1]==='176984'&&v.cat[2]==='261055','カテゴリ');
+ok(v.i0==='','★書き出しの直前：決まりに合えば通す');
+ok(/115%/.test(v.i1)&&/182180/.test(v.i2)&&/候補一覧/.test(v.i3)&&/182180/.test(v.iss),'★★★書き出し・API の直前にも止める');
+await T.done();
+})();

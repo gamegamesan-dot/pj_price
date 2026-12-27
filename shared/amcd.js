@@ -1,0 +1,91 @@
+/* ================= amiibo と CD-GM（ゲーム音楽の CD）の決まり（8.253・12/27 カジの依頼）=================
+   この2つの機種は、⚙「相場を見ずに出す」（mwNoGateOn）の対象外にし、次をぜんぶ満たす品だけを出す。
+     ・相場（eBay の最安値・送料込み）を 7日以内に調べてある／出品が1件以上ある
+     ・売値＋請求送料が相場の最安値の 115% 以内
+     ・利益（関税・手数料・広告費を引いたあと。米国と基準の地帯の低いほう）がプラス
+     ・MW の在庫 2点以上・出荷 4日以内・発売済み
+     ・amiibo カードと BOX・パックは、カテゴリが決まるまで出さない
+     ・CD は Artist を確かめた品だけ（⚙の表に JAN がある品。推測で入れない）
+   画面と pj-sync が**この1か所**を使う。ほかの機種の動きは変えない。 */
+(function () {
+  "use strict";
+  var KINDS = { "amiibo": "amiibo", "cd-gm": "CD" };
+  var CAT = { "amiibo": "182180", "CD": "176984" };
+  /* 重さ（g）。def … Amazon の重さが無いときの合計（梱包こみ）。pack … Amazon の重さに足す梱包。big … 2体以上・大型の amiibo（⚙の既定重量のまま）。 */
+  var W = { "amiibo": { def: 250, pack: 100 }, "CD": { def: 200, pack: 60 } };
+  var DEF = { mktDays: 7, minStock: 2, over: 1.15, shipMax: 4 };
+
+  function norm(v) {
+    var t = String(v === null || v === undefined ? "" : v);
+    try { t = t.normalize("NFKC"); } catch (e) { /* そのまま */ }
+    return t.trim();
+  }
+  function kindOf(kishu) { return KINDS[norm(kishu).toLowerCase()] || ""; }
+  function num(v, d) { var n = Number(v); return (v === "" || v === null || v === undefined || !isFinite(n)) ? d : n; }
+  function r2(v) { return Math.round(v * 100) / 100; }
+  /* amiibo カード・BOX・パック */
+  function isCard(name) { return /カード|\bcards?\b|\bbox\b|ボックス|パック/i.test(norm(name)); }
+  /* 2体以上のセット・乗り物つきなど、1体の既定の重さを当てない品 */
+  function isBig(name) { return /セット|エアライダー|&|＆/.test(norm(name)); }
+  function weightDef(kishu, name) {
+    var k = kindOf(kishu);
+    if (!k || (k === "amiibo" && isBig(name))) return 0;
+    return W[k].def;
+  }
+  function packOf(kishu) { var k = kindOf(kishu); return k ? W[k].pack : null; }
+
+  /* ⚙の表（1行に「JAN,Artist」）から Artist を読む。無ければ ''。 */
+  function artistOf(text, jan) {
+    var j = String(jan || "").replace(/\D/g, ""), hit = "";
+    if (j.length !== 13) return "";
+    String(text || "").split(/\r?\n/).forEach(function (ln) {
+      var m = /^\s*(\d{13})\s*[,，、\t]\s*(.+?)\s*$/.exec(ln);
+      if (m && m[1] === j) hit = m[2];
+    });
+    return hit;
+  }
+
+  var WHY = {
+    card: "amiibo カード・BOX はカテゴリが決まるまで出しません", stock: "MW の在庫が2点未満", ship: "出荷が4日を超える", pre: "予約品（発売前）",
+    none: "相場をまだ調べていません", err: "相場を調べられませんでした", nomkt: "相場なし（eBay に出品がない）",
+    old: "相場が7日より古い（調べ直し待ち）", noprice: "値段を出せません", high: "相場の115%を超える", loss: "利益が出ない",
+    artist: "Artist を確かめていません（⚙「CD の Artist」に JAN と名前を入れると出せます）"
+  };
+  /* o … { kishu, name, stock, shipDays, pre, artist, mkt:{at,n,low,err}, price（いつもの売値）, ship（請求送料）, profitAt(商品代)→円, nowMs }
+     返り { ok, k, why, price, total, pct, profit, low } */
+  function judge(o) {
+    o = o || {};
+    var res = { ok: false, k: "", why: "", price: 0, total: 0, pct: 0, profit: null, low: 0 };
+    var no = function (k, extra) { res.k = k; res.why = WHY[k] + (extra ? ("：" + extra) : ""); return res; };
+    var kind = kindOf(o.kishu);
+    if (kind === "amiibo" && isCard(o.name)) return no("card");
+    if (!(num(o.stock, 0) >= DEF.minStock)) return no("stock", "在庫 " + num(o.stock, 0) + "点");
+    if (!(num(o.shipDays, 99) <= DEF.shipMax)) return no("ship");
+    if (o.pre) return no("pre", String(o.pre));
+    var m = o.mkt || {};
+    if (m.err) return no("err", String(m.err).slice(0, 60));
+    if (!m.at) return no("none");
+    var low = num(m.low, 0);
+    if (!(num(m.n, 0) > 0) || !(low > 0)) return no("nomkt");
+    res.low = r2(low);
+    var t = Date.parse(String(m.at)), now = num(o.nowMs, Date.now());
+    if (!t || now - t > DEF.mktDays * 86400000) return no("old", "調べた日 " + String(m.at).slice(0, 10));
+    var price = num(o.price, 0), ship = num(o.ship, 0);
+    if (!(price > 0)) return no("noprice");
+    res.price = r2(price); res.total = r2(price + ship); res.pct = Math.round(res.total / low * 100);
+    if (Math.round(res.total * 100) > Math.floor(low * DEF.over * 100 + 1e-6)) return no("high", res.pct + "%");
+    var pf = null;
+    try { pf = typeof o.profitAt === "function" ? Number(o.profitAt(res.price)) : null; } catch (e) { pf = null; }
+    if (pf === null || !isFinite(pf)) return no("noprice", "利益を出せません");
+    res.profit = Math.round(pf);
+    if (!(res.profit > 0)) return no("loss", "利益 ¥" + res.profit);
+    if (kind === "CD" && !norm(o.artist)) return no("artist");
+    res.ok = true; res.k = "ok";
+    return res;
+  }
+
+  var API = { KISHU: ["amiibo", "CD-GM"], CAT: CAT, W: W, DEF: DEF, WHY: WHY, kindOf: kindOf, isCard: isCard, isBig: isBig,
+              weightDef: weightDef, packOf: packOf, artistOf: artistOf, judge: judge };
+  if (typeof module !== "undefined" && module.exports) module.exports = API;
+  if (typeof globalThis !== "undefined") globalThis.PJ_AMCD = API;
+})();

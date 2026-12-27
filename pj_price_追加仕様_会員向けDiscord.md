@@ -13412,3 +13412,12 @@ MW の CSV の出荷日が「12/29」「1/7(木)」のように日付で書い�
 2. pj-sync：`mwRow(x, today)` が保存のときに日付の行だけ `ship_days` を直す（行のハッシュは変えない）。日が変わると日数も変わるので、`jobMwShipDate` が JST で日が変わった最初の15分ごとの回に数え直し、代表の行（`pick`）も選び直す（`mwPickRun`）。
 3. 4日を超えるものを 99 のままにするのは、「99 か」で見分けている所（段取り D・会員向け・候補の数え方）の動きを変えないため。
 4. 試験：`tests/shipdate.mjs`。
+
+## 8.253 amiibo と CD-GM の専用の決まり（12/27 カジの依頼・本番に入れるのはカジの OK のあと）
+1. **決まりは `shared/amcd.js` の1か所**（画面と pj-sync が読む）。⚙「相場を見ずに出す」の対象外。相場が7日以内・売値＋請求送料が相場の115%以内・利益（米国と基準の地帯の低いほう）がプラス・在庫2点以上・出荷4日以内・発売済み。amiibo カードと BOX は出さない。
+2. CD は⚙「CD の Artist」（`mwCdArtist`・1行に「JAN,Artist」）に JAN がある品だけ。英題づくりが埋めた Artist は使わない（`csvAspectVal`）。amiibo の Brand は Nintendo。
+3. カテゴリ：amiibo 182180（Toys to Life）・CD 176984（Music > CDs）。⚙のカテゴリの一覧に登録するまでは、書き出し・API の直前（`csvAmcdIssue`）で止まる。
+4. 重さ：Amazon の重さ＋梱包（amiibo 100g・CD 60g）。無いときの合計は amiibo 1体 250g・CD 200g。セット・エアライダーなどは今までの既定（400g）。
+5. 関税は今までの式（Japan の 0% は使わない＝China と同じ計算）。
+6. pj-sync：`jobAmcdMkt` が在庫2点以上の JAN の相場を7日ごとに調べ直す（`mktRefresh` は TTBX と共通）。Actions（読むだけ）「cat_find: `amcd look <公開鍵>`」。
+7. 試験：`tests/amcd.mjs`・`tests/amcdui.js`。画面 v494。

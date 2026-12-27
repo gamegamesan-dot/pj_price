@@ -1909,6 +1909,8 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="row"><label for="mwTtbxMinProfit">TTBX（トレカの BOX）の利益の下限</label><input type="number" id="mwTtbxMinProfit" value="600" step="50" min="0" inputmode="numeric"><span class="unit">円</span></div>
       <div class="row"><label for="mwTtbxWeight">TTBX の既定重量</label><input type="number" id="mwTtbxWeight" value="600" step="10" min="1" inputmode="numeric"><span class="unit">g</span></div>
       <div class="note2" style="margin:0 0 2px">トレカの未開封 BOX（MW の機種 <b>TTBX</b>）は、⚙「相場を見ずに出す」に関係なく、<b>相場で黒字の品だけ</b>を候補にします：eBay の未開封の日本語版 BOX の最安値（送料込み・<b>7日以内</b>に調べたもの）以下の総額で出し、そのときの利益（関税・手数料・広告費を引いたあと）が<b>この下限より大きい</b>品・MW の在庫2点以上・発売済みの品だけです。1パック・バラ・カートン・開封済み・英語版の出品は最安値に使わず、見分けられないときは「要確認」で出しません。重さは Amazon の重さ＋梱包、無ければこの既定重量です。</div>
+      <!-- 8.253（12/27 カジの依頼）amiibo と CD-GM の決まり（shared/amcd.js）。CD の Artist は確かめたものだけ。 -->
+      <div class="rowv"><label for="mwCdArtist">CD の Artist（確かめたものだけ）</label><textarea id="mwCdArtist" rows="3" placeholder="4900000000000,Artist Name" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px"></textarea><div class="note2" style="margin-top:2px">1行に「<b>JAN,Artist（英語の名前）</b>」。MW の機種 <b>CD-GM</b> は、この表に JAN がある品だけを出します（自動では入れません）。<b>amiibo と CD-GM</b> は⚙「相場を見ずに出す」に関係なく、7日以内に調べた相場の 115% 以内・利益がプラス・在庫2点以上・出荷4日以内の品だけを候補にします。amiibo カードと BOX は出しません。</div></div>
       <div class="rowv"><label>備考の注意する言葉</label><input type="text" id="mwNoteNg" value="ダメージ,引き上げ,箱潰れ,訳あり,難あり,ジャンク,外箱不良,パッケージ不良"><div class="note2" style="margin-top:2px">この言葉が備考に入っている行は「<b>状態に注意</b>」の印を付け、<b>既定では候補から外します</b>。カンマで並べます。</div></div>
       <div class="chk"><input type="checkbox" id="mwNoteAll"><label for="mwNoteAll" style="flex:1">状態に注意の行も候補に含める</label></div>
       <!-- 8.179 MW の小さい写真（長辺 300〜499px）を長辺 1000px に拡大して使う（既定 切・pj-sync も読む）。 -->
@@ -3770,6 +3772,7 @@ body.staff #syncOnHandFix{display:none !important}
 <script src="./shared/shipq.js"></script>
 <script src="./shared/dutyrule.js"></script>
 <script src="./shared/ttbx.js"></script>
+<script src="./shared/amcd.js"></script>
 <script src="./shared/subfree.js"></script>
 <!-- 会員向け Discord のプランとカード（8.11）。pj-sync も同じこれを読む。 -->
 <script src="./shared/subplan.js"></script>
@@ -3909,6 +3912,9 @@ if(typeof PJ_DUTYRULE==='undefined')
 /* 12/25 トレカの未開封 BOX（MW の機種 TTBX）の決まり（相場で黒字の品だけ・pj-sync も同じこれを読む）。 */
 if(typeof PJ_TTBX==='undefined')
   throw new Error('shared/ttbx.js が読み込めていません（トレカの未開封 BOX の決まり）');
+/* 8.253 amiibo と CD-GM の決まり（pj-sync も同じこれを読む）。 */
+if(typeof PJ_AMCD==='undefined')
+  throw new Error('shared/amcd.js が読み込めていません（amiibo・CD の決まり）');
 /* 8.11（【Y】）会員向け Discord のプランの表とカードの作り方。
    pj-sync（配信）も同じこれを読む。 */
 if(typeof PJ_SUBPLAN==='undefined')
@@ -4808,7 +4814,7 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 'mwManualOn'];
 /* 8.179 MW の種類ごとの既定カテゴリ（端末と pj-sync に控える）。 */
 /* 8.232 発売元（Publisher）の英語名の表も、端末どうしでそろえるために送る。 */
-var ADV_CATRULE=['mwCatRules','csvPubEn'];
+var ADV_CATRULE=['mwCatRules','csvPubEn','mwCdArtist'];
 var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 /* 8.179 MW の小さい写真を拡大して使う（既定 切・pj-sync が読む）。 */
                 'mwPicUpOn',
@@ -8686,7 +8692,7 @@ function csvOriginIsDef(r){
    ・英題は Figure と書かず「Plastic Model Kit」（入らなければ「Model Kit」）
    ・原産国のジャンルは「プラモデル」＝Japan（8.72 の表に足した） */
 var MODEL_CAT='262324';
-var MW_KISHU_CAT={ plasticmodel:MODEL_CAT };
+var MW_KISHU_CAT={ plasticmodel:MODEL_CAT, amiibo:PJ_AMCD.CAT.amiibo, 'cd-gm':PJ_AMCD.CAT.CD };
 function csvIsModelKit(r){
   var cat=String((r||{}).cat||'');
   if(cat==='139973')return false;
@@ -8728,6 +8734,12 @@ function csvAspectFallback(r,name){
 // 項目1つぶんの値（specs.aspects → 既にある値）
 function csvAspectVal(r,name){
   var sp=r.specs||{}, av=sp.aspects||{};
+  /* 8.253 CD の Artist は⚙の表で確かめたものだけ（英題づくりが埋めた値は使わない）。amiibo の Brand は Nintendo。 */
+  if(String(r.buySource||'')==='mw'){
+    var am=PJ_AMCD.kindOf(r.mwKishu);
+    if(am==='CD'&&name==='Artist')return mwCdArtistOf(r.jan);
+    if(am==='amiibo'&&name==='Brand')return 'Nintendo';
+  }
   /* 8.209 スマホで出品の Item specifics の欄で入れた値（dpSpec）も見る（eBay に送る値 dpCols と同じものを確かめる）。
      欄にキーがあれば、その値（空なら空）。 */
   var ds=r.dpSpec;
@@ -9350,7 +9362,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'csvShipProfile','csvShipProfileRe','csvRetProfile','csvPayProfile','csvLocation',
                  'csvImgBase','csvImgToken','csvTitleApi','csvTitleKey',
                  'csvGenreOrigin','csvCostMin',
-                 'csvCatCustom','csvMakerOrigin','csvMakerHold','csvPubEn','mwCatRules',
+                 'csvCatCustom','csvMakerOrigin','csvMakerHold','csvPubEn','mwCatRules','mwCdArtist',
                  'syncApi','syncKey','syncWeight','syncWeightGame','syncTol',
                  'syncSoldCut','syncDropMax','syncLimit','csvWeightCart','csvSort',
                  // フィギュアのみ（箱なし・封筒で送る）
@@ -21862,11 +21874,16 @@ var MW_GAME_KISHU={ NS:1, NS2:1, NS2H:1, P5:1, P4:1, '3DS':1, PS5:1, PS4:1, SW:1
 function mwWeightDef(r){
   /* 12/25 トレカの未開封 BOX（TTBX）は⚙「TTBX の既定重量」（既定 600g）。 */
   if(mwIsTtbx(r))return mwTtbxWeight();
+  /* 8.253 amiibo 1体・CD の既定（2体以上のセットなどは今までの既定）。 */
+  var am=PJ_AMCD.weightDef((r||{}).kishu,(r||{}).mw_name||(r||{}).name);
+  if(am>0)return am;
   var g=!!MW_GAME_KISHU[String((r||{}).kishu||'')];
   var n=+(g?$('syncWeightGame').value:$('syncWeight').value)||0;
   return n>0?n:(g?150:400);
 }
 function mwPackOf(r){
+  var am=PJ_AMCD.packOf((r||{}).kishu);   // 8.253 amiibo・CD は箱が小さい
+  if(am!==null)return am;
   var g=!!MW_GAME_KISHU[String((r||{}).kishu||'')];
   var n=+(g?$('csvPackGame').value:$('csvPackFig').value);
   return (isFinite(n)&&n>=0)?n:(g?60:250);
@@ -21979,6 +21996,7 @@ function mwTtbxJudge(r,rec,nowMs){
 window.mwTtbxJudge=mwTtbxJudge;
 /* 出品リストの行（MW の TTBX）を、いまの候補一覧（mwRows）の相場で決まりに当てる。'' なら出せる。 */
 function csvTtbxIssue(r){
+  if(r&&PJ_AMCD.kindOf(r.mwKishu))return csvAmcdIssue(r);
   if(!r||!r.dropship||String(r.buySource||'')!=='mw'||!PJ_TTBX.isTtbx(r.mwKishu))return '';
   if(String(r.itemId||'').trim())return '';
   var jan=String(r.jan||'');
@@ -21989,6 +22007,28 @@ function csvTtbxIssue(r){
   var ship=+((mwRec(src)||{}).ship)||0;
   if(Math.round(((+r.price||0)+ship)*100)>Math.round(j.low*100))return 'TTBX：売値＋請求送料 '+usd((+r.price||0)+ship)+' が相場の最安値 '+usd(j.low)+' を超えます';
   if(!String(((r.specs)||{}).brand||'').trim())return 'TTBX：Brand なし（メーカーの英語の名前が分かりません）';
+  return '';
+}
+/* ===== 8.253（12/27 カジの依頼）amiibo と CD-GM（決まりは shared/amcd.js の judge の1か所）=====
+   TTBX と同じ所（候補の一覧・出品リストに入れるとき・書き出し／API で出す直前）で当てる。 */
+function mwCdArtistOf(jan){ var el=$('mwCdArtist'); return PJ_AMCD.artistOf(el?el.value:'',jan); }
+function mwAmcdJudge(r,rec,nowMs){
+  var x=r||{}, sl=rec?mwSell0(x,rec):null;
+  return PJ_AMCD.judge({ kishu:x.kishu, name:x.mw_name||x.name, stock:+x.stock||0, shipDays:x.ship_days, pre:mwPreOf(x,nowMs),
+    artist:mwCdArtistOf(x.jan), mkt:{ at:x.mkt_at||'', n:+x.mkt_n||0, low:mwMktLowOf(x), err:x.mkt_err||'' },
+    price:sl?sl.price:0, ship:rec?(+rec.ship||0):0,
+    profitAt:function(item){ return rec?mwTtbxProfitAt(x,rec.cost,rec.weight,item):NaN; }, nowMs:nowMs||Date.now() });
+}
+function csvAmcdIssue(r){
+  if(!r||!r.dropship||String(r.buySource||'')!=='mw'||String(r.itemId||'').trim())return '';
+  var nm=String(r.mwKishu||''), jan=String(r.jan||''), kind=PJ_AMCD.kindOf(nm);
+  if(String(r.cat||'')!==PJ_AMCD.CAT[kind])return nm+'：カテゴリが '+PJ_AMCD.CAT[kind]+' ではありません（⚙のカテゴリの一覧に足してから出します）';
+  var src=(mwRows||[]).filter(function(x){ return String(x.jan||'')===jan; })[0];
+  if(!src)return nm+'：相場を確かめられません（MW の候補一覧を取り込んでから出します）';
+  var rec=mwRec(src), j=mwAmcdJudge(src,rec);
+  if(!j.ok)return nm+'：'+j.why;
+  var tot=(+r.price||0)+(+((rec||{}).ship)||0);
+  if(Math.round(tot*100)>Math.floor(j.low*PJ_AMCD.DEF.over*100+1e-6))return nm+'：売値＋請求送料 '+usd(tot)+' が相場の115%（最安値 '+usd(j.low)+'）を超えます';
   return '';
 }
 function mwRec(r){
@@ -32482,6 +32522,12 @@ function mwMktErrSum(list){
   return order.map(function(t){ return esc(t)+' <b>'+c[t]+'件</b>'; }).join('<br>');
 }
 function mwMktJudge(r,rec){
+  /* 8.253 amiibo・CD-GM も専用の決まりだけで決める（出せない品は TTBX と同じ「出さない」の区分）。 */
+  if(PJ_AMCD.kindOf((r||{}).kishu)){
+    var aj=mwAmcdJudge(r,rec);
+    if(aj.ok)return { k:'ok', label:'出品候補（'+r.kishu+'・相場の115%以内）', pri:1, low:aj.low, lim:Math.round(aj.low*PJ_AMCD.DEF.over*100)/100, mine:aj.total, pct:aj.pct, amcd:aj };
+    return { k:'ttbx', label:r.kishu+' 出さない：'+aj.why, pri:3, low:aj.low, pct:aj.pct, amcd:aj, mktWhy:aj.why };
+  }
   /* 12/25 TTBX（トレカの未開封 BOX）は shared/ttbx.js の決まりだけで決める（⚙「相場を見ずに出す」の対象外）。
      出せる品は ok（出品候補）、出せない品は ttbx（どの区分の「出せる」にも入らない）。 */
   if(mwIsTtbx(r)){
@@ -33745,7 +33791,7 @@ function mwListRender(){
     +(g.none.length?('／未調査 '+g.none.length+'件'):'')
     +(g.err.length?('／<span style="color:var(--bad)">調べられなかった '+g.err.length+'件</span>'):'')
     +(g.picng.length?('／写真なし '+g.picng.length+'件'):'')
-    +(g.ttbx.length?('／TTBX 出さない '+g.ttbx.length+'件'):'')
+    +(g.ttbx.length?('／TTBX・amiibo・CD 出さない '+g.ttbx.length+'件'):'')
     +(mis.length?('／<b style="color:var(--bad)">商品違いの疑い '+mis.length+'件</b>'):'')+'</div>'
     /* 8.90 写真が使えなかった JAN の一覧と件数。 */
     +mwPicNgHtml();
@@ -33807,7 +33853,7 @@ function mwListRender(){
     /* 12/25 TTBX（トレカの未開封 BOX）で出さない行（理由は各行）。 */
     +(g.ttbx.length?('<details data-box="1" id="mwTtbxBox" style="margin-top:10px">'
       +'<summary class="note2" style="margin:0;cursor:pointer">'
-      +'TTBX（トレカの未開封 BOX）で出さない '+g.ttbx.length+'件（相場で黒字の品だけ出します）</summary>'
+      +'TTBX（トレカの未開封 BOX）・amiibo・CD で出さない '+g.ttbx.length+'件（相場で黒字の品だけ出します）</summary>'
       +listMoreHtml('mwttbx',g.ttbx.map(function(o){ return '<div class="note2" style="margin:2px 0">'+esc(String(o.r.name||'').slice(0,50))+'：'+esc(o.j.mktWhy||'')+'</div>'+line(o); }),'',10)+'</details>'):'')
     +(ng.length?('<details data-box="1" style="margin-top:10px">'
       +'<summary class="note2" style="margin:0;cursor:pointer">'
@@ -41714,7 +41760,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v493';   // sw.js の const V と必ず同じ値にする
+var APP_V='v494';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

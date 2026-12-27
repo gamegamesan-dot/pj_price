@@ -1166,8 +1166,8 @@ export function catFindKickSql(v, now) {
   if (/^\s*(sold\s+test\s*$|keys\s+look\b)/i.test(String(v || ""))) return "";
   /* 12/24「jpfix look <公開鍵>」「jpfix ok」もそれぞれの口で扱う。 */
   if (/^\s*jpfix\s+(look|ok|dump)\b/i.test(String(v || ""))) return "";
-  /* 12/25「ttbx look <公開鍵>」も読むだけ。 */
-  if (/^\s*ttbx\s+look\b/i.test(String(v || ""))) return "";
+  /* 12/25「ttbx look <公開鍵>」・8.253「amcd look <公開鍵>」も読むだけ。 */
+  if (/^\s*(?:ttbx|amcd)\s+look\b/i.test(String(v || ""))) return "";
   /* 8.217「cat books [SKU]」も読むだけ。 */
   if (/^\s*cat\s+books\b/i.test(String(v || ""))) return "";
   /* 8.221「item show」は読むだけ（前の item fix の結果を Discord に送り直す）。 */
@@ -2007,9 +2007,11 @@ async function main() {
     /* 12/25（カジの依頼）「ttbx look <公開鍵>」（読むだけ）：トレカの未開封 BOX（MW の機種 TTBX）の候補の材料。
        画面の /mw/list と同じ形の行（MW・相場・Amazon・写真の数）と ⚙・為替を暗号化して出す。値付けと判定は手元で画面の関数（shared/ttbx.js）で行う。
        ログには件数だけ（商品名・JAN・卸値・値段は暗号文の中だけ）。 */
-    const tta = /^\s*ttbx\s+look\s+([A-Za-z0-9+\/=_-]{100,})\s*$/i.exec(String(process.env.CAT_FIND || ""));
+    const tta = /^\s*(ttbx|amcd)\s+look\s+([A-Za-z0-9+\/=_-]{100,})\s*$/i.exec(String(process.env.CAT_FIND || ""));
     if (tta) {
-      console.log("\n--- 12/25 トレカの未開封 BOX（TTBX）の候補の材料（ttbx look・読むだけ）---");
+      /* 8.253「amcd look <公開鍵>」… amiibo と CD-GM の行を同じ形で出す。 */
+      const am = tta[1].toLowerCase() === "amcd", KN = am ? "amiibo・CD-GM" : "TTBX", KQ = am ? "('amiibo','CD-GM')" : "('TTBX')";
+      console.log("\n--- " + KN + " の候補の材料（" + tta[1].toLowerCase() + " look・読むだけ）---");
       const sq = {
         rows: "SELECT s.jan AS jan, s.sha AS sha, s.idx AS idx, s.kishu AS kishu, s.name AS name, s.list_price AS list_price, s.release AS release,"
           + " s.rel_ymd AS rel_ymd, s.cond AS cond, s.wholesale AS wholesale, s.stock AS stock, s.note AS note, s.ship_text AS ship_text, s.ship_days AS ship_days, s.seen_at AS seen_at,"
@@ -2019,9 +2021,9 @@ async function main() {
           + " (SELECT ms.asin FROM mw_same ms WHERE ms.jan = s.jan) AS same_asin,"
           + " (SELECT COUNT(*) FROM mw_img g WHERE g.jan = s.jan AND g.ok = 1) AS pics_ok"
           + " FROM mw_stock s LEFT JOIN mw_market m ON m.jan = s.jan LEFT JOIN mw_amz a ON a.jan = s.jan"
-          + " WHERE s.gone_at IS NULL AND s.pick = 1 AND s.kishu = 'TTBX' ORDER BY s.jan LIMIT 2000",
+          + " WHERE s.gone_at IS NULL AND s.pick = 1 AND s.kishu IN " + KQ + " ORDER BY s.jan LIMIT 2000",
         live: "SELECT ebay_sku AS sku, ebay_item_id AS item_id, ebay_qty AS qty FROM items WHERE ebay_sku LIKE 'W-%' AND COALESCE(ebay_item_id,'')<>''"
-          + " AND substr(ebay_sku,3,13) IN (SELECT jan FROM mw_stock WHERE kishu = 'TTBX')",
+          + " AND substr(ebay_sku,3,13) IN (SELECT jan FROM mw_stock WHERE kishu IN " + KQ + ")",
         set: "SELECT k, v, updated_at FROM sync_state WHERE k IN ('ui.settings','fx.usdjpy')",
         runs: "SELECT at, asked, done, hit, none, failed, left_n, note FROM mw_mkt_runs ORDER BY id DESC LIMIT 20",
       };
@@ -2031,10 +2033,10 @@ async function main() {
       const rows = got.rows, wk = Date.now() - 7 * 86400000;
       const s2 = rows.filter((r) => Number(r.stock) >= 2);
       const has = s2.filter((r) => r.mkt_at && !r.mkt_err && Number(r.mkt_n) > 0);
-      console.log("  TTBX " + rows.length + "行（在庫2点以上 " + s2.length + "行）・相場あり " + has.length + "行（7日以内 " + has.filter((r) => Date.parse(r.mkt_at) >= wk).length + "行）"
+      console.log("  " + KN + " " + rows.length + "行（在庫2点以上 " + s2.length + "行）・相場あり " + has.length + "行（7日以内 " + has.filter((r) => Date.parse(r.mkt_at) >= wk).length + "行）"
         + "・要確認 " + s2.filter((r) => /^ttbx_chk:/.test(String(r.mkt_err || ""))).length + "行・未調査 " + s2.filter((r) => !r.mkt_at).length + "行・出品中の W- " + got.live.length + "件");
       let box = "";
-      try { box = competeSeal(Object.assign({ at: new Date().toISOString() }, got), tta[1]); }
+      try { box = competeSeal(Object.assign({ at: new Date().toISOString() }, got), tta[2]); }
       catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
       if (box) { console.log("  材料を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）"); for (const line of competeLines(box)) console.log(line); }
     }
