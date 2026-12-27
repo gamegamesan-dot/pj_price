@@ -53,7 +53,7 @@ await p.evaluate(({ ITEM, SKU_API, SKU_OLD, EPS })=>{
   dpReset();
   /* せどりすとの普通の行（比べる用）。 */
   window.__norm=mk('4580590204027','',[pic('21')]);
-  const n=csvRowById(window.__norm); n.src='sedori'; n.sku='hobby-20261201-N-B0NORMAL01-1200'; n.asin='B0NORMAL01'; csvSaveList();
+  const n=csvRowById(window.__norm); n.src='sedori'; n.sku='hobby-20261201-N-B0NORMAL01-1200'; n.asin='B0NORMAL01'; n.titleEn='Nendoroid Another Test Figure Japan'; csvSaveList();   // 8.254 別の品なので英題も別
   dpReset();
   switchTab('D'); $('csvListBox').open=true; $('csvFilter').value='all'; csvRender();
 },{ ITEM, SKU_API, SKU_OLD, EPS });

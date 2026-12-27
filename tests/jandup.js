@@ -27,9 +27,9 @@ console.log('=== 区分と JAN の読み方 ===');
 {
   const t=await p.evaluate((a)=>{
     csvList=[
-      Object.assign({},a.b,{ id:'s1', jan:a.J1, condId:1000, itemId:'111111111111', titleJa:'BURAI MSX2（せどり・新品）' }),
-      Object.assign({},a.b,{ id:'s2', jan:a.J2, condId:3000, itemId:'222222222222', titleJa:'ライザのアトリエ3（せどり・中古）' }),
-      Object.assign({},a.b,{ id:'s3', jan:a.J3, condId:1000, itemId:'', titleJa:'まだ出していない' })];
+      Object.assign({},a.b,{ id:'s1', jan:a.J1, titleEn:'Item '+a.J1, condId:1000, itemId:'111111111111', titleJa:'BURAI MSX2（せどり・新品）' }),
+      Object.assign({},a.b,{ id:'s2', jan:a.J2, titleEn:'Item '+a.J2, condId:3000, itemId:'222222222222', titleJa:'ライザのアトリエ3（せどり・中古）' }),
+      Object.assign({},a.b,{ id:'s3', jan:a.J3, titleEn:'Item '+a.J3, condId:1000, itemId:'', titleJa:'まだ出していない' })];
     return {
       k:[csvKindOf({ condId:1000 }),csvKindOf({ condId:3000 }),csvKindOf({ cartOnly:true }),csvKindOf({ looseOnly:true })],
       key:[csvJanKey({ jan:' 4988-6150-12345 ' }),csvJanKey({ jan:'123' }),csvJanKey({})],
@@ -54,9 +54,9 @@ console.log('\n=== ① 写真が付いた出品候補を出品リストに入れ
   const t=await p.evaluate((a)=>{
     /* この節だけで完結させる（前の節の出品リストに頼らない）。 */
     csvList=[
-      Object.assign({},a.b,{ id:'s1', jan:a.J1, condId:1000, itemId:'111111111111', titleJa:'BURAI MSX2（せどり・新品）' }),
-      Object.assign({},a.b,{ id:'s2', jan:a.J2, condId:3000, itemId:'222222222222', titleJa:'ライザのアトリエ3（せどり・中古）' }),
-      Object.assign({},a.b,{ id:'s3', jan:a.J3, condId:1000, itemId:'', titleJa:'まだ出していない' })];
+      Object.assign({},a.b,{ id:'s1', jan:a.J1, titleEn:'Item '+a.J1, condId:1000, itemId:'111111111111', titleJa:'BURAI MSX2（せどり・新品）' }),
+      Object.assign({},a.b,{ id:'s2', jan:a.J2, titleEn:'Item '+a.J2, condId:3000, itemId:'222222222222', titleJa:'ライザのアトリエ3（せどり・中古）' }),
+      Object.assign({},a.b,{ id:'s3', jan:a.J3, titleEn:'Item '+a.J3, condId:1000, itemId:'', titleJa:'まだ出していない' })];
     /* 写真・相場・ポリシーの条件は通る形にして、JAN の決まりだけを見る。 */
     window.mwRec=function(){ return { price:50, total:50 }; };
     window.mwMktJudge=function(){ return { k:'ok', pct:90 }; };
@@ -86,10 +86,10 @@ console.log('\n=== ② ③ CSV の書き出し ===');
     window.csvIssues=function(){ return []; };
     window.csvNotes=function(){ return []; };
     csvList=[
-      Object.assign({},a.b,{ id:'s1', jan:a.J1, condId:1000, itemId:'111111111111', titleJa:'BURAI MSX2（せどり）' }),
+      Object.assign({},a.b,{ id:'s1', jan:a.J1, titleEn:'Item '+a.J1, condId:1000, itemId:'111111111111', titleJa:'BURAI MSX2（せどり）' }),
       Object.assign({},a.b,{ id:'m1', src:'mw', buySource:'mw', dropship:true, jan:a.J1, condId:1000,
                              titleJa:'BURAI MSX2（MW 無在庫）', asin:'B0MW000001' }),
-      Object.assign({},a.b,{ id:'s2', jan:a.J2, condId:3000, itemId:'222222222222', titleJa:'ライザ（中古）' }),
+      Object.assign({},a.b,{ id:'s2', jan:a.J2, titleEn:'Item '+a.J2, condId:3000, itemId:'222222222222', titleJa:'ライザ（中古）' }),
       Object.assign({},a.b,{ id:'m2', src:'mw', buySource:'mw', dropship:true, jan:a.J2, condId:1000,
                              titleJa:'ライザ（MW 新品）', asin:'B0MW000002' })];
     const sp=csvExportSplit();
@@ -126,10 +126,10 @@ console.log('\n=== ④ 同じ JAN・同じ区分で ItemID が2つ以上ある�
       Object.assign({},a.b,{ id:'d1', jan:'4570101051127', condId:1000, itemId:'300000000001', titleJa:'重複の新品（せどり）' }),
       Object.assign({},a.b,{ id:'d2', src:'mw', buySource:'mw', dropship:true, jan:'4570101051127', condId:1000,
                              itemId:'300000000002', titleJa:'重複の新品（MW）' }),
-      Object.assign({},a.b,{ id:'d3', jan:a.J2, condId:1000, itemId:'300000000003', titleJa:'新品' }),
-      Object.assign({},a.b,{ id:'d4', jan:a.J2, condId:3000, itemId:'300000000004', titleJa:'中古' }),
-      Object.assign({},a.b,{ id:'d5', jan:a.J3, condId:1000, itemId:'300000000005', titleJa:'1つだけ' }),
-      Object.assign({},a.b,{ id:'d6', jan:a.J3, condId:1000, itemId:'', titleJa:'まだ出していない' })];
+      Object.assign({},a.b,{ id:'d3', jan:a.J2, titleEn:'Item '+a.J2, condId:1000, itemId:'300000000003', titleJa:'新品' }),
+      Object.assign({},a.b,{ id:'d4', jan:a.J2, titleEn:'Item '+a.J2, condId:3000, itemId:'300000000004', titleJa:'中古' }),
+      Object.assign({},a.b,{ id:'d5', jan:a.J3, titleEn:'Item '+a.J3, condId:1000, itemId:'300000000005', titleJa:'1つだけ' }),
+      Object.assign({},a.b,{ id:'d6', jan:a.J3, titleEn:'Item '+a.J3, condId:1000, itemId:'', titleJa:'まだ出していない' })];
     csvRender();
     return { n:csvJanDups().length, jans:csvJanDups().map((x)=>x.jan+':'+x.kind+':'+x.rows.length),
              html:($('csvJanDup').textContent||'').replace(/\s+/g,' ') };

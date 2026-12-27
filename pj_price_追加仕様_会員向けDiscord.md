@@ -13426,6 +13426,6 @@ MW の CSV の出荷日が「12/29」「1/7(木)」のように日付で書い�
 1. **版の決まりは `shared/edition.js` の1か所**。限定版・初回限定・初回生産限定・数量限定・完全生産限定・限定生産・特装版→Limited Edition／日本限定版→Japan Limited Edition／豪華版・デラックス（エディション・版）→Deluxe Edition／スペシャルエディション→Special Edition／コレクターズ（エディション・ボックス・版）→Collector's Edition／プレミアムエディション→Premium Edition。
 2. 「初回限定特典」「数量限定特典付き」など特典だけを指す言葉と、商品名そのものの言葉（マリオカート8 デラックス など・`NAMES`）は版にしない。
 3. 版は商品名のすぐ後ろ。版があるときは Japanese Ver. を付けない。80字を超えるときは New → Import → 商品名の後ろの語の順に削り、版は残す（`gameTitleFrom`・`figTitleFrom`）。
-4. 日本語に版があるのに英題に無い行は書き出し・API で出さない（`csvIssues`）。別の品と同じ英題（大文字小文字・記号を見ない）も出さない：出品リストの中は `csvTitleSame`、API で出すときは pj-sync が出品中の全部（**数量0も**）と比べる（`sameTitleOf`）。
+4. 日本語に版があるのに英題に無い行は書き出し・API で出さない（`csvIssues`）。別の品と同じ英題（大文字小文字・記号を見ない）も出さない：出品リストの中は `csvTitleSame`（出品中の行と、同じ回で先に通した行）、API で出すときは pj-sync が出品中の全部（**数量0も**）と比べる（`sameTitleOf`）。
 5. 英題で止めた無在庫の品は、API の出品のあとに社内の Discord へ知らせる（`/direct/mw/titlestop`・同じ品と理由は1日1回）。
 6. 試験：`tests/edition.mjs`・`tests/editionui.js`。

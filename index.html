@@ -14835,10 +14835,11 @@ if($('ebMwTodayLoad'))$('ebMwTodayLoad').onclick=function(){
 /* ---- 出品リストの表示 ---- */
 /* 8.254 英題で止めた理由の頭（定期の出品で社内の Discord に知らせる行を見分ける）。 */
 var CSV_TITLE_STOP='英題：';
-/* 出品リストの中に、同じ英題の別の品（出品中＝数量0も・まだ出していない行も）があるか。{ 英題 → [行] } */
+/* 出品リストの中に、同じ英題の別の品（出品中＝数量0も）があるか。{ 英題 → [行] }
+   書き出すときは、同じ回で先に通した行も足して見る（同じ英題の2件目から止める）。 */
 function csvTitleMap(){
   var m={};
-  (csvList||[]).forEach(function(r){ var k=PJ_EDITION.key(r.titleEn); if(k)(m[k]=m[k]||[]).push(r); });
+  (csvList||[]).forEach(function(r){ if(!String(r.itemId||'').trim())return; var k=PJ_EDITION.key(r.titleEn); if(k)(m[k]=m[k]||[]).push(r); });
   return m;
 }
 function csvTitleSame(r,m){
@@ -18613,6 +18614,7 @@ function csvExportSplit(ids){
     if(lv){ live.push({r:r,why:'eBay に同じ JAN が出品中（'+(CSV_KIND_JA[lv.kind]||lv.kind)
       +'・ItemID '+lv.itemId+'）'}); return; }
     var st8=csvTitleSame(r,tmap); if(st8){ bad.push({r:r,why:st8}); return; }
+    var tk=PJ_EDITION.key(r.titleEn); if(tk)(tmap[tk]=tmap[tk]||[]).push(r);
     rows.push(r);
     var nt=csvNotes(r); if(nt.length)warn.push({r:r,why:nt.join('・')});
   });

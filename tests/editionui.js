@@ -21,6 +21,7 @@ const v=await p.evaluate(()=>{
   o.i3=csvIssues(Object.assign({},a,{ itemId:'960000000001' })).filter(x=>x.indexOf('英題：')===0).join();
   const b=row('b','4900000000002','ソフト2','PS5 FOO, Japan Import');
   csvList=[a,b]; o.s1=csvTitleSame(b);
+  { const iss=csvIssues; csvIssues=function(){ return []; }; const x1=row('x1','4900000000011','甲','PS5 Same Title'), x2=row('x2','4900000000012','乙','PS5 Same: Title'); csvList=[x1,x2]; const sp=csvExportSplit(); csvIssues=iss; o.two=sp.rows.map(r=>r.id).join()+'|'+sp.bad.map(x=>x.r.id+' '+x.why).join(); }
   csvList=[Object.assign({},a,{ itemId:'960000000001', qty:0 }),b]; o.s2=csvTitleSame(b);
   csvList=[b,row('c','4900000000002','同じ品','PS5 Foo Japan Import')]; o.s3=csvTitleSame(b);
   csvList=[b,row('d','4900000000003','別','PS5 Foo 2 Japan Import')]; o.s4=csvTitleSame(b);
@@ -42,7 +43,8 @@ ok(!/New$/.test(v.long),'New から先に削る');
 ok(/Limited Edition English Ver\./.test(v.en),'英語版は English Ver. も残す');
 ok(/Figure Limited Edition/.test(v.fig)&&!/Edition/.test(v.figp),'フィギュアも版を入れる');
 ok(/Limited Edition/.test(v.i1)&&v.i2===''&&v.i3==='','★★★日本語に版があるのに英題に無ければ止める（出品中の行は対象外）');
-ok(v.s1&&/ItemID 960000000001/.test(v.s2)&&v.s3===''&&v.s4==='','★★★別の品と同じ英題は止める（数量0も・同じ JAN は別の品としない）');
+ok(v.s1===''&&/^x1\|x2 英題：別の品と同じ英題/.test(v.two),'★出品待ちどうしは先の1件だけ通す（'+v.two+'）');
+ok(/ItemID 960000000001/.test(v.s2)&&v.s3===''&&v.s4==='','★★★別の品と同じ英題は止める（数量0も・同じ JAN は別の品としない）');
 ok(v.sent.length===1&&v.sent[0][0]==='/direct/mw/titlestop'&&v.sent[0][1].rows.length===2,'★★英題で止めた品だけを知らせる');
 await T.done();
 })();
