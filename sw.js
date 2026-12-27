@@ -24,6 +24,7 @@ const ASSETS = [
   './shared/mwmatch.js',
   // 8.108 eBay の英題の決まり（種類の語・宣伝の言葉・全部大文字・80字）。
   './shared/titlefit.js',
+  './shared/edition.js',
   // 8.214 ストアカテゴリの振り分け（pj-sync も同じこのファイルを読む）。
   './shared/storecat.js',
   './shared/shipq.js',

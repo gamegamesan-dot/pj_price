@@ -3767,6 +3767,8 @@ body.staff #syncOnHandFix{display:none !important}
 <script src="./shared/mwmatch.js"></script>
 <!-- 8.108 eBay の英題の決まり（種類の語・宣伝の言葉・全部大文字・80字）。 -->
 <script src="./shared/titlefit.js"></script>
+<!-- 8.254 日本語の「限定版」などを英題に入れる決まり。 -->
+<script src="./shared/edition.js"></script>
 <!-- 8.214 eBay ストアのストアカテゴリの振り分け（CSV の StoreCategory 列）。pj-sync も同じこれを読む。 -->
 <script src="./shared/storecat.js"></script>
 <script src="./shared/shipq.js"></script>
@@ -3897,6 +3899,8 @@ var MWMATCH=PJ_MWMATCH;
 /* 8.108 eBay の英題の決まり（figTitleFrom／gameTitleFrom が使う）。 */
 if(typeof PJ_TITLEFIT==='undefined')
   throw new Error('shared/titlefit.js が読み込めていません（英題の決まり）');
+if(typeof PJ_EDITION==='undefined')
+  throw new Error('shared/edition.js が読み込めていません（英題の版の決まり）');
 /* 8.214 eBay ストアのストアカテゴリの振り分け（CSV の StoreCategory 列・スマホで出品）。 */
 if(typeof PJ_STORECAT==='undefined')
   throw new Error('shared/storecat.js が読み込めていません（ストアカテゴリの振り分け）');
@@ -7103,18 +7107,22 @@ function gameTitleFrom(used, platform, name, cartOnly, opt){
   opt=opt||{};
   var TF=PJ_TITLEFIT;
   var pre=(used?'Used':''), pf=String(platform||'').trim(), nm=TF.tidy(name||'');
+  /* 8.254 日本語の商品名に版（限定版など）があれば、ソフト名のすぐ後ろに置く。80字を超えるときも版は残す
+     （削る順：New → Import → ソフト名の後ろの語。版があるときは Japanese Ver. を付けない）。 */
+  var ja=opt.ja||'', full=nm, eds=PJ_EDITION.split(nm,PJ_EDITION.editionOf(ja)), ed=eds.ed; nm=eds.name;
   var cart=cartOnly?CSV_CART_TITLE:'';
   var ver='';
-  var join=function(n){ return [pre,pf,n,ver,cart].filter(Boolean).join(' '); };
+  var join=function(n){ return [pre,pf,n,ed,ver,cart].filter(Boolean).join(' '); };
   if(![pre,pf,nm].filter(Boolean).length) return {text:'', dropped:[]};
   var dropped=[], body=join(nm);
   /* 本体が入らないときだけソフト名を単語の区切りで詰める。
      産地の語を入れるために本体を削ることはしない（6.57）。 */
   var short=nm;
   if(body.length>TITLE_MAX){
-    var words=nm.split(/\s+/);
+    var words=nm.split(/\s+/), ed0=PJ_EDITION.editionOf(ja);
     while(words.length>1){
       words.pop(); short=words.join(' ');
+      if(!ed&&ed0&&!PJ_EDITION.has(short,ed0))ed=ed0;   // 途中に書いてあった版が削れたら後ろに付け直す
       if(join(short).length<=TITLE_MAX)break;
     }
     body=join(short); dropped.push('ソフト名を短縮');
@@ -7127,7 +7135,7 @@ function gameTitleFrom(used, platform, name, cartOnly, opt){
     var e2=join(short), e1=titleJpTail(body), et=e2+' '+e1.tail;
     if(e1.tail&&et.length<=TITLE_MAX)out={ text:et, dropped:out.dropped };
     else ver='';
-  }else if(!opt.lang&&opt.jpVer!==false&&!/\b(ver\.?|version|edition|japan(ese)?)\b/i.test(short)){
+  }else if(!opt.lang&&!ed&&opt.jpVer!==false&&!/\b(ver\.?|version|edition|japan(ese)?)\b/i.test(short)){
     ver=GAME_JP_VER;
     /* titleJpTail は Japanese を見ると Import だけにするので、ここでは本体の産地の語
        （Japan Import／Japan）をそのまま後ろに付け直す */
@@ -7135,7 +7143,7 @@ function gameTitleFrom(used, platform, name, cartOnly, opt){
     if(o1.tail&&t2.length<=TITLE_MAX)out={ text:t2, dropped:out.dropped };
     else ver='';
   }
-  if(opt.isNew&&!used&&!/\bnew\b/i.test(out.text)&&(out.text+' New').length<=TITLE_MAX)
+  if(opt.isNew&&!used&&!(ed&&!/\bjapan/i.test(out.text))&&!/\bnew\b/i.test(out.text)&&(out.text+' New').length<=TITLE_MAX)
     out.text=out.text+' New';
   return out;
 }
@@ -7196,6 +7204,10 @@ function figTitleFrom(used, p, loose, opt){
   var st={brand:cl(p.brand), series:cl(p.series), chara:cl(p.chara),
           alias:'', itemName:cl(p.itemName||p.item_name),
           variant:cl(p.variant), scale:cl(p.scale), line:cl(p.line)};
+  /* 8.254 日本語の商品名の版（限定版など）。版・スケールを削るときも残す。 */
+  var ed=PJ_EDITION.editionOf(p.ja||'');
+  if(ed&&PJ_EDITION.has(st.variant,ed)){ var es=PJ_EDITION.split('x '+st.variant,ed); if(!es.ed)ed=''; else { ed=es.ed; st.variant=es.name.replace(/^x\s*/,''); } }
+  else if(ed&&PJ_EDITION.has([st.series,st.chara,st.itemName].join(' '),ed))ed='';
   var alias=cl(p.alias||p.charaAlias||p.chara_alias);
   var short=cl(p.seriesShort||p.series_short);
   var cshort=cl(p.charaShort||p.chara_short);
@@ -7254,7 +7266,7 @@ function figTitleFrom(used, p, loose, opt){
       else if(/plastic models?$/i.test(end))tl='Kit';
       else tl=tail;
     }
-    return [pre, tl, st.variant, st.scale, lo].filter(Boolean).join(' ');
+    return [pre, tl, ed, st.variant, st.scale, lo].filter(Boolean).join(' ');
   }
   var t=join(), dropped=[];
   // 箱なしの印は残す。長いときは「Loose No Box」→「Loose」に縮める
@@ -11083,7 +11095,8 @@ function dpTitleClean(t){
 }
 function dpEditionOf(ja){
   var t=String(ja||'');
-  if(/限定版|特装版|初回限定|限定生産|コレクターズ/.test(t))return 'Limited Edition';
+  var ed=PJ_EDITION.editionOf(t);          // 8.254 版の決まりは shared/edition.js の1か所
+  if(ed)return ed;
   if(/通常版/.test(t))return 'Standard Edition';
   return '';
 }
@@ -11121,9 +11134,9 @@ function dpTitleFinal(t){
     var nm=String((t.specs||{}).gameName||'').trim();
     if(nm){
       var ed=dpEditionOf(t.titleJa);
-      if(ed&&!/\b(edition|limited|standard|regular|deluxe|collector'?s|premium)\b/i.test(nm))nm=nm+' '+ed;
+      if(ed==='Standard Edition'&&!/\b(edition|limited|standard|regular|deluxe|collector'?s|premium)\b/i.test(nm))nm=nm+' '+ed;
       var p=csvPlatOf(t);
-      txt=gameTitleFrom(used,p?p.title:'',nm,false,{ isNew:false, lang:csvLangOf(t) }).text;
+      txt=gameTitleFrom(used,p?p.title:'',nm,false,{ isNew:false, lang:csvLangOf(t), ja:t.titleJa }).text;
     }else txt=t.titleEn;
   }else{
     txt=String(t.titleEn||'').trim()?figTitleFrom(used,csvFigParts(t),false,{ isNew:false }).text:'';
@@ -14820,10 +14833,31 @@ if($('ebMwTodayLoad'))$('ebMwTodayLoad').onclick=function(){
 };
 
 /* ---- 出品リストの表示 ---- */
+/* 8.254 英題で止めた理由の頭（定期の出品で社内の Discord に知らせる行を見分ける）。 */
+var CSV_TITLE_STOP='英題：';
+/* 出品リストの中に、同じ英題の別の品（出品中＝数量0も・まだ出していない行も）があるか。{ 英題 → [行] } */
+function csvTitleMap(){
+  var m={};
+  (csvList||[]).forEach(function(r){ var k=PJ_EDITION.key(r.titleEn); if(k)(m[k]=m[k]||[]).push(r); });
+  return m;
+}
+function csvTitleSame(r,m){
+  var k=PJ_EDITION.key((r||{}).titleEn); if(!k)return '';
+  var id=function(x){ return String(x.jan||'').replace(/\D/g,'')||String(x.asin||'')||String(x.id||''); }, me=id(r);
+  var h=((m||csvTitleMap())[k]||[]).filter(function(x){ return x!==r&&id(x)!==me; });
+  if(!h.length)return '';
+  var lv=h.filter(function(x){ return String(x.itemId||'').trim(); })[0], o=lv||h[0];
+  return CSV_TITLE_STOP+'別の品と同じ英題です（'+(lv?('出品中 ItemID '+lv.itemId):('出品リストの '+(o.jan||o.asin||'')))+'）';
+}
 function csvIssues(r){
   var a=[];
   if(!String(r.titleEn||'').trim())a.push('英題なし');
   else if(r.titleEn.length>80)a.push('英題80字超');
+  /* 8.254 日本語の商品名に版があるのに英題に無い（まだ出品していない行だけ）。 */
+  if(String(r.titleEn||'').trim()&&!String(r.itemId||'').trim()){
+    var edm=PJ_EDITION.missing(r.titleJa,r.titleEn);
+    if(edm)a.push(CSV_TITLE_STOP+'日本語の商品名の版（'+edm+'）が英題にありません');
+  }
   if(!String(r.descHtml||'').trim())a.push('説明文なし');
   if(!r.catFixed&&r.src==='sedori'&&!r.catDone)a.push('カテゴリ未振分');
   /* 8.211 MW の社のコードが Brand・英題・出品文に入っていたら書き出さない。 */
@@ -18541,7 +18575,7 @@ function csvStamp(){
    ・warn … 注意はあるが、このまま書き出す行
    ・rows … 実際に書き出す行 */
 function csvExportSplit(ids){
-  var rows=[], amz=[], bad=[], done=[], warn=[], live=[], api=[];
+  var rows=[], amz=[], bad=[], done=[], warn=[], live=[], api=[], tmap=csvTitleMap();   // 8.254 同じ英題
   var only=null;
   if(ids&&ids.length){ only={}; ids.forEach(function(x){ only[x]=1; }); }
   csvList.forEach(function(r){
@@ -18578,6 +18612,7 @@ function csvExportSplit(ids){
     var lv=csvJanLive(r);
     if(lv){ live.push({r:r,why:'eBay に同じ JAN が出品中（'+(CSV_KIND_JA[lv.kind]||lv.kind)
       +'・ItemID '+lv.itemId+'）'}); return; }
+    var st8=csvTitleSame(r,tmap); if(st8){ bad.push({r:r,why:st8}); return; }
     rows.push(r);
     var nt=csvNotes(r); if(nt.length)warn.push({r:r,why:nt.join('・')});
   });
@@ -20459,6 +20494,7 @@ function mwApiRun(opts){
     mwApiBusy=false;
     if(go===null){ try{ mwApiShow(); }catch(e){} if(res.error)say('<span style="color:var(--bad)">'+esc(res.detail)+'</span>'); else if(res.stopped)say('中止しました。'); return mwApiOut(res); }
     if(!res.error)res.ok=true;
+    if(!o.verifyOnly)mwTitleStopTell(sp,res);
     var rows=res.listed.map(function(x){ return x.row; });
     if(rows.length)mwApiAfter(rows,res,o,pick);
     try{ csvRender(); }catch(e){}
@@ -20472,6 +20508,22 @@ function mwApiRun(opts){
   });
 }
 /* 返りの形（行そのものは返さない）。 */
+/* 8.254 英題の理由（版が無い・同じ英題）で出さなかった無在庫の行を、pj-sync から社内の Discord に知らせる（同じ品は1日1回・出品は止めない）。 */
+function mwTitleStopTell(sp,res){
+  var out=[];
+  (sp.bad||[]).forEach(function(x){
+    if(!csvIsDrop(x.r)||String(x.r.itemId||'').trim())return;
+    var w=String(x.why||'').split('・').filter(function(t){ return t.indexOf(CSV_TITLE_STOP)===0; });
+    if(w.length)out.push({ jan:csvJanKey(x.r), name:String(x.r.titleJa||''), title:String(x.r.titleEn||''), why:w.join('・') });
+  });
+  (res.failed||[]).forEach(function(x){
+    if(String(x.why||'').indexOf(CSV_TITLE_STOP)<0)return;
+    var r=(csvList||[]).filter(function(y){ return csvJanKey(y)===x.jan; })[0]||{};
+    out.push({ jan:x.jan, name:String(r.titleJa||''), title:String(r.titleEn||''), why:String(x.why) });
+  });
+  res.titleStop=out.length;
+  if(out.length)try{ dpPost('/direct/mw/titlestop',{ rows:out.slice(0,50) })['catch'](function(){}); }catch(e){}
+}
 function mwApiOut(res){
   var o=JSON.parse(JSON.stringify(res,function(k,v){ return k==='row'?undefined:v; }));
   return o;
@@ -34168,7 +34220,7 @@ function csvApplyName(r,name){
                           csvTitleOpt(r)).text;
 }
 /* 8.108 英題の作り方の追加の指定。New は**新品（condId 1000）のときだけ**。 */
-function csvTitleOpt(r){ return { isNew:(r||{}).condId===1000, lang:csvLangOf(r) }; }   // 8.194 英題の言語
+function csvTitleOpt(r){ return { isNew:(r||{}).condId===1000, lang:csvLangOf(r), ja:String((r||{}).titleJa||'') }; }   // 8.194 英題の言語
 // 行が持つ5項目を図の並びで取り出す
 function csvFigParts(r){
   var sp=r.specs||{}, o={};

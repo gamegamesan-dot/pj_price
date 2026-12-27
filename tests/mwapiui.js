@@ -62,7 +62,9 @@ const base=(o)=>Object.assign({ src:'mw', buySource:'mw', dropship:true, sku:'',
   cat:'261068', condId:1000, qty:1, cost:4380, weight:400, price:61.2, floor:52.1, descHtml:'<div>x</div>',
   pics:[{ url:'https://pj-img.example/i/20261218/aaaaaaaa-0000-0000-0000-000000000001.jpg' },{ url:'https://pj-img.example/i/20261218/aaaaaaaa-0000-0000-0000-000000000002.jpg' }],
   itemId:'', uploadErr:'', cartOnly:false, looseOnly:false, specs:{ brand:'Good Smile Company', origin:'China' } },o);
+/* 8.254 別の品と同じ英題は出さないので、2件目からは英題を変える。 */
 const setRows=async(rows)=>p.evaluate((rows)=>{
+  rows.forEach(function(r,i){ if(i&&r.titleEn==='Test Figure Japan')r.titleEn+=' '+r.id; });
   window.csvIssues=function(r){ return r.__bad?['英題がありません']:[]; };
   window.csvNotes=function(){ return []; };
   csvList=rows; csvPick={}; csvSaveList(); csvRender();

@@ -237,7 +237,7 @@ console.log('=== 途中で落ちた・同じ UUID でやり直す ===');
 console.log('=== 同じ SKU の別の下書き（確かめを2回した）===');
 {
   const J3='4560000000054', S3='W-'+J3;
-  const B3=BODY({ sku:S3, jan:J3, cols:COLS({ CustomLabel:S3 }) });
+  const B3=BODY({ sku:S3, jan:J3, cols:COLS({ CustomLabel:S3, '*Title':'Another Test Figure Japan' }) });   // 8.254 同じ英題は出さないので英題を変える
   const p1=(await call(env,'/direct/mw/verify',B3)).body, p2=(await call(env,'/direct/mw/verify',B3)).body;
   ok(p1.ok&&p2.ok&&p1.draft!==p2.draft,'出品の前なら確かめは2回できる（下書きが2つ）');
   addSeen=0;
