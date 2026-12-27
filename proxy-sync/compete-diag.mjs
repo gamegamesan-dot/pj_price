@@ -171,7 +171,7 @@ export function cardStaleSql(days) {
 }
 /* 鍵の文字だけ通す（公開鍵は base64 の SPKI DER）。 */
 export function competeArg(v) {
-  const m = /^\s*compete\s+(dump|send|apply|prio|sales|fin|lp|mwcost)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
+  const m = /^\s*compete\s+(dump|send|apply|prio|sales|fin|lp|mwcost|title|titlelook)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
   return m ? { op: m[1].toLowerCase(), arg: m[2] } : null;
 }
 /* 送るときの鍵。秘密の値から一方向に作る（元の値は戻せない）。 */
@@ -264,3 +264,30 @@ export function competePrioSql(v) {
     + JSON.stringify(v).replace(/'/g, "''") + "','" + t + "') "
     + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
 }
+
+/* 12/27（カジの依頼）「compete title <暗号文>」：出品中の品の英題と出品文の見出しだけを直す予定を D1 に置く（ログは件数だけ）。
+   暗号文（send と同じ鍵）の中は { mode:'look'|'fix', rows:[{ id, old, new }] }。
+   ・id は 9〜13桁の数字・old は今の英題（控え）・new は新しい英題（80字まで。fix では必須）・20件まで・同じ id は後のほう
+   pj-sync の15分ごとの回が GetItem で読み直し、控えと同じときだけ直す（look は読むだけ）。
+   「compete titlelook <公開鍵>」：結果（title.fix.last）を暗号化して出す。 */
+export const TITLE_FIX_KICK = "title.fix.kick", TITLE_FIX_LAST = "title.fix.last";
+const ctOk = (s) => typeof s === "string" && s.trim() === s && s.length > 0 && !/[\u0000-\u001f\u007f]/.test(s);
+export function competeTitleOf(o, nowIso) {
+  const mode = (o && o.mode === "fix") ? "fix" : "look";
+  const by = {}, bad = [];
+  for (const x of ((o && Array.isArray(o.rows)) ? o.rows : [])) {
+    const id = String((x && x.id) || "");
+    const n = Array.from(String((x && x.new) || "")).length;
+    if (!/^\d{9,13}$/.test(id) || !ctOk(x.old) || x.old.length > 200
+        || (mode === "fix" && !ctOk(x.new)) || (x.new != null && x.new !== "" && (!ctOk(x.new) || n > 80))) { bad.push(id.slice(-4)); continue; }
+    by[id] = { id: id, old: x.old, new: String(x.new || "") };
+  }
+  return { at: String(nowIso || new Date().toISOString()), mode: mode, rows: Object.keys(by).slice(0, 20).map((k) => by[k]), bad: bad, i: 0 };
+}
+export function competeTitleSql(v) {
+  const t = String(v.at).replace(/[^0-9TZ:.\-]/g, "");
+  return "INSERT INTO sync_state (k,v,updated_at) VALUES ('" + TITLE_FIX_KICK + "','"
+    + JSON.stringify({ at: v.at, mode: v.mode, rows: v.rows, i: 0 }).replace(/'/g, "''") + "','" + t + "') "
+    + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
+}
+export const COMPETE_TITLE_SQL = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('" + TITLE_FIX_KICK + "','" + TITLE_FIX_LAST + "')";

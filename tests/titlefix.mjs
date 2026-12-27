@@ -1,163 +1,134 @@
-/* Worker：英題の作り直しの候補（8.108・v358）
+/* Worker・点検：出品中の品の英題と出品文の見出しだけを直す（12/27・カジの依頼）
 
-   カジの依頼（2026-11-27）「まず50件だけで試す。選び方は、閲覧が少なく、まだ1つも売れて
-   いない出品から。売れた実績のある出品は今回は対象から外す」。
-   ・出品中リストの取り込みで、無在庫（W-）のいまの題名・売れた数・ウォッチの数を ebay_stat に控える
-     （items はもう100列なので別の表・migrate-0075）
-   ・GET /titlefix/cands：W-・ItemID あり・在庫あり・売れた数 0・eBay の注文なし・14日以上前の出品。
-     閲覧数（GetItem の HitCount）を取って少ない順。MW の商品名を返すので管理者だけ
-   ・出してからの日数は既定 3日（⚙で変えられる・min_days）
-   ・pj-title を GitHub Actions からデプロイする（deploy-pj-title.yml） */
-import fs from 'node:fs';
-import { harness, loadWorker, makeEnv, asJson } from './lib.mjs';
-const T=harness('Worker：英題の作り直しの候補（8.108）');
+   起きたこと：ムーミントロール 冬のぬくもり 限定版の英題が通常版と同じ（Limited Edition が無い）。
+   ・「compete title <暗号文>」で { mode:'look'|'fix', rows:[{ id, old, new }] } を D1 に置く（ログに英題を出さない）
+   ・15分ごとの回が GetItem で読み直し、出品中で・今の英題と見出しが控えと同じ・新しい英題が80字以内のときだけ直す
+   ・ReviseFixedPriceItem には ItemID・Title・Description だけ（値段・数量・写真・カテゴリ・配送は送らない）
+   ・直したら読み直して、英題・見出しが新しいもの、値段・数量・写真・カテゴリ・配送が同じかを控える
+   **eBay に本当には書き込まない**（通信はすべて作り物）。 */
+import { harness, loadWorker, makeEnv } from './lib.mjs';
+import * as C from '../proxy-sync/compete-diag.mjs';
+const T=harness('英題と出品文の見出しだけを直す（12/27）');
 const ok=T.ok;
-const { worker, T:W }=await loadWorker('titlefix');
-const env=makeEnv({ STAFF_KEY:'staff-key-123', EBAY_CLIENT_ID:'c', EBAY_CLIENT_SECRET:'x', EBAY_USER_REFRESH_TOKEN:'r' });
-const db=env.DB._db;
-const old=new Date(Date.now()-30*86400000).toISOString();
-const fresh=new Date(Date.now()-2*86400000).toISOString();
-const J=(n)=>'49000000000'+String(n).padStart(2,'0');
-/* eBay への通信を差し替える */
-let active=[], hits={}, getItemN=0, noHits=false;
-const itemXml=(x)=>'<Item><ItemID>'+x.id+'</ItemID><SKU>'+x.sku+'</SKU>'
-  +'<Title>'+x.title+'</Title><Quantity>'+(1+(x.sold||0))+'</Quantity>'
-  +'<SellingStatus><QuantitySold>'+(x.sold||0)+'</QuantitySold>'
-  +'<CurrentPrice currencyID="USD">20.00</CurrentPrice></SellingStatus>'
-  +(x.watch===undefined?'':('<WatchCount>'+x.watch+'</WatchCount>'))
-  +'<ListingDetails><StartTime>'+(x.start||old)+'</StartTime></ListingDetails>'
-  +'<QuantityAvailable>1</QuantityAvailable></Item>';
-globalThis.fetch=async(u,i)=>{
-  const url=String(u), o=i||{};
-  if(/identity\/v1\/oauth2\/token/.test(url))
-    return new Response(JSON.stringify({access_token:'tok',expires_in:7200}),{status:200});
-  if(/ws\/api\.dll/.test(url)){
-    const name=(o.headers||{})['X-EBAY-API-CALL-NAME']||'';
-    if(name==='GetMyeBaySelling')
-      return new Response('<GetMyeBaySellingResponse><Ack>Success</Ack><ActiveList>'
-        +'<PaginationResult><TotalNumberOfPages>1</TotalNumberOfPages></PaginationResult><ItemArray>'
-        +active.map(itemXml).join('')+'</ItemArray></ActiveList></GetMyeBaySellingResponse>',{status:200});
-    if(name==='GetItem'){
-      getItemN++;
-      const id=/<ItemID>(\d+)<\/ItemID>/.exec(String(o.body))[1];
-      const a=active.find((x)=>x.id===id)||{};
-      return new Response('<GetItemResponse><Ack>Success</Ack><Item><ItemID>'+id+'</ItemID>'
-        +'<SKU>'+(a.sku||'')+'</SKU><Title>'+(a.title||'')+'</Title><Quantity>2</Quantity>'
-        +(noHits?'':('<HitCount>'+(hits[id]||0)+'</HitCount>'))
-        +'<WatchCount>'+(a.watch||0)+'</WatchCount>'
-        +'<SellingStatus><QuantitySold>'+(a.getSold||a.sold||0)+'</QuantitySold>'
-        +'<CurrentPrice currencyID="USD">20.00</CurrentPrice><ListingStatus>Active</ListingStatus>'
-        +'</SellingStatus></Item></GetItemResponse>',{status:200});
-    }
-    return new Response('<x><Ack>Success</Ack></x>',{status:200});
-  }
-  if(/discord/.test(url))return new Response('',{status:204});
-  throw new Error('想定外の通信: '+url);
+const { T:W }=await loadWorker('titlefix');
+const env=makeEnv({ EBAY_CLIENT_ID:'ci', EBAY_CLIENT_SECRET:'cs', EBAY_USER_REFRESH_TOKEN:'rt', EBAY_REFRESH_TOKEN:'rt' });
+
+const OLD="Nintendo Switch Moomintroll: Winter's Warmth Japanese Ver. Japan Import New";
+const NEW="Nintendo Switch Moomintroll Winter's Warmth Limited Edition Japan Import New";
+const x=(s)=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const ux=(s)=>String(s).replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
+const descOf=(t)=>'<div><h1><!--TITLE-->'+x(t)+'<!--/TITLE--></h1></div><p>About Play Japan &amp; more</p>';
+const mk=(id,t,st)=>({ id, title:t, status:st||'Active', desc:descOf(t), price:'111.78', qty:1, sold:0, cat:'139973', pics:['https://i/a.jpg','https://i/b.jpg'], ship:'2470001234', sku:'W-4570035830102' });
+const items={
+  '960316297335':mk('960316297335',OLD),
+  '880145144612':mk('880145144612','PS5 Super Bomberman Collection Japan Import'),
+  '168879509444':mk('168879509444','Nintendo Switch Touhou Shoujo Kisoutan Japan Import','Completed'),
+  '960236766933':Object.assign(mk('960236766933','PS5 Culdcept The First Japan Import'),{ desc:'<p>no mark</p>' }),
 };
-/* 出品：1〜5 は候補、6 は売れた（QuantitySold 1）、7 は eBay の注文あり、
-   8 は出したばかり、9 は E-（W- でない）、10 は GetItem で売れていたと分かる */
-active=[
-  {id:'101',sku:'W-'+J(1),title:'Banpresto Hazbin Hotel Alastor Figure',watch:0},
-  {id:'102',sku:'W-'+J(2),title:'Title Two',watch:3},
-  {id:'103',sku:'W-'+J(3),title:'Title Three',watch:1},
-  {id:'104',sku:'W-'+J(4),title:'Title Four',watch:0},
-  {id:'105',sku:'W-'+J(5),title:'Title Five'},
-  {id:'106',sku:'W-'+J(6),title:'Sold One',sold:1,watch:0},
-  {id:'107',sku:'W-'+J(7),title:'Ordered One',watch:0},
-  {id:'108',sku:'W-'+J(8),title:'Fresh One',watch:0,start:fresh},
-  {id:'109',sku:'E-B0TESTTEST',title:'Amazon One',watch:0},
-  {id:'110',sku:'W-'+J(10),title:'Sold Later',watch:0,getSold:2},
-];
-hits={'101':12,'102':3,'103':40,'104':7,'105':0,'110':1};
-db.prepare(`INSERT INTO orders (channel,order_id,line_id,sku,asin,cond,qty,created_at)
-  VALUES ('ebay','O7','L1','W-${J(7)}','W${J(7)}','new',1,'x')`).run();
-for(const n of [1,2,3,4,5,6,7,8,10])
-  db.prepare(`INSERT INTO mw_stock (jan,sha,idx,kishu,name,row_hash,seen_at,created_at,pick,stock)
-    VALUES (?,?,0,?,?,'h','x','x',1,3)`).run(J(n),'A',n===2?'NS':'b2cchara_figure','MW の商品 '+n);
+let sent=[], cdata=true;
+globalThis.fetch=async(u,i)=>{
+  const url=String(u&&u.url?u.url:u), o=i||{};
+  if(/identity\/v1\/oauth2\/token/.test(url))return new Response(JSON.stringify({access_token:'tok',expires_in:7200}),{status:200});
+  if(/ws\/api\.dll/.test(url)){
+    const call=(o.headers||{})['X-EBAY-API-CALL-NAME'], body=String(o.body||'');
+    const id=/<ItemID>(\d+)<\/ItemID>/.exec(body)[1], it=items[id];
+    sent.push({ call, id, body });
+    if(!it)return new Response('<?xml version="1.0"?><R><Ack>Failure</Ack><Errors><ErrorCode>17</ErrorCode><ShortMessage>not found</ShortMessage></Errors></R>',{status:200});
+    if(call==='GetItem')return new Response('<?xml version="1.0"?><GetItemResponse><Ack>Success</Ack><Item><ItemID>'+id+'</ItemID>'
+      +'<Title>'+x(it.title)+'</Title><SKU>'+it.sku+'</SKU><StartPrice currencyID="USD">'+it.price+'</StartPrice><Quantity>'+it.qty+'</Quantity>'
+      +'<Description>'+(cdata?x(it.desc):x(it.desc))+'</Description>'
+      +'<PrimaryCategory><CategoryID>'+it.cat+'</CategoryID></PrimaryCategory>'
+      +'<PictureDetails>'+it.pics.map((p)=>'<PictureURL>'+p+'</PictureURL>').join('')+'</PictureDetails>'
+      +'<SellerProfiles><SellerShippingProfile><ShippingProfileID>'+it.ship+'</ShippingProfileID></SellerShippingProfile></SellerProfiles>'
+      +'<SellingStatus><ListingStatus>'+it.status+'</ListingStatus><QuantitySold>'+it.sold+'</QuantitySold></SellingStatus>'
+      +'</Item></GetItemResponse>',{status:200});
+    if(call==='ReviseFixedPriceItem'){
+      const t=/<Title>([\s\S]*?)<\/Title>/.exec(body); if(t)it.title=ux(t[1]);
+      const d=/<Description><!\[CDATA\[([\s\S]*?)\]\]><\/Description>/.exec(body); if(d)it.desc=d[1];
+      return new Response('<?xml version="1.0"?><ReviseFixedPriceItemResponse><Ack>Success</Ack></ReviseFixedPriceItemResponse>',{status:200});
+    }
+  }
+  return new Response('{}',{status:200});
+};
 
-console.log('=== 出品中リストの取り込みで ebay_stat に控える ===');
-await W.syncEbayActive(env,W.newRun('ebay'));
-const st=db.prepare("SELECT asin,item_id,title,sold,watch FROM ebay_stat ORDER BY asin").all();
-console.log('   '+st.length+'件 '+JSON.stringify(st[0]));
-ok(st.length===9,'★★★無在庫（W-）の出品だけ控える（E- は控えない）');
-const s1=st.find((x)=>x.asin==='W'+J(1)), s6=st.find((x)=>x.asin==='W'+J(6)), s5=st.find((x)=>x.asin==='W'+J(5));
-ok(s1.title==='Banpresto Hazbin Hotel Alastor Figure'&&s1.item_id==='101','★★いまの eBay の題名と ItemID');
-ok(s6.sold===1&&s1.sold===0,'★★その出品で売れた数（QuantitySold）');
-ok(s1.watch===0&&st.find((x)=>x.asin==='W'+J(2)).watch===3&&s5.watch===null,'★ウォッチの数（返らない出品は空のまま）');
-/* 題名を Revise で直したら次の取り込みで入れ替わる。items.title は最初の題名のまま */
-active[0].title='Banpresto Hazbin Hotel Alastor Radio Demon Prize Figure Japan Import New';
-await W.syncEbayActive(env,W.newRun('ebay'));
-const s1b=db.prepare("SELECT title FROM ebay_stat WHERE asin=?").get('W'+J(1));
-const it1=db.prepare("SELECT title FROM items WHERE asin=?").get('W'+J(1));
-ok(s1b.title===active[0].title&&it1.title==='Banpresto Hazbin Hotel Alastor Figure',
-   '★★題名を直したら ebay_stat は新しい題名・items.title は最初の題名のまま');
-active[0].title='Banpresto Hazbin Hotel Alastor Figure';
-await W.syncEbayActive(env,W.newRun('ebay'));
+console.log('=== ① 見出しの読み方・置き換え ===');
+{
+  const h=W.titleHeadOf(descOf(OLD));
+  ok(h.n===1&&h.text===OLD,'★★見出しの印の中を読む（&amp; などを戻す）');
+  const nd=W.titleDescNew(descOf(OLD),NEW);
+  ok(nd===descOf(NEW),'★★★見出しの中だけを新しい英題にする（ほかの出品文はそのまま）');
+  const b=W.titleReviseBody('960316297335',NEW,nd);
+  ok(/<ItemID>960316297335<\/ItemID>/.test(b)&&/<Title>/.test(b)&&/<Description><!\[CDATA\[/.test(b),'送るのは ItemID・Title・Description');
+  ok(!/StartPrice|Quantity|PictureDetails|PrimaryCategory|SellerProfiles|Shipping|ItemSpecifics/.test(b),'★★★値段・数量・写真・カテゴリ・配送・項目は送らない');
+}
 
-console.log('\n=== GET /titlefix/cands ===');
-const ask=async(q,key)=>asJson(await worker.fetch(new Request('https://x/titlefix/cands'+(q||''),
-  {headers:{'X-PJ-Key':key||'k'}}),env,{waitUntil(){}}));
-let r=await ask('?n=50','staff-key-123');
-ok(r.status===403,'★★★作業者のキーでは使えない（MW の商品名を返すので管理者だけ）');
-r=await ask('?n=50');
-const ids=(r.body.rows||[]).map((x)=>x.item_id);
-console.log('   '+JSON.stringify({n:r.body.n,pool:r.body.pool,sort:r.body.sort,ids,views:(r.body.rows||[]).map((x)=>x.views)}));
-ok(r.body.ok&&ids.join()==='105,102,104,101,103','★★★閲覧数の少ない順（0・3・7・12・40）');
-ok(!ids.includes('106'),'★★★売れた実績のある出品（その出品で売れた数）は外す');
-ok(!ids.includes('107'),'★★★eBay の注文がある出品も外す');
-ok(!ids.includes('110'),'★★GetItem で売れていたと分かった出品も外す');
-ok(!ids.includes('108'),'★★出したばかり（既定 3日未満）の出品は選ばない（閲覧が少ないのは当たり前なので）');
-ok(W.TF_DAYS===3&&r.body.min_days===3,'★★★既定は 3日（MW の無在庫出品は 11/19 ごろから）');
-ok(!ids.includes('109'),'★W- でない出品は選ばない');
-const c1=r.body.rows.find((x)=>x.item_id==='101');
-ok(c1.mw_name==='MW の商品 1'&&c1.jan===J(1)&&c1.kishu==='b2cchara_figure'&&c1.title==='Banpresto Hazbin Hotel Alastor Figure',
-   '★★作り直しに使う MW の商品名・JAN・機種・いまの題名を返す');
-const v=db.prepare("SELECT views,views_at FROM ebay_stat WHERE asin=?").get('W'+J(3));
-ok(v.views===40&&!!v.views_at,'★★閲覧数（HitCount）を ebay_stat に控える');
-const n1=getItemN;
-r=await ask('?n=2');
-ok(getItemN===n1,'★24時間以内に取った閲覧数は使い回す（eBay に聞き直さない）');
-ok(r.body.rows.length===2&&r.body.rows[0].item_id==='105','★件数（n）の分だけ返す');
-r=await ask('?n=50&min_days=0');
-ok(r.body.rows.some((x)=>x.item_id==='108'),'★min_days=0 なら出したばかりも選べる');
-/* 閲覧数が返らない（HitCount なし）ときはウォッチの少ない順 */
-db.prepare("UPDATE ebay_stat SET views=NULL, views_at=NULL").run();
-noHits=true;
-r=await ask('?n=50');
-console.log('   '+JSON.stringify({sort:r.body.sort,ids:r.body.rows.map((x)=>x.item_id)}));
-ok(r.body.sort==='watch'&&r.body.views_missing>0,'★★閲覧数が返らないときはそう分かる（ウォッチの少ない順で選ぶ）');
-ok(r.body.rows.map((x)=>x.item_id).slice(0,3).join()==='101,104,105','★ウォッチの少ない順・古い順');
-noHits=false;
-/* 表が無い（migrate-0075 の前）ときは理由を返す */
-/* 列の有無の控えは Worker ごとなので、別の Worker で見る（本番の D1 は1つ） */
-const { worker:worker2, T:W2 }=await loadWorker('titlefix-noTable');
-const env2=makeEnv(); env2.DB._db.exec('DROP TABLE ebay_stat');
-const r2=await asJson(await worker2.fetch(new Request('https://x/titlefix/cands',{headers:{'X-PJ-Key':'k'}}),env2,{waitUntil(){}}));
-ok(r2.body.ok===false&&/migrate-0075/.test(r2.body.why),'★★表が無いときは「migrate-0075 を流して」と返す');
-let syncOk=true; try{ active=[{id:'201',sku:'W-'+J(21),title:'X',watch:0}]; await W2.syncEbayActive(env2,W2.newRun('ebay')); }catch(e){ syncOk=false; console.log('   '+e.message); }
-ok(syncOk&&!!env2.DB._db.prepare("SELECT 1 FROM items WHERE asin=?").get('W'+J(21)),'★★★表が無くても出品中リストの取り込みは今までどおり動く');
+console.log('=== ② 暗号文の中身の形（compete title）===');
+{
+  ok(C.competeArg('compete title ab_C=').op==='title'&&C.competeArg('compete titlelook QUJD').op==='titlelook','title・titlelook を読む');
+  const v=C.competeTitleOf({ mode:'fix', rows:[{ id:'960316297335', old:OLD, new:NEW },{ id:'12', old:'a', new:'b' },{ id:'960260492229', old:'x', new:'y'.repeat(81) }] },'2026-12-27T00:00:00Z');
+  ok(v.mode==='fix'&&v.rows.length===1&&v.bad.length===2,'★★ItemID の形・81字の英題は外す');
+  const sql=C.competeTitleSql(v);
+  ok(/title\.fix\.kick/.test(sql)&&sql.indexOf("Winter''s")>0,'SQL の引用符を二重にする');
+}
 
-console.log('\n=== D1 の作り・eBay に書き込まない ===');
-const mig=fs.readFileSync(new URL('../proxy-sync/migrate-0075-title-fix.sql',import.meta.url),'utf8');
-ok(/CREATE TABLE IF NOT EXISTS ebay_stat/.test(mig)&&!/ALTER TABLE items/.test(mig),'★★別の表を足すだけ（items は100列の上限）');
-ok(W.schemaFixOf('ebay_stat')==='migrate-0075-title-fix.sql','★表が無いときに流すマイグレーション');
-const src=fs.readFileSync(new URL('../proxy-sync/worker.js',import.meta.url),'utf8');
-const fn=src.slice(src.indexOf('async function titlefixCands'),src.indexOf('/* ---- POST /ebay/link ----'));
-ok(!/Revise|ReviseItem|ReviseFixedPriceItem|EndItem|AddItem/.test(fn),'★★★候補を選ぶだけで eBay には書き込まない');
+async function kick(mode,rows){
+  await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('title.fix.kick',?1,'x') ON CONFLICT(k) DO UPDATE SET v=excluded.v`)
+    .bind(JSON.stringify({ at:new Date().toISOString()+Math.random(), mode, rows, i:0 })).run();
+}
+const last=async()=>JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='title.fix.last'`).first()).v);
 
-console.log('\n=== pj-title を Actions からデプロイする（deploy-pj-title.yml）===');
-const y=fs.readFileSync(new URL('../.github/workflows/deploy-pj-title.yml',import.meta.url),'utf8');
-ok(/on:\s*\n\s*workflow_dispatch:/.test(y)&&!/^\s*push:/m.test(y),'★★★手で押したときだけ動く');
-ok(/if: github\.ref == 'refs\/heads\/main'/.test(y),'★★main のときだけ');
-ok(/permissions:\s*\n\s*contents: read/.test(y),'★★読むだけの権限');
-ok(/working-directory: proxy-title/.test(y)&&/wrangler\.js deploy/.test(y),'★★★proxy-title をデプロイする');
-ok(/dry_run:[\s\S]*?default: true/.test(y)&&/deploy --dry-run/.test(y)&&/if: '!inputs\.dry_run'/.test(y),'★★既定は確かめだけ（組み立てるだけ）');
-const uses=(y.match(/uses: \S+/g)||[]);
-ok(uses.length>0&&uses.every((u)=>/@v\d+\.\d+\.\d+$/.test(u)),'★★外部のアクションは版を固定');
-const sec=[...new Set((y.match(/secrets\.([A-Z_]+)/g)||[]).map((x)=>x.slice(8)))].sort();
-ok(JSON.stringify(sec)==='["CLOUDFLARE_ACCOUNT_ID","CLOUDFLARE_API_TOKEN","DISCORD_WEBHOOK_URL"]','★★★使う Secrets は Cloudflare のトークン・アカウントと知らせの宛先だけ');
-ok(!/secret put/.test(y),'★★★pj-title の鍵は登録しない（Cloudflare に登録済みのものをそのまま使う）');
-ok(!/echo .*\$\{\{ *secrets\./.test(y)&&!/echo .*\$(HOOK|CLOUDFLARE)/.test(y),'★★鍵を echo しない');
-ok(/Workers Scripts：編集/.test(y),'★権限が足りないときの手がかりを出す');
-ok(/Version ID/.test(y),'★デプロイの出力から版を読む');
+console.log('=== ③ look は読むだけ ===');
+{
+  await kick('look',[{ id:'960316297335', old:OLD, new:NEW },{ id:'168879509444', old:'Nintendo Switch Touhou Shoujo Kisoutan Japan Import', new:'a' },
+    { id:'960236766933', old:'PS5 Culdcept The First Japan Import', new:'b' },{ id:'880145144612', old:'changed', new:'c' }]);
+  sent=[];
+  await W.jobTitleFixTick(env);
+  const L=await last();
+  ok(sent.every((s)=>s.call==='GetItem')&&sent.length===4,'★★★look は GetItem だけ（eBay に書かない）');
+  ok(L.rows.length===4&&L.done&&L.rows[0].ok&&L.rows[0].before.head===OLD&&L.rows[0].before.qty===1,'今の英題・見出し・状態・数量を控える');
+  ok(/出品中ではありません/.test(L.rows[1].why),'★★終わった出品は印');
+  ok(/見出しの印が 0個/.test(L.rows[2].why),'見出しの印が無い出品文は印');
+  ok(/控えと違います/.test(L.rows[3].why),'★★12/24 の控えと違う英題は印');
+  sent=[]; await W.jobTitleFixTick(env);
+  ok(sent.length===0,'終わった予定はもう読まない');
+}
+
+console.log('=== ④ fix：1件だけ直して読み直す ===');
+{
+  await env.DB.prepare(`INSERT INTO ship_cat (item_id,cat,at,origin,title) VALUES ('960316297335','139973','x','',?1)`).bind(OLD).run();
+  await kick('fix',[{ id:'960316297335', old:OLD, new:NEW }]);
+  sent=[];
+  await W.jobTitleFixTick(env);
+  const L=await last(), r=L.rows[0];
+  ok(sent.map((s)=>s.call).join()==='GetItem,ReviseFixedPriceItem,GetItem','★★GetItem → Revise → GetItem');
+  ok(r.ok&&r.after.title===NEW&&r.after.head===NEW&&r.after.diff.length===0,'★★★英題と見出しが新しくなり、値段・数量・写真・カテゴリ・配送は同じ');
+  ok(r.rest_same===true,'見出しのほかの出品文は同じ');
+  ok(items['960316297335'].price==='111.78'&&items['960316297335'].qty===1,'値段・数量はそのまま');
+  const sc=await env.DB.prepare(`SELECT title FROM ship_cat WHERE item_id='960316297335'`).first();
+  ok(sc.title===NEW,'pj の控え（ship_cat）の英題もそろえる');
+}
+
+console.log('=== ⑤ fix：控えと違う・終わった・印が無い・80字超は送らない ===');
+{
+  await kick('fix',[{ id:'960316297335', old:OLD, new:NEW },{ id:'168879509444', old:'Nintendo Switch Touhou Shoujo Kisoutan Japan Import', new:'Nintendo Switch Touhou Shoujo Kisoutan Limited Edition Japan Import New' },
+    { id:'960236766933', old:'PS5 Culdcept The First Japan Import', new:'PS5 Culdcept The First Limited Edition Japan Import New' },
+    { id:'880145144612', old:'PS5 Super Bomberman Collection Japan Import', new:'z'.repeat(81) }]);
+  sent=[];
+  await W.jobTitleFixTick(env);
+  const L=await last();
+  ok(sent.every((s)=>s.call==='GetItem'),'★★★どれも Revise を送らない');
+  ok(L.rows.every((r)=>!r.ok&&/直していません/.test(r.why)),'理由と「直していません」を控える');
+  ok(/控えと違います/.test(L.rows[0].why)&&/出品中ではありません/.test(L.rows[1].why)&&/印が 0個/.test(L.rows[2].why)&&/81字/.test(L.rows[3].why),'理由がそれぞれ正しい');
+}
+
+console.log('=== ⑥ 1回の件数は4件まで（続きは次の回）===');
+{
+  const rows=[]; for(let i=0;i<6;i++){ const id='9603162973'+(40+i); items[id]=mk(id,'T'+i); rows.push({ id, old:'T'+i, new:'N'+i }); }
+  await kick('fix',rows);
+  sent=[]; await W.jobTitleFixTick(env);
+  let L=await last();
+  ok(L.rows.length===4&&!L.done&&sent.filter((s)=>s.call==='ReviseFixedPriceItem').length===4,'1回目は4件');
+  await W.jobTitleFixTick(env); L=await last();
+  ok(L.rows.length===6&&L.done&&L.rows.every((r)=>r.ok),'2回目で残り2件・ぜんぶ直る');
+}
 T.done();

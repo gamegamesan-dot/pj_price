@@ -26,7 +26,7 @@ import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ER
 import { ship99Report, janList, janSql, SHIP99_SQL, maskNums, itemFixReport, mwZeroReport } from "./mwship-diag.mjs";
 import { BRAND_CHECK_SQL, brandCheckReport } from "./brandcheck-diag.mjs";
 import { MW_ZERO_SQL, zeroIdList, zeroIdsSql, mwZeroWhyReport, mwAmzPlanReport, mwAmzApplyReport } from "./mwamz-diag.mjs";
-import { COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeApplySql, competeArg, competeWhyArg, competeWhySql, competeSalesSql, cardStaleArg, cardStaleSql, competeLpSql, competeMwCostSql, lpImgUrlOk, competeFinOf, competeFinSql, competeKey, competeSeal, competeOpen, competeLines, competeMsgs, competePrioOf, competePrioSql } from "./compete-diag.mjs";
+import { COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeApplySql, competeArg, competeWhyArg, competeWhySql, competeSalesSql, cardStaleArg, cardStaleSql, competeLpSql, competeMwCostSql, lpImgUrlOk, competeFinOf, competeFinSql, competeKey, competeSeal, competeOpen, competeLines, competeMsgs, competePrioOf, competePrioSql, competeTitleOf, competeTitleSql, COMPETE_TITLE_SQL } from "./compete-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -2262,6 +2262,31 @@ async function main() {
               : ("  置けませんでした（終了コード " + r.status + "）"));
           }
         }
+      } else if (cpa.op === "title") {
+        /* 12/27「compete title <暗号文>」：英題と見出しを直す予定を D1 に置くだけ（英題はログに出さない・件数だけ）。 */
+        let o = null;
+        try { o = competeOpen(cpa.arg, key); } catch (e) { o = null; }
+        if (!o) console.log("  開けませんでした（鍵がちがうか、暗号文が途中で切れています）");
+        else {
+          const v = competeTitleOf(o, new Date().toISOString());
+          if (v.bad.length) console.log("  形が合わないので外した行 " + v.bad.length + "件（ItemID 下4桁 " + v.bad.join("・") + "）");
+          if (!v.rows.length) console.log("  直す行がありません");
+          else if (process.env.CAT_KICK === "false") console.log("  " + v.mode + " " + v.rows.length + "件（dry_run なので置きませんでした）");
+          else {
+            const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+              local ? "--local" : "--remote", "--command", competeTitleSql(v)], { encoding: "utf8", windowsHide: true });
+            console.log(r.status === 0 ? ("  " + v.mode + " " + v.rows.length + "件（ItemID 下4桁 " + v.rows.map((x) => x.id.slice(-4)).join("・") + "）を置きました。pj-sync の15分ごとの回が読み直して進めます。")
+              : ("  置けませんでした（終了コード " + r.status + "）"));
+          }
+        }
+      } else if (cpa.op === "titlelook") {
+        /* 12/27「compete titlelook <公開鍵>」：英題の直しの結果（読むだけ・暗号化して出す）。 */
+        const r = q(COMPETE_TITLE_SQL);
+        let box = "";
+        try { box = competeSeal({ at: new Date().toISOString(), rows: r.ok ? (r.rows || []) : [] }, cpa.arg); }
+        catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
+        console.log("  " + (r.ok ? ((r.rows || []).length + "行を暗号化しました") : ("読めませんでした：" + maskNums(r.err))));
+        if (box) for (const line of competeLines(box)) console.log(line);
       } else if (cpa.op === "prio") {
         /* 8.225「compete prio <暗号文>」：作業 PC の無在庫出品で先に出す品（D1 の mw.prio に置くだけ・ログは件数だけ）。 */
         let o = null;
