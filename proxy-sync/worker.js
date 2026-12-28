@@ -23790,7 +23790,7 @@ async function ebayCatFind(env, q) {
    結果（言葉・番号・名前・道筋）を cat.find.last に控える。商品名・卸値は扱わない。 */
 const CAT_FIND_KICK = "cat.find.kick", CAT_FIND_LAST = "cat.find.last", CAT_FIND_MAX = 8;
 const CAT_ADD_OK = {
-  "182180": { name: "Toys to Life", ja: "amiibo", path: "Video Games & Consoles > Toys to Life" },
+  "182180": { name: "Toys to Life", ja: "amiibo", path: "Video Games & Consoles > Video Game Accessories > Toys to Life" },
   "176984": { name: "CDs", ja: "CD（ゲーム音楽）", path: "Music > CDs" },
 };
 async function jobCatFindKick(env) {

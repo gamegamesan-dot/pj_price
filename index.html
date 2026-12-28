@@ -22532,7 +22532,10 @@ function mwPickFill(row){
   if(!row||!PJ_AMCD.kindOf(row.mwKishu))return row;
   var x=PJ_AMCD.pickInfo(mwPickText(),row.jan); if(!x)return row;
   if(x.title){ row.titleEn=x.title; row.titleManual=true; }
-  Object.keys(x.specs).forEach(function(k){ csvAspectSet(row,k,x.specs[k]); });
+  Object.keys(x.specs).forEach(function(k){
+    csvAspectSet(row,k,x.specs[k]);
+    if(/^country of origin$/i.test(k)){ row.specs.origin=x.specs[k]; row.specs.originManual=true; }
+  });
   return row;
 }
 function mwListRow0(r,pics,n){
@@ -35385,7 +35388,11 @@ function csvDescFor(r){
     $('title').value=r.titleEn||'';
     // プライズ品・日本版の注意書きは、いまのチェック状態をそのまま使う
     applyCat();
-    return descHTML();
+    /* 12/28 amiibo・CD はプライズ品ではない（チェックが入っていても「アーケードのプライズ品」と書かない）。CD は箱と言わない。 */
+    var amk=String(r.buySource||'')==='mw'?PJ_AMCD.kindOf(r.mwKishu):'';
+    if(amk)$('bPrize').checked=false;
+    var dh=descHTML();
+    return amk?dh.replace(/sealed in its original box\./g,'sealed in its original packaging.').replace(/so the box is not opened for photographs/g,'so it is not opened for photographs'):dh;
   }finally{
     CSV_DESC_FIELDS.forEach(function(id){ $(id).value=save[id]; });
     CSV_DESC_CHECKS.forEach(function(id){ $(id).checked=savec[id]; });

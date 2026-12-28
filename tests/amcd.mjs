@@ -89,4 +89,10 @@ g=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='ui.setting
 ok(nl===1&&!/XXX/.test(g.settings.mwCdArtist),'★★★読んだあとに⚙が変わっていたら書かない・履歴が残る');
 ok(CD.competeAmcdSet({ artist:[{ jan:'490', name:'SNK' }] },V).err&&CD.competeAmcdSet({ artist:[{ jan:'4900000000001', name:'日本語' }] },V).err&&CD.competeAmcdSet({},V).err&&CD.competeAmcdSet({ pick:[{ jan:'4900000000001' }] },'').err,'★★形が合わなければ何もしない');
 ok(CD.competeArg('compete amcdset AAAA').op==='amcdset'&&diag.catFindKickSql('compete amcdset AAAA','x')==='','「amcdset」は印を置かない');
+console.log('=== ⑥ カテゴリを足す（cat add）===');
+let tax=0; const f0=globalThis.fetch;
+globalThis.fetch=async(u)=>{ if(/get_item_aspects_for_category/.test(String(u))){ tax++; return new Response(JSON.stringify({ aspects:[{ localizedAspectName:'Brand', aspectConstraint:{ aspectRequired:true }, aspectValues:[{ localizedValue:'Bandai' }] },{ localizedAspectName:'Character' }] }),{status:200}); } return f0(u); };
+await env.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick','cat add 182180|cat add 999999','x')`).run();
+const ca=await W.jobCatFindKick(env), cr=(await env.DB.prepare(`SELECT code,name,ja,need,path FROM ebay_cat WHERE code IN ('182180','999999')`).all()).results;
+ok(ca.rows[0].ok&&!ca.rows[1].ok&&tax===1&&cr.length===1&&cr[0].need==='Brand'&&cr[0].ja==='amiibo','★★★OK したカテゴリだけを足す（必須の項目は eBay から）');
 T.done();

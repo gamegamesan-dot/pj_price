@@ -29,7 +29,8 @@ const v=await p.evaluate(()=>{
     card:J(R({ name:'どうぶつの森amiiboカード 第5弾（25パック入りBOX)', mkt_at:d(1), mkt_n:3, mkt_low:900 })), s1:J(R({ stock:1, mkt_at:d(1), mkt_n:3, mkt_low:200 })),
     cd0, cd1, artAi, artOk, brand:csvAspectVal(lr,'Brand'),
     i0:csvTtbxIssue(lr), i1:csvTtbxIssue(Object.assign({},lr,{ price:rec.price*2 })), i2:csvTtbxIssue(Object.assign({},lr,{ cat:'261055' })), iss:csvIssues(Object.assign({},lr,{ cat:'261055' })).join('／') };
-  $('mwPickJans').value='4900000000001,OK|Nintendo amiibo Fixed Title Japan|Character=Tester'; const fx=mwListRow(win,[],9); o.fx=[fx.titleEn,fx.titleManual,csvAspectVal(fx,'Character'),csvAspectVal(fx,'Brand'),csvTtbxIssue(fx),csvTtbxIssue(Object.assign({},fx,{ titleEn:'Other' }))];
+  $('mwPickJans').value='4900000000001,OK|Nintendo amiibo Fixed Title Japan|Character=Tester|Country of Origin=Vietnam'; $('bPrize').checked=true; const fx=mwListRow(win,[],9); o.fx=[fx.titleEn,fx.titleManual,csvAspectVal(fx,'Character'),csvAspectVal(fx,'Brand'),csvTtbxIssue(fx),csvTtbxIssue(Object.assign({},fx,{ titleEn:'Other' }))];
+  { const D=csvDescFor(fx), D0=csvDescFor(Object.assign({},fx,{ mwKishu:'figure', cat:'261055' })); o.d=[/prize/i.test(D),/original box/.test(D),/original packaging/.test(D),/prize/i.test(D0),$('bPrize').checked,fx.specs.origin,csvIssues(fx).join('／')]; }
   $('mwPickJans').value=''; o.np=J(win); o.npi=csvTtbxIssue(lr);
   $('mwPickJans').value='4900000000001'; o.wt=J(win); o.wti=csvTtbxIssue(lr); const w0=R({ mkt_at:d(1), mkt_n:3, mkt_low:win.mkt_low, pics_ok:0 }), x0=R({ jan:'4900000000002', mkt_at:d(1), mkt_n:3, mkt_low:win.mkt_low, pics_ok:0 });
   mwRows=[w0,x0]; const pc=mwPicCand(); o.pc=[!!pc.ok['4900000000001'],!!pc.ok['4900000000002']];
@@ -54,6 +55,8 @@ ok(/115%/.test(v.i1)&&/182180/.test(v.i2)&&/候補一覧/.test(v.i3)&&/182180/.t
 ok(v.np.k==='ttbx'&&/選んだ品では/.test(v.np.why)&&/選んだ品では/.test(v.npi),'★★★選んでいない品は候補にも書き出しにも入らない');
 ok(v.wt.k==='ttbx'&&/OK 待ち/.test(v.wt.why)&&/OK 待ち/.test(v.wti),'★★★OK 待ちの品は出品しない');
 ok(v.fx[0]==='Nintendo amiibo Fixed Title Japan'&&v.fx[1]===true&&v.fx[2]==='Tester'&&v.fx[3]==='Nintendo'&&v.fx[4]===''&&/確かめた英題と違います/.test(v.fx[5]),'★★★確かめた英題と Item Specifics のまま出す（違えば止める）');
+ok(v.d[0]===false&&v.d[1]===false&&v.d[2]===true&&v.d[3]===true&&v.d[4]===true,'★★★amiibo・CD の出品文にプライズ品と書かない（ほかの品とチェックは今までどおり）');
+ok(v.d[5]==='Vietnam'&&!/原産国なし/.test(v.d[6]),'★確かめた原産国を表に書ける');
 ok(v.pc[0]===true&&v.pc[1]===false,'★★写真は選んだ品だけ先に用意する');
 const q=await p.evaluate(async()=>{
   const urls=[], f0=window.fetch, row=(j,k)=>({ jan:j, sha:'X', idx:0, kishu:k, name:k, cond:'新品', wholesale:1800, stock:5, ship_days:1 });
