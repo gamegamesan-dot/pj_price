@@ -6,6 +6,8 @@
      ・MW の在庫 2点以上・出荷 4日以内・発売済み
      ・amiibo カードと BOX・パックは、カテゴリが決まるまで出さない
      ・CD は Artist を確かめた品だけ（⚙の表に JAN がある品。推測で入れない）
+     ・⚙「amiibo・CD で出す品」にカジが選んだ JAN がある品だけ（12/28 カジの依頼。⚙「対象の機種」に入れると選んでいない品まで
+       定期の出品で出るので、機種には入れない）。「JAN」だけなら写真の用意まで・「JAN,OK」で出品できる
    画面と pj-sync が**この1か所**を使う。ほかの機種の動きは変えない。 */
 (function () {
   "use strict";
@@ -52,13 +54,30 @@
     return hit;
   }
 
+  /* ⚙の表（1行に「JAN」か「JAN,OK」。後ろに「|英題|項目=値|項目=値…」で、カジが確かめた英題と Item Specifics）。
+     { JAN: { st: "wait"（出品の OK 待ち）| "ok", title, specs } }。 */
+  function pickRows(text) {
+    var o = {};
+    String(text || "").split(/\r?\n/).forEach(function (ln) {
+      var a = ln.split("|"), m = /^\s*(\d{13})\s*(?:[,，、\t]\s*(\S*)\s*)?$/.exec(a[0]);
+      if (!m) return;
+      var sp = {};
+      a.slice(2).forEach(function (t) { var i = t.indexOf("="); if (i > 0 && t.slice(i + 1).trim()) sp[t.slice(0, i).trim()] = t.slice(i + 1).trim(); });
+      o[m[1]] = { st: /^ok$/i.test(norm(m[2])) ? "ok" : "wait", title: String(a[1] || "").trim(), specs: sp };
+    });
+    return o;
+  }
+  function pickInfo(text, jan) { return pickRows(text)[String(jan || "").replace(/\D/g, "")] || null; }
+  function pickOf(text, jan) { var x = pickInfo(text, jan); return x ? x.st : ""; }
+
   var WHY = {
+    pick: "選んだ品ではありません（⚙「amiibo・CD で出す品」にある JAN だけ出します）", wait: "出品の OK 待ち（⚙「amiibo・CD で出す品」に「JAN,OK」と入れると出せます）",
     card: "amiibo カード・BOX はカテゴリが決まるまで出しません", stock: "MW の在庫が2点未満", ship: "出荷が4日を超える", pre: "予約品（発売前）",
     none: "相場をまだ調べていません", err: "相場を調べられませんでした", nomkt: "相場なし（eBay に出品がない）",
     old: "相場が7日より古い（調べ直し待ち）", noprice: "値段を出せません", high: "相場の115%を超える", loss: "利益が出ない",
     artist: "Artist を確かめていません（⚙「CD の Artist」に JAN と名前を入れると出せます）"
   };
-  /* o … { kishu, name, stock, shipDays, pre, artist, mkt:{at,n,low,err}, price（いつもの売値）, ship（請求送料）, profitAt(商品代)→円, nowMs }
+  /* o … { kishu, name, stock, shipDays, pre, artist, pick（'ok'｜'wait'｜''）, mkt:{at,n,low,err}, price（いつもの売値）, ship（請求送料）, profitAt(商品代)→円, nowMs }
      返り { ok, k, why, price, total, pct, profit, low } */
   function judge(o) {
     o = o || {};
@@ -66,6 +85,7 @@
     var no = function (k, extra) { res.k = k; res.why = WHY[k] + (extra ? ("：" + extra) : ""); return res; };
     var kind = kindOf(o.kishu);
     if (kind === "amiibo" && isCard(o.name)) return no("card");
+    if (o.pick !== "ok" && o.pick !== "wait") return no("pick");
     if (!(num(o.stock, 0) >= DEF.minStock)) return no("stock", "在庫 " + num(o.stock, 0) + "点");
     if (!(num(o.shipDays, 99) <= DEF.shipMax)) return no("ship");
     if (o.pre) return no("pre", String(o.pre));
@@ -87,12 +107,13 @@
     res.profit = Math.round(pf);
     if (!(res.profit > 0)) return no("loss", "利益 ¥" + res.profit);
     if (kind === "CD" && !norm(o.artist)) return no("artist");
+    if (o.pick === "wait") return no("wait");
     res.ok = true; res.k = "ok";
     return res;
   }
 
   var API = { KISHU: ["amiibo", "CD-GM"], CAT: CAT, W: W, DEF: DEF, WHY: WHY, kindOf: kindOf, isCard: isCard, isBig: isBig,
-              weightDef: weightDef, weightOf: weightOf, packOf: packOf, artistOf: artistOf, judge: judge };
+              weightDef: weightDef, weightOf: weightOf, packOf: packOf, artistOf: artistOf, pickRows: pickRows, pickInfo: pickInfo, pickOf: pickOf, judge: judge };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   if (typeof globalThis !== "undefined") globalThis.PJ_AMCD = API;
 })();

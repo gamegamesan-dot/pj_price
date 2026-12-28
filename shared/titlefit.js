@@ -31,7 +31,7 @@
   var PROMO = [
     /\bfree\s+ship(ping)?\b/gi, /\bfast\s+ship(ping)?\b/gi, /\bship(s|ping)?\s+free\b/gi,
     /\bquick\s+ship(ping)?\b/gi, /\bl@@k\b/gi, /l@@k/gi, /\bwow+\b/gi, /\bhot\s+item\b/gi,
-    /\bmust\s+have\b/gi, /\bno\s+reserve\b/gi, /\bbest\s+price\b/gi, /\bcheap(est)?\b/gi,
+    /\bmust\s+have\b/gi, /\bno\s+reserve\b/gi, /\bbest\s+price(?:\s+ver(?:sion|\.)?)?(?![\w.])(?!\s+edition\b)/gi, /\bcheap(est)?\b/gi,
     /\bsale\b/gi, /\b\d{1,3}\s*%\s*off\b/gi, /\blook\s*!+/gi, /\brare\s*!+/gi,
     /\bbrand\s+new\s+in\s+box\b/gi
   ];
@@ -117,6 +117,13 @@
     [/ナイトライト/, "Night Light"],
     [/ルームライト/, "Room Light"]
   ];
+  /* 12/28（カジの依頼）日本語の「デフォルメ」は Deformed ではなく Chibi と書く。
+     日本語にデフォルメが無い品の Deformed（商品名そのもの）は変えない。 */
+  var CHIBI_JA = /デフォルメ/;
+  function chibi(ja, s) {
+    var t = String(s == null ? "" : s);
+    return CHIBI_JA.test(String(ja || "")) ? t.replace(/\b(?:super[\s-]+)?deform(?:ed)?\b/gi, "Chibi").replace(/\bchibi(\s+chibi)+\b/gi, "Chibi") : t;
+  }
   /* 種類の語。{ noun, why }。
      ・プラモデル（itemType model_kit）・PROPLICA など（prop_replica）は呼び出し側の決まりのまま（''）
      ・日本語の商品名に種類の語があればそれ（ぬいぐるみ → Plush。AI が figure と答えていても）
@@ -129,6 +136,7 @@
     for (var i = 0; i < NOUNS.length; i++)
       if (NOUNS[i][0].test(t)) return { noun: NOUNS[i][1], why: "商品名" };
     if (ty !== "figure") return { noun: "", why: "" };
+    if (CHIBI_JA.test(t)) return { noun: isPrize(t, x) ? "Chibi Prize Figure" : "Chibi Figure", why: "デフォルメ" };
     if (isPrize(t, x)) return { noun: "Prize Figure", why: "プライズ" };
     return { noun: "Figure", why: "" };
   }
@@ -156,7 +164,7 @@
 
   var API = { MAX: MAX, AIM: AIM, PRIZE_LINE: PRIZE_LINE, NOUNS: NOUNS,
               tidy: tidy, promoHits: promoHits, cutWords: cutWords,
-              isPrize: isPrize, nounOf: nounOf, fillTo: fillTo };
+              isPrize: isPrize, nounOf: nounOf, chibi: chibi, fillTo: fillTo };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   root.PJ_TITLEFIT = API;
 })(typeof globalThis !== "undefined" ? globalThis : this);

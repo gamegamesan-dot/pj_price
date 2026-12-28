@@ -12,6 +12,8 @@
     [/豪華版|デラックス[\s・]*(?:エディション|版)|deluxe\s+edition/i, "Deluxe Edition"],
     [/スペシャル[\s・]*エディション|special\s+edition/i, "Special Edition"],
     [/プレミアム[\s・]*エディション|premium\s+edition/i, "Premium Edition"],
+    /* 12/28（カジの依頼）廉価版の「Best Price」。 */
+    [/best\s*price(?!\s*guarantee)|ベスト[\s・]*プライス/i, "Best Price Edition"],
     [/日本限定版/, "Japan Limited Edition"],
     [new RegExp("限定版(?![\\s・の]*(?:では|じゃ)ない)|特装版|(?:初回生産限定|完全生産限定|限定生産|初回限定|数量限定)" + NOT_BONUS + "|リミテッド[\\s・]*エディション|limited\\s+edition", "i"), "Limited Edition"]
   ];
@@ -24,11 +26,12 @@
     "Special Edition": /\bspecial\s+(?:edition|box|pack)\b/i,
     "Premium Edition": /\bpremium\s+(?:edition|box)\b/i,
     "Japan Limited Edition": /\blimited\b/i,
+    "Best Price Edition": /\bbest\s+price\s+edition\b/i,
     /* 特装版などは Special Edition と書いてある英題もあるので、それも版が書いてあるとみなす（重ねない）。 */
     "Limited Edition": /\blimited\b|\bspecial\s+edition\b|\bfirst\s+(?:press|print|production)\b|\bcollector'?s?\b/i
   };
   /* 英題の中の版の書き方（まとめて動かすとき用）。 */
-  var PHRASE = /\s*[-–:(\[]?\s*((?:japan\s+)?(?:first\s+(?:press|print|production)\s+)?(?:limited|deluxe|special|premium|collector'?s)\s+edition)\s*[)\]]?\s*$/i;
+  var PHRASE = /\s*[-–:(\[]?\s*((?:japan\s+)?(?:first\s+(?:press|print|production)\s+)?(?:limited|deluxe|special|premium|best\s+price|collector'?s)\s+edition)\s*[)\]]?\s*$/i;
 
   function nfkc(s) { var t = String(s === null || s === undefined ? "" : s); try { t = t.normalize("NFKC"); } catch (e) { /* そのまま */ } return t; }
   /* 日本語の商品名 → 版の英語（無ければ ''）。 */

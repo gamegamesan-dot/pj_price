@@ -171,7 +171,7 @@ export function cardStaleSql(days) {
 }
 /* 鍵の文字だけ通す（公開鍵は base64 の SPKI DER）。 */
 export function competeArg(v) {
-  const m = /^\s*compete\s+(dump|send|apply|prio|sales|fin|lp|mwcost|title|titlelook)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
+  const m = /^\s*compete\s+(dump|send|apply|prio|sales|fin|lp|mwcost|title|titlelook|amcdset)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
   return m ? { op: m[1].toLowerCase(), arg: m[2] } : null;
 }
 /* 送るときの鍵。秘密の値から一方向に作る（元の値は戻せない）。 */
@@ -289,5 +289,42 @@ export function competeTitleSql(v) {
   return "INSERT INTO sync_state (k,v,updated_at) VALUES ('" + TITLE_FIX_KICK + "','"
     + JSON.stringify({ at: v.at, mode: v.mode, rows: v.rows, i: 0 }).replace(/'/g, "''") + "','" + t + "') "
     + "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at";
+}
+/* 12/28（カジの依頼）「compete amcdset <暗号文>」：⚙「CD の Artist」（mwCdArtist）と「amiibo・CD で出す品」（mwPickJans）に行を足す・直す。
+   暗号文の中は { artist:[{ jan, name }], pick:[{ jan, ok, title, specs:{ 項目:値 } }] }。同じ JAN の行だけ置き換え、ほかの行と⚙のほかの値は変えない。
+   ログは件数だけ（JAN と名前は出さない）。返り { settings の新しい値, sql } か { err }。 */
+const amcdLine = (text, jan, line) => {
+  const a = String(text || "").split(/\r?\n/).filter((x) => x.trim() && x.replace(/^\s*(\d{13}).*$/, "$1") !== jan);
+  return a.concat([line]).join("\n");
+};
+export function competeAmcdSet(o, stateV, nowIso) {
+  let cur = null;
+  try { cur = JSON.parse(String(stateV || "")); } catch (e) { cur = null; }
+  if (!cur || !cur.settings || !cur.at) return { err: "⚙を読めませんでした" };
+  const st = cur.settings, before = { mwCdArtist: st.mwCdArtist === undefined ? null : st.mwCdArtist, mwPickJans: st.mwPickJans === undefined ? null : st.mwPickJans };
+  let art = String(st.mwCdArtist || ""), pk = String(st.mwPickJans || ""), na = 0, np = 0, bad = 0;
+  for (const x of ((o && Array.isArray(o.artist)) ? o.artist : [])) {
+    const j = String((x && x.jan) || ""), n = String((x && x.name) || "").trim();
+    if (!/^\d{13}$/.test(j) || !/^[\x20-\x7e]{1,60}$/.test(n)) { bad++; continue; }
+    art = amcdLine(art, j, j + "," + n); na++;
+  }
+  for (const x of ((o && Array.isArray(o.pick)) ? o.pick : [])) {
+    const j = String((x && x.jan) || "");
+    const t = String((x && x.title) || ""), sp = Object.entries((x && x.specs) || {}).map((e) => e[0] + "=" + e[1]);
+    if (!/^\d{13}$/.test(j) || t.length > 80 || [t].concat(sp).some((v) => !/^[\x20-\x7b\x7d\x7e]*$/.test(v))) { bad++; continue; }
+    pk = amcdLine(pk, j, [j + (x.ok === true ? ",OK" : "")].concat(t || sp.length ? [t] : [], sp).join("|")); np++;
+  }
+  if (bad) return { err: "形が合わない行が " + bad + "件あるので、何も変えませんでした" };
+  if (!na && !np) return { err: "足す行がありません" };
+  const now = String(nowIso || new Date().toISOString()), at = cur.at > now ? cur.at : now;
+  const after = {}; if (na) after.mwCdArtist = art; if (np) after.mwPickJans = pk;
+  const b2 = {}; for (const k of Object.keys(after)) b2[k] = before[k];
+  const s = (v) => "'" + String(v).replace(/'/g, "''") + "'";
+  /* 読んだあとに⚙が変わっていたら（at が違えば）書かない。 */
+  const sql = "UPDATE sync_state SET v=json_set(v,'$.at'," + s(at) + Object.keys(after).map((k) => ",'$.settings." + k + "'," + s(after[k])).join("")
+    + "), updated_at=" + s(now) + " WHERE k='ui.settings' AND json_extract(v,'$.at')=" + s(cur.at)
+    + "; INSERT INTO settings_log (at,role,keys_n,keys,before_json,after_json,created_at) SELECT " + s(now) + ",'pj-sync'," + Object.keys(after).length + "," + s(Object.keys(after).join(","))
+    + "," + s(JSON.stringify(b2)) + "," + s(JSON.stringify(after)) + "," + s(now) + " WHERE (SELECT updated_at FROM sync_state WHERE k='ui.settings')=" + s(now) + ";";
+  return { at: at, na: na, np: np, after: after, sql: sql };
 }
 export const COMPETE_TITLE_SQL = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('" + TITLE_FIX_KICK + "','" + TITLE_FIX_LAST + "')";

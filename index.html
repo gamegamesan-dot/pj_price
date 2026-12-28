@@ -1911,6 +1911,8 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" style="margin:0 0 2px">トレカの未開封 BOX（MW の機種 <b>TTBX</b>）は、⚙「相場を見ずに出す」に関係なく、<b>相場で黒字の品だけ</b>を候補にします：eBay の未開封の日本語版 BOX の最安値（送料込み・<b>7日以内</b>に調べたもの）以下の総額で出し、そのときの利益（関税・手数料・広告費を引いたあと）が<b>この下限より大きい</b>品・MW の在庫2点以上・発売済みの品だけです。1パック・バラ・カートン・開封済み・英語版の出品は最安値に使わず、見分けられないときは「要確認」で出しません。重さは Amazon の重さ＋梱包、無ければこの既定重量です。</div>
       <!-- 8.253（12/27 カジの依頼）amiibo と CD-GM の決まり（shared/amcd.js）。CD の Artist は確かめたものだけ。 -->
       <div class="rowv"><label for="mwCdArtist">CD の Artist（確かめたものだけ）</label><textarea id="mwCdArtist" rows="3" placeholder="4900000000000,Artist Name" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px"></textarea><div class="note2" style="margin-top:2px">1行に「<b>JAN,Artist（英語の名前）</b>」。MW の機種 <b>CD-GM</b> は、この表に JAN がある品だけを出します（自動では入れません）。<b>amiibo と CD-GM</b> は⚙「相場を見ずに出す」に関係なく、7日以内に調べた相場の 115% 以内・利益がプラス・在庫2点以上・出荷4日以内の品だけを候補にします。amiibo カードと BOX は出しません。</div></div>
+      <!-- 8.255（12/28 カジの依頼）amiibo・CD-GM は選んだ品だけ。 -->
+      <div class="rowv"><label for="mwPickJans">amiibo・CD で出す品（選んだものだけ）</label><textarea id="mwPickJans" rows="4" placeholder="4900000000000&#10;4900000000001,OK" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px"></textarea><div class="note2" style="margin-top:2px">1行に「<b>JAN</b>」か「<b>JAN,OK</b>」。<b>JAN だけ</b>なら候補に出して写真の用意まで（出品はしません）。<b>OK を付けた品だけ</b>が出品されます。⚙「対象の機種」に amiibo・CD-GM を入れる必要はなく、入れてもこの表に無い品は出しません。後ろに「<b>|英題|項目=値|項目=値</b>」と書くと、その英題と Item Specifics で出します。</div></div>
       <div class="rowv"><label>備考の注意する言葉</label><input type="text" id="mwNoteNg" value="ダメージ,引き上げ,箱潰れ,訳あり,難あり,ジャンク,外箱不良,パッケージ不良"><div class="note2" style="margin-top:2px">この言葉が備考に入っている行は「<b>状態に注意</b>」の印を付け、<b>既定では候補から外します</b>。カンマで並べます。</div></div>
       <div class="chk"><input type="checkbox" id="mwNoteAll"><label for="mwNoteAll" style="flex:1">状態に注意の行も候補に含める</label></div>
       <!-- 8.179 MW の小さい写真（長辺 300〜499px）を長辺 1000px に拡大して使う（既定 切・pj-sync も読む）。 -->
@@ -4818,7 +4820,7 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 'mwManualOn'];
 /* 8.179 MW の種類ごとの既定カテゴリ（端末と pj-sync に控える）。 */
 /* 8.232 発売元（Publisher）の英語名の表も、端末どうしでそろえるために送る。 */
-var ADV_CATRULE=['mwCatRules','csvPubEn','mwCdArtist'];
+var ADV_CATRULE=['mwCatRules','csvPubEn','mwCdArtist','mwPickJans'];
 var ADV_AMZCHK=['csvMwAmzWin','csvMwAmzMulti','csvMwAmzNoAmz','csvMwAmzRstOk',
                 /* 8.179 MW の小さい写真を拡大して使う（既定 切・pj-sync が読む）。 */
                 'mwPicUpOn',
@@ -7106,7 +7108,7 @@ function csvLangOf(r){
 function gameTitleFrom(used, platform, name, cartOnly, opt){
   opt=opt||{};
   var TF=PJ_TITLEFIT;
-  var pre=(used?'Used':''), pf=String(platform||'').trim(), nm=TF.tidy(name||'');
+  var pre=(used?'Used':''), pf=String(platform||'').trim(), nm=TF.chibi(opt.ja,TF.tidy(name||''));
   /* 8.254 日本語の商品名に版（限定版など）があれば、ソフト名のすぐ後ろに置く。80字を超えるときも版は残す
      （削る順：New → Import → ソフト名の後ろの語。版があるときは Japanese Ver. を付けない）。 */
   var ja=opt.ja||'', full=nm, eds=PJ_EDITION.split(nm,PJ_EDITION.editionOf(ja)), ed=eds.ed; nm=eds.name;
@@ -7200,7 +7202,7 @@ function figTitleFrom(used, p, loose, opt){
   var TF=PJ_TITLEFIT;
   if(!(p.brand||p.series||p.chara||p.variant||p.line||p.scale||p.itemName||p.item_name))
     return {text:'', dropped:[]};
-  var cl=function(x){ return TF.tidy(x||''); };
+  var cl=function(x){ return TF.chibi(p.ja,TF.tidy(x||'')); };
   var st={brand:cl(p.brand), series:cl(p.series), chara:cl(p.chara),
           alias:'', itemName:cl(p.itemName||p.item_name),
           variant:cl(p.variant), scale:cl(p.scale), line:cl(p.line)};
@@ -7219,6 +7221,8 @@ function figTitleFrom(used, p, loose, opt){
   var nn=TF.nounOf(p.ja||'', {itemType:ty, brand:st.brand, line:st.line,
                               itemName:st.itemName, series:st.series, variant:st.variant});
   var tail=(ty==='model_kit')?MODEL_PTYPE:nn.noun, tail0=tail;
+  /* 12/28 名前・版にもう Chibi があれば重ねない。 */
+  if(/^chibi /i.test(tail)&&/\bchibi\b/i.test([st.series,st.chara,st.itemName,st.variant,st.line].join(' ')))tail=tail0=tail.replace(/^chibi /i,'');
   /* 商品名にもう種類の語が入っていれば足さない（Storage Bangle Plush Plush にしない） */
   /* 8.215 フィギュアでも、Figure 以外の種類の語（Night Light など）が商品名の終わりにあれば足さない */
   if(tail&&ty!=='model_kit'&&!/figure$/i.test(tail)&&new RegExp('\\b'+tail.replace(/ /g,'\\s+')+'s?$','i').test(st.itemName))
@@ -9374,7 +9378,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'csvShipProfile','csvShipProfileRe','csvRetProfile','csvPayProfile','csvLocation',
                  'csvImgBase','csvImgToken','csvTitleApi','csvTitleKey',
                  'csvGenreOrigin','csvCostMin',
-                 'csvCatCustom','csvMakerOrigin','csvMakerHold','csvPubEn','mwCatRules','mwCdArtist',
+                 'csvCatCustom','csvMakerOrigin','csvMakerHold','csvPubEn','mwCatRules','mwCdArtist','mwPickJans',
                  'syncApi','syncKey','syncWeight','syncWeightGame','syncTol',
                  'syncSoldCut','syncDropMax','syncLimit','csvWeightCart','csvSort',
                  // フィギュアのみ（箱なし・封筒で送る）
@@ -22065,11 +22069,12 @@ function csvTtbxIssue(r){
 }
 /* ===== 8.253（12/27 カジの依頼）amiibo と CD-GM（決まりは shared/amcd.js の judge の1か所）=====
    TTBX と同じ所（候補の一覧・出品リストに入れるとき・書き出し／API で出す直前）で当てる。 */
+function mwPickText(){ var el=$('mwPickJans'); return el?el.value:''; }
 function mwCdArtistOf(jan){ var el=$('mwCdArtist'); return PJ_AMCD.artistOf(el?el.value:'',jan); }
 function mwAmcdJudge(r,rec,nowMs){
   var x=r||{}, sl=rec?mwSell0(x,rec):null;
   return PJ_AMCD.judge({ kishu:x.kishu, name:x.mw_name||x.name, stock:+x.stock||0, shipDays:x.ship_days, pre:mwPreOf(x,nowMs),
-    artist:mwCdArtistOf(x.jan), mkt:{ at:x.mkt_at||'', n:+x.mkt_n||0, low:mwMktLowOf(x), err:x.mkt_err||'' },
+    artist:mwCdArtistOf(x.jan), pick:PJ_AMCD.pickOf(mwPickText(),x.jan), mkt:{ at:x.mkt_at||'', n:+x.mkt_n||0, low:mwMktLowOf(x), err:x.mkt_err||'' },
     price:sl?sl.price:0, ship:rec?(+rec.ship||0):0,
     profitAt:function(item){ return rec?mwTtbxProfitAt(x,rec.cost,rec.weight,item):NaN; }, nowMs:nowMs||Date.now() });
 }
@@ -22081,6 +22086,8 @@ function csvAmcdIssue(r){
   if(!src)return nm+'：相場を確かめられません（MW の候補一覧を取り込んでから出します）';
   var rec=mwRec(src), j=mwAmcdJudge(src,rec);
   if(!j.ok)return nm+'：'+j.why;
+  var pi=PJ_AMCD.pickInfo(mwPickText(),jan);
+  if(pi&&pi.title&&String(r.titleEn||'').trim()!==pi.title)return nm+'：確かめた英題と違います（⚙「amiibo・CD で出す品」の英題：'+pi.title+'）';
   var tot=(+r.price||0)+(+((rec||{}).ship)||0);
   if(Math.round(tot*100)>Math.floor(j.low*PJ_AMCD.DEF.over*100+1e-6))return nm+'：売値＋請求送料 '+usd(tot)+' が相場の115%（最安値 '+usd(j.low)+'）を超えます';
   return '';
@@ -22519,7 +22526,15 @@ function mwDropNow(){
   return n;
 }
 /* 出品リストに入れる1行を作る。 */
-function mwListRow(r,pics,n){ return mwPrioApply(mwListRow0(r,pics,n),mwRec(r)); }
+function mwListRow(r,pics,n){ return mwPickFill(mwPrioApply(mwListRow0(r,pics,n),mwRec(r))); }
+/* 12/28 カジが確かめた英題と Item Specifics（⚙「amiibo・CD で出す品」）を行に入れる。英題の自動生成では変えない。 */
+function mwPickFill(row){
+  if(!row||!PJ_AMCD.kindOf(row.mwKishu))return row;
+  var x=PJ_AMCD.pickInfo(mwPickText(),row.jan); if(!x)return row;
+  if(x.title){ row.titleEn=x.title; row.titleManual=true; }
+  Object.keys(x.specs).forEach(function(k){ csvAspectSet(row,k,x.specs[k]); });
+  return row;
+}
 function mwListRow0(r,pics,n){
   var rec=mwRec(r);
   var sl=rec?mwSell(r,rec):null;
@@ -32723,6 +32738,24 @@ function mwPrioApply(row,rc){
   return row;
 }
 var mwListSeq=0;
+/* 選んだ amiibo・CD の行を読んで rows に足す（選んでいない品は足さない）。選んだ品が無ければ何も読まない。返りはエラーの文（無ければ ''）。 */
+function mwPickRows(rowKey,seen,rows){
+  var pk=PJ_AMCD.pickRows(mwPickText());
+  if(!Object.keys(pk).length)return Promise.resolve('');
+  var q='?kishu='+encodeURIComponent(PJ_AMCD.KISHU.join(','))+'&new_only=1&ship_max='+PJ_AMCD.DEF.shipMax+'&stock_min='+PJ_AMCD.DEF.minStock
+    +'&note_ng='+encodeURIComponent(mwNoteNgList().join(','))+'&note_all='+(mwNoteAll()?'1':'0')+'&limit='+MW_LIST_PAGE;
+  return fetch(syncUrl()+'/mw/list'+q,{headers:{'X-PJ-Key':syncKeyReady()}}).then(function(res){
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    return res.json();
+  }).then(function(d){
+    ((d||{}).rows||[]).forEach(function(r){
+      if(!pk[String(r.jan||'')]||!PJ_AMCD.kindOf(r.kishu))return;
+      var k=rowKey(r); if(seen[k])return;
+      seen[k]=1; rows.push(r);
+    });
+    return '';
+  })['catch'](function(e){ return '選んだ amiibo・CD：'+e.message; });
+}
 function mwListRun(){
   var note=$('csvMwListNote');
   csvSecretFill();
@@ -32773,7 +32806,11 @@ function mwListRun(){
     .then(function(d){ first=d; return next(d); })
     .then(function(){
       if(my!==mwListSeq)return;
-      var d=first;
+      /* 12/28 ⚙「amiibo・CD で出す品」の行だけを足す（⚙「対象の機種」には入れない）。 */
+      return mwPickRows(rowKey,seen,rows).then(function(e){ if(e)partErr=partErr||e; return first; });
+    })
+    .then(function(d){
+      if(my!==mwListSeq||!d)return;
       mwRows=mwPrioSort(rows,d.prio); mwLast=d.last||null; mwMkt=d.mkt||null;
       mwPicNgLoad();               // 8.90 写真が使えなかった JAN（あとから描き直す）
       if(mwPicEmptyWait)mwPicEmptyPut(mwPicEmptyWait);
@@ -33205,6 +33242,8 @@ function mwPicCand(){
       var c=(k==='ok'||k==='mktok'||k==='nomkt'||(mwNoGateOn()&&(k==='high'||k==='none'||k==='err'))||!!mwPrioOf(r&&r.jan));
       /* 12/25 TTBX は相場で黒字の品（ok）だけ。 */
       if(k==='ttbx')c=false;
+      /* 12/28 選んだ amiibo・CD は、出品の OK 待ちでも写真を先に用意する。 */
+      if(k==='ttbx'&&PJ_AMCD.kindOf((r||{}).kishu)&&mwAmcdJudge(r,mwRec(r)).k==='wait')c=true;
       /* 12/23 7日以内の「写真なし」の JAN は写真を取りに行かない（定期の出品の作業もここで選ぶ）。7日たてば記録が消えて戻る。 */
       if(c&&mwPicNgOf(r)){ var jn=jof(r); if(jn.length===13)ng[jn]=1; c=false; }
       mark(r,c);
@@ -41814,7 +41853,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v494';   // sw.js の const V と必ず同じ値にする
+var APP_V='v495';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

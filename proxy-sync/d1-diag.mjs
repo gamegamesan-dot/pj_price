@@ -26,7 +26,7 @@ import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ER
 import { ship99Report, janList, janSql, SHIP99_SQL, maskNums, itemFixReport, mwZeroReport } from "./mwship-diag.mjs";
 import { BRAND_CHECK_SQL, brandCheckReport } from "./brandcheck-diag.mjs";
 import { MW_ZERO_SQL, zeroIdList, zeroIdsSql, mwZeroWhyReport, mwAmzPlanReport, mwAmzApplyReport } from "./mwamz-diag.mjs";
-import { COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeApplySql, competeArg, competeWhyArg, competeWhySql, competeSalesSql, cardStaleArg, cardStaleSql, competeLpSql, competeMwCostSql, lpImgUrlOk, competeFinOf, competeFinSql, competeKey, competeSeal, competeOpen, competeLines, competeMsgs, competePrioOf, competePrioSql, competeTitleOf, competeTitleSql, COMPETE_TITLE_SQL } from "./compete-diag.mjs";
+import { competeAmcdSet, COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeApplySql, competeArg, competeWhyArg, competeWhySql, competeSalesSql, cardStaleArg, cardStaleSql, competeLpSql, competeMwCostSql, lpImgUrlOk, competeFinOf, competeFinSql, competeKey, competeSeal, competeOpen, competeLines, competeMsgs, competePrioOf, competePrioSql, competeTitleOf, competeTitleSql, COMPETE_TITLE_SQL } from "./compete-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -2280,6 +2280,24 @@ async function main() {
             console.log(r.status === 0 ? ("  " + v.mode + " " + v.rows.length + "件（ItemID 下4桁 " + v.rows.map((x) => x.id.slice(-4)).join("・") + "）を置きました。pj-sync の15分ごとの回が読み直して進めます。")
               : ("  置けませんでした（終了コード " + r.status + "）"));
           }
+        }
+      } else if (cpa.op === "amcdset") {
+        /* 12/28「compete amcdset <暗号文>」：⚙の CD の Artist と amiibo・CD で出す品（ログは件数だけ）。 */
+        let o = null;
+        try { o = competeOpen(cpa.arg, key); } catch (e) { o = null; }
+        const g = o ? q("SELECT v FROM sync_state WHERE k='ui.settings'") : null;
+        const v = !o ? { err: "開けませんでした（鍵がちがうか、暗号文が途中で切れています）" } : !g.ok ? { err: "⚙を読めませんでした" }
+          : competeAmcdSet(o, ((g.rows || [])[0] || {}).v, new Date().toISOString());
+        if (v.err) console.log("  " + v.err);
+        else if (process.env.CAT_KICK === "false") console.log("  Artist " + v.na + "件・出す品 " + v.np + "件（dry_run なので書きませんでした）");
+        else {
+          const r = spawnSync(process.execPath, [how.path, "d1", "execute", db,
+            local ? "--local" : "--remote", "--command", v.sql], { encoding: "utf8", windowsHide: true });
+          const c = q("SELECT v FROM sync_state WHERE k='ui.settings'");
+          let done = false;
+          try { const st = JSON.parse(c.rows[0].v).settings; done = Object.keys(v.after).every((k) => st[k] === v.after[k]); } catch (e) { done = false; }
+          console.log(r.status === 0 && done ? ("  Artist " + v.na + "件・出す品 " + v.np + "件を⚙に入れて、読み直して確かめました")
+            : ("  書けませんでした（終了コード " + r.status + "・⚙が同時に変わったときはもう一度）"));
         }
       } else if (cpa.op === "titlelook") {
         /* 12/27「compete titlelook <公開鍵>」：英題の直しの結果（読むだけ・暗号化して出す）。 */

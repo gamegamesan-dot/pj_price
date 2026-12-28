@@ -13,6 +13,8 @@ const v=await p.evaluate(()=>{
     mk8:gameTitleFrom(false,'Nintendo Switch','Mario Kart 8 Deluxe',false,{ isNew:true, ja:'マリオカート8 デラックス' }).text,
     long:g('ソフト 限定版',L), long2:g('ソフト 限定版',L+' And More Words Limited Edition'), longPlain:g('ソフト',L), en:g('ソフト 英語版 限定版','Foo Bar',{ lang:'en' }),
     fig:f('フィギュア 限定版'), figp:f('フィギュア'), figl:f('フィギュア 限定版',{ series:'A Very Long Series Name That Takes Space', chara:'Alice In Wonderland The Second', variant:'Limited Edition', scale:'1/7' }) };
+  o.bp=g('ソフト Best Price','Foo Bar Collection'); o.bp2=g('ソフト Best Price','Foo Bar Collection Best Price'); o.bp3=g('ソフト Best Price','Foo Bar Collection Best Price Edition');
+  o.ch=f('フー デフォルメフィギュア'); o.ch2=f('フー デフォルメフィギュア',{ variant:'Deformed Ver.' }); o.ch3=f('フー デフォルメフィギュア',{ chara:'', series:'', itemName:'Foo Super Deformed Figure', itemType:'other' }); o.ch4=f('フー Deformed',{ variant:'Deformed Ver.' });
   const row=(id,jan,ja,en,item)=>({ id:id, src:'mw', dropship:true, buySource:'mw', jan:jan, asin:'', titleJa:ja, titleEn:en, cat:'139973', itemId:item||'', specs:{}, pics:[] });
   const keep=csvList;
   const a=row('a','4900000000001','ソフト 限定版','PS5 Foo Japan Import');
@@ -46,5 +48,9 @@ ok(/Limited Edition/.test(v.i1)&&v.i2===''&&v.i3==='','★★★日本語に版�
 ok(v.s1===''&&/^x1\|x2 英題：別の品と同じ英題/.test(v.two),'★出品待ちどうしは先の1件だけ通す（'+v.two+'）');
 ok(/ItemID 960000000001/.test(v.s2)&&v.s3===''&&v.s4==='','★★★別の品と同じ英題は止める（数量0も・同じ JAN は別の品としない）');
 ok(v.sent.length===1&&v.sent[0][0]==='/direct/mw/titlestop'&&v.sent[0][1].rows.length===2,'★★英題で止めた品だけを知らせる');
+ok([v.bp,v.bp2,v.bp3].every(x=>x==='PS5 Foo Bar Collection Best Price Edition Japan Import New'),'★★★Best Price は Best Price Edition・重ねない（宣伝の言葉として消さない）');
+ok(/ Chibi Figure Japan Import New$/.test(v.ch)&&!/Deformed/i.test(v.ch),'★★★デフォルメは Chibi Figure');
+ok(/Chibi Ver\./.test(v.ch2)&&(v.ch2.match(/Chibi/g)||[]).length===1&&/Foo Chibi Figure/.test(v.ch3)&&!/Deformed/.test(v.ch2+v.ch3),'★★★Deformed を Chibi にする・重ねない');
+ok(/Deformed Ver\./.test(v.ch4),'★日本語にデフォルメが無ければ変えない');
 await T.done();
 })();

@@ -15,6 +15,8 @@ ok(ed('ソフトA 限定版（初回限定特典付き）')==='Limited Edition',
 ok(['マリオカート8 デラックス','マリオカート８ デラックス','New スーパーマリオブラザーズ U デラックス','星のカービィ Wii デラックス'].every((x)=>ed(x)===''),'★★★商品名そのものの「デラックス」は版にしない');
 ok(ed('マリオカート8 デラックス 限定版')==='Limited Edition','商品名に「デラックス」があっても、別に限定版と書いてあれば版にする');
 ok(E.missing('A 限定版','A Limited Edition')===''&&E.missing('A 限定版','A Japan Import')==='Limited Edition'&&E.missing('A 豪華版','Mario Kart 8 Deluxe Japan')==='Deluxe Edition','英題に版が無ければその版を返す（商品名の Deluxe は版とみなさない）');
+ok(ed('カプコン ベルトアクション コレクション Best Price')==='Best Price Edition'&&ed('ソフトA ベストプライス版')==='Best Price Edition'&&ed('ソフトA ベスト')==='','★★Best Price は Best Price Edition（12/28）');
+ok(E.missing('A Best Price','A Best Price Japan Import')==='Best Price Edition'&&E.missing('A Best Price','A Best Price Edition Japan')==='','★★Best Price だけの英題は止める');
 ok(E.key('PS5 Foo: Bar - Japan')===E.key('ps5 foo bar JAPAN')&&E.key('Foo 1')!==E.key('Foo 2'),'★★同じ英題は大文字小文字・記号を見ない');
 
 ok(E.missing('A 特装版','A Special Edition')===''&&JSON.stringify(E.split('A Special Edition',ed('A 特装版')))==='{"name":"A","ed":"Special Edition"}','★特装版を Special Edition と書いた英題には重ねない（80字を超えるときもその言葉を残す）');

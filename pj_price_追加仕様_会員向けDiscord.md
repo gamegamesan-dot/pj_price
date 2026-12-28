@@ -13431,3 +13431,11 @@ MW の CSV の出荷日が「12/29」「1/7(木)」のように日付で書い�
 4. 日本語に版があるのに英題に無い行は書き出し・API で出さない（`csvIssues`）。別の品と同じ英題（大文字小文字・記号を見ない）も出さない：出品リストの中は `csvTitleSame`（出品中の行と、同じ回で先に通した行）、API で出すときは pj-sync が出品中の全部（**数量0も**）と比べる（`sameTitleOf`）。
 5. 英題で止めた無在庫の品は、API の出品のあとに社内の Discord へ知らせる（`/direct/mw/titlestop`・同じ品と理由は1日1回）。
 6. 試験：`tests/edition.mjs`・`tests/editionui.js`。
+
+## 8.255 amiibo・CD-GM は選んだ品だけ／選択式の出品を相場から外す／英題の Chibi・Best Price Edition（12/28 カジの依頼・本番に入れるのはカジの OK のあと）
+1. **出す品は⚙「amiibo・CD で出す品」（`mwPickJans`）に JAN がある品だけ**（`shared/amcd.js` の `pickRows`・`judge`）。⚙「対象の機種」には入れない（入れても表に無い品は出さない）。「JAN」＝出品の OK 待ち（候補に出して写真の用意まで）・「JAN,OK」＝出品できる。
+   後ろに `|英題|項目=値|…` で、確かめた英題と Item Specifics を書ける（`mwPickFill`。英題が違う行は `csvAmcdIssue` で止める）。候補の一覧は `mwPickRows` がその JAN の行だけを足す。
+2. **選択式の出品は相場に数えない**（`mktIsChoice`・全部の機種）：eBay のバリエーションの印、題の Pick & Choose など。1体の amiibo だけ、名前を3つ以上並べた題も外す。この決まりの前に調べた amiibo・CD-GM の相場は1回取り直す（`AMCD_MKT_FROM`）。
+3. 英題：日本語に「デフォルメ」があれば Deformed ではなく Chibi（`PJ_TITLEFIT.chibi`・種類の語は Chibi Figure）。「Best Price」「ベストプライス」は Best Price Edition（`shared/edition.js`）。
+4. Actions：「cat_find: `cat add <番号>`」＝カジが OK したカテゴリ（182180・176984）だけを⚙に足す。「cat_find: `compete amcdset <暗号文>`」＝⚙の CD の Artist と出す品の表に足す（ログは件数だけ・ほかの⚙は変えない・同時に変わったら書かない）。
+5. 試験：`tests/amcd.mjs`・`tests/amcdui.js`・`tests/edition.mjs`・`tests/editionui.js`。画面 v495。

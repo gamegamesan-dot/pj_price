@@ -14,7 +14,7 @@ const v=await p.evaluate(()=>{
   const rec=mwRec(b), tot=rec.price+rec.ship;
   const win=R({ mkt_at:d(1), mkt_n:3, mkt_low:Math.round(tot*100)/100 });
   const cd=R({ jan:'4900000000009', kishu:'CD-GM', name:'テスト SOUND', mkt_at:d(1), mkt_n:3, mkt_low:200 });
-  $('mwCdArtist').value='';
+  $('mwCdArtist').value=''; $('mwPickJans').value='4900000000001,OK\n4900000000009,OK';
   const cd0=J(cd);
   const lrc=mwListRow0(cd,[],2); lrc.specs={ aspects:{ Artist:'AI が入れた名前', 'Release Title':'T' } };
   const artAi=csvAspectVal(lrc,'Artist');
@@ -29,6 +29,11 @@ const v=await p.evaluate(()=>{
     card:J(R({ name:'どうぶつの森amiiboカード 第5弾（25パック入りBOX)', mkt_at:d(1), mkt_n:3, mkt_low:900 })), s1:J(R({ stock:1, mkt_at:d(1), mkt_n:3, mkt_low:200 })),
     cd0, cd1, artAi, artOk, brand:csvAspectVal(lr,'Brand'),
     i0:csvTtbxIssue(lr), i1:csvTtbxIssue(Object.assign({},lr,{ price:rec.price*2 })), i2:csvTtbxIssue(Object.assign({},lr,{ cat:'261055' })), iss:csvIssues(Object.assign({},lr,{ cat:'261055' })).join('／') };
+  $('mwPickJans').value='4900000000001,OK|Nintendo amiibo Fixed Title Japan|Character=Tester'; const fx=mwListRow(win,[],9); o.fx=[fx.titleEn,fx.titleManual,csvAspectVal(fx,'Character'),csvAspectVal(fx,'Brand'),csvTtbxIssue(fx),csvTtbxIssue(Object.assign({},fx,{ titleEn:'Other' }))];
+  $('mwPickJans').value=''; o.np=J(win); o.npi=csvTtbxIssue(lr);
+  $('mwPickJans').value='4900000000001'; o.wt=J(win); o.wti=csvTtbxIssue(lr); const w0=R({ mkt_at:d(1), mkt_n:3, mkt_low:win.mkt_low, pics_ok:0 }), x0=R({ jan:'4900000000002', mkt_at:d(1), mkt_n:3, mkt_low:win.mkt_low, pics_ok:0 });
+  mwRows=[w0,x0]; const pc=mwPicCand(); o.pc=[!!pc.ok['4900000000001'],!!pc.ok['4900000000002']];
+  $('mwPickJans').value='4900000000001,OK\n4900000000009,OK';
   mwRows=[]; o.i3=csvTtbxIssue(lr); mwRows=keep; return o;
 });
 console.log('   '+JSON.stringify(v));
@@ -46,5 +51,21 @@ ok(v.wl[0]===250&&v.wl[1]===200&&v.wl2.join()==='250,200','★★★出品リス
 ok(v.cat[0]==='182180'&&v.cat[1]==='176984'&&v.cat[2]==='261055','カテゴリ');
 ok(v.i0==='','★書き出しの直前：決まりに合えば通す');
 ok(/115%/.test(v.i1)&&/182180/.test(v.i2)&&/候補一覧/.test(v.i3)&&/182180/.test(v.iss),'★★★書き出し・API の直前にも止める');
+ok(v.np.k==='ttbx'&&/選んだ品では/.test(v.np.why)&&/選んだ品では/.test(v.npi),'★★★選んでいない品は候補にも書き出しにも入らない');
+ok(v.wt.k==='ttbx'&&/OK 待ち/.test(v.wt.why)&&/OK 待ち/.test(v.wti),'★★★OK 待ちの品は出品しない');
+ok(v.fx[0]==='Nintendo amiibo Fixed Title Japan'&&v.fx[1]===true&&v.fx[2]==='Tester'&&v.fx[3]==='Nintendo'&&v.fx[4]===''&&/確かめた英題と違います/.test(v.fx[5]),'★★★確かめた英題と Item Specifics のまま出す（違えば止める）');
+ok(v.pc[0]===true&&v.pc[1]===false,'★★写真は選んだ品だけ先に用意する');
+const q=await p.evaluate(async()=>{
+  const urls=[], f0=window.fetch, row=(j,k)=>({ jan:j, sha:'X', idx:0, kishu:k, name:k, cond:'新品', wholesale:1800, stock:5, ship_days:1 });
+  window.fetch=(u)=>{ u=String(u); if(!/\/mw\/list/.test(u))return Promise.resolve(new Response('{"ok":true}')); urls.push(u);
+    const am=/kishu=amiibo/.test(u); return Promise.resolve(new Response(JSON.stringify({ ok:true, n:1, rows:am?[row('4900000000001','amiibo'),row('4900000000002','amiibo')]:[row('4900000000005','NS')] }))); };
+  $('csvSyncUrl')&&($('csvSyncUrl').value='https://x.example'); 
+  const run=async()=>{ urls.length=0; mwRows=[]; await mwListRun(); return { n:urls.length, u:urls.slice(), jans:mwRows.map(r=>r.jan).sort() }; };
+  const su=syncUrl, sk=syncApiKey; window.syncUrl=()=>'https://x.example'; window.syncApiKey=()=>'k';
+  $('mwPickJans').value=''; const a=await run(); $('mwPickJans').value='4900000000001'; const b=await run();
+  window.fetch=f0; window.syncUrl=su; window.syncApiKey=sk; return { a, b, kishu:$('mwKishu').value };
+});
+ok(q.a.n===1&&q.a.jans.join()==='4900000000005','★選んだ品が無ければ今までどおり');
+ok(q.b.n===2&&q.b.jans.join()==='4900000000001,4900000000005'&&!/amiibo/.test(q.kishu)&&/stock_min=2/.test(q.b.u[1]),'★★★選んだ JAN の行だけを足す（⚙「対象の機種」は変えない）');
 await T.done();
 })();
