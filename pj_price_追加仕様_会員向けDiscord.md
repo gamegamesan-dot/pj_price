@@ -13448,3 +13448,7 @@ MW の CSV の出荷日が「12/29」「1/7(木)」のように日付で書い�
 - 見分け：`PJ_PRICING.dutyKindOf({cat,title,name})` → `pouch`（布・EVA・合皮のポーチ／バッグ／持ち運び用ケース）・`case`（プラスチックのカードケース。カードポッド・カードパレットも）・空。カバー・保護フィルム・作品名の "Case Files"・ゲームソフト／フィギュア／amiibo／CD のカテゴリは当てない。
 - 止める所：候補（`mwPushWhy`・写真の候補 `mwPicCand`）、書き出し・API の直前（`csvIssues`）、pj-sync の `/direct/mw/verify`・`/direct/verify`（`case_hold`）。⚙ `dutyCaseHold`（既定 止める）。出品中の品の売値・数量は変えない。
 - 関税の率の区分（55.1%・40.5%）は、カジが一覧を見て OK するまで入れない。
+
+## 8.257 ポーチ・ケース類の関税の区分（12/28 カジの依頼・**まだ値付けには使わない**）
+- `PJ_PRICING.dutyKindRate(S,kind,origin)`・`forDutyKind(S,kind,origin)`、`usDutyEst`／`dutyParts` に `kind` を足した。率：布 55.1%・カードケース 40.5%、日本製と確かめた品は 17.6%・12.5%。手数料と 1/21 の切り替えは通常の式のまま。
+- 呼ぶ所（画面の値付け・段取り D など）と⚙の欄は、カジが一覧を OK してからつなぐ。171831 の `dutyKinds`（専用の配送ポリシーと値上げ）と二重に数えないこと。
