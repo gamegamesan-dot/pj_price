@@ -13,6 +13,8 @@ const ok = T.ok;
 
 (async()=>{
 const p=await T.open();
+/* 8.256 見本がポーチ・カードケースなので「新しい出品を止める」は切って試す（止まることは caseholdui.js）。 */
+await p.evaluate(()=>{ $('dutyCaseHold').value='off'; });
 p.on('dialog',async d=>{ await d.accept('Vietnam'); });
 await p.click('#tabD');
 
