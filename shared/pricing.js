@@ -117,10 +117,6 @@
     dutyNewRate: DUTY_NEW.rate,     // 12/24 切り替え後の米国関税（%）
     dutyNewFee: DUTY_NEW.fee,       // 12/24 切り替え後の Zonos の手数料の固定分（円）
     dutyNewFeePct: DUTY_NEW.feePct, // 12/24 切り替え後の Zonos の手数料の、関税に対する率（%）
-    dutyPouchRate: 55.1,   // 8.257 布・EVA・合皮のポーチ／バッグ／持ち運び用ケースの米国関税（%。17.6＋25＋12.5）
-    dutyCaseRate: 40.5,    // 8.257 プラスチックのカードケースの米国関税（%。3＋25＋12.5）
-    dutyPouchJpRate: 17.6, // 8.257 日本製と確かめた布のポーチ類（基本の税率のまま）
-    dutyCaseJpRate: 12.5,  // 8.257 日本製と確かめたカードケース（基本と合わせて 12.5% まで）
     buySrc: "auto"         // 仕入れ先 auto / amazon / mw（いまは Amazon だけ）
   };
   var NUM_KEYS = ["fx", "fxc", "fee", "intlFee", "adRate", "feeTax", "fixed", "pack",
@@ -128,8 +124,7 @@
                   "syncTol", "csvLooseAmz", "syncWeight", "syncWeightGame",
                   "csvWeightCart", "csvWeightLoose", "csvShipLoose", "syncSoldCut",
                   "csvReviewAbs", "csvReviewPct", "csvMarkStep", "csvMarkTimes",
-                  "amzFeeRate", "amzFbaFee", "dutyNewRate", "dutyNewFee", "dutyNewFeePct",
-                  "dutyPouchRate", "dutyCaseRate", "dutyPouchJpRate", "dutyCaseJpRate"];
+                  "amzFeeRate", "amzFbaFee", "dutyNewRate", "dutyNewFee", "dutyNewFeePct"];
   var BOOL_KEYS = ["dutyShip", "taxRefund", "stampDisc",
                    "syncSkipAcc", "csvReviewZero"];
   var MODES = { auto: 1, yen: 1, rate: 1 };
@@ -769,26 +764,6 @@
     if (!S || S.origin === "JP" || !r || String(r.duty_o || "") !== "JP") return S;
     return forOrigin(S, "JP", true);
   }
-  /* 8.256（12/28 カジの依頼）米国の関税が高い「ポーチ・ケース類」の見分け。x … { cat, title（英題）, name（日本語の商品名） }
-     返り 'pouch'（布・EVA・合皮のポーチ／バッグ／持ち運び用ケース）・'case'（プラスチックのカードケース）・''。
-     ・ゲームソフト・フィギュア・amiibo・CD のカテゴリは当てない（作品名の "Case Files" など）
-     ・カバー・フィルムは、ポーチ／バッグの言葉が無ければ当てない（「Silicone Cover … Protective Case」など） */
-  var CASE_NOT_CATS = { "139973": 1, "261055": 1, "261068": 1, "262324": 1, "182180": 1, "176984": 1 };
-  var RE_POUCH = /ポーチ(?!付)|バッグ(?!ス|チャーム|ショップ)|サコッシュ|\bpouch(?:es)?\b|\bbags?\b|\bsacoche\b/i;
-  var RE_CARD = /カード\s*(?:ケース?|ポッド|パレット|ポケット)|\b(?:game )?card (?:case|pod|palette|pocket)s?\b/i;
-  var RE_CARRY = /ハードケース|スリムケース|プロテクションケース|キャリングケース|\b(?:carrying|carry|hard|slim|protection|travel) case\b/i;
-  var RE_COVER = /カバー|フィルム|\bcovers?\b|\bfilms?\b|screen protector/i;
-  function dutyKindOf(x) {
-    var o = x || {}, t = String(o.title || "") + "\n" + String(o.name || "");
-    try { t = t.normalize("NFKC"); } catch (e) { /* そのまま */ }
-    if (CASE_NOT_CATS[String(o.cat === null || o.cat === undefined ? "" : o.cat).replace(/\D/g, "")]) return "";
-    if (/case files/i.test(t)) return "";
-    if (RE_CARD.test(t)) return "case";
-    if (RE_POUCH.test(t)) return "pouch";
-    if (RE_COVER.test(t)) return "";
-    return RE_CARRY.test(t) ? "pouch" : "";
-  }
-  var CASE_HOLD_WHY = "ポーチ・ケース類（米国の関税が高い種類）：関税の見込みを直すまで新しい出品を止めています";
   function isGameSoft(game) {
     if (game === true) return true;
     if (game === false || game === null || game === undefined) return false;
@@ -811,41 +786,22 @@
     o.origin = "JP";
     return o;
   }
-  /* 8.257（12/28 カジの依頼）ポーチ・ケース類の関税の率（0〜1）。当たらない種類は null。origin … 確かめた原産国（JP なら日本製の率）。 */
-  function dutyKindRate(S, kind, origin) {
-    var k = kind === "pouch" ? "dutyPouch" : (kind === "case" ? "dutyCase" : "");
-    if (!k) return null;
-    k += String(origin || "") === "JP" ? "JpRate" : "Rate";
-    return numOr(S && S[k], ROW_DEFAULTS[k]) / 100;
-  }
-  /* 値付けの設定を、ポーチ・ケース類の関税にする（手数料の考え方と切り替えの日は通常の式のまま）。当たらなければ S のまま。
-     **カジの OK が出るまで、どこからも呼ばない**（値段を変えない）。 */
-  function forDutyKind(S, kind, origin) {
-    var r = S ? dutyKindRate(S, kind, origin) : null, o = {}, k;
-    if (r === null) return S;
-    for (k in S) if (Object.prototype.hasOwnProperty.call(S, k)) o[k] = S[k];
-    o.usDutyRate = S.dutyNew ? r * (1 + (Number(S.dutyNewFeePct) || 0) / 100) : r + (US_DUTY_RATE - 0.125);
-    o.usDutyFixed = S.dutyNew ? (Number(S.dutyNewFee) || 0) : US_DUTY_FIXED_JPY;
-    o.dutyKind = kind;
-    return o;
-  }
   /* 通常の式の中身（関税の率・手数料の固定分・手数料の関税に対する率）。切り替え前は 12.5%＋（¥562＋申告額の1.24%）。 */
-  function dutyParts(S, kind, origin) {
-    var kr = dutyKindRate(S, kind, origin);
-    if (S && S.dutyNew) return { rate: kr !== null ? kr : (Number(S.dutyNewRate) || 0) / 100, fee: Number(S.dutyNewFee) || 0, feeOfDuty: (Number(S.dutyNewFeePct) || 0) / 100, nu: true };
-    return { rate: kr !== null ? kr : 0.125, fee: US_DUTY_FIXED_JPY, feeOfDecl: US_DUTY_RATE - 0.125, nu: false };
+  function dutyParts(S) {
+    if (S && S.dutyNew) return { rate: (Number(S.dutyNewRate) || 0) / 100, fee: Number(S.dutyNewFee) || 0, feeOfDuty: (Number(S.dutyNewFeePct) || 0) / 100, nu: true };
+    return { rate: 0.125, fee: US_DUTY_FIXED_JPY, feeOfDecl: US_DUTY_RATE - 0.125, nu: false };
   }
   /* 申告額（円）に対する関税・手数料の見込み（米国あて）。{ duty, fee, total, origin }
      game … ゲームソフトか（true かカテゴリ）。Japan でもゲームソフトでなければ通常の式。 */
-  function usDutyEst(S, declaredYen, origin, game, kind) {
+  function usDutyEst(S, declaredYen, origin, game) {
     var y = Number(declaredYen) || 0;
     if (String(origin || "") === "JP" && isGameSoft(game)) {
       var f = jpGameFee(S || {});
       return { duty: 0, fee: Math.round(f), total: Math.round(f), origin: "JP" };
     }
-    var p = dutyParts(S, kind, origin), duty = Math.round(y * p.rate), fee;
+    var p = dutyParts(S), duty = Math.round(y * p.rate), fee;
     if (p.nu) fee = Math.round(p.fee + y * p.rate * p.feeOfDuty);
-    else fee = Math.round(y * (p.rate + p.feeOfDecl) + US_DUTY_FIXED_JPY) - duty;
+    else fee = Math.round(y * US_DUTY_RATE + US_DUTY_FIXED_JPY) - duty;
     return { duty: duty, fee: fee, total: duty + fee, origin: origin || "" };
   }
 
@@ -875,7 +831,7 @@
     /* 8.225 原産国 */
     originCode: originCode, originOf: originOf, forOrigin: forOrigin, usDutyEst: usDutyEst, rowS: rowS,
     /* 12/24 Japan の 0% はゲームソフトだけ・通常の式の切り替え */
-    dutyKindOf: dutyKindOf, dutyKindRate: dutyKindRate, forDutyKind: forDutyKind, CASE_HOLD_WHY: CASE_HOLD_WHY, isGameSoft: isGameSoft, dutyParts: dutyParts, DUTY_NEW: DUTY_NEW, dutyNewAtMs: dutyNewAtMs
+    isGameSoft: isGameSoft, dutyParts: dutyParts, DUTY_NEW: DUTY_NEW, dutyNewAtMs: dutyNewAtMs
   };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   if (typeof globalThis !== "undefined") globalThis.PJ_PRICING = API;

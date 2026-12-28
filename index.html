@@ -2873,10 +2873,6 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="row"><label for="dutyNewFee">切り替え後の手数料（固定）</label><input type="number" id="dutyNewFee" placeholder="799" step="1" inputmode="numeric"><span class="unit">円</span></div>
       <div class="row"><label for="dutyNewFeePct">切り替え後の手数料（関税に対して）</label><input type="number" id="dutyNewFeePct" placeholder="10.15" step="0.05" inputmode="decimal"><span class="unit">%</span></div>
       <div class="note2" style="margin-top:0" id="dutyNewNote">その日（日本時間の 0:00）から、通常の式を <b>関税 12.5% ＋ 手数料（¥799 ＋ 関税の 10.15%）</b>にします（Zonos の実績：関税 2,020円のとき通常の手数料 1,004円）。それまでは 13.74%＋¥562（1月20日までの割引の手数料）。割引が延びたら日付を変えてください。空の欄は既定（2027-01-21・12.5%・¥799・10.15%）。pj-sync も同じ値を使います。</div>
-      <!-- 8.256（12/28 カジの依頼）ポーチ・ケース類の新しい出品を止める。 -->
-      <div class="row"><label for="dutyCaseHold">ポーチ・ケース類の新しい出品</label>
-        <select id="dutyCaseHold" style="flex:0 0 auto"><option value="on">止める</option><option value="off">止めない</option></select></div>
-      <div class="note2" style="margin-top:0">ポーチ・バッグ・持ち運び用ケース・カードケースは米国の関税が高い（Zonos の実績 40.5〜55.1%）ので、関税の見込みを直すまで新しく出品しません。出品中の品の売値・数量は変えません。</div>
       <!-- 8.127（カジの依頼）アメリカの関税が高い種類（ポーチ類など）。決まりは shared/dutyrule.js の1か所。 -->
       <div class="rowv"><label for="dutyKinds">アメリカの関税が高い種類（専用の配送ポリシーと値上げ）</label><textarea id="dutyKinds" rows="3" placeholder="171831|W2000-MW-POUCH|25|55|3" style="width:100%;box-sizing:border-box;padding:6px;font-size:13px;line-height:1.4;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"></textarea></div>
       <div class="note2" style="margin-top:0">1行に <code>eBay のカテゴリ番号|配送ポリシー名|アメリカの送料($)|関税率(%)|手数料($)</code>。<b>初期値</b>は <code>171831|W2000-MW-POUCH|25|55|3</code>（ポーチ類・中国製の布製ケース）で、<b>ここに書いた行は初期値に重ねます</b>（同じカテゴリ番号の行はここが勝ち、書いていない初期値は残ります。関税率を 0 にした行は「その種類は決まりなし」）。この種類は、<b>（アメリカの送料＋値上げ分）×（1−eBay の手数料率）≧ 売値×関税率＋手数料</b>を満たす売値にします（値上げ分＝いつもの売値に足すぶん。eBay の手数料率は上の「落札手数料」＋「国際手数料」）。満たす売値が相場の上限を超える商品は出しません。pj-sync は、この種類の出品が<b>専用の配送ポリシーで出ているときだけ</b>、数量を戻す・売値を直すことをします（ほかのポリシーで出ている行は、自動では変えません）。</div>
@@ -4685,7 +4681,7 @@ var ADV_SUB=['subHour','subDomain',
              'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
              /* 8.127 アメリカの関税が高い種類（pj-sync も読む）。8.225 関税を原産国で分ける。 */
-             'dutyKinds','dutyOrigin','dutyCaseHold',
+             'dutyKinds','dutyOrigin',
              /* 12/24 通常の式の切り替え（pj-sync も読む）。 */
              'dutyNewAt','dutyNewRate','dutyNewFee','dutyNewFeePct',
              /* 8.18 今日の配信の案（振り分けの決まり）。
@@ -8567,12 +8563,6 @@ function csvMakerHoldOf(r){
   return '';
 }
 window.csvMakerHoldOf=csvMakerHoldOf;
-/* 8.256（12/28 カジの依頼）ポーチ・ケース類の新しい出品を止める（⚙ dutyCaseHold）。止める行なら理由、違えば ''。 */
-function csvCaseHoldOf(r){
-  var el=$('dutyCaseHold'); if(!r||(el&&el.value==='off'))return '';
-  var cat=r.cat; if(cat===undefined&&r.kishu!==undefined)try{ cat=mwCatOf(r); }catch(e){ cat=''; }
-  return PJP.dutyKindOf({ cat:cat, title:r.titleEn, name:[r.titleJa,r.mw_name,r.name].filter(Boolean).join(' ') })?PJP.CASE_HOLD_WHY:'';
-}
 /* ブランドが空の行に、メーカーの英語名を入れる。入れたら true。 */
 function csvBrandFill(r){
   var sp=r.specs=r.specs||{};
@@ -9482,7 +9472,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  'shipKinds','shipWayUs','shipWayOther','shipEmsG','shipEmsCm',
              'shipSvcEco','shipSvcStd','shipEmsUsd',
                  /* 8.127 アメリカの関税が高い種類。8.225 関税を原産国で分ける。 */
-                 'dutyKinds','dutyOrigin','dutyCaseHold',
+                 'dutyKinds','dutyOrigin',
                  /* 12/24 通常の式の切り替え。 */
                  'dutyNewAt','dutyNewRate','dutyNewFee','dutyNewFeePct',
                  /* 8.18 今日の配信の案（振り分けの決まり）。
@@ -14878,7 +14868,7 @@ function csvIssues(r){
   /* 8.211 MW の社のコードが Brand・英題・出品文に入っていたら書き出さない。 */
   var mwc=mwCodeIssue(r); if(mwc)a.push(mwc);
   /* 12/23 ⚙「新しい出品を止めるメーカー」。まだ出品していない行だけ（出品中の品は変えない）。 */
-  if(!String(r.itemId||'').trim()){ var mh=csvMakerHoldOf(r); if(mh)a.push(mh); var ch=csvCaseHoldOf(r); if(ch)a.push(ch); }
+  if(!String(r.itemId||'').trim()){ var mh=csvMakerHoldOf(r); if(mh)a.push(mh); }
   /* 12/25 TTBX（トレカの未開封 BOX）は書き出し・API で出す直前にも相場で黒字かを確かめる（定期の出品作業もここを通る）。 */
   var tti=csvTtbxIssue(r); if(tti)a.push(tti);
   /* 8.210 カテゴリが空（MW の周辺機器で決まっていない）の行は書き出さない。 */
@@ -22677,7 +22667,7 @@ function mwPushWhy(r){
   if(pre)return '予約品（発売日 '+pre+'）：発売日まで'+mwPreDaysJs()+'日以上あるあいだは出しません';
   if(!((+r.pics_ok||0)>0))return '写真なし（先に写真を取り込んでください）';
   /* 12/23 ⚙「新しい出品を止めるメーカー」（キーズファクトリーの原産国を確かめるまで）。 */
-  var mh=csvMakerHoldOf(r)||csvCaseHoldOf(r); if(mh)return mh;
+  var mh=csvMakerHoldOf(r); if(mh)return mh;
   if(mwMisBad(r))return '商品違いの疑い（MW と Amazon の商品名・値段を見比べてください）';
   var rec=mwRec(r);
   if(!rec)return '値段を出せません（卸値が読めません）';
@@ -33263,7 +33253,6 @@ function mwPicCand(){
       var c=(k==='ok'||k==='mktok'||k==='nomkt'||(mwNoGateOn()&&(k==='high'||k==='none'||k==='err'))||!!mwPrioOf(r&&r.jan));
       /* 12/25 TTBX は相場で黒字の品（ok）だけ。 */
       if(k==='ttbx')c=false;
-      if(c&&csvCaseHoldOf(r))c=false;   // 8.256 新しい出品を止めている種類は写真も取らない
       /* 12/28 選んだ amiibo・CD は、出品の OK 待ちでも写真を先に用意する。 */
       if(k==='ttbx'&&PJ_AMCD.kindOf((r||{}).kishu)&&mwAmcdJudge(r,mwRec(r)).k==='wait')c=true;
       /* 12/23 7日以内の「写真なし」の JAN は写真を取りに行かない（定期の出品の作業もここで選ぶ）。7日たてば記録が消えて戻る。 */
@@ -41879,7 +41868,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v497';   // sw.js の const V と必ず同じ値にする
+var APP_V='v496';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

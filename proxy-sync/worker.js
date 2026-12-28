@@ -20248,8 +20248,6 @@ async function directVerify(env, body) {
   if (!cfg.on) return directOffRes(cfg);
   if (!(await directOk(env))) return { ok: false, error: "no_table", detail: "direct_list がありません（migrate-0088-direct-list.sql）" };
   const k = directCheck(body);
-  const ch = await caseHoldStop(env, body);
-  if (ch) return { ok: false, error: "case_hold", detail: ch };
   if (k.why.length) return { ok: false, error: "bad_input", detail: k.why.join("／"), why: k.why };
   const auc = k.fmt === "auction";
   const aucCol = await colOk(env, "direct_list", "auc_fmt");
@@ -20685,14 +20683,6 @@ async function amcdApiStop(env, jan, cat) {
   if (p === "wait") return AMCD.WHY.wait;
   return (mine && p !== "ok") ? AMCD.WHY.pick : "";
 }
-/* 8.256（12/28 カジの依頼）ポーチ・ケース類の新しい出品を pj-sync でも断る（⚙ dutyCaseHold が off でなければ）。'' なら通す。 */
-async function caseHoldStop(env, body) {
-  const b = body || {}, c = b.cols || {};
-  if (!PRICING.dutyKindOf({ cat: c["*Category"], title: c["*Title"], name: b.title_ja })) return "";
-  let v = "";
-  try { v = String(((await settingsGet(env)).settings || {}).dutyCaseHold || ""); } catch (e) { v = ""; }
-  return v === "off" ? "" : PRICING.CASE_HOLD_WHY;
-}
 async function mwApiVerify(env, body) {
   const cfg = await mwApiCfg(env);
   if (!cfg.on) return mwApiOffRes(cfg);
@@ -20700,8 +20690,6 @@ async function mwApiVerify(env, body) {
   const k = directCheck(body, "mw");
   const am = await amcdApiStop(env, String((body || {}).jan || "").replace(/\D/g, ""), ((body || {}).cols || {})["*Category"]);
   if (am) return { ok: false, error: "pick_wait", detail: am };
-  const ch = await caseHoldStop(env, body);
-  if (ch) return { ok: false, error: "case_hold", detail: ch };
   if (k.why.length) return { ok: false, error: "bad_input", detail: k.why.join("／"), why: k.why };
   /* 同じ SKU の下書き：出品の途中ならその下書きで送り直す（同じ UUID）。出品済みならその ItemID を返す。 */
   const same = await mwApiSameSku(env, k.sku, "");

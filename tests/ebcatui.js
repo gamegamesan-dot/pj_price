@@ -17,8 +17,6 @@ const CSV=['SKU,商品名,ASIN,JAN,出品コンディション,仕入価格,数�
 
 (async()=>{
 const p=await T.open();
-/* 8.256 見本がポーチ・カードケースなので「新しい出品を止める」は切って試す（止まることは caseholdui.js）。 */
-await p.evaluate(()=>{ $('dutyCaseHold').value='off'; });
 /* 8.84 用意してある3つ（ヘッドセットなど）の自動登録は tests/ebcatpreset.js で
    確かめる。ここは「足す」そのものの確かめなので、済みの印を付けて止めておく。 */
 await p.evaluate(()=>{ lsSet(EB_CAT_PRESET_LS,
