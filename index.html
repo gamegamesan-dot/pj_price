@@ -32712,14 +32712,20 @@ function mwSyncLive(jan){
 function mwPrioSort(rows,pr){
   mwPrio=(pr&&pr.by)||{}; mwPrioUntil=(pr&&pr.until)||'';
   var listed=mwListedJans();
-  var a=[], g=[], b=[];
+  var a=[], g=[], b=[], pw=[];
   (rows||[]).forEach(function(r){
-    if(mwPrioOf(r&&r.jan))a.push(r);
+    if(mwPickPicFirst(r))pw.push(r);
+    else if(mwPrioOf(r&&r.jan))a.push(r);
     else if(mwGameFirstOf(r)&&!listed[String(r.jan||'')])g.push(r);
     else b.push(r);
   });
   mwGameFirstN=g.length;
-  return a.concat(g,b);
+  return pw.concat(a,g,b);
+}
+/* 12/28 選んだ amiibo・CD で、写真がまだ無い「OK 待ち」の品だけは先頭（定期の作業が写真を取りに行けるように。写真が入ったら今までの順）。 */
+function mwPickPicFirst(r){
+  if(!r||(+r.pics_ok||0)>0||!PJ_AMCD.kindOf(r.kishu)||mwPicNgOf(r))return false;
+  try{ return mwAmcdJudge(r,mwRec(r)).k==='wait'; }catch(e){ return false; }
 }
 var mwGameFirstN=0;
 /* 先に出す品の利益の下限（⚙の目標利益・既定 ¥600）。 */
@@ -41862,7 +41868,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v495';   // sw.js の const V と必ず同じ値にする
+var APP_V='v496';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
