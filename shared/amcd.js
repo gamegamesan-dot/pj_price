@@ -70,6 +70,25 @@
   function pickInfo(text, jan) { return pickRows(text)[String(jan || "").replace(/\D/g, "")] || null; }
   function pickOf(text, jan) { var x = pickInfo(text, jan); return x ? x.st : ""; }
 
+  /* 12/28（カジの依頼）相場に混ざった別の品を見分ける。name … MW の商品名（どのシリーズの amiibo か）、title … eBay の題。
+     返り '' なら同じ品とみなす。それ以外は外す理由（smash … スマブラ版・series … 別のシリーズ・game … 別の作品の版・card … カードやタグ・part … 箱やケースだけ）。
+     題に手がかりが無い出品は外さない。 */
+  var SERIES = [["smash", /スマッシュ|スマブラ/, /\bsmash\b|\bssbu?\b/i], ["mario", /スーパーマリオ/, /\bsuper mario\b(?![^,]*\bsmash\b)[^,]*\bseries\b|\bmario (?:party|odyssey)\b/i],
+    ["zelda", /ゼルダ/, /\bzelda\b[^,]*\bseries\b/i], ["kirby", /カービィ/, /\bkirby\b[^,]*\bseries\b/i], ["splatoon", /スプラトゥーン/, /\bsplatoon\b/i]];
+  function mktOther(name, title) {
+    var n = norm(name), t = norm(title), me = "", i;
+    if (/\bnfc\b|\bcards?\b|\btags?\b|\bcoins?\b/i.test(t)) return "card";
+    if (/\b(?:empty|box only|no figure|case for|protector|display stand)\b/i.test(t)) return "part";
+    for (i = 0; i < SERIES.length; i++) if (SERIES[i][1].test(n)) { me = SERIES[i][0]; break; }
+    if (!me) return "";
+    if (me !== "smash" && SERIES[0][2].test(t)) return "smash";
+    if (!SERIES.some(function (s) { return s[0] === me && s[2].test(t); }))
+      for (i = 1; i < SERIES.length; i++) if (SERIES[i][0] !== me && SERIES[i][2].test(t)) return "series";
+    if (/ティアーズ/.test(n) && !/\btears\b|\btotk\b/i.test(t)
+      && /\b(?:twilight|ocarina|wind waker|skyward|majora|breath of the wild|botw|link's awakening)\b/i.test(t)) return "game";
+    return "";
+  }
+
   var WHY = {
     pick: "選んだ品ではありません（⚙「amiibo・CD で出す品」にある JAN だけ出します）", wait: "出品の OK 待ち（⚙「amiibo・CD で出す品」に「JAN,OK」と入れると出せます）",
     card: "amiibo カード・BOX はカテゴリが決まるまで出しません", stock: "MW の在庫が2点未満", ship: "出荷が4日を超える", pre: "予約品（発売前）",
@@ -113,7 +132,7 @@
   }
 
   var API = { KISHU: ["amiibo", "CD-GM"], CAT: CAT, W: W, DEF: DEF, WHY: WHY, kindOf: kindOf, isCard: isCard, isBig: isBig,
-              weightDef: weightDef, weightOf: weightOf, packOf: packOf, artistOf: artistOf, pickRows: pickRows, pickInfo: pickInfo, pickOf: pickOf, judge: judge };
+              weightDef: weightDef, weightOf: weightOf, packOf: packOf, artistOf: artistOf, pickRows: pickRows, pickInfo: pickInfo, pickOf: pickOf, mktOther: mktOther, judge: judge };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   if (typeof globalThis !== "undefined") globalThis.PJ_AMCD = API;
 })();

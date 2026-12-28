@@ -13439,3 +13439,6 @@ MW の CSV の出荷日が「12/29」「1/7(木)」のように日付で書い�
 3. 英題：日本語に「デフォルメ」があれば Deformed ではなく Chibi（`PJ_TITLEFIT.chibi`・種類の語は Chibi Figure）。「Best Price」「ベストプライス」は Best Price Edition（`shared/edition.js`）。
 4. Actions：「cat_find: `cat add <番号>`」＝カジが OK したカテゴリ（182180・176984）だけを⚙に足す。「cat_find: `compete amcdset <暗号文>`」＝⚙の CD の Artist と出す品の表に足す（ログは件数だけ・ほかの⚙は変えない・同時に変わったら書かない）。
 5. 試験：`tests/amcd.mjs`・`tests/amcdui.js`・`tests/edition.mjs`・`tests/editionui.js`。画面 v495。
+6. **OK 待ちは pj-sync でも断る**（`amcdApiStop`）：⚙の表で OK が付いていない JAN と、amiibo・CD のカテゴリ（182180・176984）で表に OK が無い品は、`/direct/mw/verify`・`/direct/mw/add` を断る（eBay に何も送らない）。画面は `csvTtbxIssue` で、行の機種やカテゴリがどうなっていても JAN で止める（途中の下書きの送り直しも）。
+7. **1体の amiibo の相場から別の品を外す**（`PJ_AMCD.mktOther`）：スマブラ版など別のシリーズ・別の作品の版・カードやタグ・箱だけの出品。題に手がかりが無い出品は外さない。使った出品と外した出品は `amcd.mkt.list`（安い順に15件）に残し、「amcd look」で見る。
+8. 選択式を外しても出品中の品には影響しない：段取り D が `mw_market` を使うのは⚙「相場を見ずに出す」が**切**のときの上限だけ（12/28 に 2,026件で確かめた）。

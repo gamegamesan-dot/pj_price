@@ -20446,7 +20446,7 @@ function mwApiRun(opts){
   var sp=csvExportSplit(pick?o.ids:null);
   var cand=sp.rows.filter(function(r){ return csvIsDrop(r)&&!String(r.itemId||'').trim(); });
   /* 前の回で出品の途中（通信が切れた）の行は、CSV からは外してあるが、API では同じ下書き（同じ UUID）で先に送り直す。 */
-  var redo=(sp.api||[]).filter(function(x){ return csvIsDrop(x.r)&&String(x.r.mwApiDraft||'').trim()&&!String(x.r.itemId||'').trim(); })
+  var redo=(sp.api||[]).filter(function(x){ return csvIsDrop(x.r)&&String(x.r.mwApiDraft||'').trim()&&!String(x.r.itemId||'').trim()&&!csvTtbxIssue(x.r); })
     .map(function(x){ return x.r; });
   res.skip={ bad:sp.bad.length, amz:sp.amz.length, done:sp.done.length, live:(sp.live||[]).length, api:(sp.api||[]).length-redo.length,
              notMw:sp.rows.length-cand.length };
@@ -22054,6 +22054,8 @@ function mwTtbxJudge(r,rec,nowMs){
 window.mwTtbxJudge=mwTtbxJudge;
 /* 出品リストの行（MW の TTBX）を、いまの候補一覧（mwRows）の相場で決まりに当てる。'' なら出せる。 */
 function csvTtbxIssue(r){
+  /* 12/28 ⚙の表で「OK 待ち」の JAN は、行の機種やカテゴリがどうなっていても出さない。 */
+  if(r&&r.dropship&&!String(r.itemId||'').trim()&&PJ_AMCD.pickOf(mwPickText(),r.jan)==='wait')return PJ_AMCD.WHY.wait;
   if(r&&PJ_AMCD.kindOf(r.mwKishu))return csvAmcdIssue(r);
   if(!r||!r.dropship||String(r.buySource||'')!=='mw'||!PJ_TTBX.isTtbx(r.mwKishu))return '';
   if(String(r.itemId||'').trim())return '';

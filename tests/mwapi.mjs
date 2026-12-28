@@ -245,4 +245,21 @@ console.log('=== 同じ SKU の別の下書き（確かめを2回した）===');
   const q2=(await call(env,'/direct/mw/add',{ draft:p2.draft })).body;
   ok(q1.ok&&q2.ok&&q2.same&&q2.item_id===q1.item_id&&addSeen===1,'★もう一方の下書きで送っても、同じ SKU の出品済みを返すだけ（2つ目は出さない）');
 }
+console.log('=== OK 待ちの品は pj-sync でも断る（12/28 カジの依頼）===');
+{
+  const set=(t)=>env4.DB.prepare(`UPDATE sync_state SET v=?1 WHERE k='ui.settings'`).bind(JSON.stringify({ at:new Date().toISOString(), settings:{ mwApiOn:true, mwPickJans:t } })).run();
+  const env4=await mkEnv({ mwApiOn:true });
+  const go=async(cat)=>{ calls=[]; trading=[]; const v=(await call(env4,'/direct/mw/verify',BODY({ cols:COLS({ '*Category':cat||'261068' }) }))).body; return { v, n:calls.length }; };
+  addMode='ok'; verifyMode='ok';
+  await set(JAN); const w=await go(), w2=await go('182180');
+  ok(w.v.error==='pick_wait'&&w2.v.error==='pick_wait'&&w.n===0&&w2.n===0,'★★★表で OK 待ちの JAN は確かめも断る（eBay に何も送らない）');
+  await set(''); const u=await go('182180'), u2=await go('176984');
+  ok(u.v.error==='pick_wait'&&u2.v.error==='pick_wait'&&u.n===0,'★★★amiibo・CD のカテゴリは、表に OK が無ければ断る');
+  const n=await go('261068'); ok(n.v.ok===true,'★ほかの品は今までどおり通る');
+  await set(JAN+',OK'); await env4.DB.prepare(`DELETE FROM direct_list`).run();
+  const g=await go('182180'); ok(g.v.ok===true&&!!g.v.draft,'★比べる用：OK を付ければ通る');
+  await set(JAN); calls=[]; trading=[];
+  const a=(await call(env4,'/direct/mw/add',{ draft:g.v.draft })).body;
+  ok(a.error==='bad_draft'&&/OK 待ち/.test(a.detail)&&calls.length===0,'★★★確かめたあとで OK 待ちに戻したら、出品も断る');
+}
 T.done();

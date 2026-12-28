@@ -72,8 +72,15 @@ ok(C({ title:ls },true)&&!C({ title:ls },false),'★★★名前を3つ以上並
 ok(!C({},true)&&!C({ title:'Pikmin 4 Nintendo Switch' })&&!C({ title:'Nintendo amiibo Ganondorf Zelda Tears of the Kingdom Figure New Japan Version' },true)&&!C({ title:'Pick Up Express' }),'★ふつうの出品は残す');
 const N=W.mktNoChoice({ total:4, itemSummaries:[it(1,30),Object.assign(it(2,10),{ itemGroupHref:'x' })] },true);
 ok(N.total===3&&N.itemSummaries.length===1&&W.mktNoChoice({ total:1, itemSummaries:[Object.assign(it(2,10),{ itemGroupHref:'x' })] }).total===0,'★★数からも外す・選択式しか無ければ相場なし');
+const G='amiibo ガノンドロフ【ティアーズ オブ ザ キングダム】（ゼルダの伝説シリーズ）', DZ='amiibo デイジー(大乱闘スマッシュブラザーズシリーズ)', MW_='amiibo マリオ[ウェディングスタイル](スーパーマリオシリーズ)';
+ok(X.mktOther(G,'Nintendo amiibo Ganondorf Super Smash Bros. Series')==='smash'&&X.mktOther(G,'amiibo Ganondorf Legend of Zelda Smash Bros')==='smash'&&X.mktOther(MW_,'amiibo Mario Smash Bros')==='smash'&&X.mktOther(G,'amiibo Ganondorf Twilight Princess')==='game','★★★ガノンドロフの相場からスマブラ版・別の作品の版を外す');
+ok(X.mktOther(DZ,'Nintendo amiibo Daisy Super Mario Bros. Series Japan')==='series'&&X.mktOther(DZ,'Nintendo amiibo Daisy Super Smash Bros. Series')===''&&X.mktOther(DZ,'Daisy amiibo Super Mario Smash Bros Series')==='','★★★スマブラ版のデイジーからスーパーマリオ版を外す');
+ok(X.mktOther(G,'Ganondorf NFC card')==='card'&&X.mktOther(G,'amiibo Ganondorf empty box')==='part','★★カードや箱だけの出品を外す');
+ok(X.mktOther(G,'Nintendo amiibo Ganondorf Zelda Tears of the Kingdom Figure New Japan Version')===''&&X.mktOther(G,'Nintendo amiibo Ganondorf')==='','★同じ品・手がかりの無い題は外さない');
+const ML=JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='amcd.mkt.list'`).first()).v);
+ok(ML[jan(1)].l.length===1&&ML[jan(1)].l[0].p===30&&ML[jan(3)].l[0].w==='','★相場に使った出品の控えが残る（機種をまたいで消えない）');
 await env.DB.prepare(`UPDATE mw_market SET checked_at='2026-12-27T00:48:00.000Z' WHERE jan=?1`).bind(jan(1)).run();
-calls=[]; await W.jobAmcdMkt(env,Date.parse('2026-12-28T06:00:00Z'));
+calls=[]; await W.jobAmcdMkt(env,Date.parse('2026-12-28T09:00:00Z'));
 ok(calls.length===1&&calls[0]===jan(1),'★★外す前に調べた相場は1回取り直す');
 console.log('=== ⑤ ⚙に表を置く（compete amcdset）===');
 const CD=await import('../proxy-sync/compete-diag.mjs');

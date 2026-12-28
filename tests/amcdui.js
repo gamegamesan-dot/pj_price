@@ -70,5 +70,40 @@ const q=await p.evaluate(async()=>{
 });
 ok(q.a.n===1&&q.a.jans.join()==='4900000000005','★選んだ品が無ければ今までどおり');
 ok(q.b.n===2&&q.b.jans.join()==='4900000000001,4900000000005'&&!/amiibo/.test(q.kishu)&&/stock_min=2/.test(q.b.u[1]),'★★★選んだ JAN の行だけを足す（⚙「対象の機種」は変えない）');
+console.log('=== OK 待ちの品は、定期の出品でも手動の一括出品でも CSV でも出ない（12/28 カジの依頼）===');
+p.on('dialog',async d=>{ try{ await d.accept(); }catch(e){} });
+const z=await p.evaluate(async()=>{
+  const J='4900000000001', at=new Date(Date.now()-864e5).toISOString(), sent=[], dl=[], f0=window.fetch, d0=csvDownload, su=syncUrl, sk=syncApiKey, wt=mwApiWait;
+  const res=(v)=>new Response(JSON.stringify(v),{status:200});
+  window.fetch=async(u,i)=>{ u=String(u); const b=(i&&i.body)?JSON.parse(String(i.body)):{};
+    if(/\/direct\/mw\/live/.test(u)){ const o={}; (b.jans||[]).forEach(j=>{ o[j]={ live:false, rows:[] }; }); return res({ ok:true, jans:o }); }
+    if(/\/direct\/mw\/verify/.test(u)){ sent.push('verify '+b.jan); return res({ ok:true, draft:'D'.repeat(32), errors:[], warnings:[] }); }
+    if(/\/direct\/mw\/add/.test(u)){ sent.push('add'); return res({ ok:true, draft:b.draft, item_id:'257800000001', price:30, eps:[], warnings:[] }); }
+    return res({ ok:true }); };
+  window.syncUrl=()=>'https://x.example'; window.syncApiKey=()=>'k'; window.mwApiWait=()=>Promise.resolve(); csvDownload=function(n,t){ dl.push(String(t)); return true; };
+  syncRole='admin'; $('mwApiOn').checked=true; $('mwNoGate').checked=true;
+  const src={ jan:J, sha:'X', kishu:'amiibo', name:'amiibo テスト（テストシリーズ）', cond:'新品', wholesale:1800, list_price:1980, stock:5, ship_days:1, pics_ok:3, release:'', mkt_at:at, mkt_n:3, mkt_low:90 };
+  const T0='|Nintendo amiibo Fixed Title Japan|Character=Tester|Country of Origin=China', W=J+T0, K=J+',OK'+T0;
+  const setP=(t)=>{ $('mwPickJans').value=t; };
+  const mk=(x)=>{ setP(K); mwRows=[src]; const r=mwListRow(src,[{ url:'https://pj-img.example/i/20261228/aaaaaaaa-0000-0000-0000-000000000001.jpg' }],1); r.descHtml='<div>x</div>'; csvList=[Object.assign(r,x||{})]; csvPick={}; return r; };
+  const o={};
+  const ways={
+    '定期':async()=>{ await mwApiRun({ max:15, gap:2, shopify:false }); },
+    '書き出せる行すべてのボタン':async()=>{ $('csvApiAll').onclick(); await new Promise(r=>setTimeout(r,250)); },
+    '選んだ行のボタン':async(r)=>{ csvPick[r.id]=1; $('csvApiPick').onclick(); await new Promise(r=>setTimeout(r,250)); },
+    '確かめだけ':async(r)=>{ await mwApiRun({ ids:[r.id], verifyOnly:true }); } };
+  const variants={ '待ち':[W,{}], '待ち・途中の下書きあり':[W,{ mwApiDraft:'D'.repeat(32) }], '待ち・機種が空':[W,{ mwKishu:'' }], '待ち・別のカテゴリ':[W,{ mwKishu:'figure', cat:'261055' }], '待ち・先に出す品':[W,{ mwPrio:1 }], '表に無い':['',{}] };
+  o.leak=[];
+  for(const v in variants)for(const w in ways){ const r=mk(variants[v][1]); setP(variants[v][0]); sent.length=0; await ways[w](r); if(sent.length)o.leak.push(v+'×'+w+'：'+sent.join()); }
+  o.csv=[]; for(const v in variants){ const r=mk(variants[v][1]); setP(variants[v][0]); const a=csvExportSplit(null).rows.length, b=csvExportSplit([r.id]).rows.length; if(a||b)o.csv.push(v); }
+  csvList=[]; setP(W); mwRows=[src]; const pv=mwPrio; mwPrio={}; mwPrio[J]=60; o.push=[mwPushPick().take.length,(mwPushPick().skip[0]||{}).why]; mwPrio=pv; setP(K); o.pushOk=mwPushPick().take.length;
+  { const r=mk({}); sent.length=0; o.iss=csvIssues(r); await ways['定期'](r); o.pos=sent.slice(); o.id=r.itemId; }
+  window.fetch=f0; csvDownload=d0; window.syncUrl=su; window.syncApiKey=sk; window.mwApiWait=wt; csvList=[]; return o;
+});
+console.log('   '+JSON.stringify(z));
+ok(z.pos.join()==='verify 4900000000001,add'&&z.id==='257800000001','★比べる用：OK を付けた同じ品は出る（試験が効いている）');
+ok(z.leak.length===0,'★★★OK 待ち・表に無い品は、定期・一括・選んだ行・確かめのどれでも pj-sync に送らない');
+ok(z.csv.length===0,'★★★CSV の書き出しにも入らない');
+ok(z.push[0]===0&&/OK 待ち/.test(z.push[1])&&z.pushOk===1,'★★★出品リストにも入らない（先に出す品の印があっても）');
 await T.done();
 })();

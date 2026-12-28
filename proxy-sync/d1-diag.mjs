@@ -2026,6 +2026,10 @@ async function main() {
           + " AND substr(ebay_sku,3,13) IN (SELECT jan FROM mw_stock WHERE kishu IN " + KQ + ")",
         set: "SELECT k, v, updated_at FROM sync_state WHERE k IN ('ui.settings','fx.usdjpy')",
         runs: "SELECT at, asked, done, hit, none, failed, left_n, note FROM mw_mkt_runs ORDER BY id DESC LIMIT 20",
+        list: "SELECT v FROM sync_state WHERE k='amcd.mkt.list'",
+        cats: "SELECT * FROM ebay_cat WHERE code IN ('182180','176984')",
+        img: "SELECT g.* FROM mw_img g JOIN mw_stock s ON s.jan=g.jan WHERE s.pick=1 AND s.kishu IN " + KQ + " ORDER BY g.jan, g.pos LIMIT 400",
+        png: "SELECT * FROM mw_pic_ng WHERE jan IN (SELECT jan FROM mw_stock WHERE kishu IN " + KQ + ")",
       };
       const got = {}, bad = [];
       for (const k of Object.keys(sq)) { const r = q(sq[k]); got[k] = r.ok ? (r.rows || []) : []; if (!r.ok) bad.push(k + " " + maskNums(r.err)); }
