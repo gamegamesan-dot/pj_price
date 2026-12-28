@@ -764,6 +764,26 @@
     if (!S || S.origin === "JP" || !r || String(r.duty_o || "") !== "JP") return S;
     return forOrigin(S, "JP", true);
   }
+  /* 8.256（12/28 カジの依頼）米国の関税が高い「ポーチ・ケース類」の見分け。x … { cat, title（英題）, name（日本語の商品名） }
+     返り 'pouch'（布・EVA・合皮のポーチ／バッグ／持ち運び用ケース）・'case'（プラスチックのカードケース）・''。
+     ・ゲームソフト・フィギュア・amiibo・CD のカテゴリは当てない（作品名の "Case Files" など）
+     ・カバー・フィルムは、ポーチ／バッグの言葉が無ければ当てない（「Silicone Cover … Protective Case」など） */
+  var CASE_NOT_CATS = { "139973": 1, "261055": 1, "261068": 1, "262324": 1, "182180": 1, "176984": 1 };
+  var RE_POUCH = /ポーチ(?!付)|バッグ(?!ス|チャーム|ショップ)|サコッシュ|\bpouch(?:es)?\b|\bbags?\b|\bsacoche\b/i;
+  var RE_CARD = /カード\s*(?:ケース?|ポッド|パレット|ポケット)|\b(?:game )?card (?:case|pod|palette|pocket)s?\b/i;
+  var RE_CARRY = /ハードケース|スリムケース|プロテクションケース|キャリングケース|\b(?:carrying|carry|hard|slim|protection|travel) case\b/i;
+  var RE_COVER = /カバー|フィルム|\bcovers?\b|\bfilms?\b|screen protector/i;
+  function dutyKindOf(x) {
+    var o = x || {}, t = String(o.title || "") + "\n" + String(o.name || "");
+    try { t = t.normalize("NFKC"); } catch (e) { /* そのまま */ }
+    if (CASE_NOT_CATS[String(o.cat === null || o.cat === undefined ? "" : o.cat).replace(/\D/g, "")]) return "";
+    if (/case files/i.test(t)) return "";
+    if (RE_CARD.test(t)) return "case";
+    if (RE_POUCH.test(t)) return "pouch";
+    if (RE_COVER.test(t)) return "";
+    return RE_CARRY.test(t) ? "pouch" : "";
+  }
+  var CASE_HOLD_WHY = "ポーチ・ケース類（米国の関税が高い種類）：関税の見込みを直すまで新しい出品を止めています";
   function isGameSoft(game) {
     if (game === true) return true;
     if (game === false || game === null || game === undefined) return false;
@@ -831,7 +851,7 @@
     /* 8.225 原産国 */
     originCode: originCode, originOf: originOf, forOrigin: forOrigin, usDutyEst: usDutyEst, rowS: rowS,
     /* 12/24 Japan の 0% はゲームソフトだけ・通常の式の切り替え */
-    isGameSoft: isGameSoft, dutyParts: dutyParts, DUTY_NEW: DUTY_NEW, dutyNewAtMs: dutyNewAtMs
+    dutyKindOf: dutyKindOf, CASE_HOLD_WHY: CASE_HOLD_WHY, isGameSoft: isGameSoft, dutyParts: dutyParts, DUTY_NEW: DUTY_NEW, dutyNewAtMs: dutyNewAtMs
   };
   if (typeof module !== "undefined" && module.exports) module.exports = API;
   if (typeof globalThis !== "undefined") globalThis.PJ_PRICING = API;

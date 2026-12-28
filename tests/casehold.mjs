@@ -1,0 +1,21 @@
+/* ポーチ・ケース類の見分けと、新しい出品を止める（8.256・12/28 カジの依頼）。**eBay には書き込まない**。 */
+import { createRequire } from 'module';
+import { harness, loadWorker, makeEnv, asJson } from './lib.mjs';
+const P=createRequire(import.meta.url)('../shared/pricing.js');
+const T=harness('ポーチ・ケース類の見分けと新しい出品の停止（8.256）'), ok=T.ok;
+const K=(title,cat,name)=>P.dutyKindOf({ title, cat:cat===undefined?'171831':cat, name });
+ok(['HORI Quilted Medium Pouch for Nintendo Switch 2 Green','HORI Reversible Storage Bag Carrying Case','Keys Factory Hard Case for Nintendo Switch 2 Black','Nintendo Switch 2 PowerA Slim Case Mario & Friends','Nintendo Switch 2 PowerA Protection Case Kirby','Nintendo Switch 2 Pro Controller Pouch Black','Cordura Sacoche Shoulder Bag'].every((t)=>K(t)==='pouch'),'★★★ポーチ・バッグ・持ち運び用ケース');
+ok(['Nintendo Switch 2 Card Case with 24 Card Pockets','Keys Factory Card Palette 8 for Nintendo Switch 2 Pink Game Card Case','Card Pod Collection for Nintendo Switch 2'].every((t)=>K(t)==='case')&&K('','','カードケース カードポケット24')==='case'&&K('x','171831','カードパレット 16')==='case','★★★プラスチックのカードケース（カードポッド・カードパレットも）');
+ok(['Joy-Con 2 TPU Cover for Nintendo Switch 2','Nintendo Switch 2 Silicone Cover White 3Ease Protective Case','Front Cover Collection for Nintendo Switch 2','Screen Protector Film','HORI Decoration Kit with Plush Screen Cleaner'].every((t)=>K(t)===''),'★★★カバー・保護フィルムは当てない');
+ok(K("Lord El-Melloi II's Case Files Figure",'')===''&&K('PS5 Patlabor The Case Files','139973')===''&&K('How to Solve a Mystery 2: The Mermaid Legend Murder Case','139973')===''&&K('PS5 The Last Case of John Morley','')==='','★★★作品名の Case は当てない');
+ok(K('','','POP UP PARADE バッグス・バニー')===''&&K('','','ぬいぐるみバッグチャーム')===''&&K('','','プレイマット ポーチ付')===''&&K('Figure with Bag','261055')==='','★バッグス・バニー、バッグチャーム、ポーチ付のプレイマット、フィギュアは当てない');
+ok(K('Nintendo The Legend of Zelda: Tears of the Kingdom Carrying Case','')==='pouch'&&K('','','ＥＶＡポーチ')==='pouch','カテゴリが分からなくても題で当てる・全角も読む');
+const { worker }=await loadWorker('casehold');
+let out=0; globalThis.fetch=async()=>{ out++; throw new Error('外へ出てはいけない'); };
+const mk=async(st)=>{ const e=makeEnv({}); await e.DB.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('ui.settings',?1,'x')`).bind(JSON.stringify({ at:new Date().toISOString(), settings:Object.assign({ mwApiOn:true, ebayDirectOn:true },st) })).run(); return e; };
+const J='4961818041363', B=(t)=>({ sku:'W-'+J, jan:J, title_ja:'', cols:{ CustomLabel:'W-'+J, '*Category':'171831', '*Title':t }, pics:[] });
+const go=async(e,p,b)=>(await asJson(await worker.fetch(new Request('https://x'+p,{ method:'POST', headers:{ 'X-PJ-Key':'k','content-type':'application/json' }, body:JSON.stringify(b) }),e,{ waitUntil(){} }))).body;
+const e1=await mk({}), e2=await mk({ dutyCaseHold:'off' });
+ok((await go(e1,'/direct/mw/verify',B('HORI Quilted Medium Pouch'))).error==='case_hold'&&(await go(e1,'/direct/verify',B('Game Card Case'))).error==='case_hold'&&out===0,'★★★pj-sync でも断る（無在庫・スマホで出品の両方。eBay に何も送らない）');
+ok((await go(e1,'/direct/mw/verify',B('Joy-Con 2 TPU Cover'))).error!=='case_hold'&&(await go(e2,'/direct/mw/verify',B('HORI Quilted Medium Pouch'))).error!=='case_hold','★当たらない品・⚙「止めない」のときは今までどおり');
+T.done();
