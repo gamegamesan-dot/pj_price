@@ -1163,13 +1163,18 @@ export function soLookLines(L) {
   if (!L) return ["  前の一覧：まだありません"];
   if (L.err) return ["  前の一覧：作れませんでした（" + maskNums(L.err) + "）"];
   const cnt = (o) => Object.keys(o || {}).sort((a, b) => o[b] - o[a]).map((k) => k + " " + o[k] + "件").join("／") || "なし";
+  const ids = (a) => ((a || []).length ? (a.length + "件（" + a.join("・") + "）") : "なし");
   return ["  作った時刻：" + L.at + "・⚙「FBA で売り切れたとき」＝" + L.mode,
     "  数量0（W- 以外）" + L.n + "件（" + cnt(L.cond) + "）",
     "  対象外：" + cnt(L.skip), "  売り切れではない・様子見：" + cnt(L.temp),
     "  対象 " + L.target + "件 → 数量1にできる " + L.ok + "件（MW 基準 " + L.mw + "／Amazon 基準 " + L.amz + "）・できない " + L.ng_n + "件",
     "  できない理由：" + cnt(L.ng),
     "  新品で MW 基準にしなかった理由：" + cnt(L.mw_ng),
-    "  売値：上がる " + L.up + "／下がる " + L.down + "／同じ " + L.same + "／30%を超えて下がる（売値はそのまま）" + L.big + "・配送ポリシーも直す " + L.ship + "・同じ商品の W- も出品中 " + (L.dup || 0),
+    "  中古（ゲームソフト）で数量1にできる " + (L.used_ok || 0) + "件・中古フィギュアなどで外した：" + ids(L.used_ng),
+    "  Amazon の出品者が1人だけ：2番目の値段でも赤字なし " + (L.two_ok || 0) + "件／2番目の値段を仕入れ値にした " + ids(L.two_ids) + "／2番目がいない（数量0のまま）" + ids(L.one_ids),
+    "  同じ商品の W- が出品中（数量0のまま）：" + ids(L.dup_ids),
+    "  FBA に在庫があるので売値を変えずに数量1に戻す：" + ids(L.back) + "／記録が無いので戻さない：" + ids(L.back_no),
+    "  売値：上がる " + L.up + "／下がる " + L.down + "／同じ " + L.same + "／30%を超えて下がる（売値はそのまま）" + L.big + "・配送ポリシーも直す " + L.ship,
     "  最安値の取り直し：要る " + ((L.low && L.low.need) || 0) + "／取れた " + ((L.low && L.low.got) || 0) + "／出品なし " + ((L.low && L.low.none) || 0) + "／答えなし " + ((L.low && L.low.failed) || 0),
     "  社内の Discord：" + L.sent + "／" + L.parts + "通"];
 }

@@ -1760,7 +1760,7 @@ async function amazonLowest(env, run, keys, stat, maxCalls) {
         if (oc && oc !== cond) continue;
         const v = landed(o);
         /* 7.115：本体と送料も残す（「¥7,168＋送料 ¥265」と根拠を出すため）。 */
-        if (v > 0) offers.push({ p: Math.round(v), c: sub,
+        if (v > 0) offers.push({ p: Math.round(v), c: sub, k: String(pick(o, "SellerId") || ""),
           b: Math.round(Number((o.ListingPrice && o.ListingPrice.Amount) || 0)),
           s: Math.round(Number((o.Shipping && o.Shipping.Amount) || 0)) });
       }
@@ -1771,6 +1771,8 @@ async function amazonLowest(env, run, keys, stat, maxCalls) {
       }
       if (!offers.some(function (o) { return o.c; })) noCond++;
       offers.sort(function (a, b) { return a.p - b.p; });
+      /* 8.257 同じ出品者の2件目からに印（d:1）を付ける（「2番目の出品者」を数えるため）。出品者の番号は控えない。 */
+      { const sel = {}; for (const o of offers) { if (o.k) { if (sel[o.k]) o.d = 1; sel[o.k] = 1; } delete o.k; } }
       const vals = offers.map(function (o) { return o.p; });
       const low = vals[0];
       const lowN = vals.filter(function (v) { return v <= low + 0.01; }).length;
@@ -2832,6 +2834,8 @@ const ITEM_COLS = `
   /* 8.227 関税の直しを適用した出品（'JP'＝Japan の計算）。items は100列なので別表（duty_o・migrate-0098）。 */
   (SELECT o.origin FROM duty_o o WHERE o.asin=items.asin AND o.cond=items.cond)
     AS duty_o,
+  /* 8.257 eBay のカテゴリ（中古はゲームソフトだけを無在庫で続ける）。 */
+  (SELECT sc.cat FROM ship_cat sc WHERE sc.item_id=items.ebay_item_id) AS ebay_cat,
   hand_qty, weight_g, cost_yen, sold_usd,
   ebay_first, mark_at, mark_stop, md_step, md_start, md_floor, md_n, md_done,
   ebay_sale, pics_eps, pb_act, pb_at, pb_why, pb_fail, pb_skip, pb_want, pb_max_cost,
@@ -6247,9 +6251,25 @@ async function skPlanRows(env, run) {
   const soRows = rows.filter((r) => soM[soKey(r)] && soM[soKey(r)].state === "on");
   const soC = soRows.length ? await soCtx(env, run, soRows, ps) : null;
   if (soC) await soLowRefresh(env, run, soC, soRows, SO_FRESH_MS);
+  /* 8.257 ⚙が「無在庫で続ける」のあいだは、まだ切り替えていない行の「仕入れ直して補充」も同じ決まりに通す
+     （中古フィギュア・W- と二重・Amazon の出品者が1人。手持ちの在庫で補充する行は今までどおり）。 */
+  const own = {}, pb0 = await pbSettings(env), gate = pb0.soldOut === "drop" && pb0.mode === "on" && (await soOk(env));
+  if (gate) for (const r of rows) {
+    if (soRows.indexOf(r) >= 0) continue;
+    const a = PRICING.skRelist(ps.S, r);
+    if (a.act !== "relist" || a.hand) continue;
+    if (soUsedOne(r)) own[soKey(r)] = { act: "", why: SO_USED_NG };
+    else if (!soSkip(r, false)) own[soKey(r)] = null;
+  }
+  const gRows = rows.filter((r) => own[soKey(r)] === null), gC = gRows.length ? await soCtx(env, run, gRows, ps) : null;
+  if (gC) await soLowRefresh(env, run, gC, gRows, SO_FRESH_MS);
   for (const r of rows) {
     const isSo = !!soC && soRows.indexOf(r) >= 0;
-    const a = isSo ? soRelist(soC, r) : PRICING.skRelist(ps.S, r);
+    let a = isSo ? soRelist(soC, r) : (own[soKey(r)] || PRICING.skRelist(ps.S, r));
+    if (own[soKey(r)] === null) {
+      const g = soRelist(gC, r);
+      if (g.act !== "relist") { a = g; if (g.wait) stmts.push(...soWaitStmts(env, gC, r, g.wait, at)); }
+    }
     /* 売れた値段では戻せない・買える先が無い：待っている行に回す（フェイズBの回が売値を付け直して戻す）。 */
     if (isSo && a.wait) stmts.push(...soWaitStmts(env, soC, r, a.wait, at));
     if (a.act !== "relist") {
@@ -6573,7 +6593,13 @@ function pbExtraCols(zeroCol) {
 const PB_BACK_MAX = 10;                  // 1回に戻す上限（画面から）
 const PB_BACK_AUTO_MAX = 5;              // 自動で1回に戻す上限
 const PB_BACK_NEED = 2;                  // 自動で戻すのは、FBA の販売可能が続けてこの回数以上1以上のとき
-async function pbBackRows(env, ids, limit) {
+/* 8.257 ⚙「FBA で売り切れたとき＝無在庫で続ける」のあいだは、「寝かせる」を画面の初期値とみなして戻す（一点物・W-・手元在庫など soSkip の行は
+   今までどおり戻さない）。フェイズBが0にした記録のほか、そのあとに eBay で売れた記録がある行も戻す。drop を渡さなければ⚙を見る。 */
+async function pbBackDrop(env) { const s = await pbSettings(env); return s.soldOut === "drop" && s.mode === "on"; }
+async function pbBackRows(env, ids, limit, drop0) {
+  const drop = (drop0 === undefined) ? await pbBackDrop(env) : !!drop0;
+  const sale = `(SELECT MAX(t) FROM (SELECT MAX(o.ordered_at) AS t FROM orders o WHERE o.channel='ebay' AND o.asin=i.asin AND o.cond=i.cond
+        UNION ALL SELECT sold_kept_at))`;
   const ok = (await colOk(env, "fba_watch", "back_n")) && (await colOk(env, "pics_chk", "ext"));
   /* 8.256 無在庫で続ける仕組みの行（待っている行も）は soTick が戻す。 */
   const soW = (await soOk(env)) ? " AND NOT EXISTS (SELECT 1 FROM sold_out so WHERE so.asin=i.asin AND so.cond=i.cond)" : "";
@@ -6585,18 +6611,36 @@ async function pbBackRows(env, ids, limit) {
             ${ok ? `COALESCE((SELECT w.back_n FROM fba_watch w WHERE w.asin=i.asin AND w.cond=i.cond),0) AS back_n,
                    (SELECT w.back_seen FROM fba_watch w WHERE w.asin=i.asin AND w.cond=i.cond) AS back_seen,
                    (SELECT c.ext FROM pics_chk c WHERE c.item_id=i.ebay_item_id) AS ext_n,` : " 0 AS back_n, NULL AS back_seen, NULL AS ext_n,"}
-            l.at AS zero_at, l.from_qty AS from_qty, l.why AS zero_why
-       FROM items i JOIN pb_log l ON l.id = (SELECT MAX(m.id) FROM pb_log m WHERE m.asin=i.asin AND m.cond=i.cond AND m.ok=1
+            l.at AS zero_at, l.from_qty AS from_qty, CASE WHEN l.kind='zero' THEN l.why ELSE 'eBay で売れた' END AS zero_why
+       FROM items i LEFT JOIN pb_log l ON l.id = (SELECT MAX(m.id) FROM pb_log m WHERE m.asin=i.asin AND m.cond=i.cond AND m.ok=1
                                               AND m.kind IN ('zero','back','restock'))
-      WHERE l.kind='zero' AND i.scope='ebay' AND COALESCE(i.ebay_item_id,'')<>''
-        AND COALESCE(l.item_id,'') IN ('', i.ebay_item_id)
+      WHERE i.scope='ebay' AND COALESCE(i.ebay_item_id,'')<>''
+        AND ((l.kind='zero' AND COALESCE(l.item_id,'') IN ('', i.ebay_item_id))${drop ? ` OR (COALESCE(l.kind,'')<>'zero' AND COALESCE(i.sold_keep,0)=0
+              AND ${sale} > COALESCE(l.at,''))` : ""})
         AND COALESCE(i.ebay_qty,0)=0 AND COALESCE(i.fba_available,0)>=1
-        AND COALESCE(i.mode,'') NOT IN ('hold','end','zero')
+        AND COALESCE(i.mode,'') NOT IN (${drop ? "" : "'hold',"}'end','zero')
         AND COALESCE(i.on_hand,0)=0 AND COALESCE(i.dropship,0)=0 AND COALESCE(i.cond,'') NOT IN ('cart','loose')
         AND NOT EXISTS (SELECT 1 FROM auto_hold h WHERE h.item_id=i.ebay_item_id)${soW}${idw}
       ORDER BY l.at DESC LIMIT ${Math.max(1, Math.min(500, Number(limit) || 200))}`).all();
-  return ((q && q.results) || []).map((r) => Object.assign(r, {
+  let out = (q && q.results) || [];
+  if (drop && out.length) {
+    const by = {};
+    for (const x of await itemsByKeys(env, out)) by[soKey(x)] = x;
+    out = out.filter((r) => (r.mode !== "hold" && r.zero_why !== "eBay で売れた") || (by[soKey(r)] && !soSkip(by[soKey(r)], false)));
+  }
+  return out.map((r) => Object.assign(r, {
     back_qty: Math.max(1, Math.min(Number(r.fba_available) || 0, Math.max(1, Number(r.from_qty) || 1))) }));
+}
+/* 8.257 FBA に在庫があるのに数量0で、戻す根拠の記録が無い行（戻さずに知らせる）。 */
+const PB_BACK_NOREC = "フェイズBが数量0にした記録も、eBay で売れた記録も無い";
+async function pbBackNoRec(env, back) {
+  const has = {};
+  for (const r of back) has[soKey(r)] = 1;
+  const so = (await soOk(env)) ? " AND NOT EXISTS (SELECT 1 FROM sold_out so WHERE so.asin=items.asin AND so.cond=items.cond)" : "";
+  const q = await env.DB.prepare(`SELECT ${ITEM_COLS} FROM items WHERE scope='ebay' AND COALESCE(ebay_item_id,'')<>'' AND COALESCE(ebay_qty,0)=0
+      AND COALESCE(fba_available,0)>=1 AND COALESCE(sold_keep,0)=0 AND COALESCE(ebay_sku,'') NOT LIKE 'W-%'${so} LIMIT 300`).all();
+  const held = await holdSet(env);
+  return ((q && q.results) || []).filter((r) => !has[soKey(r)] && !soSkip(r, held[String(r.ebay_item_id)]));
 }
 async function pbBackList(env) {
   const rows = await pbBackRows(env, null, 300);
@@ -6614,6 +6658,7 @@ async function pbBackRun(env, opt) {
   try {
     let rows = await pbBackRows(env, o.ids || null, o.auto ? 200 : PB_BACK_MAX);
     if (o.auto) rows = rows.filter((r) => (Number(r.back_n) || 0) >= PB_BACK_NEED).slice(0, PB_BACK_AUTO_MAX);
+    if (o.one) for (const r of rows) r.back_qty = 1;                 // 8.257 無在庫で続ける⚙のあいだの自動は数量1
     res.n = rows.length;
     if (!rows.length) { res.ok = true; return Object.assign(await saveRun(env, run), res); }
     const token = await ebayToken(env, run);
@@ -6684,9 +6729,19 @@ async function pbBackTick(env, run, st) {
        ON CONFLICT(asin, cond) DO UPDATE SET back_n=fba_watch.back_n+1, back_seen=excluded.back_seen`).bind(r.asin, r.cond, seen));
   }
   if (stmts.length) await runBatch(env, run, stmts);
-  if (out.n) run.notes.push("FBA に在庫が戻った数量0の出品 " + out.n + "件（⚙「自動で戻す」" + (st.backAuto ? "入" : "切") + "）");
-  if (st.backAuto && st.mode === "on") {
-    const b = await pbBackRun(env, { auto: true });
+  const drop = st.soldOut === "drop" && st.mode === "on";
+  if (out.n) run.notes.push("FBA に在庫が戻った数量0の出品 " + out.n + "件（⚙「自動で戻す」" + ((st.backAuto || drop) ? "入" : "切") + "）");
+  if (drop) {
+    /* 記録の無い行は戻さない。顔ぶれが変わったときだけ知らせる。 */
+    const no = await pbBackNoRec(env, rows), sig = no.map((r) => String(r.ebay_item_id)).sort().join(",");
+    if (sig !== String((await stateGet(env, "so.backno")) || "")) {
+      if (no.length) await notify(env, run, "ℹ️ FBA に在庫があるのに数量0の出品 " + no.length + "件は、数量を戻していません（" + PB_BACK_NOREC + "）："
+        + no.slice(0, 15).map((r) => "\n・" + r.ebay_item_id + " " + String(r.title || r.asin).slice(0, 40)).join(""));
+      await stateSet(env, "so.backno", sig).run();
+    }
+  }
+  if ((st.backAuto || drop) && st.mode === "on") {
+    const b = await pbBackRun(env, { auto: true, one: drop });
     out.back = b.done || 0;
     if (b.done || b.failed) await notify(env, run, "🔁 FBA に在庫が戻った出品の数量を自動で戻しました：" + (b.done || 0) + "件"
       + (b.failed ? ("／戻せなかった " + b.failed + "件（" + b.items.filter((x) => x.error).map((x) => "…" + String(x.item_id).slice(-4) + " " + x.error).slice(0, 3).join("・") + "）") : ""));
@@ -7350,6 +7405,12 @@ const r2c = (v) => Math.round((Number(v) || 0) * 100) / 100;
 function isSoRow(r) {
   return !!Number((r && r.amz_drop) || 0) && String((r && r.amz_drop_why) || "").indexOf(SO_HEAD) === 0;
 }
+/* 8.257 中古はゲームソフトだけを対象にする（フィギュアなどの写真はその個体のものなので、一点物と同じ扱い）。 */
+const SO_USED_NG = "中古でゲームソフトではない（一点物と同じ扱い）";
+function soUsedOne(r) {
+  const c = String((r && r.cond) || "");
+  return c !== "new" && c !== "cart" && c !== "loose" && !PRICING.isGameSoft(String((r && r.ebay_cat) || ""));
+}
 /* 対象外（今までどおり数量0のまま）。空文字なら対象。held＝手で直した出品（auto_hold）。 */
 function soSkip(r, held) {
   const sku = String(r.ebay_sku || "").trim(), m = String(r.mode || "");
@@ -7362,6 +7423,7 @@ function soSkip(r, held) {
   if (Number(r.dropship || 0)) return "無在庫の印";
   if (Number(r.one_off || 0)) return "一点物";
   if (String(r.cond || "") !== "new" && !Number(r.one_off_known || 0)) return "中古で一点物か未確認";
+  if (soUsedOne(r)) return SO_USED_NG;
   if (m === "end") return "在庫0時「終了」";
   if (m === "zero") return "在庫0時「0のまま」";
   if (Number(r.ebay_sale || 0)) return "eBayのセール中";
@@ -7420,7 +7482,7 @@ async function soCtx(env, run, rows, ps0) {
   const ps = ps0 || await pricingSettings(env, run);
   const st = ps.st || {};
   const S = Object.assign({}, ps.S, { mwShipFee: Number(st.mwShipFee) || 176 });
-  const c = { S, st, map: await soMap(env), held: await holdSet(env), janBy: {}, mwBy: {}, azBy: {}, sizeBy: {}, low: {}, pol: {},
+  const c = { S, st, map: await soMap(env), held: await holdSet(env), janBy: {}, wOn: {}, mwBy: {}, azBy: {}, sizeBy: {}, low: {}, pol: {},
               dRules: DUTYRULE.parse(st.dutyKinds), cat: {}, csvOld: true, mwOpt: null };
   await shipNamesLoad(env);
   const shipSet = !!(SHIP_NAMES.mw || SHIP_NAMES.mw2);
@@ -7459,6 +7521,10 @@ async function soCtx(env, run, rows, ps0) {
     const q = await env.DB.prepare(`SELECT jan, kishu, name, cond, wholesale, stock, ship_days, gone_at, list_price, release, note${rel}
         FROM mw_stock WHERE pick=1 AND sha<>'${MW_MANUAL_SHA}' AND jan IN (${part.map(() => "?").join(",")})`).bind(...part).all();
     for (const x of ((q && q.results) || [])) c.mwBy[x.jan] = x;
+    /* 8.257 同じ商品を MW 無在庫（W-）で出品中か（売れて補充を待っている行も出品中とみなす）。 */
+    const w = await env.DB.prepare(`SELECT ebay_sku AS sku FROM items WHERE COALESCE(ebay_item_id,'')<>'' AND (COALESCE(ebay_qty,0)>0 OR COALESCE(sold_keep,0)=1)
+        AND ebay_sku IN (${part.map(() => "?").join(",")})`).bind(...part.map((x) => "W-" + x)).all();
+    for (const x of ((w && w.results) || [])) c.wOn[String(x.sku).slice(2)] = 1;
   }
   return c;
 }
@@ -7514,6 +7580,21 @@ function soMwPick(c, r, amzNew) {
   }
   return z;
 }
+/* 8.257 同じ商品の W- が出品中か（二重の出品にしない）。 */
+const SO_DUP = "同じ商品の W- を出品中";
+function soDupW(c, r) {
+  return String(r.cond) === "new" && (c.janBy[r.asin] || []).some((j) => c.wOn[j]);
+}
+/* 8.257 Amazon の最安の出品者の人数と、2番目の出品者の値段（無ければ 0）。最安グループ（⚙の許容差額）が2人以上なら p は見ない。
+   中古で新品のほうが安い行は、2番目として中古の最安値を見る。中古の行は、新品の最安値も2番目の候補に入れる。 */
+function soSecond(S, r) {
+  const b = PRICING.basis(S, r), one = (o) => !Number(o.d || 0) && Number(o.p) > 0;
+  if (b.useNew) { const u = b.list.filter(one)[0]; return { n: b.newN, p: u ? Number(u.p) : 0 }; }
+  const n = b.near.filter(one).length;
+  const nx = b.list.filter((o) => one(o) && Number(o.p) > b.low + b.tol)[0];
+  const ps = [nx ? Number(nx.p) : 0, String(r.cond) === "new" ? 0 : b.newLow].filter((x) => x > 0);
+  return { n, p: ps.length ? Math.min(...ps) : 0 };
+}
 /* ★ 仕入れ値・売値・配送ポリシーを決める（切り替え・待ちの見直し・追従・在庫補充・一覧のどれもここを通る）。
    返り：{ ok, code, why, src, cost, mw, amz, jan, price, floor, to, now, big, max, n, ship:{name,change} }
    code … none＝買える先が無い／old＝値段が24時間より古い／floor＝下限利益を割る／ship＝配送ポリシー／duty＝関税の高い種類 */
@@ -7524,6 +7605,7 @@ function soJudge(c, r0) {
   const lo = PRICING.lowOf(S, r);
   const amzOk = lo.has && lo.fresh, amzWhy = lo.has ? "値段が24時間より古い" : (lo.at ? "出品なし" : "最安値が未取得");
   let cost = 0, src = "", mwC = 0, mw = null, jan = "", mwWhy = "";
+  if (soDupW(c, r)) return no("dup", SO_DUP);
   if (isNew) {
     const k = soMwPick(c, r, amzOk);
     mw = k.mw; jan = k.jan; mwWhy = k.why;
@@ -7537,14 +7619,31 @@ function soJudge(c, r0) {
   const base = { src, cost, mw_why: mwWhy, mw: mwC, amz: amzOk ? Math.round(lo.low) : 0, jan: jan || (c.janBy[r.asin] || [])[0] || "" };
   const w0 = PRICING.weightOf(S, r);
   const w = (w0.from === "def" && c.sizeBy[r.asin] > 0) ? c.sizeBy[r.asin] : w0.v;
-  let p = PRICING.priceFor(S, cost, w, 0);
   const rule = DUTYRULE.ofCat(c.dRules, c.cat[String(r.ebay_item_id)] || ""), fee = dutyFeeOf(S);
-  if (rule) {
-    if (DUTYRULE.never(rule, fee)) return no("duty", "関税の高い種類：どんな売値でも決まりを満たせない", base);
-    p = { price: DUTYRULE.priceOf(rule, p.price, fee), floor: DUTYRULE.priceOf(rule, p.floor, fee), profit: p.profit };
+  if (rule && DUTYRULE.never(rule, fee)) return no("duty", "関税の高い種類：どんな売値でも決まりを満たせない", base);
+  const now = r2c(r.ebay_price);
+  /* 仕入れ値 → 推奨売値・下限・赤字にならない売値（be）と、実際に付ける売値（30%を超えて下がるなら今のまま）。 */
+  const calc = (v) => {
+    const q = PRICING.priceFor(S, v, w, 0), up = (x) => r2c(rule ? DUTYRULE.priceOf(rule, x, fee) : x);
+    const o = { price: up(q.price), floor: up(q.floor), be: up(q.be), profit: Number(q.profit) };
+    o.big = now > 0 && o.price < now * (1 - SO_CUT) - 0.001;
+    o.to = o.big ? now : o.price;
+    return o;
+  };
+  let p = calc(cost), n = (src === "mw") ? 99 : PRICING.nearN(S, r), alt = 0, two = "";
+  /* 8.257 Amazon 基準で最安の出品者が1人だけ：2番目の値段で買っても赤字にならなければそのまま、赤字なら2番目の値段を仕入れ値とみなす。
+     2番目の出品者がいなければ数量0。MW でも買える行には当てはめない。 */
+  if (src === "amz" && !(mwC > 0)) {
+    const s2 = soSecond(S, r);
+    if (s2.n < 2) {
+      if (!(s2.p > 0)) return no("single", "Amazon の出品者が1人しかいない", base);
+      alt = Math.round(s2.p); two = "ok";
+      if (calc(alt).be > p.to + 0.001) { cost = alt; p = calc(cost); n = 2; two = "cost"; base.cost = cost; }
+    }
   }
-  const price = r2c(p.price), floor = r2c(p.floor);
-  if (!(price > 0) || price < floor - 0.009 || !(Number(p.profit) > 0)) return no("floor", "推奨売値が下限利益を割る", base);
+  base.two = two; base.alt = alt;
+  const price = p.price, floor = p.floor;
+  if (!(price > 0) || price < floor - 0.009 || !(p.profit > 0)) return no("floor", "推奨売値が下限利益を割る", base);
   const cur = String(r.ebay_ship_profile || "");
   let ship = { name: cur, change: false };
   if (rule) { if (rule.policy) ship = { name: rule.policy, change: !DUTYRULE.samePolicy(rule, cur) }; }
@@ -7553,8 +7652,8 @@ function soJudge(c, r0) {
     if (!n) return no("ship", "ハンドリングに間に合う配送ポリシーが無い", base);
     ship = { name: n, change: shipNorm(n) !== shipNorm(cur) };
   }
-  const now = r2c(r.ebay_price), big = now > 0 && price < now * (1 - SO_CUT) - 0.001, to = big ? now : price;
-  return Object.assign({ ok: true, code: "", why: "", price, floor, now, big, to, w, ship, n: (src === "mw") ? 99 : PRICING.nearN(S, r),
+  const big = p.big, to = p.to;
+  return Object.assign({ ok: true, code: "", why: "", price, floor, now, big, to, w, ship, n,
     max: PRICING.maxCost(S, to, w, 0) }, base);
 }
 const soSrcJa = (s) => (s === "mw") ? "MW" : "Amazon";
@@ -7662,7 +7761,7 @@ async function soTick(env, run, st, so) {
       const m = map[soKey(r)], id = String(r.ebay_item_id || "").trim();
       have[soKey(r)] = 1;
       if (c.held[id] || Number(r.pb_skip || 0) || Number(r.ebay_sale || 0) || Number(r.pb_fail || 0) >= PB_FAIL_WARN) continue;
-      const qty = Number(r.ebay_qty || 0), out = soSkip(r, false);
+      const qty = Number(r.ebay_qty || 0), out = soSkip(r, false) || ((m.state === "on" && qty > 0 && soDupW(c, r)) ? SO_DUP : "");
       /* 人が手元在庫・無在庫にした／再調達中を外した行は、この仕組みから外す。 */
       if (!id || Number(r.on_hand || 0) || Number(r.dropship || 0) || (m.state === "on" && !Number(r.restocking || 0))) {
         stmts.push(soDel(env, r), amzDropDel(env, r.asin, r.cond),
@@ -7736,7 +7835,7 @@ async function soTick(env, run, st, so) {
     if (!Number(r.so_ev || 0) && r.fba_seen_at && !Number(r.fba_available || 0)) mark.push(r);
     if (soZeroWhy(r)) continue;
     /* 売れた値段のまま数量1に戻せる行は、在庫補充（jobSoldKeep）に任せる。 */
-    if (auto && PRICING.skRelist(c.S, r).act === "relist") continue;
+    if (auto && !c.map[soKey(r)] && PRICING.skRelist(c.S, r).act === "relist") continue;
     cand.push(r);
   }
   await soZeroMark(env, run, mark, at);
@@ -7795,7 +7894,7 @@ function soRelist(c, r) {
   /* 補充は数量だけ戻す（売値は送らない）ので、eBay の売値が売れた値段のままのときだけ。 */
   const max = price > 0 && Math.abs(price - r2c(r.ebay_price)) < 0.01
     ? PRICING.maxCost(PRICING.rowS(c.S, r), price, j.w, 0) : 0;
-  if (!(max > 0) || j.cost > max || price < j.floor) return no("売れた値段では利益が足りないので、売値を付け直します", Object.assign({}, j, { why: "売値を付け直して戻します" }));
+  if (!(max > 0) || Math.max(j.cost, j.alt || 0) > max || price < j.floor) return no("売れた値段では利益が足りないので、売値を付け直します", Object.assign({}, j, { why: "売値を付け直して戻します" }));
   return { act: "relist", why: "仕入れ直して補充できます（" + soSrcJa(j.src) + " 基準）", price, hand: false, buy: { low: j.cost, src: j.src }, max };
 }
 function soNotifyText(so) {
@@ -7841,36 +7940,37 @@ async function soLook(env, run) {
   await soZeroMark(env, run, mark, at);
   L.target = go.length;
   L.low = await soLowRefresh(env, run, c, go, SO_FRESH_MS, 200);
-  /* 同じ商品を MW 無在庫（W-）でも出品中の行（二重の出品になる）を数えておく。 */
-  const wOn = {}, js = [...new Set([].concat(...go.map((r) => c.janBy[r.asin] || [])))];
-  for (let i = 0; i < js.length; i += d1Step(1)) {
-    const part = js.slice(i, i + d1Step(1));
-    const q = await env.DB.prepare(`SELECT ebay_sku AS sku FROM items WHERE COALESCE(ebay_qty,0)>0 AND ebay_sku IN (${part.map(() => "?").join(",")})`)
-      .bind(...part.map((x) => "W-" + x)).all();
-    for (const x of ((q && q.results) || [])) wOn[String(x.sku).slice(2)] = 1;
-  }
-  L.dup = 0;
+  const id4 = (r) => "…" + String(r.ebay_item_id).slice(-4);
+  L.dup = go.filter((r) => soDupW(c, r)).length;
+  L.used_ng = rows.filter((r) => soSkip(r, c.held[String(r.ebay_item_id)]) === SO_USED_NG).map(id4);
+  L.dup_ids = go.filter((r) => soDupW(c, r)).map(id4);
+  L.one_ids = []; L.two_ids = []; L.two_ok = 0; L.used_ok = 0;
+  /* FBA に在庫があるのに数量0の行：売値を変えずに数量1に戻すもの／記録が無くて戻さないもの。 */
+  const bk = await pbBackRows(env, null, 300, true), bkN = await pbBackNoRec(env, bk);
+  L.back = bk.map(id4); L.back_no = bkN.map(id4);
   const ngL = [];
   for (const r of go) {
     const j = soJudge(c, r), nm = String(r.ebay_item_id) + " " + String(r.title || r.asin).slice(0, 44) + (r.cond === "new" ? "" : "［中古］");
-    if (!j.ok) { L.ng_n++; add(L.ng, j.why); ngL.push("・" + nm + "：" + j.why); continue; }
+    if (!j.ok) { L.ng_n++; add(L.ng, j.why); if (j.code === "single") L.one_ids.push(id4(r)); ngL.push("・" + nm + "：" + j.why); continue; }
     L.ok++; L[j.src]++;
+    if (r.cond !== "new") L.used_ok++;
+    if (j.two === "cost") L.two_ids.push(id4(r)); else if (j.two) L.two_ok++;
     if (j.ship.change) L.ship++;
     const mwNote = (r.cond === "new" && j.src !== "mw") ? (j.mw > 0 ? "Amazon のほうが安い" : (j.mw_why || "使えない")) : "";
     if (mwNote) add(L.mw_ng, mwNote);
-    const dup = (c.janBy[r.asin] || []).some((x) => wOn[x]);
-    if (dup) L.dup++;
     const k = j.big ? "big" : (j.price > j.now + 0.009 ? "up" : (j.price < j.now - 0.009 ? "down" : "same"));
     L[k]++;
     lines.push({ k: j.now > 0 ? j.price / j.now : 9, t: "・" + nm + "：$" + j.now.toFixed(2) + " → " + (j.big ? ("$" + j.now.toFixed(2) + " のまま（推奨 $" + j.price.toFixed(2) + "・⚠30%超）") : ("$" + j.price.toFixed(2)))
-      + "・" + soSrcJa(j.src) + " 基準" + ((mwNote && mwNote !== "JAN が分からない") ? ("（MW：" + mwNote + "）") : "") + (dup ? "・同じ商品の W- も出品中" : "") });
+      + "・" + soSrcJa(j.src) + " 基準" + ((mwNote && mwNote !== "JAN が分からない") ? ("（MW：" + mwNote + "）") : "") + (j.two === "cost" ? "（最安が1人だけなので2番目の値段）" : (j.two ? "（最安は1人・2番目の値段でも赤字なし）" : "")) });
   }
   lines.sort((a, b) => a.k - b.k);
   const cnt = (o) => Object.keys(o).sort((a, b) => o[b] - o[a]).map((k) => k + " " + o[k] + "件").join("／") || "なし";
   const t = ["📋 FBA で売り切れて数量0の出品（下見・eBay は変えていません）", "数量0（W- 以外）" + L.n + "件 → 対象 " + L.target + "件 → 数量1にできる " + L.ok + "件（MW 基準 " + L.mw + "／Amazon 基準 " + L.amz + "）",
     "売値：上がる " + L.up + "／下がる " + L.down + "／同じ " + L.same + "／30%を超えて下がる（売値はそのまま） " + L.big,
     "対象外：" + cnt(L.skip), "売り切れではない・様子見：" + cnt(L.temp), "対象だが買えない：" + cnt(L.ng), "", "**数量1にできる**（下がる割合が大きい順）"]
-    .concat(lines.map((x) => x.t), ngL.length ? ["", "**数量0のまま**"].concat(ngL) : []);
+    .concat(lines.map((x) => x.t), ngL.length ? ["", "**数量0のまま**"].concat(ngL) : [],
+      bk.length ? ["", "**FBA に在庫があるので、売値を変えずに数量1に戻す**"].concat(bk.map((r) => "・" + r.ebay_item_id + " " + String(r.title || r.asin).slice(0, 44) + "：$" + Number(r.ebay_price || 0).toFixed(2))) : [],
+      bkN.length ? ["", "**FBA に在庫があるが戻さない（" + PB_BACK_NOREC + "）**"].concat(bkN.map((r) => "・" + r.ebay_item_id + " " + String(r.title || r.asin).slice(0, 44))) : []);
   const parts = soChunks(t);
   L.sent = 0;
   for (const p of parts) if (await notify(env, run, p)) L.sent++;
@@ -24606,6 +24706,14 @@ async function jobCatFindKick(env) {
       continue;
     }
     /* 12/28「cat add 182180」：カジが OK したカテゴリだけを⚙のカテゴリの一覧に足す（画面の「足す」と同じ ebayCatAdd。出品はしない）。 */
+    /* 8.257「so set drop」「so set zero」：⚙「FBA で売り切れたとき」だけを変える（画面で変えたのと同じ・履歴に残る）。 */
+    const sst = /^so\s+set\s+(drop|zero)$/i.exec(q);
+    if (sst) {
+      const v = sst[1].toLowerCase(), r = await settingsPut(env, { at: nowIso(), user: true, settings: { pbSoldOut: v } }, "admin");
+      const done = !!r.ok && (await pbSettings(env)).soldOut === v;
+      out.rows.push({ q: "so set " + v, ok: done, err: done ? "" : String(r.error || "書けませんでした").slice(0, 120) });
+      continue;
+    }
     const cad = /^cat\s+add\s+(\d{3,8})$/i.exec(q);
     if (cad) {
       const c = CAT_ADD_OK[cad[1]];
@@ -34518,8 +34626,14 @@ async function statusBody(env, url) {
     + " ORDER BY updated_at DESC LIMIT " + limit;
   bind.push(soldSince);
   const q = await env.DB.prepare(sql).bind(...bind).all();
+  /* 8.257 中古の行だけ eBay のカテゴリを添える（無在庫で続けるのは中古ではゲームソフトだけ）。SELECT の列数を増やさないよう別に引く。 */
+  const catOf = {};
+  try {
+    const cq = await env.DB.prepare(`SELECT s.item_id AS item_id, s.cat AS cat FROM ship_cat s JOIN items i ON i.ebay_item_id=s.item_id WHERE i.cond='used'`).all();
+    for (const x of ((cq && cq.results) || [])) catOf[String(x.item_id)] = String(x.cat || "");
+  } catch (e) { /* 表が無ければ付けない */ }
   let items = ((q && q.results) || []).map((r) =>
-    Object.assign({}, r, { state: stateOf(r), restock: isRestock(r) ? 1 : 0,
+    Object.assign({}, r, (String(r.cond) === "used") ? { ebay_cat: catOf[String(r.ebay_item_id || "")] || "" } : {}, { state: stateOf(r), restock: isRestock(r) ? 1 : 0,
                            restocking: isRestocking(r) ? 1 : 0,
                            restock_trouble: restockTrouble(r),
                            // FBAの受領処理中・FC移管（予約済みだが顧客注文ではない）

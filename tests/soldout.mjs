@@ -4,7 +4,7 @@
      一点物は0のまま／一時的な0では動かない／FBA に在庫が戻ったとき／W- と D- に触らない
    ・売値と数量1は1回の Revise・30%を超えて下がるときは売値を変えない・書く前に GetItem で確かめる・1日60件
    ・追従・在庫補充・「どこで買うか」・読むだけの一覧（so look） */
-import { harness, loadWorker, makeEnv, post, asJson } from './lib.mjs';
+import { harness, loadWorker, makeEnv, post, get, asJson } from './lib.mjs';
 import PRICING from '../shared/pricing.js';
 import { catFindKickSql, soLookLines } from '../proxy-sync/d1-diag.mjs';
 const T=harness('Worker：FBA で売り切れた出品を無在庫で続ける（8.256）');
@@ -34,14 +34,14 @@ globalThis.fetch=async(u,i)=>{
       if(spBad[a])return { request:q, status:{ statusCode:429 }, body:{ errors:[] } };
       const v=spLow[a+'|'+c]||[];
       return { request:q, status:{ statusCode:200 }, body:{ payload:{ ASIN:a, ItemCondition:q.ItemCondition, Summary:{ TotalOfferCount:v.length },
-        Offers:v.map((x)=>({ SubCondition:x.c||(c==='new'?'new':'good'), ListingPrice:{ Amount:x.p||x }, Shipping:{ Amount:0 } })) } } };
+        Offers:v.map((x,ix)=>({ SellerId:x.k||('S'+ix), SubCondition:x.c||(c==='new'?'new':'good'), ListingPrice:{ Amount:x.p||x }, Shipping:{ Amount:0 } })) } } };
     })}),{status:200});
   }
   if(/ws\/api\.dll/.test(url)){
     const name=(o.headers||{})['X-EBAY-API-CALL-NAME']||'', body=String(o.body||''), id=(/<ItemID>(\d+)<\/ItemID>/.exec(body)||[])[1]||'';
     calls.push({ name, body, id });
     const l=listing[id];
-    if(name==='GetItem')return X('<GetItemResponse><Ack>Success</Ack><Item><ItemID>'+id+'</ItemID><Quantity>'+l.qty+'</Quantity>'
+    if(name==='GetItem')return X('<GetItemResponse><Ack>Success</Ack><Item><ItemID>'+id+'</ItemID><Quantity>'+l.qty+'</Quantity><PictureDetails><GalleryType>Gallery</GalleryType><PictureURL>https://i.ebayimg.com/a.jpg</PictureURL></PictureDetails>'
       +'<SellerProfiles><SellerShippingProfile><ShippingProfileID>'+(l.prof==='W2000-MW'?'222':'111')+'</ShippingProfileID><ShippingProfileName>'+l.prof+'</ShippingProfileName></SellerShippingProfile></SellerProfiles>'
       +'<SellingStatus><QuantitySold>0</QuantitySold><CurrentPrice currencyID="USD">'+l.price.toFixed(2)+'</CurrentPrice><ListingStatus>'+l.status+'</ListingStatus></SellingStatus></Item></GetItemResponse>');
     const apply=(l1,t)=>{ const q=/<Quantity>(\d+)</.exec(t), p=/<StartPrice[^>]*>([0-9.]+)</.exec(t), s=/<ShippingProfileName>([^<]+)</.exec(t);
@@ -68,7 +68,7 @@ const setCfg=async(o)=>asJson(await worker.fetch(post('/settings',{ at:new Date(
     feeTax:'10', fixed:'0.4', pack:'220', autoAdRate:'6', csvShipProfile:'W1000', csvShipProfileRe:'W2000', csvShipProfileMw:'W2000',
     csvShipProfileMw2:'W2000-MW', csvShipDaysMw2:'6' },o||{}) }),env));
 const wipe=async()=>{
-  for(const t of ['items','orders','pb_log','pb_runs','sold_out','jan_map','mw_amz','mw_stock','mw_runs','fba_watch','auto_hold','buy_note','rk_log','sk_log','amz_drop','direct_list','mw_same','events'])
+  for(const t of ['items','orders','pb_log','pb_runs','sold_out','jan_map','mw_amz','mw_stock','mw_runs','fba_watch','auto_hold','buy_note','rk_log','sk_log','amz_drop','direct_list','mw_same','events','ship_cat','skus'])
     try{ db.exec('DELETE FROM '+t); }catch(e){ /* 無い表 */ }
   calls=[]; listing={}; failIds={}; notes=[]; spLow={}; spBad={}; spN=0; ebayOrders={};
   db.prepare(`INSERT INTO mw_runs (at,created_at) VALUES (?,?)`).run(hAgo(1),NOW());
@@ -86,6 +86,7 @@ async function seed(asin,x){
      VALUES (?,?,'ebay',?,?,?,?,?,?,?,?,0,?,?,?,?,?,0,?,?,?,0,?,?,?,?,?)`)
     .run(asin,d.cond,d.title,d.sku,id,d.qty,d.price,NOW(),d.fba_available,d.fba_inbound,NOW(),d.on_hand,d.one_off,d.known,d.dropship,d.sale_on,d.mode,d.skip,d.bo,d.weight,d.prof,d.cost,NOW());
   if(d.sale)db.prepare(`INSERT INTO orders (channel,order_id,line_id,sku,asin,cond,qty,ordered_at,created_at) VALUES ('amazon',?,'1','x',?,?,1,?,?)`).run('o'+id,asin,d.cond,NOW(),NOW());
+  if(d.cat||d.cond==='used')db.prepare(`INSERT INTO ship_cat (item_id,cat,at) VALUES (?,?,?)`).run(id,d.cat||'139973',NOW());
   return id;
 }
 const mw=(asin,jan,wh,stock,o)=>{ const d=Object.assign({ days:2, name:'ゼルダの伝説 '+asin, aname:'ゼルダの伝説 '+asin, note:'', rel:null, cond:'新品', cand:1 },o||{});
@@ -374,22 +375,127 @@ console.log('\n=== 読むだけの一覧（so look）===');
   const c=asinOf(); await seed(c,{ qty:0 });
   const d=asinOf(); await seed(d,{ qty:0, one_off:1, known:1 });
   const e=asinOf(); await seed(e,{ qty:0, on_hand:1 });
-  await seed('W'+J(180),{ sku:'W-'+J(180), dropship:1, sale:0 });          // 同じ商品を W- でも出品中
+  const f=asinOf(), idf=await seed(f,{ qty:0, price:60 }); mw(f,J(181),3000,10); await seed('W'+J(181),{ sku:'W-'+J(181), dropship:1, sale:0 });   // 同じ商品を W- でも出品中
+  const g=asinOf(), idg=await seed(g,{ qty:0, cond:'used', known:1, cat:'261055' }); spLow[g+'|used']=[4000,4000];                                 // 中古フィギュア
+  const h=asinOf(), idh=await seed(h,{ qty:0 }); spLow[h+'|new']=[5000];                                                                          // 出品者が1人
+  const k=asinOf(), idk=await seed(k,{ qty:0 }); spLow[k+'|new']=[5000,20000];                                                                    // 2番目だと赤字
+  const m1=asinOf(), idm=await seed(m1,{ qty:0, fba_available:1 }); db.prepare(`INSERT INTO pb_log (at,asin,cond,item_id,kind,from_qty,to_qty,ok) VALUES (?,?,'new',?,'zero',1,0,1)`).run(hAgo(100),m1,idm);
+  const m2=asinOf(), idn=await seed(m2,{ qty:0, fba_available:1 });
   const before=JSON.stringify(listing);
   ok(!(await W.jobSoLookTick(env)).at,'★印が無ければ何もしない');
   db.prepare(`INSERT INTO sync_state (k,v,updated_at) VALUES ('so.kick','1',?)`).run(NOW());
   calls=[]; notes=[];
   const L=await W.jobSoLookTick(env);
   console.log('   '+JSON.stringify(L)); console.log(soLookLines(L).join('\n'));
-  ok(L.n===5&&L.target===3&&L.ok===2&&L.mw===1&&L.amz===1&&L.ng_n===1&&L.skip['一点物']===1&&L.skip['手元在庫の印']===1,'★★★数量0の件数・対象・数量1にできる件数（MW／Amazon）・できない理由');
-  ok(L.up+L.down+L.same+L.big===2&&L.big===1,'★★★売値の変わり方（30%を超えて下がる件数）');
-  ok(L.mw_ng['JAN が分からない']===1&&/MW 基準にしなかった理由：JAN が分からない 1件/.test(soLookLines(L).join('\n')),'★MW 基準にしなかった理由も数える');
-  ok(L.dup===1,'★同じ商品を W- でも出品中の件数も出す（二重の出品に気づくため）');
+  ok(L.n===11&&L.target===6&&L.ok===3&&L.mw===1&&L.amz===2&&L.ng_n===3&&L.skip['一点物']===1&&L.skip['手元在庫の印']===1,'★★★数量0の件数・対象・数量1にできる件数（MW／Amazon）・できない理由');
+  ok(L.up+L.down+L.same+L.big===3&&L.big===1,'★★★売値の変わり方（30%を超えて下がる件数）');
+  ok(L.mw_ng['JAN が分からない']===2&&/MW 基準にしなかった理由：JAN が分からない 2件/.test(soLookLines(L).join('\n')),'★MW 基準にしなかった理由も数える');
+const t4=(x)=>'…'+x.slice(-4), one=(a,x)=>a.length===1&&a[0]===t4(x);
+  ok(one(L.dup_ids,idf)&&one(L.used_ng,idg)&&one(L.one_ids,idh)&&one(L.two_ids,idk),'★★★W- と二重・中古フィギュア・出品者が1人・2番目の値段にした行を下4桁で出す');
+  ok(one(L.back,idm)&&one(L.back_no,idn),'★★★FBA に在庫がある数量0：戻す行と、記録が無いので戻さない行（⚙が zero のうちに下見できる）');
   ok(!calls.length&&JSON.stringify(listing)===before,'★★★eBay には何も送らない');
   ok(notes.join('\n').indexOf(id)>=0&&/MW 基準/.test(notes.join('\n')),'★★ItemID・商品名・売値・仕入れ基準の一覧は社内の Discord');
   const log=soLookLines(L).join('\n')+JSON.stringify(L);
   ok(!/秘密の商品名|ゼルダ/.test(log)&&log.indexOf(id)<0&&!/3,?476|3000|B0SO/.test(log),'★★★公開のログ（件数だけ）に商品名・ItemID・卸値を出さない');
   ok(!(await env.DB.prepare(`SELECT 1 AS x FROM sync_state WHERE k='so.kick'`).first()),'★印は1回で消える');
   ok(catFindKickSql('so look','x')==='','★「so look」はカテゴリ候補の印を置かない');
+}
+console.log('\n=== 8.257 中古はゲームソフトだけ ===');
+{
+  await wipe(); await setCfg({});
+  const a=asinOf(), id=await seed(a,{ cond:'used', known:1, cat:'261055' }), b=asinOf(), idb=await seed(b,{ cond:'used', known:1, cat:'139973' }), c=asinOf(), idc=await seed(c,{ cond:'used', known:1, cat:'261055', qty:0 });
+  for(const x of [a,b,c])spLow[x+'|used']=[4000,4000];
+  await pb(); await pb();
+  ok(listing[id].qty===0&&!(await so(a))&&listing[idc].qty===0&&!wr(idc).length,'★★★中古フィギュアは one_off=0・known=1 でも数量0（待ちにも入れない）');
+  ok(listing[idb].qty===1&&(await so(b)).state==='on','★★中古のゲームソフトは今までどおり続ける');
+  /* 在庫補充（仕入れ直して補充）でも戻さない。 */
+  for(const x of [a,b])db.prepare(`UPDATE items SET sold_keep=1, sold_price=200, ebay_price=200, sold_kept_at=?, ebay_qty=0 WHERE asin=?`).run(NOW(),x);
+  db.prepare(`UPDATE items SET amazon_lowest=4000, amazon_lowest_n=2, amazon_offers=2, amazon_offers_json='[{"p":4000,"c":"good"},{"p":4000,"c":"good"}]', amazon_lowest_at=? WHERE asin=?`).run(NOW(),a);
+  ok(PRICING.skRelist((await W.pricingSettings(env,{notes:[]})).S,await item(a)).act==='relist','  （今までの決まりなら補充する行）');
+  listing[id].price=200; calls=[]; await W.jobSoldKeep(env);
+  ok(listing[id].qty===0&&!wr(id).length&&/ゲームソフトではない/.test((await item(a)).sk_why),'★★★売れたあとの在庫補充でも、中古フィギュアは戻さない');
+}
+console.log('\n=== 8.257 Amazon の最安の出品者が1人だけ ===');
+{
+  await wipe(); await setCfg({});
+  const p5=await want(5000,300), r={ item:null };
+  const mk=async(o,low,x)=>{ const a=asinOf(), id=await seed(a,o||{}); spLow[a+'|'+((o&&o.cond)||'new')]=low; if(x)mw(a,x[0],x[1],10); return [a,id]; };
+  const near=await mk({},[5000,5600]), far=await mk({},[5000,20000],null), solo=await mk({},[5000]), same=await mk({},[{p:5000,k:'Z'},{p:5600,k:'Z'}]),
+        two=await mk({},[5000,5100,20000]), withMw=await mk({ price:60 },[4000],[J(200),6000]), used=await mk({ cond:'used', known:1 },[{p:3000,c:'acceptable'},{p:4000,c:'good'},{p:15000,c:'good'}]);
+  await pb();
+  const pr=(x)=>listing[x[1]].price, q=(x)=>listing[x[1]].qty, J2=async(x)=>so(x[0]);
+  console.log('   2番目 ¥5,600 → $'+pr(near)+'／2番目 ¥20,000 → $'+pr(far)+'／1人 → '+(await J2(solo)).why);
+  ok(q(near)===1&&Math.abs(pr(near)-p5)<0.011&&(await J2(near)).cost===5000,'★★★2番目の値段でも赤字にならない → そのまま');
+  ok(q(far)===1&&Math.abs(pr(far)-(await want(20000,300)))<0.011&&(await J2(far)).cost===20000&&(await J2(far)).amz_cost===5000,'★★★赤字になる → 2番目の値段を仕入れ値とみなして売値を付ける');
+  ok(q(solo)===0&&/1人しかいない/.test((await J2(solo)).why),'★★★2番目の出品者がいない → 数量0');
+  ok(q(same)===0,'★★同じ出品者の2件目は「2番目の出品者」に数えない');
+  ok(q(two)===1&&Math.abs(pr(two)-p5)<0.011,'★★最安グループ（許容差額の中）が2人なら、今までどおり');
+  ok(q(withMw)===1&&(await J2(withMw)).cost===4000,'★★★MW でも買える行には当てはめない');
+  ok(q(used)===1&&(await J2(used)).cost===15000,'★★中古も同じ（「可」は数えない）');
+  /* 待ちの見直し：2番目が出てきたら数量1に。 */
+  spLow[solo[0]+'|new']=[5000,5300]; db.prepare(`UPDATE sold_out SET low_at=? WHERE asin=?`).run(hAgo(4),solo[0]); db.prepare(`UPDATE items SET amazon_lowest_at=? WHERE asin=?`).run(hAgo(4),solo[0]);
+  await pb(); ok(q(solo)===1,'★★★待っている行：2番目の出品者が出てきたら数量1に戻す');
+  /* 追従：2番目の値段が上がった・1人になった。 */
+  const old=(x)=>{ db.prepare(`UPDATE sold_out SET low_at=? WHERE asin=?`).run(hAgo(3),x[0]); db.prepare(`UPDATE items SET amazon_lowest_at=? WHERE asin=?`).run(hAgo(3),x[0]); };
+  spLow[near[0]+'|new']=[5000,18000]; spLow[two[0]+'|new']=[5000]; old(near); old(two);
+  await W.jobRkPrice(env);
+  ok(Math.abs(pr(near)-(await want(18000,300)))<0.011,'★★★追従：2番目の値段だと赤字になったら、2番目の値段の売値に直す');
+  ok(q(two)===0&&(await J2(two)).state==='wait','★★★追従：出品者が1人になったら数量0（待ち）');
+  /* 在庫補充：売れた値段では2番目の値段だと赤字。 */
+  spLow[solo[0]+'|new']=[5000,17000]; old(solo); listing[solo[1]].qty=0; db.prepare(`UPDATE items SET ebay_qty=0, sold_keep=1, sold_price=ebay_price, sold_kept_at=? WHERE asin=?`).run(NOW(),solo[0]);
+  await W.jobSoldKeep(env); ok(q(solo)===0&&(await J2(solo)).state==='wait','★★★在庫補充：2番目の値段で赤字になる売値のままでは戻さない');
+  await pb(); ok(q(solo)===1&&Math.abs(pr(solo)-(await want(17000,300)))<0.011,'★★次の回に、2番目の値段の売値で戻す');
+}
+console.log('\n=== 8.257 同じ商品の W- が出品中 ===');
+{
+  await wipe(); await setCfg({});
+  const a=asinOf(), id=await seed(a,{}); mw(a,J(210),3000,10); await seed('W'+J(210),{ sku:'W-'+J(210), dropship:1, sale:0 });
+  const b=asinOf(), idb=await seed(b,{ qty:0 }); mw(b,J(211),3000,10); const wb=await seed('W'+J(211),{ sku:'W-'+J(211), dropship:1, sale:0, qty:0 });
+  db.prepare(`UPDATE items SET sold_keep=1 WHERE ebay_item_id=?`).run(wb);
+  const c=asinOf(), idc=await seed(c,{}); mw(c,J(212),3000,10);
+  await pb();
+  ok(listing[id].qty===0&&/W- を出品中/.test((await so(a)).why),'★★★W- が出品中なら数量0（二重の出品にしない）');
+  ok(listing[idb].qty===0,'★★売れて補充を待っている W- も出品中とみなす');
+  ok(listing[idc].qty===1,'  （W- の無い品は続ける）');
+  await seed('W'+J(212),{ sku:'W-'+J(212), dropship:1, sale:0 }); await pb();
+  ok(listing[idc].qty===0&&(await so(c)).state==='wait'&&!(await drop(c)),'★★★切り替えたあとに W- が出たら数量0にする');
+  db.prepare(`UPDATE items SET ebay_qty=0 WHERE asin=?`).run('W'+J(212));
+  db.prepare(`UPDATE pb_log SET at=? WHERE kind='sodrop'`).run(hAgo(1)); await pb();
+  ok(listing[idc].qty===1,'★W- が無くなれば、待っている行を戻す');
+}
+console.log('\n=== 8.257 FBA に在庫がある「寝かせる」の行 ===');
+{
+  await wipe(); await setCfg({ pbSoldOut:'zero' });
+  const lg=(a,id,k)=>db.prepare(`INSERT INTO pb_log (at,asin,cond,item_id,kind,from_qty,to_qty,ok,why) VALUES (?,?,'new',?,?,2,0,1,'寝かせる')`).run(hAgo(100),a,id,k||'zero');
+  const mk=async(o)=>{ const a=asinOf(), id=await seed(a,Object.assign({ qty:0, fba_available:2 },o||{})); return [a,id]; };
+  const A=await mk(), B=await mk(), C=await mk(), D=await mk({ one_off:1, known:1 }), E=await mk({ mode:'end' });
+  lg(...A); lg(...D); lg(...E);
+  db.prepare(`INSERT INTO orders (channel,order_id,line_id,sku,asin,cond,qty,ordered_at,created_at) VALUES ('ebay','20-1','1','x',?,'new',1,?,?)`).run(B[0],hAgo(50),NOW());
+  const seen=(h)=>db.prepare(`UPDATE items SET fba_seen_at=? WHERE fba_available>0`).run(hAgo(h));
+  seen(3); await pb(); seen(2); await pb(); seen(1); await pb();
+  ok([A,B,C,D,E].every((x)=>listing[x[1]].qty===0)&&(await W.pbBackRows(env,null,300)).length===0,'★★★⚙が zero のあいだは「寝かせる」を戻さない（今までどおり）');
+  await setCfg({}); notes=[]; calls=[];
+  seen(0.9); await pb(); ok(listing[A[1]].qty===0,'★★1回目では戻さない');
+  seen(0.5); await pb();
+  ok(listing[A[1]].qty===1&&listing[A[1]].price===60&&!/StartPrice/.test(calls.map((c)=>c.body).join('')),'★★★2回続いたら、売値を変えずに数量1に戻す');
+  ok(listing[B[1]].qty===1,'★★eBay で売れた記録がある行も戻す');
+  ok(listing[C[1]].qty===0&&notes.filter((n)=>n.indexOf(C[1])>=0&&/記録も無い|記録も、/.test(n)).length===1,'★★★記録が無い行は戻さずに、1回だけ知らせる');
+  ok(listing[D[1]].qty===0&&listing[E[1]].qty===0,'★★★一点物・「終了」は戻さない');
+  ok(!(await so(A[0]))&&!(await item(A[0])).restocking,'★無在庫の印は付けない');
+}
+console.log('\n=== 8.257 /status ===');
+{
+  await wipe(); const a=asinOf(); await seed(a,{ cond:'used', known:1, cat:'139973' }); const b=asinOf(); await seed(b,{});
+  const d=(await asJson(await worker.fetch(get('/status'),env))).body, f=(x)=>(d.items||[]).find((r)=>r.asin===x)||{};
+  ok(f(a).ebay_cat==='139973'&&f(b).ebay_cat===undefined,'★画面に、中古の行だけ eBay のカテゴリを渡す');
+}
+console.log('\n=== 8.257 ⚙だけを切り替える口 ===');
+{
+  await wipe(); await setCfg({ pbSoldOut:'zero', baseProfit:'1234' });
+  const go=async(q)=>{ db.prepare(`INSERT OR REPLACE INTO sync_state (k,v,updated_at) VALUES ('cat.find.kick',?,?)`).run(q,NOW()); await W.jobCatFindKick(env); return JSON.parse((await env.DB.prepare(`SELECT v FROM sync_state WHERE k='cat.find.last'`).first()).v); };
+  const r=await go('so set drop');
+  const st=(await W.settingsGet(env)).settings;
+  ok(st.pbSoldOut==='drop'&&st.baseProfit==='1234'&&r.rows[0].ok===true,'★★★「so set drop」は⚙「FBA で売り切れたとき」だけを変える');
+  await go('so set zero'); ok((await W.pbSettings(env)).soldOut==='zero','★「so set zero」で戻せる');
 }
 T.done();

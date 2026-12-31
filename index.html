@@ -2949,7 +2949,7 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="rowv cfgprice"><label>FBAで売れたときの動作（フェイズB）</label><select id="pbMode"><option value="off">オフ（今までどおり通知だけ）</option><option value="plan" selected>予定だけ表示（eBayは変えない）</option><option value="on">オン（pj-sync が eBay の数量を0にする）</option></select><div class="note2" style="margin-top:2px">FBAで売れて販売可能が0になった出品を、pj-sync が<b>まず数量0</b>にして売り越しを止めます（出品は残ります。eBayの<b>在庫切れオプション</b>をオンにしておいてください）。「在庫0時：再調達」の行は数量0にしたうえで<b>再調達の予定</b>に載せ、下の設定に従って売値を直して数量を1に戻します。<b>まず「予定だけ表示」で1〜2日ようすを見てから</b>オンにしてください。</div></div>
       <div class="rowv cfgprice"><label>再調達の実行方法</label><select id="pbRestock"><option value="confirm" selected>確認モード（予定を出すだけ・まとめて実行で承認）</option><option value="auto">自動実行（pj-sync がそのまま実行）</option></select><div class="note2" style="margin-top:2px">再調達は<b>売値をAmazon最安値基準の推奨売値に直して数量を1に戻す</b>操作です。目標の売値は pj_price が計算して送ります（24時間より古い・最安グループが2人未満・下限利益を割るときは、数量0のままにして理由を出します）。</div></div>
       <!-- 8.256 FBA で売り切れた出品を数量0で寝かせず、MW と Amazon の安いほうの仕入れ値で出し続ける（既定は数量0）。 -->
-      <div class="rowv cfgprice"><label>FBA で売り切れたとき</label><select id="pbSoldOut"><option value="zero" selected>数量0にする（今までどおり）</option><option value="drop">無在庫で続ける（MW と Amazon の安いほう）</option></select><div class="note2" style="margin-top:2px">「無在庫で続ける」にすると、仕入れ値を<b>MW（卸値×1.1＋送料）と Amazon 新品最安値の安いほう</b>（中古は「可」を除く Amazon の中古最安値）に置き換えて売値を付け直し、<b>数量1のまま</b>出し続けます。買える先が無い・値段が24時間より古い・下限利益を割るときは数量0にして、買えるようになったら数量1に戻します（15分ごとに10件・1日60件まで）。いまの売値から30%を超えて下がるときは売値を変えずに知らせます。「在庫0時：寝かせる」は初期値なので<b>無在庫で続けます</b>。0のままにしたい品は行の<b>「在庫0時：0のまま」</b>にしてください。上のフェイズBが「オン」のときだけ動きます。</div></div>
+      <div class="rowv cfgprice"><label>FBA で売り切れたとき</label><select id="pbSoldOut"><option value="zero" selected>数量0にする（今までどおり）</option><option value="drop">無在庫で続ける（MW と Amazon の安いほう）</option></select><div class="note2" style="margin-top:2px">「無在庫で続ける」にすると、仕入れ値を<b>MW（卸値×1.1＋送料）と Amazon 新品最安値の安いほう</b>（中古は「可」を除く Amazon の中古最安値）に置き換えて売値を付け直し、<b>数量1のまま</b>出し続けます。買える先が無い・値段が24時間より古い・下限利益を割るときは数量0にして、買えるようになったら数量1に戻します（15分ごとに10件・1日60件まで）。いまの売値から30%を超えて下がるときは売値を変えずに知らせます。<b>中古はゲームソフトだけ</b>が対象です（フィギュアなどは一点物と同じ扱い）。Amazon の最安の出品者が1人だけのときは2番目の値段でも赤字にならない売値にし、2番目がいなければ数量0。同じ商品の W- が出品中なら数量0のままにします。このあいだは「寝かせる」の出品も、FBA に在庫が戻れば数量1に戻します。「在庫0時：寝かせる」は初期値なので<b>無在庫で続けます</b>。0のままにしたい品は行の<b>「在庫0時：0のまま」</b>にしてください。上のフェイズBが「オン」のときだけ動きます。</div></div>
       <!-- 8.212 フェイズBで数量0にしたあと FBA に在庫が戻った出品を、自動で戻す（既定 切）。 -->
       <div class="chk cfgprice"><input type="checkbox" id="pbBackAuto"><label for="pbBackAuto" style="flex:1"><b>FBA に在庫が戻ったら数量を自動で戻す</b>（フェイズBで数量0にした記録がある出品だけ・FBA の販売可能が2回続けて1以上のとき・在庫0時の動作が「寝かせる」「終了」の出品は戻さない・既定 切）</label></div>
       <div class="note2 cfgprice" style="margin-top:0">切のあいだは、販売連携タブの「FBA に在庫が戻った数量0の出品を見る」から1件ずつ（まとめても）戻せます。戻す前に写真を確かめ、自前の写真の紐づけが残っていれば先に eBay 保管に入れ替えます。</div>
@@ -37968,6 +37968,7 @@ function syncSoSkip(r){
   var sku=String((r||{}).ebay_sku||'').trim(), m=String((r||{}).mode||'');
   return /^(W|D)-/i.test(sku)||/-(C|L)$/i.test(sku)||Number(r.on_hand||0)>0||Number(r.dropship||0)>0
     ||Number(r.one_off||0)>0||(String(r.cond||'')!=='new'&&!Number(r.one_off_known||0))
+    ||(String(r.cond||'')!=='new'&&!PJP.isGameSoft(String(r.ebay_cat||'')))   // 8.257 中古はゲームソフトだけ
     ||m==='end'||m==='zero'||Number(r.ebay_sale||0)>0||Number(r.pb_skip||0)>0;
 }
 /* 無在庫で続けている行（pj-sync が付けた印の文の頭で見分ける）。 */
@@ -41909,7 +41910,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v497';   // sw.js の const V と必ず同じ値にする
+var APP_V='v498';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

@@ -29,20 +29,20 @@ await p.evaluate(()=>{
   const it=(asin,x)=>Object.assign({asin:asin,cond:'new',scope:'ebay',prefix:'game',ebay_sku:'E-'+asin+'-N',ebay_item_id:'99'+asin.slice(-4),ebay_qty:1,ebay_price:30,
     title:asin+'の商品',cost_yen:1200,weight_g:150,one_off:0,one_off_known:0,dropship:0,restocking:0,on_hand:0,mode:'hold',fba_available:0,fba_inbound:0,fba_reserved:0,
     fba_seen_at:now,ebay_sale:0,pb_skip:0,pb_fail:0,amazon_lowest:9000,amazon_offers:3,amazon_offers_json:'[{"p":9000,"c":"new"}]',amazon_lowest_at:now,warnings:[],notes:[],state:'ok'},x||{});
-  syncData={at:now,counts:{},items:[ it('B0SOU00001'), it('B0SOU00002',{mode:'zero'}), it('B0SOU00003',{one_off:1}), it('B0SOU00004',{cond:'used'}), it('B0SOU00005',{ebay_sku:'D-B0SOU00005-N-2612311200'}),
-    it('B0SOU00006',{ restocking:1, amz_drop:1, amz_drop_why:SO_HEAD+'（MW 基準）', amazon_lowest:0, amazon_offers:0, amazon_offers_json:'[]' }) ]};
+  syncData={at:now,counts:{},items:[ it('B0SOU00001'), it('B0SOU00002',{mode:'zero'}), it('B0SOU00003',{one_off:1}), it('B0SOU00004',{cond:'used',one_off_known:1,ebay_cat:'261055'}), it('B0SOU00005',{ebay_sku:'D-B0SOU00005-N-2612311200'}),
+    it('B0SOU00006',{ restocking:1, amz_drop:1, amz_drop_why:SO_HEAD+'（MW 基準）', amazon_lowest:0, amazon_offers:0, amazon_offers_json:'[]' }), it('B0SOU00007',{cond:'used',one_off_known:1,ebay_cat:'139973'}) ]};
   csvList=[]; csvSaveList(); syncPick={}; switchTab('E'); roleCheck(); syncRender();
 });
 const kinds=()=>p.evaluate(()=>syncData.items.map((r)=>((syncPbActOf(r)||{}).kind||'')).join());
-ok(await kinds()==='zero,zero,zero,zero,zero,','★★★zero のときは今までどおり「数量0」の予定');
+ok(await kinds()==='zero,zero,zero,zero,zero,,zero','★★★zero のときは今までどおり「数量0」の予定');
 await p.evaluate(()=>{ $('pbSoldOut').value='drop'; syncRender(); });
 const k1=await kinds();
 console.log('   '+k1);
-ok(k1==='drop,zero,zero,zero,zero,','★★★drop のとき「寝かせる」（初期値）の行は無在庫で続ける。0のまま・一点物・中古で未確認・D- は数量0');
+ok(k1==='drop,zero,zero,zero,zero,,drop','★★★drop のとき「寝かせる」（初期値）の行は無在庫で続ける。0のまま・一点物・中古フィギュア・D- は数量0。中古のゲームソフトは続ける');
 const v=await p.evaluate(()=>({ note:$('syncPbNote').textContent, list:$('syncPbList').textContent, why:syncPbActOf(syncData.items[1]).why,
   r1:(document.querySelector('#syncList [data-srow="B0SOU00001|new"]')||{}).textContent||'', r6:(document.querySelector('#syncList [data-srow="B0SOU00006|new"]')||{}).textContent||'',
   b2:(document.querySelector('#syncList [data-srow="B0SOU00002|new"] [data-szero]')||{}).textContent||'', tr:syncRestockTrouble(syncData.items[5]), rk:syncRkTargetOf(syncData.items[5]) }));
-ok(/無在庫で続ける予定 1件/.test(v.note)&&/MW と Amazon の安いほう/.test(v.list),'★★帯に「無在庫で続ける予定」');
+ok(/無在庫で続ける予定 2件/.test(v.note)&&/MW と Amazon の安いほう/.test(v.list),'★★帯に「無在庫で続ける予定」');
 ok(/無在庫で続けます/.test(v.r1),'★行にも出す');
 ok(/0のまま/.test(v.b2)&&/0のまま/.test(v.why),'★★在庫0時のボタンに「0のまま」');
 ok(/無在庫で続けています/.test(v.r6)&&v.tr===''&&!v.rk.kind,'★★切り替えた行は「無在庫で続けています」・再調達の異変や追従の予定に出さない');
