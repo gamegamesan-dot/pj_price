@@ -7,6 +7,7 @@
 import { harness, loadWorker, makeEnv, post, get, asJson } from './lib.mjs';
 import PRICING from '../shared/pricing.js';
 import { catFindKickSql, soLookLines } from '../proxy-sync/d1-diag.mjs';
+import { competeArg, competeRunsSql } from '../proxy-sync/compete-diag.mjs';
 const T=harness('Worker：FBA で売り切れた出品を無在庫で続ける（8.256）');
 const ok=T.ok;
 const { worker, T:W }=await loadWorker('soldout');
@@ -497,5 +498,10 @@ console.log('\n=== 8.257 ⚙だけを切り替える口 ===');
   const st=(await W.settingsGet(env)).settings;
   ok(st.pbSoldOut==='drop'&&st.baseProfit==='1234'&&r.rows[0].ok===true,'★★★「so set drop」は⚙「FBA で売り切れたとき」だけを変える');
   await go('so set zero'); ok((await W.pbSettings(env)).soldOut==='zero','★「so set zero」で戻せる');
+}
+console.log('\n=== 8.257 実行の記録を読む口（compete runs）===');
+{
+  ok(competeArg('compete runs AAAA').op==='runs'&&catFindKickSql('compete runs AAAA','x')==='','★読むだけ（印を置かない）');
+  const q=competeRunsSql(Date.now()); ok(db.prepare(q.runs).all().length>0&&db.prepare(q.days).all().length>0&&!/UPDATE|INSERT|DELETE/.test(q.runs+q.days),'★SQL が動く');
 }
 T.done();

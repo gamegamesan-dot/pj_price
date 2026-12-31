@@ -26,7 +26,7 @@ import { storeLines, storeSkipLines, STORE_SKIP_SQL, STORE_SKIP_EX_SQL, STORE_ER
 import { ship99Report, janList, janSql, SHIP99_SQL, maskNums, itemFixReport, mwZeroReport } from "./mwship-diag.mjs";
 import { BRAND_CHECK_SQL, brandCheckReport } from "./brandcheck-diag.mjs";
 import { MW_ZERO_SQL, zeroIdList, zeroIdsSql, mwZeroWhyReport, mwAmzPlanReport, mwAmzApplyReport } from "./mwamz-diag.mjs";
-import { competeAmcdSet, COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeApplySql, competeArg, competeWhyArg, competeWhySql, competeSalesSql, cardStaleArg, cardStaleSql, competeLpSql, competeMwCostSql, lpImgUrlOk, competeFinOf, competeFinSql, competeKey, competeSeal, competeOpen, competeLines, competeMsgs, competePrioOf, competePrioSql, competeTitleOf, competeTitleSql, COMPETE_TITLE_SQL } from "./compete-diag.mjs";
+import { competeAmcdSet, COMPETE_ITEMS_SQL, COMPETE_MW_SQL, COMPETE_AMZ_SQL, COMPETE_SET_SQL, competeApplySql, competeArg, competeWhyArg, competeWhySql, competeSalesSql, competeRunsSql, cardStaleArg, cardStaleSql, competeLpSql, competeMwCostSql, lpImgUrlOk, competeFinOf, competeFinSql, competeKey, competeSeal, competeOpen, competeLines, competeMsgs, competePrioOf, competePrioSql, competeTitleOf, competeTitleSql, COMPETE_TITLE_SQL } from "./compete-diag.mjs";
 const MWMATCH = createRequire(import.meta.url)("../shared/mwmatch.js");
 
 /* 出してよい形に整える（URL・長すぎる文を落とす）。 */
@@ -2233,6 +2233,15 @@ async function main() {
             items: it.rows || [], mw: mw.rows || [], amz: az.rows || [], set: st.rows || [] }, cpa.arg);
         } catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
         console.log("  出品 " + (it.rows || []).length + "行・MW " + (mw.rows || []).length + "行・Amazon " + (az.rows || []).length + "行を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）");
+        if (box) for (const line of competeLines(box)) console.log(line);
+      } else if (cpa.op === "runs") {
+        /* 8.257「compete runs <公開鍵>」：15分ごとの回がどこまで進んだかを見る（読むだけ・暗号化）。 */
+        const sq = competeRunsSql(Date.now()), got = {};
+        for (const k of Object.keys(sq)) { const r = q(sq[k]); got[k] = r.ok ? (r.rows || []) : []; if (!r.ok) console.log("  読めませんでした：" + k + " " + maskNums(r.err)); }
+        let box = "";
+        try { box = competeSeal(Object.assign({ at: new Date().toISOString() }, got), cpa.arg); }
+        catch (e) { console.log("  暗号化できませんでした（公開鍵の形を確かめてください）"); }
+        console.log("  実行の記録 " + got.runs.length + "行を暗号化しました（中身は渡された公開鍵の持ち主だけが読めます）");
         if (box) for (const line of competeLines(box)) console.log(line);
       } else if (cpa.op === "sales") {
         /* 8.230「compete sales <公開鍵>」：MW で仕入れた品の販売の記録（読むだけ）。 */

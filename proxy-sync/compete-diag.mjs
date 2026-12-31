@@ -171,7 +171,7 @@ export function cardStaleSql(days) {
 }
 /* 鍵の文字だけ通す（公開鍵は base64 の SPKI DER）。 */
 export function competeArg(v) {
-  const m = /^\s*compete\s+(dump|send|apply|prio|sales|fin|lp|mwcost|title|titlelook|amcdset)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
+  const m = /^\s*compete\s+(dump|send|apply|prio|sales|fin|lp|mwcost|title|titlelook|amcdset|runs)\s+([A-Za-z0-9+\/=_-]+)\s*$/i.exec(String(v || ""));
   return m ? { op: m[1].toLowerCase(), arg: m[2] } : null;
 }
 /* 送るときの鍵。秘密の値から一方向に作る（元の値は戻せない）。 */
@@ -328,3 +328,9 @@ export function competeAmcdSet(o, stateV, nowIso) {
   return { at: at, na: na, np: np, after: after, sql: sql };
 }
 export const COMPETE_TITLE_SQL = "SELECT k, v, updated_at FROM sync_state WHERE k IN ('" + TITLE_FIX_KICK + "','" + TITLE_FIX_LAST + "')";
+/* 8.257「compete runs <公開鍵>」：直近12時間の実行の記録（種類・始まり・かかった時間・エラー・メモ）と、1日の回ごとの件数。読むだけ・暗号化して出す。 */
+export function competeRunsSql(now) {
+  const ago = (h) => new Date((now || Date.now()) - h * 3600000).toISOString();
+  return { runs: "SELECT kind, started_at, finished_at, elapsed_ms, subrequests, errors, substr(COALESCE(note,''),1,600) AS note FROM sync_runs WHERE started_at >= '" + ago(12) + "' ORDER BY id DESC LIMIT 1500",
+    days: "SELECT substr(started_at,1,10) AS d, kind, COUNT(*) AS n, MAX(elapsed_ms) AS mx FROM sync_runs WHERE started_at >= '" + ago(96) + "' AND kind IN ('orders','phaseb','soldkeep','mw-csv','pics-scan','inventory') GROUP BY 1,2" };
+}
