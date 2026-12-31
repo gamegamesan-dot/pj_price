@@ -1158,6 +1158,20 @@ export function subWhyText(v) {
     : "（入のプランがありません）"));
   return out;
 }
+/* 8.256「so look」の結果（件数だけ。商品名・ItemID・仕入れ値は Worker が控えていない）。 */
+export function soLookLines(L) {
+  if (!L) return ["  前の一覧：まだありません"];
+  if (L.err) return ["  前の一覧：作れませんでした（" + maskNums(L.err) + "）"];
+  const cnt = (o) => Object.keys(o || {}).sort((a, b) => o[b] - o[a]).map((k) => k + " " + o[k] + "件").join("／") || "なし";
+  return ["  作った時刻：" + L.at + "・⚙「FBA で売り切れたとき」＝" + L.mode,
+    "  数量0（W- 以外）" + L.n + "件（" + cnt(L.cond) + "）",
+    "  対象外：" + cnt(L.skip), "  売り切れではない・様子見：" + cnt(L.temp),
+    "  対象 " + L.target + "件 → 数量1にできる " + L.ok + "件（MW 基準 " + L.mw + "／Amazon 基準 " + L.amz + "）・できない " + L.ng_n + "件",
+    "  できない理由：" + cnt(L.ng),
+    "  売値：上がる " + L.up + "／下がる " + L.down + "／同じ " + L.same + "／30%を超えて下がる（売値はそのまま）" + L.big + "・配送ポリシーも直す " + L.ship + "・同じ商品の W- も出品中 " + (L.dup || 0),
+    "  最安値の取り直し：要る " + ((L.low && L.low.need) || 0) + "／取れた " + ((L.low && L.low.got) || 0) + "／出品なし " + ((L.low && L.low.none) || 0) + "／答えなし " + ((L.low && L.low.failed) || 0),
+    "  社内の Discord：" + L.sent + "／" + L.parts + "通"];
+}
 /* 8.179 カテゴリ候補（英語の言葉 → eBay の上位3件）。言葉は「|」で区切る（商品名・卸値は入れない）。 */
 export function catFindKickSql(v, now) {
   /* 8.214 の続き：「store skip」「pics ng」は Discord に送るだけ（pj-sync に頼むことは無い）。 */
@@ -1166,6 +1180,8 @@ export function catFindKickSql(v, now) {
   if (/^\s*(sold\s+test\s*$|keys\s+look\b)/i.test(String(v || ""))) return "";
   /* 12/24「jpfix look <公開鍵>」「jpfix ok」もそれぞれの口で扱う。 */
   if (/^\s*jpfix\s+(look|ok|dump)\b/i.test(String(v || ""))) return "";
+  /* 8.256「so look」（FBA で売り切れて数量0の出品の一覧）もその口で扱う。 */
+  if (/^\s*so\s+look\s*$/i.test(String(v || ""))) return "";
   /* 12/25「ttbx look <公開鍵>」・8.253「amcd look <公開鍵>」も読むだけ。 */
   if (/^\s*(?:ttbx|amcd)\s+look\b/i.test(String(v || ""))) return "";
   /* 8.217「cat books [SKU]」も読むだけ。 */
@@ -2108,6 +2124,26 @@ async function main() {
       else {
         const r = exec("INSERT INTO sync_state (k,v,updated_at) VALUES ('duty.jpfix.ok','1','" + new Date().toISOString() + "') ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at");
         console.log(r.status === 0 ? "  OK の印を置きました（次の段取り D から、この品も新しい式で判断します）" : ("  印を置けませんでした（終了コード " + r.status + "）"));
+      }
+    }
+    /* 8.256（カジの依頼・12/31）「so look」：FBA で売り切れて数量0の出品を、MW と Amazon の安いほうで数量1にできるかの一覧。
+       dry_run でなければ印を置く（15分ごとの回が作る・eBay には書かない）。前の結果は件数だけ出す（商品名・売値・ItemID の一覧は社内の Discord）。 */
+    if (/^\s*so\s+look\s*$/i.test(String(process.env.CAT_FIND || ""))) {
+      console.log("\n--- 8.256 FBA で売り切れて数量0の出品（so look）---");
+      const exec = (sql, json) => spawnSync(process.execPath, [how.path, "d1", "execute", db, local ? "--local" : "--remote"].concat(json ? ["--json"] : []).concat(["--command", sql]), { encoding: "utf8", windowsHide: true });
+      const q = exec("SELECT k, v, updated_at FROM sync_state WHERE k IN ('so.kick','so.last')", true);
+      let rows = [];
+      try { rows = (JSON.parse(q.stdout)[0] || {}).results || []; } catch (e) { rows = []; }
+      const by = {};
+      for (const r of rows) by[r.k] = r;
+      let L = null;
+      try { L = by["so.last"] ? JSON.parse(by["so.last"].v || "null") : null; } catch (e) { L = null; }
+      for (const line of soLookLines(L)) console.log(line);
+      if (by["so.kick"]) console.log("  一覧を作る印が残っています（" + by["so.kick"].updated_at + "）");
+      if (process.env.CAT_KICK === "false") console.log("  一覧を作る印：dry_run なので置きませんでした");
+      else {
+        const r = exec("INSERT INTO sync_state (k,v,updated_at) VALUES ('so.kick','1','" + new Date().toISOString() + "') ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at");
+        console.log(r.status === 0 ? "  一覧を作る印を置きました（15分ごとの回が作ります・eBay には書きません）" : ("  印を置けませんでした（終了コード " + r.status + "）"));
       }
     }
     /* 8.249「sold test」：売れた知らせの専用チャンネルに試しの1通（dry_run でなければ印を置く）と、前の試しの結果。

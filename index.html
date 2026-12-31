@@ -2948,6 +2948,8 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="rowv cfgprice"><label>手元在庫をオフにしたときの既定</label><select id="amzDropPick"><option value="keep" selected>Amazon 無在庫で続ける</option><option value="zero">数量0にする</option></select><div class="note2" style="margin-top:2px">行の「手元在庫」をオフにしたときに出る確認の画面の、最初に選ばれている側です。</div></div>
       <div class="rowv cfgprice"><label>FBAで売れたときの動作（フェイズB）</label><select id="pbMode"><option value="off">オフ（今までどおり通知だけ）</option><option value="plan" selected>予定だけ表示（eBayは変えない）</option><option value="on">オン（pj-sync が eBay の数量を0にする）</option></select><div class="note2" style="margin-top:2px">FBAで売れて販売可能が0になった出品を、pj-sync が<b>まず数量0</b>にして売り越しを止めます（出品は残ります。eBayの<b>在庫切れオプション</b>をオンにしておいてください）。「在庫0時：再調達」の行は数量0にしたうえで<b>再調達の予定</b>に載せ、下の設定に従って売値を直して数量を1に戻します。<b>まず「予定だけ表示」で1〜2日ようすを見てから</b>オンにしてください。</div></div>
       <div class="rowv cfgprice"><label>再調達の実行方法</label><select id="pbRestock"><option value="confirm" selected>確認モード（予定を出すだけ・まとめて実行で承認）</option><option value="auto">自動実行（pj-sync がそのまま実行）</option></select><div class="note2" style="margin-top:2px">再調達は<b>売値をAmazon最安値基準の推奨売値に直して数量を1に戻す</b>操作です。目標の売値は pj_price が計算して送ります（24時間より古い・最安グループが2人未満・下限利益を割るときは、数量0のままにして理由を出します）。</div></div>
+      <!-- 8.256 FBA で売り切れた出品を数量0で寝かせず、MW と Amazon の安いほうの仕入れ値で出し続ける（既定は数量0）。 -->
+      <div class="rowv cfgprice"><label>FBA で売り切れたとき</label><select id="pbSoldOut"><option value="zero" selected>数量0にする（今までどおり）</option><option value="drop">無在庫で続ける（MW と Amazon の安いほう）</option></select><div class="note2" style="margin-top:2px">「無在庫で続ける」にすると、仕入れ値を<b>MW（卸値×1.1＋送料）と Amazon 新品最安値の安いほう</b>（中古は「可」を除く Amazon の中古最安値）に置き換えて売値を付け直し、<b>数量1のまま</b>出し続けます。買える先が無い・値段が24時間より古い・下限利益を割るときは数量0にして、買えるようになったら数量1に戻します（15分ごとに10件・1日60件まで）。いまの売値から30%を超えて下がるときは売値を変えずに知らせます。「在庫0時：寝かせる」は初期値なので<b>無在庫で続けます</b>。0のままにしたい品は行の<b>「在庫0時：0のまま」</b>にしてください。上のフェイズBが「オン」のときだけ動きます。</div></div>
       <!-- 8.212 フェイズBで数量0にしたあと FBA に在庫が戻った出品を、自動で戻す（既定 切）。 -->
       <div class="chk cfgprice"><input type="checkbox" id="pbBackAuto"><label for="pbBackAuto" style="flex:1"><b>FBA に在庫が戻ったら数量を自動で戻す</b>（フェイズBで数量0にした記録がある出品だけ・FBA の販売可能が2回続けて1以上のとき・在庫0時の動作が「寝かせる」「終了」の出品は戻さない・既定 切）</label></div>
       <div class="note2 cfgprice" style="margin-top:0">切のあいだは、販売連携タブの「FBA に在庫が戻った数量0の出品を見る」から1件ずつ（まとめても）戻せます。戻す前に写真を確かめ、自前の写真の紐づけが残っていれば先に eBay 保管に入れ替えます。</div>
@@ -4606,7 +4608,7 @@ var ADV_MD=['autoMdMode','autoMdMax','csvMarkDays','csvStartMode'];
 var ADV_RV=['autoRvMode','autoRvMax','autoRvPct','csvReviewAbs','csvReviewPct'];
 /* フェイズB（FBAで売れたら数量0・再調達）。Worker が読む設定（7.47）。 */
 /* 再調達中の売値の追従（6.70／7.48）。Worker が読む設定。 */
-var ADV_PB=['pbMode','pbRestock','autoRkMode','autoSkMode',
+var ADV_PB=['pbMode','pbRestock','pbSoldOut','autoRkMode','autoSkMode',
   /* 在庫の根拠がない出品（6.139／7.102）。Worker が読む。 */
   'amzDropMode','amzDropPick'];
 /* Amazon刈取のランキングの上限（大分類ごと・6.124）。
@@ -9393,7 +9395,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  // 売値の見直しの自動反映（値上げ）
                  'autoRvMode','autoRvMax','autoRvPct',
                  // フェイズB（FBAで売れたときの動作・再調達の実行方法）
-                 'pbMode','pbRestock','pbBackAuto','autoRkMode','mwAutoMode','mwNetMode',
+                 'pbMode','pbRestock','pbBackAuto','pbSoldOut','autoRkMode','mwAutoMode','mwNetMode',
                  // 自動処理の広告料率（6.74）／売れたあとの在庫補充（6.77）
                  'autoAdRate','autoSkMode',
                  // マッチングワールド（MW）の無在庫（6.85）
@@ -16354,7 +16356,7 @@ $('csvShipCsv').onclick=csvShipRun;
 ['csvMarkDays','csvMarkStep','csvMarkTimes','autoMdMax'].forEach(function(id){
   $(id).addEventListener('input',function(){ csvSaveCfg(); csvRender(); });
 });
-['csvStartMode','autoMdMode','autoRvMode','pbMode','pbRestock',
+['csvStartMode','autoMdMode','autoRvMode','pbMode','pbRestock','pbSoldOut',
  'autoRkMode','autoSkMode'].forEach(function(id){
   $(id).addEventListener('change',function(){
     csvSaveCfg(); csvRender();
@@ -16879,7 +16881,7 @@ function csvRender(){
            +(r.osAt?('（書き出し済み '+esc(String(r.osAt))+'）'):'')+'</button>')
         : '')
       +'<button class="btn" data-zero="'+r.id+'" style="padding:5px 8px;font-size:12px">在庫0時：'
-      +({hold:'寝かせる',restock:'再調達',end:'終了'}[r.zeroAct]||'寝かせる')+'</button>'
+      +({hold:'寝かせる',restock:'再調達',end:'終了',zero:'0のまま'}[r.zeroAct]||'寝かせる')+'</button>'
       +(String(r.uploadErr||'').trim()
         ? ('<button class="btn" data-uperr="'+r.id+'" style="padding:5px 8px;font-size:12px'
            +(csvUploadBlocked(r)?';background:#b00020;color:#fff;border-color:#b00020':'')
@@ -17104,8 +17106,8 @@ $('csvList').addEventListener('click',function(e){
     csvCartRefresh(csvList[i]);
   }
   else if(t.hasAttribute('data-zero')){
-    var seq=['hold','restock','end'];
-    csvList[i].zeroAct=seq[(seq.indexOf(csvList[i].zeroAct)+1)%3];
+    var seq=['hold','restock','end','zero'];
+    csvList[i].zeroAct=seq[(seq.indexOf(csvList[i].zeroAct)+1)%seq.length];
   }
   if(uf&&!syncUndoSame(ufWas,csvUndoVal(csvList[i],uf)))
     syncUndoPush({ scope:'csv', field:uf,
@@ -37199,6 +37201,10 @@ function syncNextHtml(r){
       return nextLine('数量0の予定','#8a6d00',
         'FBAで売れました。<b>'+esc(pa.why)+'</b>なので再調達の予定に載せません'
         +'（数量0にします。最安値が入れば次の取り込みで予定に載ります）');
+    if(pa&&pa.kind==='drop')
+      return nextLine('無在庫で続けます','#1f5fa0',
+        'FBAで売り切れました。次の回に pj-sync が MW と Amazon の安いほうの仕入れ値で売値を付け直し、'
+        +'<b>数量1のまま</b>続けます（買える先が無ければ数量0にします）');
     if(pa&&pa.kind==='zero')
       return nextLine(pbMode()==='on'?'数量0にします':'数量0の予定','#8a6d00',
         'FBAで売れました（'+esc(pa.why)+'）。'
@@ -37919,6 +37925,9 @@ function syncPbActOf(r){
     if(syncIsFcProc(r))return null;
     if(!syncResSold(r))return { kind:'unknown', why:'予約済み（内訳不明）' };
   }
+  /* 8.256 無在庫で続ける：仕入れ値は pj-sync が MW と Amazon から決める（買える先が無ければ数量0）。 */
+  if(pbSoldOut()==='drop'&&!syncSoSkip(r))
+    return { kind:'drop', why:'無在庫で続ける' };
   var wantRestock=(String(r.mode||'')==='restock');
   var oneOff=!!Number(r.one_off||0), known=!!Number(r.one_off_known||0);
   if(wantRestock&&!oneOff&&known){
@@ -37931,6 +37940,7 @@ function syncPbActOf(r){
     return { kind:'zero', why:oneOff?'一点物なので寝かせる'
                                     :'一点物かどうかが未確定なので寝かせる' };
   return { kind:'zero', why:(String(r.mode||'')==='end')?'終了の指定（数量0）'
+             :(String(r.mode||'')==='zero')?'0のままの指定（数量0）'
              :(String(r.mode||'')?'寝かせる':'在庫0時の動作が未設定なので寝かせる') };
 }
 function syncPbRows(kind){
@@ -37950,6 +37960,20 @@ function syncPbNoMode(){
 function pbMode(){
   var v=(($('pbMode')||{}).value)||'plan';
   return (v==='off'||v==='on')?v:'plan';
+}
+/* 8.256 FBA で売り切れたとき（zero＝数量0・既定／drop＝無在庫で続ける）。 */
+function pbSoldOut(){ return ((($('pbSoldOut')||{}).value)==='drop')?'drop':'zero'; }
+/* 無在庫で続ける対象から外れる行（Worker の soSkip と同じ決まり。手で直した出品だけは Worker が見る）。 */
+function syncSoSkip(r){
+  var sku=String((r||{}).ebay_sku||'').trim(), m=String((r||{}).mode||'');
+  return /^(W|D)-/i.test(sku)||/-(C|L)$/i.test(sku)||Number(r.on_hand||0)>0||Number(r.dropship||0)>0
+    ||Number(r.one_off||0)>0||(String(r.cond||'')!=='new'&&!Number(r.one_off_known||0))
+    ||m==='end'||m==='zero'||Number(r.ebay_sale||0)>0||Number(r.pb_skip||0)>0;
+}
+/* 無在庫で続けている行（pj-sync が付けた印の文の頭で見分ける）。 */
+var SO_HEAD='FBA で売り切れ → 無在庫で続ける';
+function syncIsSo(r){
+  return Number((r||{}).amz_drop||0)>0&&String(r.amz_drop_why||'').indexOf(SO_HEAD)===0;
 }
 function pbRestockMode(){
   var v=(($('pbRestock')||{}).value)||'confirm';
@@ -38064,7 +38088,7 @@ function syncPbBarRender(){
   bar.style.display=(mode==='off')?'none':'block';
   if(mode==='off')return;
   var zero=syncPbRows('zero'), rest=syncPbRows('restock');
-  var unk=syncPbRows('unknown'), nolow=syncPbRows('nolow');
+  var unk=syncPbRows('unknown'), nolow=syncPbRows('nolow'), sod=syncPbRows('drop');
   var plan=(syncData&&syncData.pb_plan)||null;
   var last=(syncData&&syncData.pb_last)||null;
   var noMode=syncPbNoMode();
@@ -38083,6 +38107,7 @@ function syncPbBarRender(){
           +((o&&n)?'／':'')+(n?('未取得 '+n+'件'):'');
       })()+'</span>　行の<b>「最安値を今すぐ取り直す」</b>で直せます）'):'')
     +(unk.length?('／内訳不明 '+unk.length+'件'):'')
+    +(sod.length?('／無在庫で続ける予定 '+sod.length+'件'):'')
     +(mode==='plan'?'　<b>eBay はまだ変えません</b>':'')
     +'　<span style="opacity:.8">再調達は'
     +(pbRestockMode()==='auto'?'自動実行':'確認モード（まとめて実行で承認）')+'</span>'
@@ -38106,10 +38131,11 @@ function syncPbBarRender(){
     if(a.kind==='nolow')
       return esc(r.title||r.asin)+'：数量0（<span style="color:var(--bad)">'
         +esc(a.why)+'</span>なので再調達しません）';
+    if(a.kind==='drop')return esc(r.title||r.asin)+'：無在庫で続けます（MW と Amazon の安いほう）';
     if(a.kind==='unknown')return esc(r.title||r.asin)+'：予約済みの内訳を待っています';
     return esc(r.title||r.asin)+'：数量を0にします（'+esc(a.why)+'）';
   };
-  var all=rest.concat(nolow).concat(zero).concat(unk);
+  var all=rest.concat(sod).concat(nolow).concat(zero).concat(unk);
   $('syncPbList').innerHTML=all.length
     ? listMoreHtml('pbplan',all.map(line))
     : 'FBAで売れて対応が要る出品はありません。';
@@ -38206,6 +38232,7 @@ function syncRkTargetOf(r){
   var no=function(why){ return { kind:'', why:why }; };
   /* 6.175（v257）無在庫の行も対象にする（⚙ 既定オン）。
      MW 無在庫は段取り D が見るので対象外のまま。 */
+  if(syncIsSo(r))return no('無在庫で続けている行（pj-sync が MW と Amazon の安いほうで直します）');
   if(!r||!syncRkCovered(r))
     return no(syncIsDropship(r)
       ? (syncRkIsMwDrop(r)?'MW 無在庫（段取り D が見ます）'
@@ -39710,6 +39737,7 @@ function syncRestockingN(){
    'loss'     … いまの最安値（中古は「可」を除く）から出した損益分岐が、eBayの売値を超えた */
 function syncRestockTrouble(r){
   if(!syncIsRestocking(r))return '';
+  if(syncIsSo(r))return '';                         // 8.256 MW も見るので pj-sync に任せる
   if(!r.amazon_lowest_at)return '';                 // 最安値をまだ一度も取っていない
   /* 比べるのは「出し直したときに入れた売値」。Reviseを上げる前は eBay 側がまだ
      古い売値のままなので、持っていればそちらを使う（Worker側の判定と同じ基準）。 */
@@ -39790,8 +39818,9 @@ function syncEbayFirstBtn(r,key){
    出品している行だけに出す。 */
 /* 在庫0時の動作（6.66）。押すたびに 寝かせる → 再調達 → 終了 と回る。
    /listings は前から mode を受け取るので、Worker の変更は要らない。 */
-var SYNC_ZERO_ACTS=['hold','restock','end'];
-var SYNC_ZERO_NAME={ hold:'寝かせる', restock:'再調達', end:'終了' };
+/* 8.256「0のまま」＝⚙「FBA で売り切れたとき」が「無在庫で続ける」でも、この品は数量0のままにする。 */
+var SYNC_ZERO_ACTS=['hold','restock','end','zero'];
+var SYNC_ZERO_NAME={ hold:'寝かせる', restock:'再調達', end:'終了', zero:'0のまま' };
 function syncZeroActOf(r){
   var v=String((r||{}).mode||'');
   return (SYNC_ZERO_ACTS.indexOf(v)>=0)?v:'';
@@ -40311,8 +40340,9 @@ function syncRowHtml(r,key){
       /* Amazon 無在庫（6.139）。再調達中の仕組みで値段が追従する。 */
       +(syncIsAmzDrop(r)
         ? ('<div class="note2" style="margin-top:2px">'
-           +'<b style="color:#1f5fa0">Amazon 無在庫</b>'
-           +'：Amazon の最安値を仕入れ先として出し続けます'
+           +(syncIsSo(r)
+             ? '<b style="color:#1f5fa0">無在庫で続けています</b>：FBA で売り切れたので、MW と Amazon の安いほうを仕入れ先として出し続けます'
+             : '<b style="color:#1f5fa0">Amazon 無在庫</b>：Amazon の最安値を仕入れ先として出し続けます')
            +(r.amz_drop_why?('<br><span style="opacity:.75">'
              +esc(String(r.amz_drop_why).slice(0,60))+'</span>'):'')
            +'</div>')
@@ -41060,6 +41090,12 @@ function syncModeSend(t,r,want){
       if(!(d&&d.accepted))throw new Error('受け付けられませんでした');
       r.mode=want;
       syncSaveCache();
+      /* 8.256 この端末の出品リストにも同じ指定を入れる（次に名簿を送ったときに戻らないように）。 */
+      var hitL=0;
+      csvList.forEach(function(x){
+        if(syncKeyOf(x)===String(r.asin)+'|'+String(r.cond)&&x.zeroAct!==want){ x.zeroAct=want; hitL++; }
+      });
+      if(hitL)csvSaveList();
       syncUndoPush({ field:'mode',
         items:[{ asin:r.asin, cond:r.cond, title:r.title||r.asin,
                  from:wasMode, to:want }] });
@@ -41070,6 +41106,8 @@ function syncModeSend(t,r,want){
           /* 実際は同じ出品の売値と数量を直すだけで、出品し直すわけではない
              （v179 で「在庫補充」に直したのと同じ。6.99）。 */
           ? '　FBAで売れたら数量0 → 承認すると推奨売値に直して数量を1に戻します'
+          : (want==='zero')
+          ? '　FBA で売り切れたら数量0のままにします（無在庫で続けません）'
           : '');
       syncRender();
     })
@@ -41314,7 +41352,7 @@ $('syncList').addEventListener('click',function(e){
     /* eBay優先。Amazonの方が得でも、その行だけ下限を引き上げない。 */
     syncFlagSend(t,r,'ebay_first',!syncEbayFirst(r),'eBay優先');
   }else if(kz){
-    /* 在庫0時の動作（6.66）。未設定 → 寝かせる → 再調達 → 終了 の順に回す。 */
+    /* 在庫0時の動作（6.66）。未設定 → 寝かせる → 再調達 → 終了 → 0のまま の順に回す。 */
     if(roleDenyPrice('syncFixNote'))return;
     var cur=syncZeroActOf(r);
     var next=SYNC_ZERO_ACTS[(SYNC_ZERO_ACTS.indexOf(cur)+1)%SYNC_ZERO_ACTS.length];
@@ -41480,13 +41518,15 @@ function syncPushRun(done,quiet){
   /* FBAに在庫がある商品には手元在庫の印を付けない。
      突き合わせは **ASIN＋新品/中古** で行う（ItemIDやCustomLabelに頼らない。
      FBAにあってeBay未出品の行は ebay_sku が空なので、ラベルでは一致しない）。 */
-  var stocked={}, dropD1={};
+  var stocked={}, dropD1={}, zeroD1={};
   ((syncData&&syncData.items)||[]).forEach(function(x){
     var k2=String(x.asin)+'|'+String(x.cond);
     var n=Number(x.fba_available||0)+Number(x.fba_inbound||0)+Number(x.fba_reserved||0);
     if(n>0)stocked[k2]=1;
     // すでに D1 側で無在庫の印が付いている行（出品リスト側の指定が無くても尊重する）
     if(Number(x.dropship||0))dropD1[k2]=1;
+    /* 8.256 販売連携で「0のまま」にした行を、出品リストの初期値（寝かせる）で上書きしない。 */
+    if(String(x.mode||'')==='zero')zeroD1[k2]=1;
   });
   /* 仕入れ前の候補（まだ出品しておらず仕入値が仮の行）は送らない。
      送ると販売連携で「eBayに出ているのにFBA在庫が無い」などの警告が出てしまう。 */
@@ -41499,7 +41539,8 @@ function syncPushRun(done,quiet){
     var drop=!!r.dropship||!!(key&&dropD1[key]);
     var o={ sku:r.sku, custom_label:csvCustomLabel(r), item_id:r.itemId||'',
             title:r.titleJa||r.titleEn||'',
-            mode:r.zeroAct||'hold', one_off:!!r.oneOff, fba_link:!!r.fba,
+            mode:((r.zeroAct||'hold')==='hold'&&key&&zeroD1[key])?'zero':(r.zeroAct||'hold'),
+            one_off:!!r.oneOff, fba_link:!!r.fba,
             dropship:drop,
             on_hand:!!(onHandOn&&key&&!stocked[key]&&!drop) };
     /* 8.190 スマホで出品した品は手元から発送する（出品したときに pj-sync も手元在庫として控えている）。
@@ -41868,7 +41909,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v496';   // sw.js の const V と必ず同じ値にする
+var APP_V='v497';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
