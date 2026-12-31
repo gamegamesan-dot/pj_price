@@ -251,7 +251,7 @@ console.log('=== ⑧ 作り ===');
   ok(A2('https://discord.com/api/v10/guilds/900/audit-logs?action_type=25&limit=100&after=1','GET')
      &&!A2('https://discord.com/api/v10/guilds/900/audit-logs?limit=100','GET')&&!A2('https://discord.com/api/v10/guilds/900/audit-logs?action_type=25&limit=100&after=1','POST'),
      '★★監査ログは、ロールの付け外しを読むだけ（ほかの記録・書き込みは許していない）');
-  const cr=/if \(cron\.indexOf\("\*\/15"\) === 0\) \{[\s\S]{0,2500}/.exec(src)[0];
+  const cr=/if \(cron\.indexOf\("\*\/15"\) === 0\) \{[\s\S]{0,6000}/.exec(src)[0];
   ok(cr.indexOf('jobMonRoleWatch(env, {})')>=0&&cr.indexOf('jobMonRoleWatch(env, {})')<cr.indexOf('jobMonTick(env, {})'),'★15分ごとの回で、見回りより先に読む');
   const runs=JSON.stringify(await env.DB.prepare(`SELECT * FROM sync_runs`).all())+JSON.stringify(await env.DB.prepare(`SELECT v FROM sync_state WHERE k='mon.role'`).all());
   ok(runs.indexOf('secret-part')<0&&runs.indexOf(TOKEN)<0,'★★★記録にボットの鍵を出さない');

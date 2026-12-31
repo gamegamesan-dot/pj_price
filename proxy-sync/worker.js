@@ -36835,6 +36835,30 @@ export default {
         try { await mwManualSync(env, null); } catch (e) { /* 止めない */ }
         /* 8.179 Actions の「カテゴリ候補を調べる」の印があれば（読むだけ）。 */
         try { await jobCatFindKick(env); } catch (e) { /* 止めない */ }
+        /* 8.257（12/31）**注文の取り込み → フェイズB → 在庫補充 → MW の在庫CSV を先に回す。**
+           15分ごとの回は使える CPU 時間が短いと見られ（1時間より短い間隔の回）、下の細かい仕事のあとに置いていたので、
+           途中で切られて注文の取り込みに届かない回があった（12/30 は96回中58回）。細かい仕事は、切られても次の回が続きをする。 */
+        /* 8.224 2027-01-01 0:00（日本時間）に自動処理の広告料率を 8% に切り替える（1回だけ・値付けの処理より先に）。 */
+        try { await jobAdSwitch(env); } catch (e) { /* 止めない */ }
+        await jobOrders(env, 0);
+        /* 8.181 終わったオークションの結果（落札／終了・未落札）を GetItem で見る（読むだけ・対象が無ければ何もしない）。 */
+        try { await jobDirectAuc(env, {}); } catch (e) { /* 止めない */ }
+        await jobPhaseB(env, {});
+        /* 在庫補充（数量を1に戻す）（7.53）。注文を取り込んだ直後に判定するので、
+           売れてすぐ（15分以内）に数量が戻る。
+           「確認してから」のときは予定を立てるだけ。 */
+        await jobSoldKeep(env, {});
+        /* 8.103 MW の在庫CSV の自動取り込みは**15分ごとの回**で見る
+           （間隔は jobMwCsv が自分で守るので、取りに行くのは1時間に1回）。
+           v350 までは毎時の回で、出品の取り込み・段取り D などの**あと**に
+           走らせていたので、合わせて Cron の時間を超えて途中で切られ、
+           41時間取り込まれなかった。Actions の「いますぐ取り込む」（kick）も
+           ここで拾う（15分以内に取り込む）。 */
+        try {
+          const kick = await stateGet(env, MW_CSV_KICK);
+          if (kick) await stateSet(env, MW_CSV_KICK, "").run();
+          await jobMwCsv(env, { src: "auto", kick: !!kick });
+        } catch (e) { /* 取り込みが失敗しても本体は止めない */ }
         /* 8.212 Actions の「pics look／pics fix N」を少しずつ進める（無ければ何もしない）。 */
         try { await jobPicsKickTick(env); } catch (e) { /* 止めない */ }
         /* 8.222 Actions の「mw amz plan」を少しずつ進める（無ければ何もしない・読むだけ）。 */
@@ -36855,8 +36879,6 @@ export default {
         try { await jobMonTick(env, {}); } catch (e) { /* 止めない */ }
         /* 8.249 Actions の「sold test」の印があれば、売れた知らせの専用チャンネルに試しの1通（無ければ何もしない）。 */
         try { await jobSoldTestKick(env); } catch (e) { /* 止めない */ }
-        /* 8.224 2027-01-01 0:00（日本時間）に自動処理の広告料率を 8% に切り替える（1回だけ・値付けの処理より先に）。 */
-        try { await jobAdSwitch(env); } catch (e) { /* 止めない */ }
         /* 8.225 出品の原産国を読む（20時間ごと・Actions の「duty look」なら読み終わったら一覧を Discord に）。 */
         try { await jobDutyLookTick(env, false); } catch (e) { /* 止めない */ }
         /* 12/24 Japan でゲームソフトでない W- の売値の直しの一覧（Actions の「jpfix look」の印があるときだけ・eBay には書かない）。 */
@@ -36884,25 +36906,6 @@ export default {
            Actions の「mw amz apply」を少しずつ進める（無ければ何もしない）。 */
         try { await jobMwAmzNow(env); } catch (e) { /* 止めない */ }
         try { await mwAmzApplyTick(env, false); } catch (e) { /* 止めない */ }
-        await jobOrders(env, 0);
-        /* 8.181 終わったオークションの結果（落札／終了・未落札）を GetItem で見る（読むだけ・対象が無ければ何もしない）。 */
-        try { await jobDirectAuc(env, {}); } catch (e) { /* 止めない */ }
-        await jobPhaseB(env, {});
-        /* 在庫補充（数量を1に戻す）（7.53）。注文を取り込んだ直後に判定するので、
-           売れてすぐ（15分以内）に数量が戻る。
-           「確認してから」のときは予定を立てるだけ。 */
-        await jobSoldKeep(env, {});
-        /* 8.103 MW の在庫CSV の自動取り込みは**15分ごとの回**で見る
-           （間隔は jobMwCsv が自分で守るので、取りに行くのは1時間に1回）。
-           v350 までは毎時の回で、出品の取り込み・段取り D などの**あと**に
-           走らせていたので、合わせて Cron の時間を超えて途中で切られ、
-           41時間取り込まれなかった。Actions の「いますぐ取り込む」（kick）も
-           ここで拾う（15分以内に取り込む）。 */
-        try {
-          const kick = await stateGet(env, MW_CSV_KICK);
-          if (kick) await stateSet(env, MW_CSV_KICK, "").run();
-          await jobMwCsv(env, { src: "auto", kick: !!kick });
-        } catch (e) { /* 取り込みが失敗しても本体は止めない */ }
       })());
       return;
     }

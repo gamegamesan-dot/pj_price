@@ -561,7 +561,7 @@ console.log('=== ⑬ 表が無い D1・行き先の許可・作り ===');
   ok(/"mon"/.test(/const SCHEMA_TABLES = \[[\s\S]*?\];/.exec(src)[0])&&/\["mon", "migrate-0082-mon\.sql"\]/.test(src),'★表の一覧と直し方に載せる');
   ok(/url\.pathname === "\/dc\/hook"[\s\S]{0,200}dcHook\(env, request, ctx\)/.test(src)
      &&src.indexOf('url.pathname === "/dc/hook"')<src.indexOf('const role = keyRole(request, env);'),'★/dc/hook は鍵を見る前に受ける（署名で確かめる）');
-  ok(/jobMonTick\(env, \{\}\)/.test(/if \(cron\.indexOf\("\*\/15"\) === 0\) \{[\s\S]{0,2500}/.exec(src)[0]),'★★見回りは15分ごとの回');
+  ok(/jobMonTick\(env, \{\}\)/.test(/if \(cron\.indexOf\("\*\/15"\) === 0\) \{[\s\S]{0,6000}/.exec(src)[0]),'★★見回りは15分ごとの回');
   const wf=fs.readFileSync(ROOT+'/.github/workflows/deploy-pj-sync.yml','utf8');
   ok(/DISCORD_PUBLIC_KEY: \$\{\{ secrets\.DISCORD_PUBLIC_KEY \}\}/.test(wf)&&/put DISCORD_PUBLIC_KEY/.test(wf),'★★★公開鍵は GitHub Secrets → put_secrets で登録できる');
   /* 記録に、鍵・押したときの合言葉・コードを出さない。 */

@@ -504,4 +504,10 @@ console.log('\n=== 8.257 実行の記録を読む口（compete runs）===');
   ok(competeArg('compete runs AAAA').op==='runs'&&catFindKickSql('compete runs AAAA','x')==='','★読むだけ（印を置かない）');
   const q=competeRunsSql(Date.now()); ok(db.prepare(q.runs).all().length>0&&db.prepare(q.days).all().length>0&&!/UPDATE|INSERT|DELETE/.test(q.runs+q.days),'★SQL が動く');
 }
+console.log('\n=== 8.257 15分ごとの回の順番 ===');
+{
+  const { readFileSync }=await import('node:fs'); const src=readFileSync('proxy-sync/worker.js','utf8'), i=src.indexOf('if (cron.indexOf("*/15") === 0)'), e=src.indexOf('      return;',i), at=(x)=>src.indexOf(x,i);
+  const o=['await jobAdSwitch(env)','await jobOrders(env, 0)','await jobPhaseB(env, {})','await jobSoldKeep(env, {})','await jobMwCsv(env, {','await jobPicsKickTick(env)','await jobTtbxMkt(env)','await jobMwAmzNow(env)'].map(at);
+  ok(o.every((x,n)=>x>i&&x<e&&(!n||x>o[n-1])),'★★★注文 → フェイズB → 在庫補充 → MW の在庫CSV を、細かい仕事より先に回す（途中で切られても届くように）');
+}
 T.done();
