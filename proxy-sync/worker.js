@@ -7161,7 +7161,7 @@ async function jobPhaseB(env, opt) {
     /* 8.256 ⚙「FBA で売り切れたとき＝無在庫で続ける」：その場で仕入れ値を取り直して、続けるか数量0かを決める。 */
     let soC = null;
     if (st.soldOut === "drop" && list.length && (await soOk(env))) {
-      soC = await soCtx(env, run, list.map((x) => x.r));
+      soC = await soCtxJ(env, run, list.map((x) => x.r));
       const go = list.filter((x) => !soSkip(x.r, soC.held[String(x.r.ebay_item_id)]));
       await soLowRefresh(env, run, soC, go.map((x) => x.r), SO_FRESH_MS);
       for (const x of go) {
@@ -7477,6 +7477,47 @@ function soShipPick(need, cur) {
   if (b && need <= bd) return { name: b };
   return { name: "" };
 }
+/* ---- 8.258（12/31 カジの依頼）JAN が分からない新品の JAN を、Amazon のカタログ（searchCatalogItems・identifiers）から引く ----
+   控えは sync_state の so.jan（{ ASIN: { j:[JAN], n:商品名, at } }）。jan_map・mw_amz は書き換えない（MW の出品の流れに影響させない）。
+   JAN が無かった ASIN は7日後に聞き直す。 */
+const SO_JAN = "so.jan", SO_JAN_MISS_MS = 7 * 86400000, SO_JAN_BATCH = 20, SO_JAN_MAX = 60;
+async function soJanGet(env) {
+  try { return JSON.parse((await stateGet(env, SO_JAN)) || "{}") || {}; } catch (e) { return {}; }
+}
+/* 返り：聞いて JAN が分かった件数（0 なら材料は変わらない）。out があれば { asked, got } を入れる。 */
+async function soJanFill(env, run, c, rows, out) {
+  const jc = await soJanGet(env), now = Date.now();
+  const want = [...new Set(rows.filter((r) => String(r.cond) === "new" && isAsin(r.asin) && !soSkip(r, false) && !(c.janBy[r.asin] || []).length)
+    .map((r) => String(r.asin)))].filter((a) => !jc[a] || (!(jc[a].j || []).length && now - (Date.parse(jc[a].at) || 0) > SO_JAN_MISS_MS)).slice(0, SO_JAN_MAX);
+  let got = 0, asked = 0;
+  for (let i = 0; i < want.length; i += SO_JAN_BATCH) {
+    const part = want.slice(i, i + SO_JAN_BATCH);
+    const q = new URLSearchParams({ identifiers: part.join(","), identifiersType: "ASIN", marketplaceIds: MP_FE, includedData: "identifiers,summaries" });
+    let r = null;
+    try { r = await spCall(env, run, "/catalog/2022-04-01/items?" + q.toString(), { label: "searchCatalogItems" }); } catch (e) { r = null; }
+    if (!r || !r.ok) break;
+    asked += part.length;
+    const by = {};
+    for (const it of ((r.data && r.data.items) || [])) by[String(it.asin || "")] = it;
+    for (const a of part) {
+      const it = by[a] || {}, js = [];
+      for (const g of (it.identifiers || [])) for (const x of (g.identifiers || [])) {
+        const v = String(x.identifier || "").replace(/\D/g, "");
+        if (/^(EAN|JAN|GTIN)$/i.test(String(x.identifierType || "")) && /^4[59]\d{11}$/.test(v) && js.indexOf(v) < 0) js.push(v);
+      }
+      if (js.length) got++;
+      jc[a] = { j: js.slice(0, 3), n: String((((it.summaries || [])[0]) || {}).itemName || "").slice(0, 200), at: nowIso() };
+    }
+  }
+  if (asked) await stateSet(env, SO_JAN, JSON.stringify(jc)).run();
+  if (out) { out.asked = asked; out.got = got; }
+  return got;
+}
+/* soCtx と同じ。JAN が分からない行があればカタログに聞いてから作る。 */
+async function soCtxJ(env, run, rows, ps, out) {
+  const c = await soCtx(env, run, rows, ps);
+  return (await soJanFill(env, run, c, rows, out)) ? await soCtx(env, run, rows, ps) : c;
+}
 /* 判定に使う材料をまとめて引く。rows は items の行（ITEM_COLS）。 */
 async function soCtx(env, run, rows, ps0) {
   const ps = ps0 || await pricingSettings(env, run);
@@ -7515,6 +7556,12 @@ async function soCtx(env, run, rows, ps0) {
                         dup: Number(x.cand_n) >= 2 && !x.picked };
       if (mine && Number(x.a_g) > 0) c.sizeBy[x.asin] = Number(x.a_g);
     }
+  }
+  /* 8.258 どちらの表からも JAN が分からない ASIN は、Amazon のカタログで引いた控え（so.jan）を使う。 */
+  const jc = await soJanGet(env);
+  for (const a of asins) if (!(c.janBy[a] || []).length && jc[a]) for (const j of jc[a].j || []) {
+    (c.janBy[a] = c.janBy[a] || []).push(j); jans.push(j);
+    if (!c.azBy[j]) c.azBy[j] = { name: jc[a].n || "", price: null, same_asin: "", dup: false };
   }
   for (let i = 0; i < jans.length; i += d1Step(1)) {
     const part = jans.slice(i, i + d1Step(1));
@@ -7756,7 +7803,7 @@ async function soTick(env, run, st, so) {
   const tok = async () => (token = token || await ebayToken(env, run));
   if (Object.keys(map).length) {
     const q = await env.DB.prepare(`SELECT ${ITEM_COLS} FROM items WHERE EXISTS (SELECT 1 FROM sold_out s WHERE s.asin=items.asin AND s.cond=items.cond)`).all();
-    const rows = (q && q.results) || [], c = await soCtx(env, run, rows), have = {};
+    const rows = (q && q.results) || [], c = await soCtxJ(env, run, rows), have = {};
     for (const r of rows) {
       const m = map[soKey(r)], id = String(r.ebay_item_id || "").trim();
       have[soKey(r)] = 1;
@@ -7826,7 +7873,7 @@ async function soTick(env, run, st, so) {
   if (st.soldOut !== "drop") return;
   /* ---- 待っている行（数量0）---- */
   const rows0 = await soZeroRows(env), auto = (await skSettings(env)).mode === "auto";
-  const c = await soCtx(env, run, rows0);
+  const c = await soCtxJ(env, run, rows0);
   const cand = [], mark = [];
   for (const r of rows0) {
     /* 切り替えたあと eBay で売れた行は、在庫補充（jobSoldKeep）が見る。 */
@@ -7923,9 +7970,9 @@ function soChunks(lines) {
    いま数量0の出品（W- 以外）を同じ判定に通し、数量1にできる件数・できない理由・売値の変わり方を数える。
    件数は sync_state（公開のログに出る・商品名や ItemID は入れない）、詳しい一覧は社内の Discord。eBay には書かない。 */
 async function soLook(env, run) {
-  const rows = await soZeroRows(env), c = await soCtx(env, run, rows), at = nowIso();
+  const jan = { asked: 0, got: 0 }, rows = await soZeroRows(env), c = await soCtxJ(env, run, rows, null, jan), at = nowIso();
   const L = { at, mode: (await pbSettings(env)).soldOut, n: rows.length, cond: {}, skip: {}, temp: {}, ok: 0, mw: 0, amz: 0, mw_ng: {}, ng: {}, ng_n: 0,
-              up: 0, down: 0, same: 0, big: 0, ship: 0, low: null };
+              up: 0, down: 0, same: 0, big: 0, ship: 0, low: null, jan };
   const add = (o, k) => { o[k] = (o[k] || 0) + 1; };
   const go = [], mark = [], lines = [];
   for (const r of rows) {
@@ -37045,7 +37092,7 @@ export default {
 
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
-export const __test = { SO_HEAD, SO_DAY_MAX, SO_WAIT_MAX, isSoRow, soSkip, soZeroWhy, soMap, soCtx, soJudge, soFollow, soRelist, soTick, soLook, soShipPick, soNotifyText,
+export const __test = { soJanGet, soJanFill, SO_HEAD, SO_DAY_MAX, SO_WAIT_MAX, isSoRow, soSkip, soZeroWhy, soMap, soCtx, soJudge, soFollow, soRelist, soTick, soLook, soShipPick, soNotifyText,
                         jobSoLookTick, jobSoBuyNote, jobRkPrice, amcdApiStop, amcdMktList, mktIsChoice, mktNoChoice, mwDropWeight, MW_KEEP_TOLD, sameTitleOf, mwTitleStop, jobAmcdMkt, mwShipDateVal, mwShipDateFill, jobMwShipDate, MW_SHIPDATE_DAY, mwPickRun, TITLE_FIX_KICK, TITLE_FIX_LAST, titleHeadOf, titleDescNew, titleReviseBody, titleFixOne, jobTitleFixTick, TTBX_BOX_FROM, jobTtbxMkt, mwMktOne, mwMarketRun, TTBX, jpFixList, jobJpFixTick, dutyGameRow, DUTY_JPFIX_OK, DUTY_JPFIX_KICK, DUTY_JPFIX_LAST, gdriveKindOf, gdrivePlatOf, gdriveMwOf, gdriveAmzExport, gdriveAmzBody, gdriveItemOf, gdriveStMerge, gdriveToken, gdriveAmzPut, gdriveAmzLast, GDRIVE_FIELDS, GDRIVE_AMZ_LAST, AMZ_JAN_ST, amazonLowest, spCall, saveRun, newRun, amzLogOf, amzLogCall, amzLogCatalogRows, amzLogOfferRows, amzLogKind, amzLogJanFill, AMZ_LOG_API, mwScanPrice, jobMwAuto, jobMwAutoPrice, gspecAudit, gspecAuditInfo, gaReasons, gaRatingSys, gaSupport, GSPEC_AUDIT, catPreview, CAT_PREVIEW, ebayCatalogSearch, ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipTrackRead, shipToOf, shipMoney, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */

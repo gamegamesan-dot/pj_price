@@ -17,7 +17,7 @@ const env=makeEnv({ STAFF_KEY:'s', EBAY_CLIENT_ID:'ci', EBAY_CLIENT_SECRET:'cs',
 const db=env.DB._db;
 const NOW=()=>new Date().toISOString(), hAgo=(h)=>new Date(Date.now()-h*3600000).toISOString();
 
-let calls=[], listing={}, failIds={}, notes=[], spLow={}, spBad={}, spN=0, ebayOrders={};
+let calls=[], listing={}, failIds={}, notes=[], spLow={}, spBad={}, spN=0, ebayOrders={}, catJ={}, catN=0;
 const X=(b)=>new Response(b,{status:200,headers:{'content-type':'text/xml'}});
 globalThis.fetch=async(u,i)=>{
   const url=String(u&&u.url?u.url:u), o=i||{};
@@ -26,6 +26,10 @@ globalThis.fetch=async(u,i)=>{
   if(/sell\/fulfillment\/v1\/order\?/.test(url)){
     const ids=(new URL(url).searchParams.get('orderIds')||'').split(',');
     return new Response(JSON.stringify({ orders:ids.filter((x)=>ebayOrders[x]).map((x)=>ebayOrders[x]), total:1 }),{status:200});
+  }
+  if(/catalog\/2022-04-01\/items\?/.test(url)){
+    catN++; const ids=(new URL(url).searchParams.get('identifiers')||'').split(',');
+    return new Response(JSON.stringify({ items:ids.filter((a)=>catJ[a]).map((a)=>({ asin:a, summaries:[{ itemName:catJ[a].n }], identifiers:[{ identifiers:catJ[a].j.map((x)=>({ identifierType:'EAN', identifier:x })) }] })) }),{status:200});
   }
   if(/itemOffers/.test(url)){
     spN++;
@@ -71,7 +75,7 @@ const setCfg=async(o)=>asJson(await worker.fetch(post('/settings',{ at:new Date(
 const wipe=async()=>{
   for(const t of ['items','orders','pb_log','pb_runs','sold_out','jan_map','mw_amz','mw_stock','mw_runs','fba_watch','auto_hold','buy_note','rk_log','sk_log','amz_drop','direct_list','mw_same','events','ship_cat','skus'])
     try{ db.exec('DELETE FROM '+t); }catch(e){ /* 無い表 */ }
-  calls=[]; listing={}; failIds={}; notes=[]; spLow={}; spBad={}; spN=0; ebayOrders={};
+  calls=[]; listing={}; failIds={}; notes=[]; spLow={}; spBad={}; spN=0; ebayOrders={}; catJ={}; catN=0; db.exec("DELETE FROM sync_state WHERE k='so.jan'");
   db.prepare(`INSERT INTO mw_runs (at,created_at) VALUES (?,?)`).run(hAgo(1),NOW());
   /* 長いほうのポリシーの番号を引くための出品（W-）。 */
   await seed('W4900000000001',{ sku:'W-4900000000001', dropship:1, prof:'W2000-MW', fba_available:null, sale:0 });
@@ -509,5 +513,22 @@ console.log('\n=== 8.257 15分ごとの回の順番 ===');
   const { readFileSync }=await import('node:fs'); const src=readFileSync('proxy-sync/worker.js','utf8'), i=src.indexOf('if (cron.indexOf("*/15") === 0)'), e=src.indexOf('      return;',i), at=(x)=>src.indexOf(x,i);
   const o=['await jobAdSwitch(env)','await jobOrders(env, 0)','await jobPhaseB(env, {})','await jobSoldKeep(env, {})','await jobMwCsv(env, {','await jobPicsKickTick(env)','await jobTtbxMkt(env)','await jobMwAmzNow(env)'].map(at);
   ok(o.every((x,n)=>x>i&&x<e&&(!n||x>o[n-1])),'★★★注文 → フェイズB → 在庫補充 → MW の在庫CSV を、細かい仕事より先に回す（途中で切られても届くように）');
+}
+console.log('\n=== 8.258 JAN が分からない新品：Amazon のカタログから引く ===');
+{
+  await wipe(); await setCfg({});
+  const a=asinOf(), id=await seed(a,{ price:60 }), b=asinOf(), idb=await seed(b,{ qty:0 }), c=asinOf(), idc=await seed(c,{}), d=asinOf(), idd=await seed(d,{});
+  const stock=(x,j,name)=>{ mw(x,j,3000,10,name?{ name }:{}); db.prepare(`UPDATE jan_map SET asin='B0OTHER009' WHERE jan=?`).run(j); };   // jan_map は別の ASIN のまま
+  stock(a,J(300)); stock(b,J(301)); stock(c,J(302)); stock(d,J(303),'マリオカート ワールド');
+  for(const [x,j] of [[a,J(300)],[b,J(301)],[c,J(302)],[d,J(303)]])catJ[x]={ n:'ゼルダの伝説 '+x, j:[j,'0045496000000'] };
+  await seed('W'+J(302),{ sku:'W-'+J(302), dropship:1, sale:0 });
+  for(const x of [a,b,c])spLow[x+'|new']=[5000,5000];
+  await pb();
+  ok(listing[id].qty===1&&(await so(a)).src==='mw'&&(await so(a)).jan===J(300),'★★★カタログの JAN で MW の在庫とつながり、安い MW 基準になる');
+  ok(listing[idb].qty===1&&(await so(b)).src==='mw','★★待っている数量0の行も同じ');
+  ok(listing[idc].qty===0&&/W- を出品中/.test((await so(c)).why),'★★★JAN が分かって W- が出品中と分かれば数量0（二重にしない）');
+  ok(listing[idd].qty===0,'★★商品名が違うときは使わない（商品違いの見落としを防ぐ）');
+  ok(db.prepare(`SELECT COUNT(*) AS n FROM jan_map WHERE asin='B0OTHER009'`).get().n===4,'★★★JAN の対応表（jan_map）は書き換えない');
+  const n=catN; await pb(); await pb(); ok(catN===n,'★聞いた ASIN は聞き直さない');
 }
 T.done();

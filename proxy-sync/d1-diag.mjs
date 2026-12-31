@@ -1169,7 +1169,7 @@ export function soLookLines(L) {
     "  対象外：" + cnt(L.skip), "  売り切れではない・様子見：" + cnt(L.temp),
     "  対象 " + L.target + "件 → 数量1にできる " + L.ok + "件（MW 基準 " + L.mw + "／Amazon 基準 " + L.amz + "）・できない " + L.ng_n + "件",
     "  できない理由：" + cnt(L.ng),
-    "  新品で MW 基準にしなかった理由：" + cnt(L.mw_ng),
+    "  新品で MW 基準にしなかった理由：" + cnt(L.mw_ng) + (L.jan ? ("・カタログに JAN を聞いた " + L.jan.asked + "件→分かった " + L.jan.got + "件") : ""),
     "  中古（ゲームソフト）で数量1にできる " + (L.used_ok || 0) + "件・中古フィギュアなどで外した：" + ids(L.used_ng),
     "  Amazon の出品者が1人だけ：2番目の値段でも赤字なし " + (L.two_ok || 0) + "件／2番目の値段を仕入れ値にした " + ids(L.two_ids) + "／2番目がいない（数量0のまま）" + ids(L.one_ids),
     "  同じ商品の W- が出品中（数量0のまま）：" + ids(L.dup_ids),
