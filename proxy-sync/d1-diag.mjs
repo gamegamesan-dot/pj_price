@@ -1168,6 +1168,7 @@ export function soLookLines(L) {
     "  対象外：" + cnt(L.skip), "  売り切れではない・様子見：" + cnt(L.temp),
     "  対象 " + L.target + "件 → 数量1にできる " + L.ok + "件（MW 基準 " + L.mw + "／Amazon 基準 " + L.amz + "）・できない " + L.ng_n + "件",
     "  できない理由：" + cnt(L.ng),
+    "  新品で MW 基準にしなかった理由：" + cnt(L.mw_ng),
     "  売値：上がる " + L.up + "／下がる " + L.down + "／同じ " + L.same + "／30%を超えて下がる（売値はそのまま）" + L.big + "・配送ポリシーも直す " + L.ship + "・同じ商品の W- も出品中 " + (L.dup || 0),
     "  最安値の取り直し：要る " + ((L.low && L.low.need) || 0) + "／取れた " + ((L.low && L.low.got) || 0) + "／出品なし " + ((L.low && L.low.none) || 0) + "／答えなし " + ((L.low && L.low.failed) || 0),
     "  社内の Discord：" + L.sent + "／" + L.parts + "通"];

@@ -162,6 +162,14 @@ console.log('\n=== MW を使ってよい条件 ===');
   ok(q(i6)===0&&q(i7)===0&&/備考/.test(await why(c6))&&/未選択/.test(await why(c7)),'★備考に注意の言葉・JAN の候補が未選択の行も使わない');
   ok(q(i8)===0&&/JAN/.test(await why(c8))&&/出品なし/.test(await why(c8)),'★★★どちらも無い → 数量0（理由を残す）');
   ok(q(i9)===1,'★★MW が2点あれば使う');
+  /* jan_map に無く、MW の商品情報（mw_amz）だけが ASIN を持っている品。 */
+  const x1=asinOf(), ix1=await seed(x1,{}), x2=asinOf(), ix2=await seed(x2,{});
+  mw(x1,J(18),3000,44); mw(x2,J(19),3000,44);
+  db.prepare(`DELETE FROM jan_map WHERE jan=?`).run(J(18)); db.prepare(`UPDATE jan_map SET asin='B0OTHER001' WHERE jan=?`).run(J(19));
+  for(const [a,j] of [[x1,J(18)],[x2,J(19)]])db.prepare(`INSERT INTO mw_amz (jan,asin,name,price,created_at) VALUES (?,?,?,5000,?)`).run(j,a,'ゼルダの伝説 '+a,NOW());
+  await pb();
+  ok(q(ix1)===1&&(await so(x1)).src==='mw','★★★JAN が jan_map に無くても、MW の商品情報（mw_amz）の対応で MW の在庫44点を見つける');
+  ok(q(ix2)===0,'★★別の ASIN につながっている JAN は使わない');
   const r1=await item(c1);
   ok(!r1.restocking&&!(await drop(c1))&&listing[i1].price===60&&(await so(c1)).state==='wait','★数量0の行には無在庫の印を付けない・売値は変えない・待ちとして控える');
 }
@@ -375,6 +383,7 @@ console.log('\n=== 読むだけの一覧（so look）===');
   console.log('   '+JSON.stringify(L)); console.log(soLookLines(L).join('\n'));
   ok(L.n===5&&L.target===3&&L.ok===2&&L.mw===1&&L.amz===1&&L.ng_n===1&&L.skip['一点物']===1&&L.skip['手元在庫の印']===1,'★★★数量0の件数・対象・数量1にできる件数（MW／Amazon）・できない理由');
   ok(L.up+L.down+L.same+L.big===2&&L.big===1,'★★★売値の変わり方（30%を超えて下がる件数）');
+  ok(L.mw_ng['JAN が分からない']===1&&/MW 基準にしなかった理由：JAN が分からない 1件/.test(soLookLines(L).join('\n')),'★MW 基準にしなかった理由も数える');
   ok(L.dup===1,'★同じ商品を W- でも出品中の件数も出す（二重の出品に気づくため）');
   ok(!calls.length&&JSON.stringify(listing)===before,'★★★eBay には何も送らない');
   ok(notes.join('\n').indexOf(id)>=0&&/MW 基準/.test(notes.join('\n')),'★★ItemID・商品名・売値・仕入れ基準の一覧は社内の Discord');

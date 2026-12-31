@@ -7441,7 +7441,11 @@ async function soCtx(env, run, rows, ps0) {
     const q = await env.DB.prepare(`SELECT j.jan AS jan, j.asin AS asin, j.name AS jname, COALESCE(j.cand_n,0) AS cand_n, COALESCE(j.picked_at,'') AS picked,
           a.asin AS a_asin, a.name AS a_name, a.price AS a_price, a.size_g AS a_g${same}
         FROM jan_map j LEFT JOIN mw_amz a ON a.jan=j.jan WHERE j.asin IN (${part.map(() => "?").join(",")})`).bind(...part).all();
-    for (const x of ((q && q.results) || [])) {
+    /* jan_map に無い（ASIN が空の）JAN は、MW の商品情報（mw_amz）の対応を使う。違う ASIN につながっている JAN は使わない。 */
+    const q2 = await env.DB.prepare(`SELECT j.jan AS jan, j.asin AS asin, j.name AS jname, COALESCE(m.cand_n,0) AS cand_n, COALESCE(m.picked_at,'') AS picked,
+          j.asin AS a_asin, j.name AS a_name, j.price AS a_price, j.size_g AS a_g${same}
+        FROM mw_amz j LEFT JOIN jan_map m ON m.jan=j.jan WHERE COALESCE(m.asin,'')='' AND j.asin IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+    for (const x of ((q && q.results) || []).concat((q2 && q2.results) || [])) {
       const mine = String(x.a_asin || "") === String(x.asin);
       (c.janBy[x.asin] = c.janBy[x.asin] || []).push(String(x.jan));
       jans.push(String(x.jan));
@@ -7530,7 +7534,7 @@ function soJudge(c, r0) {
     const old = (lo.has && !lo.fresh) || (isNew && c.csvOld && (c.janBy[r.asin] || []).length);
     return no(old ? "old" : "none", (isNew ? ("MW：" + (mwWhy || "使えない") + "／") : "") + "Amazon：" + (amzOk ? "⚙で使わない" : amzWhy));
   }
-  const base = { src, cost, mw: mwC, amz: amzOk ? Math.round(lo.low) : 0, jan: jan || (c.janBy[r.asin] || [])[0] || "" };
+  const base = { src, cost, mw_why: mwWhy, mw: mwC, amz: amzOk ? Math.round(lo.low) : 0, jan: jan || (c.janBy[r.asin] || [])[0] || "" };
   const w0 = PRICING.weightOf(S, r);
   const w = (w0.from === "def" && c.sizeBy[r.asin] > 0) ? c.sizeBy[r.asin] : w0.v;
   let p = PRICING.priceFor(S, cost, w, 0);
@@ -7821,7 +7825,7 @@ function soChunks(lines) {
    件数は sync_state（公開のログに出る・商品名や ItemID は入れない）、詳しい一覧は社内の Discord。eBay には書かない。 */
 async function soLook(env, run) {
   const rows = await soZeroRows(env), c = await soCtx(env, run, rows), at = nowIso();
-  const L = { at, mode: (await pbSettings(env)).soldOut, n: rows.length, cond: {}, skip: {}, temp: {}, ok: 0, mw: 0, amz: 0, ng: {}, ng_n: 0,
+  const L = { at, mode: (await pbSettings(env)).soldOut, n: rows.length, cond: {}, skip: {}, temp: {}, ok: 0, mw: 0, amz: 0, mw_ng: {}, ng: {}, ng_n: 0,
               up: 0, down: 0, same: 0, big: 0, ship: 0, low: null };
   const add = (o, k) => { o[k] = (o[k] || 0) + 1; };
   const go = [], mark = [], lines = [];
@@ -7852,12 +7856,14 @@ async function soLook(env, run) {
     if (!j.ok) { L.ng_n++; add(L.ng, j.why); ngL.push("・" + nm + "：" + j.why); continue; }
     L.ok++; L[j.src]++;
     if (j.ship.change) L.ship++;
+    const mwNote = (r.cond === "new" && j.src !== "mw") ? (j.mw > 0 ? "Amazon のほうが安い" : (j.mw_why || "使えない")) : "";
+    if (mwNote) add(L.mw_ng, mwNote);
     const dup = (c.janBy[r.asin] || []).some((x) => wOn[x]);
     if (dup) L.dup++;
     const k = j.big ? "big" : (j.price > j.now + 0.009 ? "up" : (j.price < j.now - 0.009 ? "down" : "same"));
     L[k]++;
     lines.push({ k: j.now > 0 ? j.price / j.now : 9, t: "・" + nm + "：$" + j.now.toFixed(2) + " → " + (j.big ? ("$" + j.now.toFixed(2) + " のまま（推奨 $" + j.price.toFixed(2) + "・⚠30%超）") : ("$" + j.price.toFixed(2)))
-      + "・" + soSrcJa(j.src) + " 基準" + (dup ? "・同じ商品の W- も出品中" : "") });
+      + "・" + soSrcJa(j.src) + " 基準" + ((mwNote && mwNote !== "JAN が分からない") ? ("（MW：" + mwNote + "）") : "") + (dup ? "・同じ商品の W- も出品中" : "") });
   }
   lines.sort((a, b) => a.k - b.k);
   const cnt = (o) => Object.keys(o).sort((a, b) => o[b] - o[a]).map((k) => k + " " + o[k] + "件").join("／") || "なし";
