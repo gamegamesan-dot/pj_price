@@ -332,5 +332,6 @@ export const COMPETE_TITLE_SQL = "SELECT k, v, updated_at FROM sync_state WHERE 
 export function competeRunsSql(now) {
   const ago = (h) => new Date((now || Date.now()) - h * 3600000).toISOString();
   return { runs: "SELECT kind, started_at, finished_at, elapsed_ms, subrequests, errors, substr(COALESCE(note,''),1,600) AS note FROM sync_runs WHERE started_at >= '" + ago(12) + "' ORDER BY id DESC LIMIT 1500",
-    days: "SELECT substr(started_at,1,10) AS d, kind, COUNT(*) AS n, MAX(elapsed_ms) AS mx FROM sync_runs WHERE started_at >= '" + ago(96) + "' AND kind IN ('orders','phaseb','soldkeep','mw-csv','pics-scan','inventory') GROUP BY 1,2" };
+    days: "SELECT substr(started_at,1,10) AS d, kind, COUNT(*) AS n, MAX(elapsed_ms) AS mx FROM sync_runs WHERE started_at >= '" + ago(96) + "' AND kind IN ('orders','phaseb','soldkeep','mw-csv','pics-scan','inventory') GROUP BY 1,2",
+    so: "SELECT * FROM sold_out ORDER BY asin LIMIT 1000", jan: "SELECT k, v, updated_at FROM sync_state WHERE k='so.jan'" };
 }

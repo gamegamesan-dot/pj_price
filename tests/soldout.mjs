@@ -506,7 +506,7 @@ console.log('\n=== 8.257 ⚙だけを切り替える口 ===');
 console.log('\n=== 8.257 実行の記録を読む口（compete runs）===');
 {
   ok(competeArg('compete runs AAAA').op==='runs'&&catFindKickSql('compete runs AAAA','x')==='','★読むだけ（印を置かない）');
-  const q=competeRunsSql(Date.now()); ok(db.prepare(q.runs).all().length>0&&db.prepare(q.days).all().length>0&&!/UPDATE|INSERT|DELETE/.test(q.runs+q.days),'★SQL が動く');
+  const q=competeRunsSql(Date.now()); ok(db.prepare(q.runs).all().length>0&&db.prepare(q.days).all().length>0&&!!db.prepare(q.so).all()&&!!db.prepare(q.jan).all()&&!/\b(UPDATE|INSERT|DELETE)\b/.test(q.runs+q.days+q.so+q.jan),'★SQL が動く');
 }
 console.log('\n=== 8.257 15分ごとの回の順番 ===');
 {
