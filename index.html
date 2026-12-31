@@ -31,6 +31,23 @@
 .pbtns{display:flex;gap:2px}
 .pbtns .btn{flex:1 1 0;min-width:0;padding:3px 0;font-size:11.5px;min-height:30px;line-height:1.1;border-radius:4px}
 .pbtns .btn.on{background:var(--good);color:#fff;border-color:var(--good)}
+/* 8.260 バリエーション出品：選択肢の欄・写真の並び・出品したものの表。 */
+#ebSubBar button{flex:1 1 auto;padding-left:4px;padding-right:4px}
+.vrg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.vrg label{display:block;min-width:0;font-size:11.5px;color:var(--mute)}
+.vrg .vrw3{grid-column:span 3}
+.vrg .vrw2{grid-column:span 2}
+.vrg input,.vrt input{width:100%;padding:8px;font-size:16px;border:1px solid var(--line);border-radius:2px;background:#fcfbf8;color:var(--ink);font-family:inherit}
+.vrstrip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:6px}
+.vrth{position:relative;min-width:0;border:1px solid var(--line);border-radius:6px;padding:3px;background:var(--card)}
+.vrth img{width:100%;aspect-ratio:1;object-fit:contain;background:#fff;display:block;border-radius:3px;margin-bottom:3px}
+.vrth>span{position:absolute;left:4px;top:4px;background:rgba(0,0,0,.6);color:#fff;font-size:10.5px;padding:0 6px;border-radius:8px}
+.vrt{margin-top:6px;font-size:12.5px;table-layout:fixed}
+.vrt th{font-size:11px;color:var(--mute);text-align:left;padding:3px 4px;font-weight:700}
+.vrt td{padding:5px 4px;vertical-align:top;overflow-wrap:anywhere}
+.vrt th:nth-child(1){width:33%}
+.vrt th:nth-child(2),.vrt th:nth-child(3){width:14%}
+.vrt th:nth-child(4){width:16%}
 html{background:var(--ink)}
 body{
   margin:0;background:var(--paper);color:var(--ink);
@@ -445,9 +462,10 @@ body.staff #syncOnHandFix{display:none !important}
     <div class="note2" id="ebFeeNote"></div>
     <div id="ebFeeDetail"></div>
   </div>
-  <!-- 有在庫の中の切り替え：スマホで出品（8.187 出品CSVタブから移した）｜値付け｜出品文。 -->
+  <!-- 有在庫の中の切り替え：スマホで出品（8.187 出品CSVタブから移した）｜バリエーション（8.260）｜値付け｜出品文。 -->
   <div class="tabs" id="ebSubBar" style="display:none">
     <button id="ebSubDirect" class="admcfg" aria-pressed="false">スマホで出品</button>
+    <button id="ebSubVar" class="admcfg" aria-pressed="false">バリエーション</button>
     <button id="ebSubPrice" aria-pressed="true">値付け</button>
     <button id="ebSubList" aria-pressed="false">出品文</button>
   </div>
@@ -629,6 +647,72 @@ body.staff #syncOnHandFix{display:none !important}
       <div id="dpDone"></div>
       <!-- 8.191 API で出品済みの品と同じ商品で、まだ出品していない行（作りかけ）。 -->
       <div id="dpApiTwin"></div>
+    </div>
+  </section>
+  </div>
+
+  <!-- ===== 8.260（カジの依頼・2027/1/1）eBay タブ：有在庫 →「バリエーション」（管理者だけ）=====
+       1つの出品の中で、買い手に選択肢を選んでもらう形。① 全体 → ② 選択肢 → ③ 代表写真 → ④ 項目と説明文 → ⑤ 確かめて出品。
+       決まりは shared/varlist.js（pj-sync も同じ）。items には入れないので、自動の値段の処理・在庫補充・写真の入れ替えは動かない。
+       ★写真を選ぶ口（vrFile）は、閉じる欄（display:none・details）の外に置く（iPhone でカメラロールが開かないため）。 -->
+  <div id="tabVar" style="display:none">
+  <div class="note2" id="vrOffNote" style="display:none;margin:8px 2px">バリエーション出品は、管理者の端末だけで使えます。</div>
+  <section id="vrBox" class="admcfg">
+    <div class="h">バリエーション出品（1つの出品で選んでもらう）</div>
+    <div class="body">
+      <details class="exp" data-exp="vrHow" style="border-top:0;margin-top:0"><summary>説明</summary>
+        <div class="note2" style="margin-top:0">1つの出品の中で、買い手に<b>1つの欄</b>から選んでもらう形です（例：ボタンの色）。①〜④を入れて、⑤「eBay で確かめる」→「出品する」。<b>確かめるだけでは出品されません。</b></div>
+        <div class="note2">・選択肢は2〜30個。写真は選択肢ごとに12枚まで（まとめて選べます）。<br>・出品したあとは、下の「出品したもの」で、選択肢ごとの数量と売値を直せます。<b>0 にした選択肢は消えずに「売り切れ」で残り</b>、数量を戻せばまた買えます。<br>・出品したあとに、選択肢を足す・名前や写真を変えることは、ここではできません（eBay の画面で直します）。<br>・自動値下げ・売値の自動反映・在庫補充・写真の入れ替えなどの自動の処理は、バリエーション出品には動きません。</div>
+      </details>
+      <div class="note2" id="vrSrvNote" style="display:none"></div>
+      <div id="vrDone"></div>
+      <input type="file" id="vrFile" accept="image/*" multiple style="display:none">
+
+      <div class="cfgsub">① 全体</div>
+      <div class="rowv"><label for="vrKind">使い道</label><select id="vrKind"><option value="color">色違い（同じ商品で、色や大きさだけが違う）</option><option value="diff">違うソフト（違う商品を1つにまとめる）</option></select></div>
+      <div id="vrKindNote"></div>
+      <div class="rowv"><label for="vrCat">カテゴリ</label><select id="vrCat"></select><div id="vrCatNote"></div></div>
+      <details class="exp grp" data-exp="vrCatFind" style="margin:0 0 10px"><summary>一覧に無いカテゴリを探す</summary>
+        <div style="display:flex;gap:6px;margin-top:4px"><input type="text" id="vrCatQ" autocomplete="off" placeholder="英語の商品名かカテゴリ番号（例 arcade push button）" style="flex:1 1 auto;min-width:0;padding:9px;font-size:16px;border:1px solid var(--line);border-radius:2px;background:#fcfbf8"><button class="btn" id="vrCatGo" style="flex:0 0 auto">探す</button></div>
+        <div id="vrCatRes"></div>
+      </details>
+      <div class="rowv"><label for="vrCond">状態（全部の選択肢で同じ）</label><select id="vrCond"></select></div>
+      <div class="chk" id="vrCartRow"><input type="checkbox" id="vrCart"><label for="vrCart" style="flex:1">カートリッジのみ（箱・説明書なし）</label></div>
+      <div class="rowv"><label for="vrTitle">英題 <span class="note2" id="vrTitleN" style="margin:0"></span></label><input type="text" id="vrTitle" autocomplete="off" placeholder="例 Sanwa OBSF-30 Arcade Button 30mm Choose Your Color Japan"></div>
+      <div class="rowv"><label for="vrAxis">選ぶ欄の名前（買い手に見える）</label><input type="text" id="vrAxis" autocomplete="off"></div>
+      <div class="rowv"><label for="vrShip">配送ポリシー</label><select id="vrShip"></select></div>
+      <div class="row"><label for="vrPack">梱包の重さ</label><input type="number" id="vrPack" step="1" min="0" inputmode="numeric"><span class="unit">g</span></div>
+      <div class="note2" id="vrPackNote" style="margin-top:0"></div>
+
+      <div class="cfgsub">② 選択肢</div>
+      <div id="vrOpts"></div>
+      <div style="display:flex;gap:6px;margin-top:8px">
+        <button class="btn primary" id="vrAdd" style="flex:1">＋ 選択肢を足す</button>
+        <button class="btn" id="vrCalc" style="flex:1">売値を自動に戻す</button>
+      </div>
+
+      <div class="cfgsub">③ 代表写真（一覧に出る写真・12枚まで）</div>
+      <div id="vrPics"></div>
+
+      <div class="cfgsub">④ 項目（Item specifics）と説明文</div>
+      <div id="vrSpecs"></div>
+      <div class="rowv" style="margin-top:8px"><label for="vrDesc">説明文（英語） <span class="note2" id="vrDescNote" style="margin:0"></span></label><textarea id="vrDesc" rows="4" spellcheck="false"></textarea></div>
+      <div style="display:flex;gap:6px"><button class="btn" id="vrDescMake" style="flex:1">説明文を作り直す</button><button class="btn" id="vrDescSee" style="flex:1">見た目を確かめる</button></div>
+      <div id="vrDescBox"></div>
+
+      <div class="cfgsub">⑤ 確かめて出品</div>
+      <button class="btn primary" id="vrGo" style="width:100%;padding:12px 4px">eBay で確かめる（まだ出品しません）</button>
+      <div id="vrRes"></div>
+      <button class="btn" id="vrNew" style="width:100%;margin-top:10px">新しく作る（入力を空にする）</button>
+    </div>
+  </section>
+  <section id="vrListBox" class="admcfg">
+    <div class="h">バリエーション：出品したもの・下書き</div>
+    <div class="body">
+      <div style="display:flex;gap:6px"><button class="btn" id="vrListGo" style="flex:1">一覧を取り直す</button></div>
+      <div class="note2" id="vrListNote"></div>
+      <div id="vrList"></div>
+      <div id="vrDrafts"></div>
     </div>
   </section>
   </div>
@@ -3464,6 +3548,9 @@ body.staff #syncOnHandFix{display:none !important}
       <div class="note2" style="margin-top:0">ふだんは使わないので隠しています。オンにすると出品CSVタブに「無在庫（新品・カタログ画像）で出す」の欄（①〜④とスコープの確認）が出ます。しくみは消していないので、いつでも戻せます。</div>
       <!-- 8.174 スマホから eBay に直接出品（既定 切）。pj-sync も読む（ADV_SUBCHK で送る）。 -->
       <div class="chk"><input type="checkbox" id="ebayDirectOn"><label for="ebayDirectOn" style="flex:1"><b>スマホから eBay に直接出品</b>（せどりすとを通さない・既定 切）</label></div>
+      <!-- 8.260 違う商品をまとめる出品（バリエーション出品の「違うソフト」・既定 切・管理者だけ）。pj-sync も読む（ADV_SUBCHK で送る）。 -->
+      <div class="chk admcfg"><input type="checkbox" id="varDiffOk"><label for="varDiffOk" style="flex:1"><b>違う商品をまとめる出品（eBay に確認済み）</b>（バリエーション出品の「違うソフト」・既定 切）</label></div>
+      <div class="note2 admcfg" style="margin-top:0">切のあいだ、「違うソフト」は<b>確かめまで</b>で止めます（画面と pj-sync の両方）。<b>eBay の決まり（Search and browse manipulation policy）では、1つの出品で違う商品を選ばせる形は不可とされています。</b>eBay から「出してよい」と返事をもらったときだけ、入にしてください。「色違い」はこの設定に関係なく出せます。</div>
       <!-- 8.182 スマホで出品の写真の背景を白にする（既定 切・画面だけで動く）。 -->
       <!-- 8.199 撮影の画面のカメラ：くっきり優先（短い露出・目安 1/250 秒）。この端末だけの設定（既定 切）。 -->
       <div class="chk"><input type="checkbox" id="dpShotSharp"><label for="dpShotSharp" style="flex:1"><b>撮影のカメラ：くっきり優先</b>（ブレにくい短い露出時間・目安 1/250 秒。露出時間を変えられる端末だけ・この端末だけの設定・既定 切。暗いと写真が暗くなります）</label></div>
@@ -3780,6 +3867,8 @@ body.staff #syncOnHandFix{display:none !important}
 <script src="./shared/ttbx.js"></script>
 <script src="./shared/amcd.js"></script>
 <script src="./shared/subfree.js"></script>
+<!-- 8.260 バリエーション出品の決まり（SKU の形・上限・出してよいか）。pj-sync も同じこれを読む。 -->
+<script src="./shared/varlist.js"></script>
 <!-- 会員向け Discord のプランとカード（8.11）。pj-sync も同じこれを読む。 -->
 <script src="./shared/subplan.js"></script>
 <!-- 8.37 売り方ごとの「赤字にならない売値」（Amazon 自己配送・FBA・
@@ -4814,6 +4903,8 @@ var ADV_SUBCHK=['subOn','subPre','subOnMonitor','subOnLight',
                 'subCardBold',
                 /* 8.174 スマホから eBay に直接出品（既定 切・pj-sync も読む）。 */
                 'ebayDirectOn',
+                /* 8.260 違う商品をまとめる出品（eBay に確認済み・既定 切・pj-sync も読む）。 */
+                'varDiffOk',
                 /* 8.182 スマホで出品の写真の背景を白にする（既定 切・画面だけで使う。端末どうしでそろえるために送る）。 */
                 'dpBgWhiteOn',
                 /* 8.186 Photoroom はメイン（1枚目）だけ（既定 切・画面だけで使う）。 */
@@ -5949,6 +6040,7 @@ $('ebSubPrice').onclick=function(){switchTab('A');};
 $('ebSubList').onclick=function(){switchTab('B');};
 /* 8.187 有在庫の中の「スマホで出品」（'P'）と、上の切り替え（有在庫｜無在庫＝'W'）。 */
 $('ebSubDirect').onclick=function(){switchTab('P');};
+$('ebSubVar').onclick=function(){switchTab('V');};       // 8.260 バリエーション
 $('ebTopStock').onclick=function(){switchTab(ebSubOf());};
 $('ebTopMw').onclick=function(){switchTab('W');};
 /* ================= 各タブに出す「いまの値」の1行 =================
@@ -6108,10 +6200,10 @@ var EB_SUB='A';          // eBayタブ（有在庫）の中でいま出してい
 var EB_TOP_KEY='pj:ebtop:v1';
 var EB_TOP=(function(){ try{ var v=String(lsGet(EB_TOP_KEY)||''); return v==='W'?'W':'S'; }catch(e){ return 'S'; } })();
 function ebTopSave(v){ EB_TOP=(v==='W')?'W':'S'; try{ lsSet(EB_TOP_KEY,EB_TOP); }catch(e){} }
-/* 有在庫の中の最後に開いた側も覚える（'P'／'A'／'B'）。スマホで出品が使えない端末（⚙が切・作業者）では値付けで開く。 */
+/* 有在庫の中の最後に開いた側も覚える（'P'／'V'／'A'／'B'）。スマホで出品が使えない端末（⚙が切・作業者）・バリエーションが使えない端末（作業者）では値付けで開く。 */
 var EB_SUB_KEY='pj:ebsub:v1';
-try{ (function(){ var v=String(lsGet(EB_SUB_KEY)||''); if(v==='P'||v==='A'||v==='B')EB_SUB=v; })(); }catch(e){}
-function ebSubOf(){ if(EB_SUB==='P'&&!(typeof dpOn==='function'&&dpOn()))return 'A'; return EB_SUB; }
+try{ (function(){ var v=String(lsGet(EB_SUB_KEY)||''); if(v==='P'||v==='V'||v==='A'||v==='B')EB_SUB=v; })(); }catch(e){}
+function ebSubOf(){ if(EB_SUB==='P'&&!(typeof dpOn==='function'&&dpOn()))return 'A'; if(EB_SUB==='V'&&isStaff())return 'A'; return EB_SUB; }
 /* 仕入れタブの中でいま出している側（6.150）。
    'F'＝刈取（Amazon FBA）／'M'＝無在庫（eBay）。 */
 var BUY_SUB='F';
@@ -6123,7 +6215,7 @@ function uiTabsApply(){
   // 設定画面でも、隠したタブの設定は出さない
   var sp=$('cfgBoxSp'); if(sp)sp.style.display=hs?'none':'';
   var eb=$('ebayOnly'); if(eb)eb.style.display=he?'none':'';
-  if((hs&&CUR_TAB==='C')||(he&&(CUR_TAB==='A'||CUR_TAB==='B'||CUR_TAB==='P')))switchTab('D');
+  if((hs&&CUR_TAB==='C')||(he&&(CUR_TAB==='A'||CUR_TAB==='B'||CUR_TAB==='P'||CUR_TAB==='V')))switchTab('D');
 }
 var CUR_TAB='D';
 /* ================= タブの目次（6.150）=================
@@ -6712,13 +6804,13 @@ document.addEventListener('change',function(e){
 function switchTab(t){
   /* 8.187 仕入れタブの「無在庫（eBay）」（'M'）は eBay タブ → 無在庫（'W'）へ移した。前の呼び方でも開けるようにする。 */
   if(t==='M')t='W';
-  if(t==='A'||t==='B'||t==='P'){ EB_SUB=t; try{ lsSet(EB_SUB_KEY,t); }catch(e){} ebTopSave('S'); }
+  if(t==='A'||t==='B'||t==='P'||t==='V'){ EB_SUB=t; try{ lsSet(EB_SUB_KEY,t); }catch(e){} ebTopSave('S'); }
   if(t==='W')ebTopSave('W');
   /* 6.150：仕入れタブは「刈取（F）」だけになった（8.187）。 */
   if(t==='F')BUY_SUB=t;
   if(t!=='G')CUR_BACK=t;          // ⚙設定から戻る先
   CUR_TAB=t;
-  var eb=(t==='A'||t==='B'||t==='P'||t==='W');   // eBayタブ（有在庫：スマホで出品・値付け・出品文／無在庫）
+  var eb=(t==='A'||t==='B'||t==='P'||t==='V'||t==='W');   // eBayタブ（有在庫：スマホで出品・バリエーション・値付け・出品文／無在庫）
   var ebS=(eb&&t!=='W');              // 8.187 有在庫の側
   var bu=(t==='F');                   // 仕入れタブ（刈取。無在庫は 8.187 で eBay タブへ）
   $('tabA').setAttribute('aria-pressed',eb);
@@ -6730,7 +6822,7 @@ function switchTab(t){
   $('tabD').setAttribute('aria-pressed',t==='D');
   $('tabE').setAttribute('aria-pressed',t==='E');
   $('tabF').setAttribute('aria-pressed',bu);        // 仕入れ（6.150）
-  /* 8.187 eBay タブ：上に「有在庫｜無在庫」、有在庫の中に「スマホで出品｜値付け｜出品文」。 */
+  /* 8.187 eBay タブ：上に「有在庫｜無在庫」、有在庫の中に「スマホで出品｜バリエーション（8.260）｜値付け｜出品文」。 */
   $('ebTopBar').style.display=eb?'flex':'none';
   /* 8.241 eBay の無料枠と今月の出品手数料（管理者だけ・開いたとき10分に1回まで読む）。 */
   $('ebFeeBar').style.display=eb?'block':'none';
@@ -6743,9 +6835,11 @@ function switchTab(t){
   $('buySubAmz').setAttribute('aria-pressed',bu);
   $('buySubMw').setAttribute('aria-pressed','false');
   $('ebSubDirect').setAttribute('aria-pressed',ebS&&EB_SUB==='P');
+  $('ebSubVar').setAttribute('aria-pressed',ebS&&EB_SUB==='V');
   $('ebSubPrice').setAttribute('aria-pressed',ebS&&EB_SUB==='A');
   $('ebSubList').setAttribute('aria-pressed',ebS&&EB_SUB==='B');
   $('tabDirect').style.display=(t==='P')?'block':'none';
+  $('tabVar').style.display=(t==='V')?'block':'none';        // 8.260
   $('tabEbMw').style.display=(t==='W')?'block':'none';
   $('tabPricing').style.display=(ebS&&EB_SUB==='A')?'block':'none';
   $('tabListing').style.display=(ebS&&EB_SUB==='B')?'block':'none';
@@ -6764,7 +6858,7 @@ function switchTab(t){
   var sb=$('syncBar'); if(sb&&t!=='E')sb.style.display='none';
   /* 出品CSVタブと販売連携タブでは計算機の「商品」欄を使わない
      （どちらも行ごとの値で計算する）。タブより上が長いと一覧が見づらいので隠す。 */
-  $('itemBox').style.display=(t==='D'||t==='E'||bu||t==='G'||t==='P'||t==='W')?'none':'block';
+  $('itemBox').style.display=(t==='D'||t==='E'||bu||t==='G'||t==='P'||t==='V'||t==='W')?'none':'block';
   /* 設定は⚙設定画面に集めた。eBay専用の項目は、eBayタブを隠しているときだけ隠す。 */
   $('ebayOnly').style.display=$('uiHideEbay').checked?'none':'block';
   $('ebayNote').style.display=$('uiHideEbay').checked?'none':'block';
@@ -6777,6 +6871,7 @@ function switchTab(t){
   if(t==='D'||t==='P')try{ dpAucSync(false); }catch(e){}
   if(t==='D'||t==='P')try{ dpFixSync(false); }catch(e){}       // 8.221 pj-sync で直した出品（英題・Brand）を行にそろえる
   if(t==='P')try{ dpShow(); }catch(e){}
+  if(t==='V')try{ vrShow(); }catch(e){}                        // 8.260
   /* 8.187 無在庫（MW）：今日の自動出品の状況を描き直す・候補一覧を持っていれば描き直す。 */
   if(t==='W'){
     try{ ebMwTodayRender(); }catch(e){}
@@ -6818,7 +6913,7 @@ function switchTab(t){
 }
 /* ---- 最後に開いていたタブ（6.118）---- */
 var TAB_KEY='pj:tab:v1';
-var TAB_OK={ D:1, E:1, A:1, B:1, C:1, F:1, M:1, P:1, W:1 };   // 8.187 P＝スマホで出品・W＝無在庫（M は W として開く）
+var TAB_OK={ D:1, E:1, A:1, B:1, C:1, F:1, M:1, P:1, V:1, W:1 };   // 8.187 P＝スマホで出品・W＝無在庫（M は W として開く）・8.260 V＝バリエーション
 function tabSave(t){
   try{ lsSet(TAB_KEY,String(t)); }catch(e){}
 }
@@ -13101,6 +13196,622 @@ function dpReset(quiet){
   ['dpConfirm','dpResult','dpMakeNote','dpPicNote','dpLook'].forEach(function(id){ $(id).innerHTML=''; });
   dpJanNote(''); dpTenShow(); dpPicRender(); dpEditRender(); dpSave();
 }
+/* ===== 8.260（カジの依頼・2027/1/1）バリエーション出品（eBay タブ → 有在庫 →「バリエーション」・管理者だけ）=====
+   ・決まり（SKU の形・上限・出してよいか）は shared/varlist.js の1か所（pj-sync も同じ）
+   ・売値は選択肢ごとに今の計算（csvPriceFor）で出し、手で直せる。手で直した選択肢は、仕入れ値や重さを変えても売値を変えない
+   ・写真は今の画像サーバーに上げ（onePicUp）、確かめるときに pj-sync の POST /var/pics で eBay（EPS）に預けた URL を使う
+   ・⑤ 確かめる（POST /var/verify・出品しない）→ 出品する（POST /var/add・確かめた下書きと同じ中身）
+   ・「違うソフト」は⚙ varDiffOk が入になるまで、出品のボタンを押せない（pj-sync も同じ所で止める）
+   ・入力はこの端末に覚える（pj:var:v1）。確かめた下書きは pj-sync にも残る（ほかの端末でも続きから開ける） */
+var VARL=window.PJ_VARLIST;
+var VR_KEY='pj:var:v1', VR_EPS_MS=20*86400000, VR_EPS_STEP=8, VR_LOAD_MS=60000;
+var vr=null;                      // いまの入力
+var vrSt={ busy:'', pic:-1, q:[], run:null, rev:0, rows:[], drafts:[], at:0, srv:'', diff:false, read:false, cats:[], res:null, say:{}, prev:false };
+function vrOn(){ return !isStaff(); }
+function vrOptNew(n,prev){
+  var p=prev||{};
+  return { n:n, name:'', jan:'', cost:p.cost||'', gram:p.gram||'', qty:p.qty||'1', price:'', hand:false, pics:[] };
+}
+function vrBlank(kind){
+  var k=(kind==='diff')?'diff':'color';
+  return { num:dpStamp(), kind:k, cat:(k==='diff')?VARL.GAME_CAT:'', condId:'1000', cart:false, title:'', axis:VARL.axisOf(k), ship:'', pack:'',
+    desc:'', descHand:false, specs:{}, pics:[], seq:2, opts:[vrOptNew(1),vrOptNew(2)], draft:'', saved:false };
+}
+/* 端末や pj-sync に覚えた入力を、足りない所を埋めて使う。 */
+function vrFill(o){
+  var b=vrBlank(o&&o.kind), x=(o&&typeof o==='object')?o:{}, k;
+  for(k in b)if(x[k]===undefined||x[k]===null)x[k]=b[k];
+  var pic=function(a){ return (Array.isArray(a)?a:[]).filter(function(p){ return p&&p.url; }).slice(0,VARL.PIC_MAX); };
+  x.num=String(x.num||''); if(!/^\d{10}$/.test(x.num))x.num=dpStamp();
+  x.pics=pic(x.pics); if(!x.specs||typeof x.specs!=='object')x.specs={};
+  x.opts=(Array.isArray(x.opts)?x.opts:[]).map(function(p,i){
+    var q=vrOptNew(+p.n||(i+1)), j; for(j in q)if(p[j]!==undefined&&p[j]!==null)q[j]=p[j];
+    q.pics=pic(p.pics); return q; });
+  x.opts.forEach(function(p){ if(p.n>x.seq)x.seq=p.n; });
+  return x;
+}
+function vrLoad(){ var o=null; try{ o=JSON.parse(lsGet(VR_KEY)||'null'); }catch(e){ o=null; } vr=o?vrFill(o):vrBlank('color'); }
+function vrSave(){ try{ lsSet(VR_KEY,JSON.stringify(vr)); }catch(e){} }
+/* eBay に送る中身が変わった：確かめ直しが要る。 */
+function vrTouch(){ vr.draft=''; vrSt.rev++; vrSave(); if(vrSt.res){ vrSt.res=null; vrResRender(); } }
+function vrGame(){ return String(vr.cat)===VARL.GAME_CAT; }
+function vrCartOn(){ return vrGame()&&!!vr.cart; }
+function vrCond(){ return vr.condId==='1000'?'new':(vrCartOn()?'cart':'used'); }
+function vrOpt(n){ return vr.opts.filter(function(o){ return o.n===+n; })[0]||null; }
+/* ---- 重さ・売値・利益（今の値付けの式）---- */
+function vrPackG(){ var t=String(vr.pack==null?'':vr.pack).trim(); return t===''?csvPackMarginFor(vr.cat):Math.max(0,+t||0); }
+function vrShipG(o){ var g=+o.gram||0; return g>0?Math.ceil(g+vrPackG()):0; }
+/* 値付けに使う原産国（日本のゲームソフトは関税0%の計算）。Item specifics の Country of Origin を日本以外に直したら使わない。 */
+function vrOrigin(){
+  if(!vrGame())return '';
+  var c=vrSpecVal('Country of Origin');
+  return (!c||/japan/i.test(c))?csvOriginOf({ cat:VARL.GAME_CAT, specs:{} }):'';
+}
+function vrAuto(o){ var c=+o.cost||0, w=vrShipG(o); if(!(c>0&&w>0))return null; var p=csvPriceFor(c,w,0,vrOrigin()); return (p&&+p.price>0)?p:null; }
+function vrPriceOf(o){ if(o.hand&&+o.price>0)return Math.round(+o.price*100)/100; var a=vrAuto(o); return a?Math.round(a.price*100)/100:0; }
+function vrProfitOf(o){
+  var p=vrPriceOf(o), c=+o.cost||0, w=vrShipG(o);
+  if(!(p>0&&c>0&&w>0))return null;
+  try{ var m=PJP.model(csvOriginS(pricingSettings(),vrOrigin()),{ cost:c, weight:w, flat:0 }), v=m.zoneProfit(p,m.basisZone).profit;
+    return (v===null||v===undefined)?null:Math.round(v); }catch(e){ return null; }
+}
+function vrProfitText(o){
+  var a=vrAuto(o), y=vrProfitOf(o), p=vrPriceOf(o);
+  if(!a&&!(p>0))return '仕入れ値と重さを入れると、売値が出ます。';
+  var h=(o.hand&&+o.price>0)?('手で入れた売値'+(a?('（自動なら $'+a.price.toFixed(2)+'）'):'')):'自動の売値';
+  if(y!==null)h+='　利益 <b style="color:'+(y<0?'var(--bad)':'var(--good)')+'">'+yen(y)+'</b>（1つ売れたとき）';
+  if(vrShipG(o)>0)h+='　送料の重さ '+vrShipG(o)+'g';
+  if(o.hand&&a&&+a.floor>0&&p<a.floor)h+='<br><span style="color:var(--bad)">△ 最低売値 $'+(+a.floor).toFixed(2)+' より安い売値です</span>';
+  return h;
+}
+/* ---- Item specifics ----
+   項目の並びは、出品CSV と同じ列（csvHeadFor。登録したカテゴリは eBay から取った項目）。選ぶ欄と同じ名前の項目は出さない（同じ名前は使えない決まり）。 */
+var VR_SPEC_MAIN=['Game Name','Platform','Publisher','Genre','Region Code','Release Year','Country of Origin','MPN','Type','Brand','Model','Compatible Model','Franchise','Character','Material','Size'];
+function vrSpecList(){
+  if(!vr.cat)return [];
+  var out=[], seen={};
+  String(csvHeadFor(vr.cat)||'').split(',').forEach(function(k){
+    var m=/^(\*?)C:(.+)$/.exec(k); if(!m)return;
+    var n=m[2], kk=VARL.key(n);
+    if(seen[kk]||kk===VARL.key(vr.axis)||/^(ean|upc|isbn|gtin|ean\/upc)$/.test(kk))return;
+    seen[kk]=1; out.push({ name:n, need:!!m[1] });
+  });
+  return out;
+}
+function vrNames(){ return vr.opts.map(function(o){ return VARL.trim(o.name); }).filter(Boolean); }
+/* 手で入れていないときの値（ゲームとフィギュアは csvRowFor の決まりと同じ・ほかは空）。 */
+function vrSpecAuto(name){
+  if(vrGame()){
+    if(name==='Game Name'){ var g=VARL.gameNameIdeas(vrNames()); return vrNames().length?g[0].v:''; }
+    return { 'Platform':'Nintendo Switch', 'Region Code':'NTSC-J (Japan)', 'Country of Origin':'Japan', 'MPN':CSV_MPN_NA }[name]||'';
+  }
+  if(CSV_HEAD[vr.cat])
+    return { 'Type':(vr.cat==='261068')?'Action Figure':'Figure', 'Material':'PVC', 'Original/Licensed Reproduction':'Original', 'Vintage':'No', 'Signed':'No' }[name]||'';
+  return '';
+}
+function vrSpecVal(name){ var v=vr.specs[name]; return VARL.trim(v===undefined?vrSpecAuto(name):v); }
+function vrSpecSend(){ return vrSpecList().map(function(x){ return { name:x.name, value:vrSpecVal(x.name) }; }).filter(function(x){ return x.value; }); }
+/* ---- 説明文 ----
+   初めの部分（選び方・状態）はバリエーション用に作り、発送・関税・返品・店の紹介は、いまの出品文（descHTML）の文をそのまま使う。 */
+function vrDescAuto(){
+  var g=vrGame(), used=vrCond()!=='new', cart=vrCartOn();
+  var pf=g?platBy('spec',vrSpecVal('Platform')):null, lk=pf&&pf.lock?PLAT_LOCK[pf.lock]:null;
+  var P=function(t){ return '<p style="margin:0 0 22px;">'+t+'</p>'; };
+  var S='<div style="max-width:820px;margin:0 auto;padding:0 4px;font-family:-apple-system,\'Segoe UI\',Helvetica,Arial,sans-serif;color:#1c1c1c;line-height:1.7;font-size:15px;">'
+    +'<div style="border-bottom:3px solid #b31b1b;padding-bottom:10px;margin-bottom:20px;">'
+    +'<div style="font-size:12px;letter-spacing:2px;color:#b31b1b;font-weight:bold;">SHIPPED DIRECTLY FROM TOKYO</div>'
+    +'<h1 style="font-size:20px;margin:6px 0 0;font-weight:bold;line-height:1.4;">'+esc(VARL.trim(vr.title))+'</h1></div>';
+  S+=h2('How to order')+P('Please choose the <strong>'+esc(VARL.trim(vr.axis))+'</strong> from the menu at the top of this listing before you buy. '
+    +'The price is for one item of the option you choose, and that exact option is what we ship. '
+    +'If you would like more than one option, add each of them to your cart.');
+  if(cart)S+='<p style="margin:0 0 22px;font-weight:bold;">'+CSV_CART_DESC+'</p>';
+  S+=h2('Condition')+P(used?'<strong>Used</strong><br>Pre-owned item from Japan. Please check the photos of the option you choose.'
+    :'<strong>Brand New</strong><br>New and unused item from Japan. Please check the photos of the option you choose.');
+  if(lk)S+=h2(lk.h)+P(lk.b);
+  if(g)S+=h2('Japanese version \u2014 please read')+P('These are Japanese releases, and any packaging or printed material is in Japanese. Please check the language support of each title before buying.'
+    +(pf&&/^switch/.test(pf.key)?' Nintendo Switch titles are region-free.':''));
+  return S+vrDescTail()+'</div>';
+}
+function vrDescTail(){
+  var w=0; vr.opts.forEach(function(o){ w=Math.max(w,vrShipG(o)); });
+  var d='';
+  try{ d=csvDescFor({ id:'', cat:vrGame()?VARL.GAME_CAT:'261055', condId:+vr.condId, cartOnly:vrCartOn(), looseOnly:false, titleEn:vr.title, specs:{}, weight:w, buySource:'',
+    /* 梱包が軽い（100g まで）品は封筒で送る品とみなす（「段ボールに入れて」とは書かない）。 */
+    packHand:vrPackG()<=100?'env':'' }); }catch(e){ d=''; }
+  var i=d.indexOf(h2('Shipping'));
+  return i>=0?d.slice(i).replace(/<\/div>\s*$/,''):'';
+}
+function vrDescSync(){ if(!vr.descHand){ vr.desc=vrDescAuto(); var el=$('vrDesc'); if(el&&el!==document.activeElement)el.value=vr.desc; } vrDescNote(); }
+function vrDescNote(){ var el=$('vrDescNote'); if(el)el.textContent=vr.descHand?'（手で直した文）':'（自動。直すと、そのまま使います）'; }
+/* ---- eBay に送る形 ---- */
+function vrBody(){
+  var ship=String(vr.ship||csvShipSlow()||'').trim(), ret=String($('csvRetProfile').value||'').trim(), pay=String($('csvPayProfile').value||'').trim();
+  var pol=!!(ship&&ret&&pay), pic=function(p){ return { url:p.url, eps:p.eps||'' }; };
+  return { num:vr.num, kind:vr.kind, title:VARL.trim(vr.title), cat:vr.cat, cond:vrCond(), cond_id:vr.condId, cond_desc:vrCartOn()?CSV_CART_CD:'',
+    desc:vr.desc, axis:VARL.trim(vr.axis), location:$('csvLocation').value, ship:ship, ret:ret, pay:pay,
+    dispatch:pol?'':$('csvDispatch').value, returns:pol?'':'ReturnsAccepted', specs:vrSpecSend(), pics:vr.pics.map(pic),
+    opts:vr.opts.map(function(o){ return { n:o.n, name:VARL.trim(o.name), jan:String(o.jan||'').replace(/\D/g,''), cost_yen:+o.cost||0, gram:+o.gram||0,
+      ship_g:vrShipG(o), qty:+o.qty||0, price:vrPriceOf(o), pics:o.pics.map(pic) }; }),
+    form:vr };
+}
+/* 足りないもの（決まりは shared/varlist.js ＋ このカテゴリで必須の項目 ＋ JAN のチェックデジット）。 */
+function vrWhy(d){
+  var why=VARL.issues(d).map(function(x){ return VARL.issueText(x,d.opts); });
+  vrSpecList().forEach(function(x){ if(x.need&&!vrSpecVal(x.name))why.push('Item specifics の「'+x.name+'」が空です（このカテゴリの必須の項目）'); });
+  d.opts.forEach(function(o){ if(/^(\d{8}|\d{13})$/.test(o.jan)&&!dpJanOk(o.jan))why.push('選択肢'+o.n+'（'+o.name+'）：JAN の最後の数字が合いません（打ち間違いの確かめ）'); });
+  return why;
+}
+/* ---- 画面を描く ---- */
+function vrSel(id,list,cur){
+  var el=$(id); if(!el)return;
+  el.innerHTML=list.map(function(x){ return '<option value="'+escA(x[0])+'">'+esc(x[1])+'</option>'; }).join('');
+  el.value=cur; if(el.selectedIndex<0&&list.length)el.selectedIndex=0;
+}
+/* はじめから選べるカテゴリ（まだ登録していなければ、選んだときに必須の項目を eBay から取る）。 */
+var VR_CAT_PRESET=[{ code:'13718', name:'Replacement Parts', ja:'アーケードの部品（ボタン・レバーなど）', path:'Collectibles > Arcade, Jukeboxes & Pinball > Arcade Gaming > Replacement Parts' }];
+function vrCatOpts(){
+  var a=[['','（カテゴリを選んでください）'],['139973',CSV_CAT['139973']+'（139973）'],['261055',CSV_CAT['261055']+'（261055）'],['261068',CSV_CAT['261068']+'（261068）']];
+  try{ csvCustomCats().forEach(function(c){ a.push([c.id,c.name+'（'+c.id+'）']); }); }catch(e){}
+  VR_CAT_PRESET.forEach(function(c){ if(!a.some(function(x){ return x[0]===c.code; }))a.push([c.code,c.ja+'（'+c.code+'）']); });
+  if(vr.cat&&!a.some(function(x){ return x[0]===vr.cat; }))a.push([vr.cat,'カテゴリ '+vr.cat]);
+  return a;
+}
+function vrCondOpts(){
+  return vrGame()?[['1000','新品（New）'],['2750','ほぼ新品（Like New）'],['4000','非常に良い（Very Good）'],['5000','良い（Good）'],['6000','可（Acceptable）']]
+    :[['1000','新品（New）'],['3000','中古（Used）']];
+}
+function vrShipOpts(){
+  var a=[], add=function(v,t){ v=String(v||'').trim(); if(v&&!a.some(function(x){ return x[0]===v; }))a.push([v,v+'（'+t+'）']); };
+  add(csvShipSlow(),'ふだんの発送'); add(csvShipFast(),'即発送'); add(csvShipLooseProfile(),'封筒');
+  if(vr.ship&&!a.some(function(x){ return x[0]===vr.ship; }))a.push([vr.ship,vr.ship]);
+  return a.length?a:[['','（⚙で配送ポリシーの名前を入れてください）']];
+}
+function vrTopRender(){
+  $('vrKind').value=vr.kind;
+  var on=vrSt.diff;
+  $('vrKindNote').innerHTML=vr.kind==='diff'
+    ?('<div class="okbox ng" style="margin:0 0 10px"><b>eBay の決まりでは、1つの出品で違う商品を選ばせる形は「不可」とされています。</b><br>見つかると、出品の取り消し・アカウントの制限になることがあります。'
+      +(on?'<br>⚙「違う商品をまとめる出品（eBay に確認済み）」が<b>入</b>なので、出品できます。':'<br>⚙「違う商品をまとめる出品（eBay に確認済み）」が<b>切</b>のあいだは、<b>確かめまで</b>で止めます。')
+      +'<br><a href="https://www.ebay.com/help/Policy/-/Search_and_browse_manipulation_policy?id=4243" target="_blank" rel="noopener">eBay の決まりを開く</a></div>'):'';
+  vrSel('vrCat',vrCatOpts(),vr.cat);
+  var c=vrCondOpts(); if(!c.some(function(x){ return x[0]===String(vr.condId); }))vr.condId=vr.condId==='1000'?'1000':(vrGame()?'5000':'3000');
+  vrSel('vrCond',c,String(vr.condId));
+  $('vrCartRow').style.display=vrGame()?'':'none'; $('vrCart').checked=!!vr.cart;
+  vrSel('vrShip',vrShipOpts(),vr.ship||csvShipSlow());
+  if($('vrTitle')!==document.activeElement)$('vrTitle').value=vr.title;
+  if($('vrAxis')!==document.activeElement)$('vrAxis').value=vr.axis;
+  if($('vrPack')!==document.activeElement)$('vrPack').value=vr.pack;
+  $('vrPack').placeholder=String(csvPackMarginFor(vr.cat));
+  $('vrPackNote').textContent='1つ送るときの箱や封筒の重さ。空なら '+csvPackMarginFor(vr.cat)+'g（⚙の値）で計算します。ボタンのような小さい品は、実際の重さを入れてください。';
+  vrTitleCount();
+}
+function vrTitleCount(){
+  var n=VARL.trim(vr.title).length, el=$('vrTitleN');
+  el.textContent=n+'/'+VARL.TITLE_MAX+'字'; el.style.color=n>VARL.TITLE_MAX?'var(--bad)':'';
+}
+function vrStrip(list,n){
+  return '<div class="vrstrip">'+list.map(function(p,i){
+    return '<div class="vrth"><img src="'+escA(p.url)+'" alt="" loading="lazy"><span>'+(i+1)+'</span>'
+      +'<div class="pbtns"><button class="btn" data-vrpl="'+n+'|'+i+'" aria-label="前へ"'+(i?'':' disabled')+'>←</button><button class="btn" data-vrpx="'+n+'|'+i+'" aria-label="消す">×</button></div></div>'; }).join('')+'</div>'
+    +'<div style="display:flex;gap:6px;margin-top:6px"><button class="btn" data-vrpick="'+n+'" style="flex:1"'+(list.length>=VARL.PIC_MAX?' disabled':'')+'>写真を選ぶ'+(n?'（まとめて選べます・':'（')+list.length+'/'+VARL.PIC_MAX+'）</button>'
+    +(n?'':'<button class="btn" id="vrPicFrom" style="flex:1">選択肢から入れる</button>')+'</div>'
+    +'<div class="note2" data-vrsay="'+n+'">'+(vrSt.say[n]||'')+'</div>';
+}
+function vrPrVal(o){ var p=vrPriceOf(o); return p>0?p.toFixed(2):''; }
+function vrOptHtml(o,i){
+  var f=function(k,label,v,ph,mode,cls){ return '<label class="'+(cls||'')+'">'+label+'<input type="text" data-vrf="'+k+'" data-vrn="'+o.n+'" value="'+escA(v)+'" placeholder="'+escA(ph||'')+'" autocomplete="off"'+(mode?(' inputmode="'+mode+'"'):'')+'></label>'; };
+  return '<div class="substep" data-vro="'+o.n+'"><div class="stephd"><span class="stepno">'+(i+1)+'</span><span class="note2" style="margin:0;flex:1">'+esc(VARL.skuOf(vr.num,o.n))+'</span>'
+    +'<button class="btn" data-vrdel="'+o.n+'" style="padding:3px 10px;font-size:12px"'+(vr.opts.length<=VARL.OPT_MIN?' disabled':'')+'>消す</button></div>'
+    +'<div class="vrg">'
+    +f('name','名前（買い手に見える・英語）',o.name,vr.kind==='diff'?'例 Super Mario Odyssey - w/ Case':'例 Red','','vrw3')
+    +f('jan','JAN（任意）',o.jan,'','numeric','vrw2')+f('qty','数量',o.qty,'1','numeric')
+    +f('cost','仕入れ値（円）',o.cost,'','numeric')+f('gram','商品の重さ（g）',o.gram,'','numeric')+f('price','売値（$）',vrPrVal(o),'自動','decimal')
+    +'</div><div class="note2" data-vrp="'+o.n+'" style="margin-top:4px">'+vrProfitText(o)+'</div>'
+    +'<div data-vrst="'+o.n+'">'+vrStrip(o.pics,o.n)+'</div></div>';
+}
+function vrOptsRender(){ $('vrOpts').innerHTML=vr.opts.map(vrOptHtml).join(''); $('vrAdd').disabled=vr.opts.length>=VARL.OPT_MAX||vr.seq>=99; }
+function vrPicsRender(){ $('vrPics').innerHTML=vrStrip(vr.pics,0); }
+/* その選択肢の写真だけ描き直す（ほかの選択肢の名前などを入れている途中で、欄を作り直さない）。 */
+function vrPicRender(n){ var o=+n?vrOpt(n):null, el=o?document.querySelector('#vrOpts [data-vrst="'+o.n+'"]'):null; if(!+n)vrPicsRender(); else if(el)el.innerHTML=vrStrip(o.pics,o.n); }
+/* 売値・利益だけ書き直す（入力の途中で欄を作り直さない）。 */
+function vrMoney(){
+  vr.opts.forEach(function(o){
+    var el=document.querySelector('#vrOpts [data-vrp="'+o.n+'"]'); if(el)el.innerHTML=vrProfitText(o);
+    var pi=document.querySelector('#vrOpts [data-vrf="price"][data-vrn="'+o.n+'"]'); if(pi&&pi!==document.activeElement)pi.value=vrPrVal(o);
+  });
+}
+function vrSpecsRender(){
+  var el=$('vrSpecs'); if(!el)return;
+  var list=vrSpecList();
+  if(!vr.cat){ el.innerHTML='<div class="note2">カテゴリを選ぶと、項目が出ます。</div>'; return; }
+  var isMain=function(x){ return x.need||VR_SPEC_MAIN.indexOf(x.name)>=0||VARL.trim(vr.specs[x.name])!==''; };
+  var row=function(x){
+    var v=vrSpecVal(x.name), cand=x.name==='Platform'?PLATFORMS.map(function(p){ return p.spec; }):csvAspectVals(vr.cat,x.name), id='vrS_'+x.name.replace(/[^A-Za-z0-9]/g,'_'), u={};
+    cand=cand.filter(function(c){ if(u[c])return false; u[c]=1; return true; });
+    var h='<div class="rowv" style="margin-bottom:6px"><label for="'+id+'">'+esc(x.name)+(x.need?' <b style="color:var(--bad)">必須</b>':'')+'</label>'
+      +'<input type="text" id="'+id+'" data-vrs="'+escA(x.name)+'" value="'+escA(v)+'" autocomplete="off"'+(cand.length?(' list="'+id+'_l"'):'')+'>'
+      +(cand.length?('<datalist id="'+id+'_l">'+cand.map(function(c){ return '<option value="'+escA(c)+'">'; }).join('')+'</datalist>'):'')+'</div>';
+    if(x.name==='Game Name'&&vr.kind==='diff')h+=vrGameIdeasHtml();
+    return h; };
+  var a=list.filter(isMain), b=list.filter(function(x){ return !isMain(x); });
+  a.sort(function(p,q){ return (q.need?1:0)-(p.need?1:0); });
+  var reg=!!CSV_HEAD[vr.cat]||!!csvCatD1(vr.cat);
+  el.innerHTML=(reg?'':'<div class="note2" style="color:var(--bad)">このカテゴリの項目をまだ eBay から取っていません（上の「カテゴリを探す」で番号を入れて「使う」を押すと取れます）。下はフィギュアの項目です。</div>')
+    +a.map(row).join('')
+    +(b.length?('<details class="exp grp" data-exp="vrSpecMore"><summary>そのほかの項目（'+b.length+'個・任意）</summary>'+b.map(row).join('')+'</details>'):'')
+    +((vrGame()&&!list.some(function(x){ return x.name==='Game Name'; }))?'<div class="note2">選ぶ欄の名前が Game Name なので、Item specifics の Game Name は送りません（同じ名前は使えない決まり）。</div>':'');
+}
+/* 「違うソフト」の Game Name の案（カジが選ぶ）。 */
+function vrGameIdeasHtml(){
+  var L=VARL.gameNameIdeas(vrNames());
+  return '<div class="note2" style="margin:0 0 8px">Game Name の案：'+L.map(function(x){
+      return '<button class="btn" data-vrgn="'+escA(x.v)+'" style="padding:4px 8px;font-size:12px;margin:2px 4px 2px 0">'+esc(x.v)+'</button>'; }).join('')
+    +'<button class="btn" data-vrgn="*axis" style="padding:4px 8px;font-size:12px;margin:2px 4px 2px 0">選ぶ欄の名前を「Game Name」にする</button></div>';
+}
+function vrRender(){ vrTopRender(); vrOptsRender(); vrPicsRender(); vrSpecsRender(); vrDescSync(); if(vr.descHand)$('vrDesc').value=vr.desc; vrResRender(); }
+function vrShow(){
+  var on=vrOn();
+  $('vrOffNote').style.display=on?'none':'';
+  if(!on)return;
+  if(!vr)vrLoad();
+  vrRender(); vrListRender(); vrSrvNote();
+  vrListLoad(false);
+}
+/* ---- 写真 ---- */
+function vrPicList(n){ if(!+n)return vr.pics; var o=vrOpt(n); return o?o.pics:null; }
+function vrPicSay(n,t,bad){ vrSt.say[n]=t?('<span style="color:'+(bad?'var(--bad)':'inherit')+'">'+t+'</span>'):''; var el=document.querySelector('#vrBox [data-vrsay="'+n+'"]'); if(el)el.innerHTML=vrSt.say[n]; }
+function vrPicUsed(url){ return [vr.pics].concat(vr.opts.map(function(o){ return o.pics; })).some(function(L){ return L.some(function(p){ return p.url===url; }); }); }
+/* 選んだ写真を上げる。上げている途中でも、ほかの選択肢の写真を選べる（順番に上げる）。 */
+function vrPicAdd(files,n){
+  var all=Array.prototype.slice.call(files||[]);
+  if(!vrPicList(n)||!all.length)return Promise.resolve();
+  if(!csvImgBase()||!csvImgToken()){ vrPicSay(n,'⚙の「画像サーバーURL」と「アップロードトークン」を入れてください。',1); return Promise.resolve(); }
+  vrSt.q.push({ files:all, n:+n, num:vr.num });
+  if(vrSt.run){ vrPicSay(n,'順番を待っています…（'+all.length+'枚）'); return vrSt.run; }
+  var next=function(){ var j=vrSt.q.shift(); return j?vrPicOne(j).then(next):null; };
+  vrSt.run=Promise.resolve().then(next).then(function(){ vrSt.run=null; });
+  return vrSt.run;
+}
+function vrPicOne(j){
+  /* 途中で消した選択肢・新しく作った入力には入れない。 */
+  var L0=function(){ return vr.num===j.num?vrPicList(j.n):null; }, list=L0(), n=j.n;
+  if(!list)return Promise.resolve();
+  var use=j.files.slice(0,Math.max(0,VARL.PIC_MAX-list.length)), over=j.files.length-use.length, okN=0, ng=0, small=0, why='';
+  if(!use.length){ vrPicSay(n,'写真は'+VARL.PIC_MAX+'枚までです。',1); return Promise.resolve(); }
+  return use.reduce(function(ch,f,i){ return ch.then(function(){
+    if(!L0())return null;
+    vrPicSay(n,(i+1)+'/'+use.length+' 枚目を上げています…');
+    return onePicUp(f).then(function(p){
+      var L=L0(); if(!L){ csvPicDelete(p.key); return; }
+      if(L.length>=VARL.PIC_MAX){ over++; csvPicDelete(p.key); return; }
+      if(Math.max(+p.w||0,+p.h||0)>0&&Math.max(+p.w||0,+p.h||0)<500)small++;
+      L.push({ url:p.url, key:p.key||'', w:p.w, h:p.h }); okN++; vrTouch(); vrPicRender(n);
+    })['catch'](function(e){ ng++; why=String((e&&e.message)||e); }); }); },Promise.resolve()).then(function(){
+    if(!L0())return;
+    vrPicSay(n,okN+'枚を入れました。'+(ng?('　⚠ '+ng+'枚は上げられませんでした（'+esc(why)+'）'):'')+(over?('　'+VARL.PIC_MAX+'枚を超えた '+over+'枚は入れていません'):'')
+      +(small?('　⚠ '+small+'枚は小さすぎます（長辺 500px 以上が要ります）'):''),ng||small);
+  });
+}
+/* 選択肢の1枚目を代表写真に入れる（同じ写真は重ねない・12枚まで）。 */
+function vrPicFrom(){
+  var add=0;
+  vr.opts.forEach(function(o){ var p=o.pics[0]; if(!p||vr.pics.length>=VARL.PIC_MAX||vr.pics.some(function(x){ return x.url===p.url; }))return;
+    vr.pics.push({ url:p.url, key:p.key||'', w:p.w, h:p.h, eps:p.eps, epsAt:p.epsAt }); add++; });
+  if(add)vrTouch(); vrPicsRender();
+  vrPicSay(0,add?(add+'枚を入れました。'):'入れる写真がありません（選択肢に写真を入れてください）。',!add);
+}
+/* まだ eBay に預けていない写真（預けてから20日を過ぎたものも）を預ける。同じ写真は1回だけ。 */
+function vrEps(say){
+  var by={}, need=[];
+  [vr.pics].concat(vr.opts.map(function(o){ return o.pics; })).forEach(function(L){ L.forEach(function(p){
+    if(p.eps&&Date.now()-(+p.epsAt||0)<VR_EPS_MS)return;
+    if(!by[p.url]){ by[p.url]=[]; need.push(p.url); } by[p.url].push(p); }); });
+  if(!need.length)return Promise.resolve({ ok:true, n:0 });
+  var bad='', done=0, step=function(i){
+    if(i>=need.length||bad)return Promise.resolve();
+    say('写真を eBay に預けています… '+done+'/'+need.length+'枚');
+    return dpPost('/var/pics',{ urls:need.slice(i,i+VR_EPS_STEP) }).then(function(d){
+      ((d&&d.rows)||[]).forEach(function(x){
+        if(x&&x.ok&&x.eps){ done++; (by[x.url]||[]).forEach(function(p){ p.eps=x.eps; p.epsAt=Date.now(); }); }
+        else if(!bad)bad=vrPicWhere(x&&x.url)+'：'+((x&&x.error)||'預けられませんでした'); });
+      if(!(d&&d.ok)&&!bad)bad=(d&&(d.detail||d.error))||'pj-sync が受け取りませんでした';
+      vrSave();
+    }).then(function(){ return step(i+VR_EPS_STEP); }); };
+  return step(0).then(function(){ return bad?{ ok:false, why:'写真を eBay に預けられませんでした（'+bad+'）' }:{ ok:true, n:done }; });
+}
+function vrPicWhere(url){
+  var t='写真'; vr.pics.forEach(function(p,i){ if(p.url===url)t='代表写真の'+(i+1)+'枚目'; });
+  vr.opts.forEach(function(o,k){ o.pics.forEach(function(p,i){ if(p.url===url)t='選択肢'+(k+1)+'（'+o.name+'）の'+(i+1)+'枚目'; }); });
+  return t;
+}
+/* ---- ⑤ 確かめる・出品する ---- */
+/* いま出品してよい使い道か。「違うソフト」は⚙が入のときだけ（pj-sync も /var/add でもう一度見る）。 */
+function vrCanAdd(v){ return vr.kind==='color'||vrSt.diff||!!(v&&v.diff_on); }
+function vrResSay(t){ vrSt.res={ busy:t }; vrResRender(); }
+function vrGo(){
+  if(vrSt.busy||!vrOn())return Promise.resolve(false);
+  if(vrSt.run){ vrSt.res={ why:['写真を上げているところです。終わってから、もう一度押してください'] }; vrResRender(); return Promise.resolve(false); }
+  vrDescSync();
+  var why=vrWhy(vrBody()), num=vr.num, rev=vrSt.rev;
+  if(why.length){ vrSt.res={ why:why }; vrResRender(); return Promise.resolve(false); }
+  if(!syncUrl()||!syncApiKey()){ vrSt.res={ why:['⚙の「pj-sync の URL」と「pj-sync のキー」を入れてください'] }; vrResRender(); return Promise.resolve(false); }
+  vrSt.busy='verify'; vr.draft=''; $('vrGo').disabled=true; $('vrDone').innerHTML='';
+  return vrEps(vrResSay).then(function(r){
+    if(!r.ok)return { ok:false, detail:r.why };
+    vrResSay('eBay で確かめています…（まだ出品しません）');
+    return dpPost('/var/verify',vrBody());
+  }).then(function(v){
+    if(vr.num!==num)return false;
+    if(v&&v.draft)vr.saved=true;
+    /* 確かめているあいだに中身を直していたら、その確かめは使わない（画面と違う中身を出品しない）。 */
+    if(vrSt.rev!==rev){ vrSt.res={ why:['確かめているあいだに中身が変わりました。もう一度「eBay で確かめる」を押してください'] }; return false; }
+    if(v&&v.ok&&v.draft)vr.draft=String(v.draft);
+    vrSt.res={ v:v||{ ok:false, detail:'返事が読めませんでした' } }; return !!(v&&v.ok);
+  },function(e){ vrSt.res={ v:{ ok:false, detail:'通信できませんでした（'+String((e&&e.message)||e)+'）' } }; return false; }).then(function(r){
+    vrSt.busy=''; $('vrGo').disabled=false; vrSave(); vrResRender(); vrListLoad(true); return r;
+  });
+}
+function vrErrHtml(list,warn){
+  return (list||[]).map(function(e){
+    var raw=[e.code,e.long||e.short].filter(Boolean).join(' ');
+    return '<div style="margin-top:4px'+(warn?'':';color:var(--bad)')+'">'+(warn?'△ ':'✕ ')+esc(e.ja||'eBay が受け付けませんでした')+(raw?('<div class="note2" style="margin:0">'+esc(raw)+'</div>'):'')+'</div>'; }).join('');
+}
+/* 同じ型番の、いま出ている出品（JAN の無い品・SKU の無い手作りの出品は、これでしか気づけない）。 */
+function vrLikeHtml(L){
+  if(!L||!L.length)return '';
+  return '<div id="vrLike" style="margin-top:6px;padding:6px 8px;border:1px solid var(--bad);border-radius:4px;background:#fff"><b style="color:var(--bad)">△ 同じ型番の出品が、もう出ています。同じ商品なら重複出品になります。</b>'
+    +L.map(function(x){ return '<div>・<a href="https://www.ebay.com/itm/'+encodeURIComponent(x.item_id)+'" target="_blank" rel="noopener">'+esc(x.item_id)+'</a>　'+esc(x.title)+(x.n_opt?('（選択肢 '+x.n_opt+'個のバリエーション出品）'):'')+(x.qty===null||x.qty===undefined?'':('　残り '+x.qty))+'</div>'; }).join('')
+    +'<div class="note2">同じ商品なら、前の出品を eBay で終わらせてから出してください（前の出品の数量や売値を直すほうがよいこともあります）。</div></div>';
+}
+function vrSumText(o){
+  var L=o||[], q=0, a=0, b=0; L.forEach(function(x){ q+=+x.qty||0; var p=+x.price||0; if(!a||p<a)a=p; if(p>b)b=p; });
+  return '選択肢 '+L.length+'個・在庫 '+q+'点・売値 $'+a.toFixed(2)+(b>a?('〜$'+b.toFixed(2)):'');
+}
+function vrResRender(){
+  var el=$('vrRes'); if(!el)return;
+  var r=vrSt.res, h='';
+  if(!r){ el.innerHTML=''; return; }
+  if(r.busy){ el.innerHTML='<div class="note2">'+esc(r.busy)+'</div>'; return; }
+  if(r.why){ el.innerHTML='<div class="okbox ng"><b>足りないもの・直すもの（'+r.why.length+'件）</b>'+r.why.map(function(t){ return '<div>・'+esc(t)+'</div>'; }).join('')+'</div>'; return; }
+  var v=r.v||{};
+  if(!v.ok){
+    h='<div class="okbox ng"><b>'+(v.error==='add_ng'?'出品できませんでした':'出品できる状態ではありません')+'</b><div>'+esc(v.detail||v.error||'')+'</div>'
+      +((v.why&&v.why.length>1)?v.why.map(function(t){ return '<div>・'+esc(t)+'</div>'; }).join(''):'')+vrErrHtml(v.errors)+vrErrHtml(v.warnings,1)
+      +(v.url?('<div><a href="'+escA(v.url)+'" target="_blank" rel="noopener">eBay で開く（ItemID '+esc(v.item_id)+'）</a></div>'):'')+'</div>';
+    if((v.error==='busy'||v.error==='exception')&&vr.draft)h+='<button class="btn" id="vrAddGo" style="width:100%;margin-top:6px">もう一度「出品する」（二重には出品しません）</button>';
+    el.innerHTML=h; return;
+  }
+  var no=(v.nojan||[]).length;
+  h='<div class="okbox ok"><b>✓ eBay の確かめが通りました（まだ出品していません）</b><div>'+esc(vrSumText(v.opts))+'</div>'
+    +'<div>手数料の見込み：<b>'+(v.fee_total===null||v.fee_total===undefined?'—':('$'+(+v.fee_total).toFixed(2)))+'</b>（出品のとき）'
+    +((v.fee_list||[]).length?('<span class="note2">　'+v.fee_list.map(function(f){ return esc(f.name)+' $'+(+f.usd).toFixed(2); }).join('・')+'</span>'):'')+'</div>'
+    +vrErrHtml(v.warnings,1)+(v.warn||[]).map(function(x){ return '<div style="margin-top:4px">△ 選択肢'+x.n+'（'+esc(x.name)+'）：'+esc(x.why)+'</div>'; }).join('')
+    +(no?('<div style="margin-top:4px">△ JAN の無い選択肢が '+no+'個あります。同じ商品の単品の出品が無いかは、確かめられていません。</div>'):'')
+    +vrLikeHtml(v.like)
+    +(v.pid?'<div class="note2">商品コード（EAN／UPC）が要るカテゴリなので、JAN（無いものは Does not apply）を付けています。</div>':'')+'</div>';
+  var can=vrCanAdd(v);
+  h+='<button class="btn primary" id="vrAddGo" style="width:100%;padding:12px 4px;margin-top:8px"'+(can?'':' disabled')+'>出品する</button>';
+  if(!can)h+='<div class="note2" id="vrStopNote" style="color:var(--bad)">'+esc(v.stop_why||VARL.DIFF_WHY)+'</div>';
+  else h+='<div class="note2">確かめから6時間のあいだ押せます。中身を直したら、もう一度確かめてください。</div>';
+  el.innerHTML=h;
+}
+function vrAddGo(){
+  if(vrSt.busy||vrSt.run||!vr.draft)return Promise.resolve(false);
+  var v=(vrSt.res&&vrSt.res.v)||{}, num=vr.num, title=VARL.trim(vr.title);
+  if(!vrCanAdd(v)){ vrResRender(); return Promise.resolve(false); }
+  var like=(v.like||[]).map(function(x){ return x.item_id; });
+  if(!confirm('eBay に出品します。\n\n'+title+'\n'+vrSumText(v.opts&&v.opts.length?v.opts:vrBody().opts)+(like.length?('\n\n△ 同じ型番の出品がもう出ています（ItemID '+like.join('・')+'）。同じ商品なら重複出品になります。'):'')+'\n\nよいですか？'))return Promise.resolve(false);
+  vrSt.busy='add'; vrResSay('eBay に出品しています…'); $('vrGo').disabled=true;
+  return dpPost('/var/add',{ draft:vr.draft }).then(function(d){ return d||{ ok:false, detail:'返事が読めませんでした' }; },
+    function(e){ return { ok:false, error:'exception', detail:'通信できませんでした（'+String((e&&e.message)||e)+'）。出品できたか分からないので、2分ほど待ってからもう一度押してください（二重には出品しません）' }; }).then(function(d){
+    vrSt.busy=''; $('vrGo').disabled=false;
+    if(d.ok){
+      $('vrDone').innerHTML='<div class="okbox ok"><b>✓ 出品しました</b>（ItemID <a href="'+escA(d.url||('https://www.ebay.com/itm/'+d.item_id))+'" target="_blank" rel="noopener">'+esc(d.item_id)+'</a>）<div>'+esc(title)+'</div><div>数量と売値の直しは、下の「出品したもの」でできます。</div></div>';
+      if(vr.num===num){ vr=vrBlank(vr.kind); vrSt.res=null; vrSt.say={}; vrSave(); vrRender(); }
+      try{ $('vrDone').scrollIntoView({ block:'center' }); }catch(e){}
+    }else{ vrSt.res={ v:d }; vrResRender(); }
+    vrListLoad(true); return !!d.ok;
+  });
+}
+/* ---- 出品したもの・下書き ---- */
+function vrSrvNote(){
+  var el=$('vrSrvNote'); if(!el)return;
+  var scr=!!($('varDiffOk')&&$('varDiffOk').checked), srv=vrSt.srv==='on';
+  if(!vrSt.read||scr===srv){ el.style.display='none'; el.innerHTML=''; return; }
+  el.style.display=''; el.style.color='var(--bad)';
+  el.innerHTML='⚠ ⚙「違う商品をまとめる出品」が、画面は「'+(scr?'入':'切')+'」・pj-sync は「'+(srv?'入':'切')+'」です。出品できるかは pj-sync の値で決まります。⚙でもう一度切り替えると送り直します。';
+}
+function vrListSay(t,bad){ var el=$('vrListNote'); if(el){ el.innerHTML=t||''; el.style.color=bad?'var(--bad)':''; } }
+function vrListLoad(force){
+  if(!vrOn()||!syncUrl()||!syncApiKey())return Promise.resolve(null);
+  if(!force&&Date.now()-vrSt.at<VR_LOAD_MS)return Promise.resolve(null);
+  vrSt.at=Date.now(); vrListSay('読んでいます…');
+  return dpGet('/var/list').then(function(d){
+    if(!d||d.ok!==true){ vrListSay('⚠ 一覧を読めませんでした：'+esc((d&&(d.detail||d.error))||''),1); return null; }
+    vrSt.rows=d.rows||[]; vrSt.drafts=d.drafts||[]; vrSt.srv=(d.server||{}).varDiffOk||''; vrSt.read=true;
+    var was=vrSt.diff; vrSt.diff=!!d.diff_on;
+    vrListSay('出品したもの '+vrSt.rows.length+'件・下書き '+vrSt.drafts.length+'件');
+    vrListRender(); vrSrvNote(); if(was!==vrSt.diff){ vrTopRender(); vrResRender(); }
+    return d;
+  },function(e){ vrListSay('⚠ 一覧を読めませんでした（'+esc(String((e&&e.message)||e))+'）',1); return null; });
+}
+function vrRowHtml(r){
+  var id=esc(r.item_id), end=r.status==='Ended', soldN=0; (r.opts||[]).forEach(function(o){ soldN+=+o.sold||0; });
+  return '<div class="substep" data-vrl="'+id+'"><div style="display:flex;gap:8px;align-items:flex-start">'
+    +(r.pic?('<img src="'+escA(r.pic)+'" alt="" style="width:56px;height:56px;object-fit:contain;background:#fff;border-radius:4px;flex:0 0 auto">'):'')
+    +'<div style="flex:1;min-width:0"><div style="font-size:13.5px;font-weight:700">'+esc(r.title)+'</div>'
+    +'<div class="note2" style="margin:0"><b style="color:'+(end?'var(--bad)':'var(--good)')+'">'+(end?'終了':'出品中')+'</b>　'+esc(VARL.KIND[r.kind]||'')+'　ItemID <a href="'+escA(r.url)+'" target="_blank" rel="noopener">'+id+'</a>'
+    +'　売れた数 '+soldN+'　eBay を読んだ時刻 '+esc(jstText(r.seen_at)||'—')+'</div></div></div>'
+    +'<table class="vrt"><tr><th>'+esc(r.axis)+'</th><th>残り</th><th>売れた</th><th>数量</th><th>売値 $</th></tr>'
+    +(r.opts||[]).map(function(o){ var L=(o.left===null||o.left===undefined)?'':o.left;
+      return '<tr><td>'+esc(o.name)+'<div class="note2" style="margin:0">'+esc(o.sku.slice(-2))+(o.cost_yen?('・仕入れ '+yen(o.cost_yen)):'')+(o.ship_g?('・'+o.ship_g+'g'):'')+'</div></td>'
+        +'<td'+(L===0?' style="color:var(--bad);font-weight:700"':'')+'>'+(L===''?'—':(L===0?'0<br>売り切れ':L))+'</td><td>'+(o.sold===null||o.sold===undefined?'—':o.sold)+'</td>'
+        +'<td><input type="text" inputmode="numeric" data-vrq="'+escA(o.sku)+'" data-was="'+L+'" value="'+L+'"'+(end?' disabled':'')+' aria-label="'+escA(o.name)+' の数量"></td>'
+        +'<td><input type="text" inputmode="decimal" data-vrpr="'+escA(o.sku)+'" data-was="'+(+o.price||0).toFixed(2)+'" value="'+(+o.price||0).toFixed(2)+'"'+(end?' disabled':'')+' aria-label="'+escA(o.name)+' の売値"></td></tr>'; }).join('')+'</table>'
+    +'<div style="display:flex;gap:6px;margin-top:6px"><button class="btn primary" data-vrrev="'+id+'" style="flex:1"'+(end?' disabled':'')+'>直した所を送る</button><button class="btn" data-vrlook="'+id+'" style="flex:1">読み直す</button></div>'
+    +'<div class="note2" data-vrlm="'+id+'">'+(vrSt.say['i'+r.item_id]||'')+'</div></div>';
+}
+function vrListRender(){
+  var a=$('vrList'), b=$('vrDrafts'); if(!a||!b)return;
+  a.innerHTML=vrSt.rows.map(vrRowHtml).join('');
+  var J={ verified:'確かめ済み（まだ出品していません）', verify_ng:'確かめでエラー', add_ng:'出品できませんでした', adding:'出品の途中' };
+  b.innerHTML=vrSt.drafts.length?('<div class="cfgsub">下書き（確かめたもの）</div>'+vrSt.drafts.map(function(r){
+    return '<div class="substep"><div style="font-size:13px"><b>'+esc(r.title||'（英題なし）')+'</b></div><div class="note2" style="margin:0">'+esc(J[r.state]||r.state)+'・'+esc(VARL.KIND[r.kind]||'')+'・選択肢 '+r.n_opt+'個・'+esc(jstText(r.at)||'')+'</div>'
+      +'<div style="display:flex;gap:6px;margin-top:4px"><button class="btn" data-vrdo="'+esc(r.draft)+'" style="flex:1;padding:6px">開く</button><button class="btn" data-vrdx="'+esc(r.draft)+'" style="flex:1;padding:6px"'+(r.state==='adding'?' disabled':'')+'>消す</button></div></div>'; }).join('')):'';
+}
+function vrRowSay(id,t,bad){ vrSt.say['i'+id]=t?('<span style="color:'+(bad?'var(--bad)':'var(--good)')+'">'+t+'</span>'):''; var el=document.querySelector('#vrList [data-vrlm="'+id+'"]'); if(el)el.innerHTML=vrSt.say['i'+id]; }
+/* pj-sync が返した1件を、一覧に入れ替える。 */
+function vrRowPut(d){ if(!d||!d.item_id||!d.opts||!d.opts.length)return; vrSt.rows=vrSt.rows.map(function(r){ return r.item_id===d.item_id?d:r; }); vrListRender(); }
+/* 直した所（数量・売値）を集める。返り：{ rows, why, text }。 */
+function vrEdits(id){
+  var box=document.querySelector('#vrList [data-vrl="'+id+'"]'), R=vrSt.rows.filter(function(x){ return x.item_id===id; })[0], rows=[], why=[], text=[];
+  if(!box||!R)return { rows:rows, why:['一覧を取り直してください'], text:text };
+  R.opts.forEach(function(o){
+    var q=box.querySelector('[data-vrq="'+o.sku+'"]'), p=box.querySelector('[data-vrpr="'+o.sku+'"]'), qv=String(q.value).trim(), pv=String(p.value).trim(), x={ sku:o.sku };
+    var qc=qv!==q.getAttribute('data-was'), pc=Math.abs((+pv||0)-(+p.getAttribute('data-was')||0))>0.004;
+    if(!qc&&!pc)return;
+    if(qc){ if(!/^\d+$/.test(qv)||+qv>VARL.QTY_MAX){ why.push(o.name+'：数量は0〜'+VARL.QTY_MAX+'です'); return; } x.qty=+qv; }
+    if(pc){ if(!(+pv>0)){ why.push(o.name+'：売値を入れてください'); return; } x.price=Math.round(+pv*100)/100; }
+    if(pc&&(qc?+qv:+o.left)===0){ why.push(o.name+'：残りが0の選択肢は、売値だけは直せません（数量を戻すときに一緒に直してください）'); return; }
+    if(o.left!==null&&o.left!==undefined)x.seen=o.left;
+    rows.push(x);
+    text.push('・'+o.name+'：'+[qc?('残り '+(o.left===null?'—':o.left)+' → '+qv+(+qv===0?'（売り切れで残ります）':'')):'',pc?('$'+(+o.price).toFixed(2)+' → $'+(+pv).toFixed(2)):''].filter(Boolean).join('・'));
+  });
+  if(!rows.length&&!why.length)why.push('直した所がありません（数量か売値の欄を書き換えてください）');
+  return { rows:rows, why:why, text:text };
+}
+function vrReviseGo(id){
+  if(vrSt.busy)return Promise.resolve(false);
+  var e=vrEdits(id);
+  if(e.why.length){ vrRowSay(id,e.why.map(esc).join('<br>'),1); return Promise.resolve(false); }
+  if(!confirm('eBay の出品を直します。\n\n'+e.text.join('\n')+'\n\nよいですか？'))return Promise.resolve(false);
+  vrSt.busy='rev'; vrRowSay(id,'いまの数量を eBay で読み直してから、送っています…');
+  return dpPost('/var/revise',{ item_id:id, rows:e.rows }).then(function(d){ return d||{ ok:false, detail:'返事が読めませんでした' }; },function(x){ return { ok:false, detail:'通信できませんでした（'+String((x&&x.message)||x)+'）。「読み直す」で確かめてください' }; }).then(function(d){
+    vrSt.busy='';
+    vrSt.say['i'+id]='<span style="color:'+(d.ok?'var(--good)':'var(--bad)')+'">'+(d.ok?('✓ '+e.rows.length+'個の選択肢を直しました（eBay で読み直して確かめました）'):('⚠ '+((d.why&&d.why.length)?d.why.map(esc).join('<br>'):esc(d.detail||d.error||''))+(d.error==='moved'?'<br>まだ送っていません。いまの数を見て、もう一度直してください。':'')))+'</span>';
+    vrRowPut(d); if(!(d.opts&&d.opts.length))vrListRender();
+    return !!d.ok;
+  });
+}
+function vrLookGo(id){
+  if(vrSt.busy)return Promise.resolve(false);
+  vrSt.busy='look'; vrRowSay(id,'eBay から読んでいます…');
+  return dpPost('/var/look',{ item_id:id }).then(function(d){ return d||{ ok:false }; },function(x){ return { ok:false, detail:'通信できませんでした（'+String((x&&x.message)||x)+'）' }; }).then(function(d){
+    vrSt.busy=''; vrSt.say['i'+id]='<span style="color:'+(d.ok?'var(--good)':'var(--bad)')+'">'+(d.ok?'✓ 読み直しました':('⚠ '+esc(d.detail||d.error||'読めませんでした')))+'</span>';
+    vrRowPut(d); if(!(d.opts&&d.opts.length))vrListRender();
+    return !!d.ok;
+  });
+}
+function vrDirty(){ return !!(VARL.trim(vr.title)||vr.pics.length||vr.opts.some(function(o){ return VARL.trim(o.name)||o.pics.length; }))&&!vr.draft; }
+function vrDraftOpen(id){
+  if(vrSt.busy||vrSt.run)return Promise.resolve(false);
+  if(vrDirty()&&!confirm('いまの入力を、下書きの中身に入れ替えます。よいですか？'))return Promise.resolve(false);
+  return dpGet('/var/draft?id='+encodeURIComponent(id)).then(function(d){
+    if(!d||!d.ok||!d.form){ vrListSay('⚠ 下書きを開けませんでした：'+esc((d&&(d.detail||d.error))||'中身がありません'),1); return false; }
+    vr=vrFill(d.form); vr.saved=true; vr.draft=''; vrSt.res=null; vrSt.say={}; $('vrDone').innerHTML=''; vrSave(); vrRender();
+    try{ $('vrBox').scrollIntoView({ block:'start' }); }catch(e){}
+    return true;
+  },function(e){ vrListSay('⚠ 下書きを開けませんでした（'+esc(String((e&&e.message)||e))+'）',1); return false; });
+}
+function vrDraftDel(id){
+  if(!confirm('この下書きを消します（出品はしていません）。よいですか？'))return Promise.resolve(false);
+  return dpPost('/var/del',{ draft:id }).then(function(d){ if(!d||!d.ok)vrListSay('⚠ 消せませんでした：'+esc((d&&(d.detail||d.error))||''),1); return vrListLoad(true); });
+}
+/* ---- 一覧に無いカテゴリ（eBay の候補 → 登録して必須の項目を取る。⚙のカテゴリと同じ口）---- */
+function vrCatFindGo(){
+  var q=String($('vrCatQ').value||'').trim(), el=$('vrCatRes');
+  if(!q){ el.innerHTML='<div class="note2">英語の商品名か、カテゴリ番号を入れてください。</div>'; return Promise.resolve(); }
+  if(/^\d+$/.test(q)){ vrSt.cats=[{ code:q, name:'', path:'' }]; vrCatResRender(); return Promise.resolve(); }
+  el.innerHTML='<div class="note2">eBay に候補を聞いています…</div>';
+  return dpPost('/ebay/cat/find',{ q:q }).then(function(d){
+    if(!d||d.ok!==true){ el.innerHTML='<div class="note2" style="color:var(--bad)">⚠ 探せませんでした：'+esc(ebCatWhy(d))+'</div>'; return; }
+    vrSt.cats=(d.rows||[]).filter(function(x){ return x&&x.code; }); vrCatResRender();
+  },function(e){ el.innerHTML='<div class="note2" style="color:var(--bad)">⚠ 探せませんでした：'+esc(ebCatWhy(null,e))+'</div>'; });
+}
+function vrCatResRender(){
+  $('vrCatRes').innerHTML=vrSt.cats.length?vrSt.cats.map(function(c,i){
+    return '<div style="display:flex;gap:6px;align-items:flex-start;margin-top:6px"><div style="flex:1;min-width:0;font-size:13px">'+esc(c.name||'カテゴリ')+'（'+esc(c.code)+'）'+(c.path?('<div class="note2" style="margin:0">'+esc(c.path)+'</div>'):'')+'</div>'
+      +'<button class="btn" data-vrcu="'+i+'" style="flex:0 0 auto;padding:5px 10px;font-size:12px">使う</button></div>'; }).join(''):'<div class="note2">候補がありませんでした（英語の商品名で入れ直してください）。</div>';
+}
+function vrCatUse(i){ var c=vrSt.cats[i]; return c?vrCatSet(c,$('vrCatRes')):Promise.resolve(false); }
+/* カテゴリを決める。項目をまだ取っていないカテゴリは、登録して（⚙のカテゴリと同じ）必須の項目を取る。 */
+function vrCatSet(c,el){
+  var code=String(c.code||''), say=function(t,bad){ if(el)el.innerHTML=t?('<div class="note2"'+(bad?' style="color:var(--bad)"':'')+'>'+t+'</div>'):''; };
+  vr.cat=code; vr.specs={}; vrTouch(); vrRender();
+  if(!code||CSV_HEAD[code]||csvCatD1(code)){ say(code?('カテゴリ '+esc(code)+' にしました。'):''); return Promise.resolve(true); }
+  say('カテゴリ '+esc(code)+' の項目を eBay から取っています…');
+  return dpPost('/ebay/cat/add',{ code:code, name:c.name||'', path:c.path||'', ja:c.ja||'', tpl:'261055' }).then(function(d){
+    if(!d||d.ok!==true){ say('⚠ カテゴリ '+esc(code)+' の項目を取れませんでした：'+esc(ebCatWhy(d)),1); return false; }
+    return ebCatPull(true).then(function(){ if(vr.cat===code)vrRender(); say('カテゴリ '+esc(code)+' にしました（必須の項目：'+esc((d.need||[]).join('・')||'なし')+'）。'); return true; });
+  },function(e){ say('⚠ カテゴリ '+esc(code)+' の項目を取れませんでした：'+esc(ebCatWhy(null,e)),1); return false; });
+}
+/* ---- ボタンと欄 ---- */
+(function(){
+  if(!$('vrBox'))return;
+  $('vrKind').onchange=function(){
+    var was=VARL.axisOf(vr.kind); vr.kind=this.value==='diff'?'diff':'color';
+    if(!VARL.trim(vr.axis)||vr.axis===was)vr.axis=VARL.axisOf(vr.kind);
+    if(vr.kind==='diff'&&!vr.cat)vr.cat=VARL.GAME_CAT;
+    vrTouch(); vrRender(); };
+  $('vrCat').onchange=function(){ var v=this.value, p=VR_CAT_PRESET.filter(function(c){ return c.code===v; })[0]; vrCatSet(p||{ code:v },$('vrCatNote')); };
+  $('vrCond').onchange=function(){ vr.condId=this.value; if(vr.condId==='1000')vr.cart=false; vrTouch(); vrRender(); };
+  $('vrCart').onchange=function(){ vr.cart=this.checked; if(vr.cart&&(vr.condId==='1000'||vr.condId==='2750'))vr.condId=String(CSV_CART_COND); vrTouch(); vrRender(); };
+  $('vrShip').onchange=function(){ vr.ship=this.value; vrTouch(); };
+  $('vrTitle').oninput=function(){ vr.title=this.value; vrTitleCount(); vrTouch(); };
+  $('vrTitle').onchange=function(){ vrDescSync(); vrSave(); };
+  $('vrAxis').onchange=function(){ vr.axis=this.value; vrTouch(); vrSpecsRender(); vrDescSync(); };
+  $('vrPack').oninput=function(){ vr.pack=this.value; vrTouch(); vrMoney(); };
+  $('vrPack').onchange=function(){ vrDescSync(); vrSave(); };
+  $('vrAdd').onclick=function(){
+    if(vr.opts.length>=VARL.OPT_MAX||vr.seq>=99)return;
+    vr.seq++; vr.opts.push(vrOptNew(vr.seq,vr.opts[vr.opts.length-1])); vrTouch(); vrOptsRender();
+    var el=document.querySelector('#vrOpts [data-vrf="name"][data-vrn="'+vr.seq+'"]'); if(el)try{ el.focus(); }catch(e){} };
+  $('vrCalc').onclick=function(){ vr.opts.forEach(function(o){ o.hand=false; o.price=''; }); vrTouch(); vrOptsRender(); };
+  $('vrGo').onclick=function(){ vrGo(); };
+  $('vrNew').onclick=function(){ if(vrSt.busy||vrSt.run)return; if(vrDirty()&&!confirm('入力と写真を空にします。よいですか？'))return; vr=vrBlank(vr.kind); vrSt.res=null; vrSt.say={}; $('vrDone').innerHTML=''; vrSave(); vrRender(); };
+  $('vrListGo').onclick=function(){ vrListLoad(true); };
+  $('vrCatGo').onclick=function(){ vrCatFindGo(); };
+  $('vrCatQ').addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.isComposing){ e.preventDefault(); vrCatFindGo(); } });
+  $('vrDesc').onchange=function(){ var t=String(this.value||'').trim(); vr.descHand=!!t; vr.desc=t; vrTouch(); vrDescSync(); };
+  $('vrDescMake').onclick=function(){ vr.descHand=false; vrDescSync(); $('vrDesc').value=vr.desc; vrTouch(); if(vrSt.prev)vrPrev(true); };
+  $('vrDescSee').onclick=function(){ vrPrev(!vrSt.prev); };
+  function vrPrev(on){ vrSt.prev=on; vrDescSync(); $('vrDescSee').textContent=on?'見た目を閉じる':'見た目を確かめる';
+    $('vrDescBox').innerHTML=on?('<iframe title="説明文の見た目" sandbox="" srcdoc="'+escA(vr.desc)+'" style="width:100%;height:420px;border:1px solid var(--line);border-radius:4px;background:#fff;margin-top:6px"></iframe>'):''; }
+  /* 選択肢の欄（名前・JAN・仕入れ値・重さ・数量・売値）。 */
+  $('vrOpts').addEventListener('input',function(e){
+    var t=e.target, k=t.getAttribute&&t.getAttribute('data-vrf'); if(!k)return;
+    var o=vrOpt(t.getAttribute('data-vrn')); if(!o)return;
+    var v=String(t.value||'');
+    if(k==='name')o.name=v;
+    else{ var z=v.replace(/[０-９．]/g,function(c){ return c==='．'?'.':String.fromCharCode(c.charCodeAt(0)-0xFEE0); }).replace(k==='price'?/[^\d.]/g:/\D/g,'');
+      if(k==='price'){ o.price=z; o.hand=+z>0; } else o[k]=z; }
+    vrTouch(); if(k==='cost'||k==='gram'||k==='price')vrMoney(); });
+  $('vrOpts').addEventListener('change',function(e){
+    var t=e.target, k=t.getAttribute&&t.getAttribute('data-vrf'), o=k?vrOpt(t.getAttribute('data-vrn')):null; if(!o)return;
+    if(k==='price')t.value=vrPrVal(o); else if(k!=='name')t.value=o[k];
+    if(k==='name'){ vrSpecsRender(); vrDescSync(); } });
+  $('vrBox').addEventListener('click',function(e){
+    var t=e.target&&e.target.closest?e.target.closest('button'):null; if(!t)return;
+    var a=function(n){ return t.getAttribute(n); }, x;
+    if(t.id==='vrAddGo'){ vrAddGo(); return; }
+    if(t.id==='vrPicFrom'){ vrPicFrom(); return; }
+    if(a('data-vrpick')!==null){ vrSt.pic=+a('data-vrpick'); $('vrFile').value=''; $('vrFile').click(); return; }
+    if((x=a('data-vrdel'))!==null){ var o=vrOpt(x); if(!o||vr.opts.length<=VARL.OPT_MIN)return; if((VARL.trim(o.name)||o.pics.length)&&!confirm('選択肢「'+(o.name||x)+'」を消します。よいですか？'))return;
+      vr.opts=vr.opts.filter(function(y){ return y!==o; }); vrTouch(); vrOptsRender(); vrSpecsRender(); return; }
+    if((x=a('data-vrpx'))!==null){ var m=x.split('|'), L=vrPicList(m[0]), p=L&&L[+m[1]]; if(!p)return; L.splice(+m[1],1); if(p.key&&!vr.saved&&!vrPicUsed(p.url))csvPicDelete(p.key); vrTouch(); vrPicRender(m[0]); return; }
+    if((x=a('data-vrpl'))!==null){ var w=x.split('|'), M=vrPicList(w[0]), i=+w[1]; if(!M||!(i>0))return; M.splice(i-1,0,M.splice(i,1)[0]); vrTouch(); vrPicRender(w[0]); return; }
+    if((x=a('data-vrgn'))!==null){ if(x==='*axis'){ vr.axis='Game Name'; $('vrAxis').value=vr.axis; } else vr.specs['Game Name']=x; vrTouch(); vrSpecsRender(); vrDescSync(); return; }
+    if((x=a('data-vrcu'))!==null){ vrCatUse(+x); return; } });
+  $('vrSpecs').addEventListener('change',function(e){ var n=e.target.getAttribute&&e.target.getAttribute('data-vrs'); if(!n)return; vr.specs[n]=VARL.trim(e.target.value); vrTouch(); if(n==='Platform'||n==='Country of Origin'){ vrDescSync(); vrMoney(); } });
+  $('vrFile').addEventListener('change',function(){ var f=Array.prototype.slice.call(this.files||[]), n=vrSt.pic; this.value=''; if(n>=0&&f.length)vrPicAdd(f,n); });
+  $('vrListBox').addEventListener('click',function(e){
+    var t=e.target&&e.target.closest?e.target.closest('button'):null, x; if(!t)return;
+    if((x=t.getAttribute('data-vrrev'))!==null)vrReviseGo(x);
+    else if((x=t.getAttribute('data-vrlook'))!==null)vrLookGo(x);
+    else if((x=t.getAttribute('data-vrdo'))!==null)vrDraftOpen(x);
+    else if((x=t.getAttribute('data-vrdx'))!==null)vrDraftDel(x); });
+  if($('varDiffOk'))$('varDiffOk').addEventListener('change',function(){ try{ vrSt.at=0; vrSrvNote(); }catch(e){} });
+})();
 /* ===== 8.178（カジの依頼）カメラを向けるだけで JAN を読む =====
    「📷 JANを撮る」（8.189 までは「📷 バーコードを撮る」）→ 画面の中に背面カメラの映像と読み取り枠 → 映ったら自動で読む。
    ・読み取り：BarcodeDetector（EAN-13／EAN-8／UPC-A に対応している端末）→ 無ければ @zxing/browser（版を固定・findZxLoad）。
@@ -29030,7 +29741,11 @@ function shipDate(v){
 function shipRowHtml(r){
   var id=esc(String(r.order_id||''));
   var lines=(r.lines||[]).map(function(l){
-    return '<div style="margin:2px 0">'+esc(String(l.title||''))+'　×'+mwN(+l.qty||0)
+    return '<div style="margin:2px 0">'
+      /* 8.260 バリエーション出品：選ばれた選択肢を先頭に（題名はどれも同じなので）。仕入れ値・重さは SKU から。 */
+      +(l.vari?('<div data-shipvari="'+escA(String(l.sku||''))+'" style="font-size:15px"><b style="background:var(--label);padding:0 6px;border-radius:3px">'+esc(String(l.vari))+'</b>'+(l.vari_name?('　<span class="note2">'+esc(String(l.vari_name))+'</span>'):'')
+        +((+l.cost_yen>0)?('　<span class="note2">仕入れ値 '+yen(+l.cost_yen)+(+l.ship_g>0?('・登録の重さ '+mwN(+l.ship_g)+'g'):'')+'</span>'):'')+'</div>'):'')
+      +esc(String(l.title||''))+'　×'+mwN(+l.qty||0)
       +'　<span style="opacity:.75">'+esc(String(l.sku||'（SKU なし）'))
       +(l.drop?('（無在庫'+(l.buy==='sent'?'・仕入れの知らせ済み':'')+'）'):'（手元在庫）')
       /* 8.140（カジの依頼）Amazon で仕入れる品は、ひと目で分かるように出す。 */
@@ -29063,6 +29778,7 @@ function shipRowHtml(r){
     +'<div class="row" style="margin-top:4px"><label for="shipW_'+id+'">重さ（梱包込み）</label>'
     +'<input type="number" id="shipW_'+id+'" value="'+((+r.weight_g>0)?esc(String(r.weight_g)):'')+'" step="1" min="0" max="30000"'
     +' inputmode="numeric" placeholder="g" data-shipw="'+id+'"><span class="unit">g</span></div>'
+    +((+r.weight_hint>0&&!(+r.weight_g>0))?('<div class="note2" style="margin-top:0">登録の重さでは '+mwN(+r.weight_hint)+'g（はかった重さを入れてください）</div>'):'')
     +'<div style="display:flex;gap:6px;flex-wrap:wrap">'
     +'<a class="btn" style="padding:2px 8px" target="_blank" rel="noopener" href="'+SHIP_HUB+encodeURIComponent(String(r.order_id||''))+'">Seller Hub で開く</a>'
     +((r.state==='hold'&&!r.auto_hold)
@@ -29224,8 +29940,11 @@ function trkInfoHtml(d){
     +'<div>注文 <b>'+esc(String(d.order_id||''))+'</b>　送り先の国 <b>'+esc(String(d.country||'—'))+'</b>　発送の状態 <b>'+esc(st||'—')+'</b>'
     +(d.paid?('　支払い '+esc(String(d.paid))):'')+'</div>'
     +(d.lines||[]).map(function(l){
-      return '<div class="note2" style="margin:2px 0">・'+esc(String(l.title||''))+'　SKU '+esc(String(l.sku||'—'))+'　×'+esc(String(l.qty||1))
-        +(l.cost?'　<b>'+esc(trkMoney(l.cost))+'</b>':'')+'</div>';
+      return '<div class="note2" style="margin:2px 0">・'
+        +(l.vari?('<b data-trkvari="1" style="font-size:14px;color:var(--ink);background:var(--label);padding:0 6px;border-radius:3px">'+esc(String(l.vari))+'</b>'+(l.vari_name?('（'+esc(String(l.vari_name))+'）'):'')+'　'):'')   // 8.260
+        +esc(String(l.title||''))+'　SKU '+esc(String(l.sku||'—'))+'　×'+esc(String(l.qty||1))
+        +(l.cost?'　<b>'+esc(trkMoney(l.cost))+'</b>':'')
+        +((+l.cost_yen>0)?('　仕入れ値 '+yen(+l.cost_yen)):'')+((+l.ship_g>0)?('　登録の重さ '+mwN(+l.ship_g)+'g'):'')+'</div>';
     }).join('');
   if(d.total)h+='<div class="note2">注文の合計 <b>'+esc(trkMoney(d.total))+'</b>'
     +(d.subtotal||d.delivery?'（'+[d.subtotal?'商品 '+esc(trkMoney(d.subtotal)):'',d.delivery?'送料 '+esc(trkMoney(d.delivery)):''].filter(Boolean).join('・')+'）':'')+'</div>';
@@ -37553,6 +38272,8 @@ function roleSave(){ try{ lsSet(ROLE_KEY,syncRole); }catch(e){} }
 /* 画面の出し分け。body の印だけ付け替える（消す場所は CSS にまとめてある）。 */
 function roleApply(){
   try{ document.body.classList[isStaff()?'add':'remove']('staff'); }catch(e){}
+  /* 8.260 バリエーションの画面を開いたまま役割が変わったら、出し分け直す。 */
+  if(CUR_TAB==='V')try{ vrShow(); }catch(e){}
   /* 作業者用の端末では、ランキングの上限の欄を押せなくする（6.124）。 */
   try{ mwRankCapRender(); }catch(e){}
   try{ mwDgTypeRender(); }catch(e){}
@@ -37578,7 +38299,7 @@ function staffHideInit(){
     try{ csvSaveCfg(); }catch(e){}
     try{ uiTabsApply(); }catch(e){}
     /* eBay タブを見ていたら出品CSVに移す（隠したタブに残らないように）。 */
-    if(CUR_TAB==='A'||CUR_TAB==='B'||CUR_TAB==='P')switchTab('D');
+    if(CUR_TAB==='A'||CUR_TAB==='B'||CUR_TAB==='P'||CUR_TAB==='V')switchTab('D');
   }
 }
 /* キーを聞きに行く（起動時と、キーの欄を変えたとき）。 */
@@ -41910,7 +42631,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v498';   // sw.js の const V と必ず同じ値にする
+var APP_V='v499';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

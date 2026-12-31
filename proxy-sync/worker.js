@@ -100,6 +100,8 @@ import AMCD from "../shared/amcd.js";
 import EDITION from "../shared/edition.js";
 /* 8.132 無料の人に見せる商品（10点）の選び方。 */
 import SUBFREE from "../shared/subfree.js";
+/* 8.260 バリエーション出品の決まり（SKU の形・上限・出してよいか）。画面と同じ1か所。 */
+import VARLIST from "../shared/varlist.js";
 
 const ALLOW_ORIGIN = "https://gamegamesan-dot.github.io";
 const MP_FE = "A1VC38T7YXB528";                      // amazon.co.jp
@@ -1883,6 +1885,8 @@ async function ebayOrders(env, run, sinceIso) {
           /* 8.181 売れた形式（AUCTION／FIXED_PRICE など）と出品の番号。オークションの落札を見分ける。 */
           fmt: String(li.soldFormat || ""),
           itemId: String(li.legacyItemId || ""),
+          /* 8.260 バリエーション出品で、買い手が選んだ選択肢（題名は出品の英題だけなので、これが無いとどれを送るか分からない）。 */
+          vari: variAspOf(li).value, variName: variAspOf(li).name,
         });
       }
       out.push({
@@ -1930,6 +1934,9 @@ const xmlAttr = (s, tag, attr) => {
   const m = new RegExp("<" + tag + "[^>]*\\b" + attr + '="([^"]*)"').exec(s);
   return m ? m[1] : "";
 };
+/* 8.260 バリエーション出品の応答には <Variations> の中にも SKU・Quantity・StartPrice がある。
+   出品そのものの値を読むときは、その塊を外してから読む（出品の SKU が空のとき、選択肢の最初の SKU を拾わない）。 */
+function xmlNoVars(s) { const t = String(s || ""); return t.indexOf("<Variations") < 0 ? t : t.replace(/<Variations(?:\s[^>]*)?>[\s\S]*?<\/Variations>/g, ""); }
 async function tradingGet(env, run, token, page, selectors) {
   const resp = await net(run, EBAY_API + "/ws/api.dll", {
     method: "POST",
@@ -1977,7 +1984,7 @@ async function ebayActive(env, run) {
     const re = /<Item>([\s\S]*?)<\/Item>/g;
     let m;
     while ((m = re.exec(active))) {
-      const b = m[1];
+      const b = xmlNoVars(m[1]);
       const price = xmlTag(b, "CurrentPrice");
       /* QuantityAvailable は GetMyeBaySelling では返らないことがある。
          その場合は 出品数量 − 売れた数量 で出す（0固定になるのを防ぐ）。 */
@@ -2030,6 +2037,8 @@ async function ebayActive(env, run) {
         watch: xmlTag(b, "WatchCount") === "" ? null : (Number(xmlTag(b, "WatchCount")) || 0),
         /* 8.181 出品の形式（Chinese＝オークション）。 */
         type: String(xmlTag(b, "ListingType") || "").trim(),
+        /* 8.260 バリエーション出品の選択肢（SKU・残り・売れた数・売値）。無ければ空。 */
+        vars: varParse(m[1]),
       });
     }
   }
@@ -2415,7 +2424,9 @@ const SET_ADMIN_ONLY = ["mwRankCaps", "mwDgTypes", "mwAutoMode", "mwAutoPerHour"
   /* 12/21 毎時7分の回でも値段だけ取り直す（既定オン）。 */
   "mwAuto7",
   /* 8.196 出品時の開始価格の決め方（仕入値基準／Amazon基準）。どの端末でも同じ値にする。 */
-  "csvStartMode"];
+  "csvStartMode",
+  /* 8.260 違う商品をまとめる出品（eBay に確認済み）。 */
+  "varDiffOk"];
 const SET_LOG_MAX = 50;              // ⚙に出す履歴の件数
 const SET_LOG_KEEP = 200;            // D1 に残す履歴の件数（古いものは捨てる）
 function settingsBlank(v) {
@@ -2618,8 +2629,15 @@ const EV_TEXT = {
        + (d.asin ? ("\n　https://www.amazon.co.jp/dp/" + d.asin) : ""))
     : ("eBayで売れた：" + d.title + " / FBA販売可能 " + d.fba_available
        + "。MCFでの取り寄せが必要です")),
-  EBAY_SOLD_UNMATCHED: (d) => "eBayで売れた（対応付けなし・自己発送）："
-    + d.title + " / 数量 " + d.qty + " / " + (d.currency === "USD" ? "$" : "")
+  /* 8.260 バリエーション出品（V-）は、選ばれた選択肢を先頭に出す（題名はどれも同じなので、どれを送るか分かるように）。 */
+  EBAY_SOLD_UNMATCHED: (d) => d.v ? ("eBayで売れた（バリエーション・手元から発送）：**" + (d.vari || "選択肢が読めません") + "**"
+    + (d.vari_name ? ("（" + d.vari_name + "）") : "") + " ×" + d.qty + " / " + (d.currency === "USD" ? "$" : "") + d.amount + (d.currency === "USD" ? "" : " " + d.currency)
+    + "\n　出品：" + d.title
+    + "\n　SKU " + d.sku + (d.cost > 0 ? (" / 仕入れ値 ¥" + d.cost) : "") + (d.gram > 0 ? (" / 送料の重さ " + d.gram + "g") : "")
+    + (d.left === null || d.left === undefined ? "" : (" / 残り " + d.left + (d.left > 0 ? "" : "（売り切れ。仕入れたら、画面の「バリエーション」で数量を戻してください）")))
+    + "\n　注文 " + d.order_id + "。この選択肢を手元から発送してください")
+    : "eBayで売れた（対応付けなし・自己発送）："
+    + d.title + (d.vari ? (" / 選択肢 **" + d.vari + "**") : "") + " / 数量 " + d.qty + " / " + (d.currency === "USD" ? "$" : "")
     + d.amount + (d.currency === "USD" ? "" : " " + d.currency)
     + (d.sku ? (" / SKU " + d.sku) : " / SKUなし")
     + "。注文 " + d.order_id + "。FBAに無い商品なので手元から発送してください",
@@ -3015,9 +3033,13 @@ async function syncOrders(env, run, days, maxItems) {
   const isAucLine = (li) => /^(AUCTION|SECOND_CHANCE_OFFER)$/i.test(String(li.fmt || ""))
     || !!aucIdsE[String(li.itemId || "")] || !!aucIdsE["sku:" + String(li.sku || "")];
   const aucSold = [];
+  /* 8.260 バリエーション出品（V-）の明細。items には入れない（売れた知らせと、選択肢の残りの数だけ）。 */
+  const varSold = [];
+  await varLines(env, e.orders.reduce((a2, o) => a2.concat(o.lines), []));   // 明細の SKU を選択肢のものにそろえる
   for (const o of e.orders) {
     for (const li of o.lines) {
       const k = parseLabel(li.sku);
+      if (varSkuOf(li.sku)) varSold.push({ orderId: o.orderId, line: li.lineId, sku: String(li.sku).trim(), qty: Number(li.qty || 0), at: o.at || "" });
       estmts.push(env.DB.prepare(
         `INSERT INTO orders (channel,order_id,line_id,sku,asin,cond,qty,amount,currency,
            ordered_at,status,created_at) VALUES ('ebay',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
@@ -3045,7 +3067,7 @@ async function syncOrders(env, run, days, maxItems) {
            商品を特定できないので items には足さないが、売れたことは必ず知らせる。 */
         soldU.push({ orderId: o.orderId, line: li.lineId, sku: li.sku,
                      title: li.title, qty: li.qty, amount: li.amount,
-                     currency: li.currency, at: o.at });
+                     currency: li.currency, at: o.at, vari: li.vari || "", variName: li.variName || "" });
       }
     }
   }
@@ -3118,6 +3140,9 @@ async function syncOrders(env, run, days, maxItems) {
       estmts.push(env.DB.prepare(
         `UPDATE direct_list SET auc_result='sold', auc_final=COALESCE(auc_final, ?2), auc_checked=?3
           WHERE sku=?1 AND auc_fmt='auction' AND COALESCE(auc_result,'')=''`).bind(x.sku, x.amount || null, nowIso()));
+  /* 8.260 初めて見た明細だけ、選択肢の残りを減らす（orders に入れる前に確かめる）。 */
+  try { if (varSold.length) estmts.push(...await varSoldStmts(env, varSold)); }
+  catch (e2) { run.notes.push("var-sold: " + String((e2 && e2.message) || e2).slice(0, 120)); }
   await runBatch(env, run, estmts);
 
   /* 3) Amazonの明細を待ち行列から取る。上限件数と時間で打ち切り、残りは次回。 */
@@ -3251,13 +3276,18 @@ async function syncOrders(env, run, days, maxItems) {
   /* 対応付けできない出品も通知する（自己発送）。
      注文IDと明細IDで重複を防ぐので、同じ注文を二度通知しない。
      入れるのは商品名・数量・金額だけ（購入者の情報は入れない）。 */
+  /* 8.260 バリエーション出品（V-）は、選択肢の名前・仕入れ値・重さ・残りを SKU から引いて出す。 */
+  const vBy = varSold.length ? await varBySku(env, varSold.map((x) => x.sku)) : {};
   for (const s2 of soldU) {
+    const vo = vBy[String(s2.sku || "").trim()] || null, isV = !!varSkuOf(s2.sku);
     ev.push(evStmt(env, "EBAY_SOLD_UNMATCHED",
       "EBAY_SOLD_UNMATCHED|" + s2.orderId + "|" + s2.line,
       { ebay_sku: s2.sku || "" },
-      { title: s2.title || s2.sku || "（商品名なし）", qty: s2.qty,
+      Object.assign({ title: s2.title || s2.sku || "（商品名なし）", qty: s2.qty,
         amount: Number(s2.amount || 0).toFixed(2), currency: s2.currency || "USD",
-        sku: s2.sku || "", order_id: s2.orderId }));
+        sku: s2.sku || "", order_id: s2.orderId },
+        (s2.vari || vo) ? { vari: s2.vari || vo.name, vari_name: s2.variName || (vo && vo.axis) || "" } : {},
+        isV ? { v: 1, cost: vo ? vo.cost_yen : 0, gram: vo ? vo.ship_g : 0, left: vo ? vo.left : null } : {})));
   }
   /* 手元から発送する行は、売れたら手元在庫を減らす。
      eBayの数量もその場で同じだけ減らす（1時間ごとの出品の取り込みを待つあいだ
@@ -3477,18 +3507,22 @@ async function syncEbayActive(env, run) {
   let unparsed = 0;
   /* 7.113：取り込めなかった CustomLabel を**形ごとに数える**（画面に出す）。
      どんな形が残っているか分からないと直せないため。 */
-  const kinds = {}, samples = [];
+  const kinds = {}, samples = [], unAll = [];
   const tfCols = await colOk(env, "ebay_stat", "title");      // 8.108
   /* 8.181 オークションの出品は items（価格の元データ）に入れない。自動値下げ・売値の自動反映・在庫補充は
      固定価格の書き換え（ReviseFixedPriceItem・ReviseInventoryStatus）なので、オークションに触らせない。
      形式（ListingType=Chinese）か、スマホで出品したオークションの ItemID で見分ける。 */
   const aucIds = await directAucIds(env);
   let aucN = 0;
+  /* 8.260 バリエーション出品（V-）も items に入れない（自動の値段の処理・写真の入れ替えの対象外）。
+     出品の SKU が V- か、控え（var_list）にある ItemID で見分け、選択肢ごとの残り・売れた数・売値だけを控える。 */
+  const varIds = await varItemIds(env), varRows = [];
   const kindOf = (lab) => {
     const s0 = String(lab || "").trim();
     if (!s0) return "CustomLabel が空";
     if (/^W-/.test(s0)) return "W-（MW 無在庫）だが JAN が13桁でない";
     if (/^D-/.test(s0)) return "D-（スマホで出品）だが形が違う";
+    if (/^V-/.test(s0)) return "V-（バリエーション出品）だが形が違う";
     if (/^[EM]-/i.test(s0)) return "E-／M- だが ASIN の形でない";
     if (/^mw(game|hobby)-/i.test(s0)) return "Amazon 用の SKU（mwgame／mwhobby）";
     if (/^(game|hobby|toy|fig)-/i.test(s0)) return "せどりすとの SKU";
@@ -3497,6 +3531,7 @@ async function syncEbayActive(env, run) {
   };
   for (const it of r.rows) {
     if (/^chinese$/i.test(String(it.type || "")) || aucIds[String(it.itemId || "")]) { aucN++; continue; }
+    if (varSkuOf(it.sku) || varIds[String(it.itemId || "")]) { varRows.push(it); continue; }
     const k = parseLabel(it.sku);
     if (!k.ok) {
       unparsed++;
@@ -3506,6 +3541,8 @@ async function syncEbayActive(env, run) {
         samples.push({ sku: String(it.sku || "").slice(0, 40),
                        item_id: String(it.itemId || ""),
                        title: String(it.title || "").slice(0, 40) });
+      /* 8.260 題名・数量・選択肢の数も控える（SKU の無い手作りの出品と、バリエーション出品の型番を見比べる）。 */
+      if (unAll.length < 300) unAll.push({ i: String(it.itemId || ""), t: storeUnesc(it.title).slice(0, 90), q: Number(it.qty) || 0, v: (it.vars || []).length });
       continue;
     }
     stmts.push(itemSeed(env, k.asin, k.cond, k.scope, it.title));
@@ -3555,6 +3592,11 @@ async function syncEbayActive(env, run) {
   }
   await runBatch(env, run, stmts);
   if (aucN) run.notes.push("オークションの出品 " + aucN + "件は価格の元データに入れない（自動の値段の処理の対象外）");
+  if (varRows.length || Object.keys(varIds).length) {
+    if (varRows.length) run.notes.push("バリエーション出品 " + varRows.length + "件は価格の元データに入れない（選択肢の残りだけ控える）");
+    try { await varActiveSave(env, run, varRows, r.ok, runAt); }
+    catch (e) { run.notes.push("var-active: " + String((e && e.message) || e).slice(0, 120)); }
+  }
   if (unparsed) {
     const kindText = Object.keys(kinds).sort((a, b) => kinds[b] - kinds[a])
       .map((k) => k + " " + kinds[k] + "件").join("／");
@@ -3566,6 +3608,7 @@ async function syncEbayActive(env, run) {
   /* 7.113：中身（形ごとの件数と例）を控えて /status で返す。 */
   await stateSet(env, "ebay.unparsed.kinds",
     JSON.stringify({ at: runAt, n: unparsed, kinds, samples })).run();
+  await stateSet(env, "ebay.unparsed.list", JSON.stringify({ at: runAt, rows: unAll })).run();   // 8.260
   // 全ページ読めたときだけ、消えた出品を数量0にする（途中で切れた回では触らない）
   if (r.ok) {
     await env.DB.prepare(
@@ -3804,11 +3847,13 @@ async function ebayGetOne(env, run, token, itemId, opt) {
       why: [xmlTag(xml, "ErrorCode"), xmlTag(xml, "ShortMessage")]
              .filter(Boolean).join(" / ").slice(0, 200) || ("HTTP " + resp.status) };
   }
-  const ss = xmlTag(xml, "SellingStatus");
-  const qty = Number(xmlTag(xml, "Quantity") || 0);
+  /* 8.260 選択肢の塊を外して、出品そのものの SKU・数量・売値を読む。 */
+  const xi = xmlNoVars(xml);
+  const ss = xmlTag(xi, "SellingStatus");
+  const qty = Number(xmlTag(xi, "Quantity") || 0);
   const sold = Number(xmlTag(ss, "QuantitySold") || 0);
   return { ok: true,
-           sku: String(xmlTag(xml, "SKU") || "").trim(),
+           sku: String(xmlTag(xi, "SKU") || "").trim(),
            title: String(xmlTag(xml, "Title") || "").trim(),
            status: xmlTag(ss, "ListingStatus"),
            qty: Math.max(0, qty - sold),
@@ -6948,8 +6993,9 @@ async function pbGetItem(env, run, token, itemId) {
       why: [xmlTag(xml, "ErrorCode"), xmlTag(xml, "ShortMessage")]
              .filter(Boolean).join(" / ").slice(0, 200) || ("HTTP " + resp.status) };
   }
-  const ss = xmlTag(xml, "SellingStatus");
-  const qty = Number(xmlTag(xml, "Quantity") || 0);
+  const xi = xmlNoVars(xml);                              // 8.260
+  const ss = xmlTag(xi, "SellingStatus");
+  const qty = Number(xmlTag(xi, "Quantity") || 0);
   const sold = Number(xmlTag(ss, "QuantitySold") || 0);
   return { ok: true,
            status: xmlTag(ss, "ListingStatus"),
@@ -8157,10 +8203,14 @@ async function getItemPics(env, run, token, itemId) {
   };
   out.ok = true;
   out.title = xmlTag(xml, "Title").slice(0, 120);
-  const ss0 = xmlTag(xml, "SellingStatus");
+  /* 8.260 バリエーション出品なら、選択肢（名前・残り・売れた数・売値・SKU）も返す（読むだけ）。 */
+  const vs0 = varParse(xml);
+  if (vs0.length) out.variations = vs0;
+  const xi0 = xmlNoVars(xml);
+  const ss0 = xmlTag(xi0, "SellingStatus");
   out.listing_status = xmlTag(ss0, "ListingStatus");
   /* 数量・売値も返す（7.47。数量0にしたあと、出品が残っているかを確かめる）。 */
-  const qty0 = Number(xmlTag(xml, "Quantity") || 0);
+  const qty0 = Number(xmlTag(xi0, "Quantity") || 0);
   const sold0 = Number(xmlTag(ss0, "QuantitySold") || 0);
   out.quantity = qty0;
   out.quantity_sold = sold0;
@@ -15494,6 +15544,7 @@ async function shipLive(env, run) {
           itemId: String(li.legacyItemId || "").replace(/\D/g, ""),
           sku: String(li.sku || "").trim().slice(0, 60),
           title: String(li.title || "").slice(0, 120), qty: qty,
+          vari: variAspOf(li).value, vari_name: variAspOf(li).name,          // 8.260 選ばれた選択肢
           /* 商品代金（買い手が払った送料は入らない）。 */
           usd: Math.round(Number((li.lineItemCost && li.lineItemCost.value) || 0) * 100) / 100 });
       }
@@ -17346,6 +17397,8 @@ async function shipList(env, opt) {
         }
       }
     } catch (e) { /* 比べられなくても止めない */ }
+    /* 8.260 バリエーション出品（V-）の選択肢（名前・仕入れ値・重さ）を SKU から引く。 */
+    const vBy = await varLines(env, live.orders.reduce((a, o) => a.concat(o.lines), []));
     /* まとめの印（同じ買い手・同じ送り先が2件以上あるものだけ A・B…）。鍵そのものは返さない。 */
     const gn = {};
     for (const o of live.orders) if (o.gk) gn[o.gk] = (gn[o.gk] || 0) + 1;
@@ -17357,8 +17410,10 @@ async function shipList(env, opt) {
     for (const o of live.orders) {
       const m = mine[o.orderId] || {};
       const lines = o.lines.map((l) => {
-        const jan = mwJanOfSku(l.sku);
+        const jan = mwJanOfSku(l.sku), vo = vBy[l.sku] || null;
         return { item_id: l.itemId, sku: l.sku, jan: jan, title: l.title, qty: l.qty, usd: l.usd,
+                 vari: l.vari || (vo ? vo.name : ""), vari_name: l.vari_name || (vo ? vo.axis : ""),
+                 cost_yen: vo ? vo.cost_yen : 0, ship_g: vo ? vo.ship_g : 0,
                  drop: !!jan, cat: cats[l.itemId] || "", dims_cm: jan ? (dims[jan] || 0) : 0,
                  buy: buy[o.orderId + "|" + l.lineId] || "",
                  /* 8.140 仕入れ先（「どこで買うか」の控え、無ければいまの値段で比べた目安）。 */
@@ -17374,6 +17429,8 @@ async function shipList(env, opt) {
         lines: lines.map((l, k) => Object.assign({}, l, j.items[k] || {})),
         qty: lines.reduce((t, l) => t + l.qty, 0), usd: j.usd,
         weight_g: Number(m.weight_g) || 0, state: j.state, state_ja: j.state_ja, why: j.why,
+        /* 8.260 重さの目安（全部の明細の重さが登録から分かるときだけ。欄には入れない＝はかった重さを入れてもらう）。 */
+        weight_hint: lines.every((l) => l.ship_g > 0) ? lines.reduce((t, l) => t + l.ship_g * l.qty, 0) : 0,
         auto_hold: !!j.auto_hold, way: j.way, way_ja: j.way_ja, hs_missing: j.hs_missing,
         ship_paid: o.shipPaid, method: j.method, method_ja: j.method_ja, method_why: j.method_why,
         origin_missing: j.origin_missing, group: gl[o.gk] || "",
@@ -17390,7 +17447,7 @@ async function shipList(env, opt) {
     if ((opt || {}).label) {
       res.rows = res.rows.filter((r) => r.state === "ready").map((r) => {
         const f = r.lines[0] || {};
-        return { order: r.order_id, itemId: f.item_id || "", title: f.title || "", qty: r.qty, usd: r.usd,
+        return { order: r.order_id, itemId: f.item_id || "", title: f.title || "", vari: f.vari || "", qty: r.qty, usd: r.usd,
           jpy: cfg.fx > 0 ? Math.round(r.usd * cfg.fx) : null,
           country: r.country, service: r.service, weight_g: r.weight_g,
           content: f.content || "", hs: f.hs || "", origin: f.origin || "", answer: f.answer || "",
@@ -17398,7 +17455,7 @@ async function shipList(env, opt) {
           /* 送り方（airpacket／ems）と、その理由（サービス名・送料の額）。 */
           method: r.method, method_why: r.method_why, ship_paid: r.ship_paid,
           file: SHIPQ.fileOf(r.order_id),
-          items: r.lines.map((l) => ({ itemId: l.item_id, sku: l.sku, title: l.title, qty: l.qty, usd: l.usd,
+          items: r.lines.map((l) => ({ itemId: l.item_id, sku: l.sku, title: l.title, vari: l.vari || "", qty: l.qty, usd: l.usd,
             content: l.content || "", hs: l.hs || "", origin: l.origin || "" })) };
       });
       res.n = res.rows.length;
@@ -17613,6 +17670,7 @@ async function shipTrackRead(env, run, token, oid, withShipTo) {
   const lines = (o.lineItems || []).map((li) => ({
     title: String(li.title || "").slice(0, 120), sku: String(li.sku || "").trim().slice(0, 60),
     qty: Number(li.quantity || 0) || 1, item_id: String(li.legacyItemId || "").replace(/\D/g, ""),
+    vari: variAspOf(li).value, vari_name: variAspOf(li).name,                // 8.260 選ばれた選択肢
     status: String(li.lineItemFulfillmentStatus || "") }));
   const fs = String(o.orderFulfillmentStatus || "");
   const cs = String((o.cancelStatus && o.cancelStatus.cancelState) || "");
@@ -17655,6 +17713,9 @@ async function shipTrackCheck(env, body) {
     const token = await ebayToken(env, run);
     const o = await shipTrackRead(env, run, token, oid, true);
     if (!o.ok) return Object.assign(res, o, { order_id: oid });
+    /* 8.260 バリエーション出品（V-）は、選択肢の名前・仕入れ値・重さを SKU から引いて足す。 */
+    const vBy = await varLines(env, o.lines);
+    for (const l of o.lines) { const vo = vBy[l.sku]; if (vo) Object.assign(l, { vari: l.vari || vo.name, vari_name: l.vari_name || vo.axis, cost_yen: vo.cost_yen, ship_g: vo.ship_g }); }
     Object.assign(res, o);
     const cars = await shipCarriers(env, run, token, !!b.fresh);
     res.carriers = { ok: !!cars.ok, at: cars.at || "", n: (cars.list || []).length,
@@ -21157,6 +21218,8 @@ async function directVerify(env, body) {
       if (ra) return { ok: false, error: "live", detail: "同じ商品・同じ状態のオークションがまだ終わっていません（ItemID " + String(ra.item_id)
         + (ra.auc_end ? ("・終わる " + jstText(ra.auc_end)) : "") + "）", item_id: String(ra.item_id) };
     }
+    /* 8.260 同じ商品・同じ状態が、バリエーション出品の選択肢にある（同じ品の出品が2つになる）。 */
+    if (!body.allow_dup) { const rv = varLiveText(await varOthers(env, [k.jan], k.cond, ""), k.jan); if (rv) return rv; }
   }
   return await directVerifyGo(env, body, k, aucCol, "direct");
 }
@@ -21589,6 +21652,9 @@ async function mwApiVerify(env, body) {
     return { ok: false, error: "live", item_id: String(h.item_id || ""), sku: String(h.sku || ""), own: own ? String(own.item_id) : "",
       detail: "同じ JAN・新品の出品が eBay にあります（ItemID " + String(h.item_id || "出品の途中") + "・SKU " + String(h.sku || "") + "）。新しく出しません" };
   }
+  /* 8.260 同じ JAN・新品が、バリエーション出品の選択肢にある。 */
+  const rv = varLiveText(await varOthers(env, [k.jan], "new", ""), k.jan);
+  if (rv) return rv;
   /* 8.254 別の品と同じ英題（数量0の出品も）なら出さない。 */
   const st = await sameTitleOf(env, k.title, k.jan, k.sku);
   if (st) return { ok: false, error: "same_title", item_id: String(st.item_id || ""),
@@ -21677,6 +21743,592 @@ async function jobDirectAuc(env, opt) {
   await saveRun(env, run);
   return out;
 }
+
+/* ===== 8.260（カジの依頼・2027/1/1）バリエーション出品 =====
+   1つの出品の中で、買い手に1つの欄から選んでもらう形（例：三和 OBSF-30 の色違い・Switch のソフト）。画面は eBay タブ → 有在庫 →「バリエーション」。
+     POST /var/pics   { urls }    … 写真を eBay（EPS）に預ける（1回12枚まで。画面が選択肢ごとに分けて呼ぶ）
+     POST /var/verify {…}         … VerifyAddFixedPriceItem で中身と手数料を確かめる（**出品はしない**）。下書きを控える
+     POST /var/add    { draft }   … 確かめた下書きと**同じ中身**を AddFixedPriceItem で出品する
+     GET  /var/list               … 出品したもの（選択肢ごとの売値・残り・売れた数）と下書き／GET /var/draft?id= … 下書きの入力
+     POST /var/del    { draft }   … 出品していない下書きを消す
+     POST /var/look   { item_id } … GetItem で読み直して控える（読むだけ）
+     POST /var/revise { item_id, rows:[{ sku, qty?, price?, seen? }] } … 数量・売値を選択肢ごとに直す（ReviseInventoryStatus）
+   ・**「違うソフト」（kind='diff'）は⚙ varDiffOk（既定 切）が入になるまで出品しない**。画面が何を送ってきてもここで止める（確かめまではできる）。
+     eBay の決まり（Search and browse manipulation policy）に「1つの出品で違う商品を選ばせるのは不可」とあるため
+   ・items には入れない（表は var_list・var_opt）。フェイズB・自動値下げ・売値の追従・在庫補充・写真の入れ替えは items の行だけを見るので、対象にならない
+   ・SKU は V-<番号>（出品）と V-<番号>-<連番>（選択肢）。parseLabel では読まない（今の行に結び付けない）
+   ・二重出品の防ぎ方はスマホで出品（direct_list）と同じ：①下書きの状態を1回だけ進める ②Item.UUID＝下書きの番号 ③同じ SKU で出品済みなら、その ItemID を返す
+   ・同じ商品・同じ状態の単品の出品（数量1以上）がある選択肢は止める（重複出品になる）
+   ・ベストオファーは付けない。出品を終わらせる・選択肢を消す口は作らない（0 になった選択肢は残し、仕入れたら数量を戻す）
+   ・run のメモには ItemID・SKU の下4桁と件数だけ（商品名・仕入れ値・URL は書かない） */
+const VAR_NO_TABLE = { ok: false, error: "no_table", detail: "var_list がありません（migrate-0100-var-list.sql）" };
+const VAR_PICS_ONCE = 12;                                  // 1回に預ける写真の数
+const VAR_FORM_MAX = 400000;                               // 下書きに控える画面の入力の大きさ
+const VAR_END_MS = 3 * 3600000;                            // 出してからこの時間は「出品中の一覧に無い」を終了とみなさない
+const VAR_EPS_RE = /^https:\/\/i\.ebayimg\.com\/[A-Za-z0-9\/._$?=&~%+-]+$/;
+async function varOk(env) { return (await colOk(env, "var_list", "sku")) && (await colOk(env, "var_opt", "sku")); }
+async function varCfg(env) {
+  let g = { at: "", settings: {} };
+  try { g = await settingsGet(env); } catch (e) { g = { at: "", settings: {} }; }
+  const raw = (g.settings || {}).varDiffOk;
+  return { diff: raw === true, server: (raw === undefined || raw === null) ? "none" : (raw === true ? "on" : "off"), at: String(g.at || "") };
+}
+/* V-<番号>・V-<番号>-<連番> か（どちらでもなければ null）。 */
+function varSkuOf(sku) { return VARLIST.skuParse(sku); }
+/* getOrders の variationAspects（[{ name, value }]）→ 選ぶ欄の名前と、選ばれた選択肢。 */
+function variAspOf(li) {
+  const p = (Array.isArray((li || {}).variationAspects) ? li.variationAspects : [])
+    .map((x) => ({ n: String((x || {}).name || "").trim(), v: String((x || {}).value || "").trim() })).filter((x) => x.v);
+  if (p.length === 1) return { name: p[0].n.slice(0, 60), value: p[0].v.slice(0, 160) };
+  return { name: "", value: p.map((x) => (x.n ? (x.n + ": ") : "") + x.v).join(" / ").slice(0, 160) };
+}
+/* 応答の <Variations>（GetItem・GetMyeBaySelling）→ 選択肢ごとの SKU・名前・売値・残り・売れた数。 */
+function varParse(xml) {
+  const out = [];
+  if (String(xml || "").indexOf("<Variations") < 0) return out;
+  for (const v of storeXmlAll("Variation", xmlTag(String(xml || ""), "Variations"))) {
+    const nv = storeXmlAll("NameValueList", xmlTag(v, "VariationSpecifics"));
+    const q = Number(xmlTag(v, "Quantity") || 0) || 0, s = Number(xmlTag(xmlTag(v, "SellingStatus"), "QuantitySold") || 0) || 0;
+    out.push({ sku: storeUnesc(xmlTag(v, "SKU")).trim(), axis: nv.map((x) => storeUnesc(xmlTag(x, "Name")).trim()).join(" / "),
+      name: nv.map((x) => storeUnesc(xmlTag(x, "Value")).trim()).join(" / "),
+      price: Number(xmlTag(v, "StartPrice") || 0) || 0, qty: q, sold: s, left: Math.max(0, q - s) });
+  }
+  return out;
+}
+/* 画面から来た中身を、決まった形に。 */
+function varNorm(body) {
+  const d = body || {}, T = VARLIST.trim, num = (v) => { const n = Number(String(v == null ? "" : v).replace(/[^\d.]/g, "")); return isFinite(n) ? n : 0; };
+  const pics = (a) => (Array.isArray(a) ? a : []).map((p) => ({ url: String((p || {}).url || "").trim(), eps: String((p || {}).eps || "").trim() })).filter((p) => p.url || p.eps);
+  const no = String(d.num || "").replace(/\D/g, "");
+  return { num: no, sku: VARLIST.skuOf(no), kind: String(d.kind || ""), title: T(d.title), cat: String(d.cat || "").replace(/\D/g, ""),
+    cond: String(d.cond || ""), cond_id: String(d.cond_id || "").replace(/\D/g, ""), cond_desc: T(d.cond_desc).slice(0, 1000),
+    desc: String(d.desc || "").trim(), axis: T(d.axis), location: T(d.location), ship: T(d.ship), ret: T(d.ret), pay: T(d.pay),
+    dispatch: String(d.dispatch || "").replace(/\D/g, "").slice(0, 2), returns: T(d.returns), store_cat: String(d.store_cat || "").replace(/\D/g, ""),
+    specs: (Array.isArray(d.specs) ? d.specs : []).map((x) => ({ name: T((x || {}).name).slice(0, 65), value: T((x || {}).value) })).filter((x) => x.name && x.value).slice(0, 45),
+    pics: pics(d.pics),
+    opts: (Array.isArray(d.opts) ? d.opts : []).map((o, i) => { const x = o || {}, n = Math.round(num(x.n)) || (i + 1);
+      return { n, sku: VARLIST.skuOf(no, n), name: T(x.name), jan: String(x.jan || "").replace(/\D/g, ""), cost_yen: Math.round(num(x.cost_yen)),
+        gram: Math.round(num(x.gram)), ship_g: Math.round(num(x.ship_g)), qty: num(x.qty), price: Math.round(num(x.price) * 100) / 100, pics: pics(x.pics) }; }) };
+}
+/* 出してよいか（決まりは shared/varlist.js）＋ 写真を eBay に預けてあるか。 */
+function varWhy(k) {
+  const why = VARLIST.issues(k).map((x) => VARLIST.issueText(x, k.opts));
+  const eps = (list, who) => {
+    const no = list.filter((p) => !VAR_EPS_RE.test(p.eps)).length, small = list.filter((p) => { const z = epsSize(p.eps), g = Math.max(z.w, z.h); return g > 0 && g < 500; }).length;
+    if (no) why.push(who + "：eBay に預けていない写真が" + no + "枚あります（もう一度「eBay で確かめる」を押してください）");
+    if (small) why.push(who + "：小さすぎる写真が" + small + "枚あります（長辺 500px 以上が要ります）");
+  };
+  eps(k.pics, "代表写真");
+  for (const o of k.opts) eps(o.pics, "選択肢" + o.n);
+  return why;
+}
+/* 出品の中身。スマホで出品（directItemXml）と同じ項目で、違うところは：
+   ・出品全体の StartPrice と Quantity は送らない（選択肢ごとの値で決まる）・ベストオファーは付けない
+   ・Variations：VariationSpecificsSet → Variation（続けて並べる）→ Pictures の順
+   ・pid＝true のときだけ、選択肢ごとに EAN（JAN）と UPC を付ける（全部の選択肢で同じ種類にそろえる決まり。無いものは Does not apply） */
+function varItemXml(k, uuid, pid) {
+  const x = [], nvl = (n, vals) => "<NameValueList><Name>" + esc(n) + "</Name>" + vals.map((v) => "<Value>" + esc(v) + "</Value>").join("") + "</NameValueList>";
+  const spec = (n) => (k.specs.find((s) => s.name.toLowerCase() === n) || {}).value || "";
+  x.push("<Item><SKU>" + esc(k.sku) + "</SKU><UUID>" + uuid + "</UUID><Title>" + esc(k.title) + "</Title><Description>" + esc(k.desc) + "</Description>");
+  x.push("<PrimaryCategory><CategoryID>" + esc(k.cat) + "</CategoryID></PrimaryCategory>");
+  const scid = /^\d{3,15}$/.test(k.store_cat) ? k.store_cat : STORECAT.classify({ cat: k.cat, title: k.title, platform: spec("platform"), brand: spec("brand"), sku: k.sku }).id;
+  if (scid) x.push("<Storefront><StoreCategoryID>" + esc(scid) + "</StoreCategoryID></Storefront>");
+  x.push("<ConditionID>" + esc(k.cond_id) + "</ConditionID>" + (k.cond_desc ? ("<ConditionDescription>" + esc(k.cond_desc) + "</ConditionDescription>") : ""));
+  x.push("<ListingType>FixedPriceItem</ListingType><ListingDuration>GTC</ListingDuration><Currency>USD</Currency><Country>JP</Country><Location>" + esc(k.location) + "</Location>");
+  if (k.dispatch) x.push("<DispatchTimeMax>" + k.dispatch + "</DispatchTimeMax>");
+  x.push("<SellerProfiles><SellerShippingProfile><ShippingProfileName>" + esc(k.ship) + "</ShippingProfileName></SellerShippingProfile>"
+    + (k.ret ? ("<SellerReturnProfile><ReturnProfileName>" + esc(k.ret) + "</ReturnProfileName></SellerReturnProfile>") : "")
+    + (k.pay ? ("<SellerPaymentProfile><PaymentProfileName>" + esc(k.pay) + "</PaymentProfileName></SellerPaymentProfile>") : "") + "</SellerProfiles>");
+  if (k.returns) x.push("<ReturnPolicy><ReturnsAcceptedOption>" + esc(k.returns) + "</ReturnsAcceptedOption></ReturnPolicy>");
+  x.push("<PictureDetails>" + k.pics.map((p) => "<PictureURL>" + esc(p.eps) + "</PictureURL>").join("") + "</PictureDetails>");
+  if (k.specs.length) x.push("<ItemSpecifics>" + k.specs.map((s) => nvl(s.name, [s.value])).join("") + "</ItemSpecifics>");
+  x.push("<Variations><VariationSpecificsSet>" + nvl(k.axis, k.opts.map((o) => o.name)) + "</VariationSpecificsSet>");
+  for (const o of k.opts)
+    x.push("<Variation><SKU>" + esc(o.sku) + '</SKU><StartPrice currencyID="USD">' + o.price.toFixed(2) + "</StartPrice><Quantity>" + o.qty + "</Quantity>"
+      + "<VariationSpecifics>" + nvl(k.axis, [o.name]) + "</VariationSpecifics>"
+      + (pid ? ("<VariationProductListingDetails><EAN>" + esc(o.jan || "Does not apply") + "</EAN><UPC>Does not apply</UPC></VariationProductListingDetails>") : "") + "</Variation>");
+  x.push("<Pictures><VariationSpecificName>" + esc(k.axis) + "</VariationSpecificName>" + k.opts.map((o) => "<VariationSpecificPictureSet><VariationSpecificValue>" + esc(o.name)
+    + "</VariationSpecificValue>" + o.pics.map((p) => "<PictureURL>" + esc(p.eps) + "</PictureURL>").join("") + "</VariationSpecificPictureSet>").join("") + "</Pictures></Variations></Item>");
+  return x.join("");
+}
+/* eBay のエラーの日本語（バリエーションだけの言い方。無ければスマホで出品と同じ表）。 */
+function varErrJa(e) {
+  const t = String((e || {}).short || "") + " " + String((e || {}).long || "");
+  if (/variation/i.test(t) && /categor/i.test(t) && /\bnot\b|n't\b/i.test(t)) return "このカテゴリでは、バリエーション出品ができません（カテゴリを選び直してください）";
+  if (/variation specific/i.test(t)) return "選ぶ欄の名前か、選択肢の名前に問題があります";
+  if (/different products|search and browse manipulation/i.test(t)) return "違う商品を1つの出品で選ばせる形だと見られています（eBay の決まりで不可）";
+  return directErrJa(e);
+}
+/* 商品コード（UPC／EAN）が要る、と言われたか。 */
+function varNeedPid(errors) { return (errors || []).some((e) => /\b(?:UPC|EAN|GTIN)\b|product identifier/i.test(String(e.short || "") + " " + String(e.long || ""))); }
+
+function varOptPub(o) {
+  const r = o || {};
+  let p = []; try { p = JSON.parse(String(r.pics_json || "[]")); } catch (e) { p = []; }
+  return { n: Number(r.n) || 0, sku: String(r.sku || ""), name: String(r.name || ""), jan: String(r.jan || ""), cost_yen: Number(r.cost_yen) || 0,
+    gram: Number(r.gram) || 0, ship_g: Number(r.ship_g) || 0, qty: Number(r.qty) || 0, price: Number(r.price) || 0,
+    left: r.left_n == null ? null : Number(r.left_n), sold: r.sold_n == null ? null : Number(r.sold_n), seen_at: String(r.seen_at || ""),
+    pic: String(((p || [])[0] || {}).url || ((p || [])[0] || {}).eps || "") };
+}
+function varPub(row, opts) {
+  const r = row || {}, js = (v, d) => { try { return JSON.parse(String(v || "")); } catch (e) { return d; } };
+  return { draft: String(r.id || ""), state: String(r.state || ""), sku: String(r.sku || ""), kind: String(r.kind || ""), title: String(r.title || ""), cat: String(r.cat || ""),
+    cond: String(r.cond || ""), axis: String(r.axis || ""), ship: String(r.ship || ""), n_opt: Number(r.n_opt) || 0, item_id: String(r.item_id || ""),
+    url: r.item_id ? ("https://www.ebay.com/itm/" + String(r.item_id)) : "", status: String(r.status || ""), pic: String((js(r.eps_json, []) || [])[0] || ""),
+    fees: js(r.fees_json, null), errs: js(r.errs_json, null), verified_at: String(r.verified_at || ""), added_at: String(r.added_at || ""),
+    seen_at: String(r.seen_at || ""), at: String(r.at || ""), opts: (opts || []).map(varOptPub) };
+}
+async function varOptsOf(env, listId) {
+  const q = await env.DB.prepare(`SELECT * FROM var_opt WHERE list_id=?1 ORDER BY n`).bind(String(listId)).all();
+  return (q && q.results) || [];
+}
+/* 出品の SKU → 選択肢の名前・仕入れ値・重さ・残り（出品したものだけ）。返り：{ SKU: {…} }。表が無ければ空。 */
+async function varBySku(env, skus) {
+  const out = {}, list = Array.from(new Set((skus || []).map((x) => String(x || "").trim()).filter((x) => { const p = varSkuOf(x); return !!(p && p.n); })));
+  if (!list.length || !(await varOk(env))) return out;
+  for (let i = 0; i < list.length; i += d1Step(1)) {
+    const part = list.slice(i, i + d1Step(1)), marks = part.map(() => "?").join(",");
+    const q = await env.DB.prepare(
+      `SELECT o.sku AS sku, o.name AS name, o.cost_yen AS cost_yen, o.gram AS gram, o.ship_g AS ship_g, o.left_n AS left_n, l.axis AS axis, l.item_id AS item_id
+         FROM var_opt o JOIN var_list l ON l.id=o.list_id
+        WHERE o.sku IN (${marks}) AND l.state IN ('adding','added') ORDER BY CASE l.state WHEN 'added' THEN 1 ELSE 0 END, l.at`).bind(...part).all();
+    for (const r of (q && q.results) || [])
+      out[String(r.sku)] = { name: String(r.name || ""), axis: String(r.axis || ""), cost_yen: Number(r.cost_yen) || 0, gram: Number(r.gram) || 0,
+        ship_g: Number(r.ship_g) || 0, left: r.left_n == null ? null : Number(r.left_n), item_id: String(r.item_id || "") };
+  }
+  return out;
+}
+/* 注文の明細（{ sku, itemId か item_id, vari }）→ 選択肢の情報（{ SKU: {…} }・varBySku と同じ形）。
+   明細の SKU が選択肢のもの（V-<番号>-<連番>）ならそれで引く。出品の SKU（V-<番号>）か空で返ったときは、
+   ItemID と選ばれた選択肢の名前で決めて、**明細の SKU を選択肢のものに直す**（このあとの控え・知らせ・発送の画面も同じ SKU で引けるように）。 */
+async function varLines(env, lines) {
+  const list = (lines || []).filter(Boolean), idOf = (l) => String(l.itemId || l.item_id || "").replace(/\D/g, "");
+  try {
+    const need = list.filter((l) => { const p = varSkuOf(l.sku); return !!l.vari && !!idOf(l) && !(p && p.n) && (!!p || !String(l.sku || "").trim()); });
+    if (need.length && (await varOk(env))) {
+      const ids = Array.from(new Set(need.map(idOf))), by = {};
+      for (let i = 0; i < ids.length; i += d1Step(1)) {
+        const part = ids.slice(i, i + d1Step(1)), marks = part.map(() => "?").join(",");
+        const q = await env.DB.prepare(`SELECT l.item_id AS item_id, o.sku AS sku, o.name AS name FROM var_opt o JOIN var_list l ON l.id=o.list_id WHERE l.state='added' AND l.item_id IN (${marks})`).bind(...part).all();
+        for (const r of (q && q.results) || []) by[String(r.item_id) + "|" + VARLIST.key(r.name)] = String(r.sku);
+      }
+      for (const l of need) { const k = by[idOf(l) + "|" + VARLIST.key(l.vari)]; if (k) l.sku = k; }
+    }
+    return await varBySku(env, list.map((l) => l.sku));
+  } catch (e) { return {}; }
+}
+/* 売れた明細のうち、初めて見たものだけ、選択肢の残りを減らす文を返す（orders に入れる前に呼ぶ）。
+   eBay から残りを読んだあとの注文だけ引く（読んだ残りには、それまでの注文がもう入っている）。 */
+async function varSoldStmts(env, rows) {
+  if (!(await varOk(env))) return [];
+  const known = {}, step = d1Step(2), out = [];
+  for (let i = 0; i < rows.length; i += step) {
+    const part = rows.slice(i, i + step), bind = [];
+    part.forEach((x) => bind.push(x.orderId, x.line));
+    const where = part.map(() => "(order_id=? AND line_id=?)").join(" OR ");
+    const q = await env.DB.prepare(`SELECT order_id, line_id FROM orders WHERE channel='ebay' AND (${where})`).bind(...bind).all();
+    for (const r of (q && q.results) || []) known[r.order_id + "|" + r.line_id] = 1;
+  }
+  for (const x of rows) {
+    if (known[x.orderId + "|" + x.line] || !(x.qty > 0)) continue;
+    out.push(env.DB.prepare(
+      `UPDATE var_opt SET left_n=MAX(0, left_n-?2), sold_n=COALESCE(sold_n,0)+?2, at=?4
+        WHERE sku=?1 AND left_n IS NOT NULL AND (seen_at IS NULL OR seen_at < ?3)`).bind(x.sku, x.qty, x.at || nowIso(), nowIso()));
+  }
+  return out;
+}
+/* 出品したものの ItemID（表が無ければ空）。 */
+async function varItemIds(env) {
+  const out = {};
+  try {
+    if (!(await varOk(env))) return out;
+    const q = await env.DB.prepare(`SELECT id, item_id FROM var_list WHERE state='added' AND COALESCE(item_id,'')<>''`).all();
+    for (const r of (q && q.results) || []) out[String(r.item_id)] = String(r.id);
+  } catch (e) { /* 読めなければ空 */ }
+  return out;
+}
+/* eBay から読んだ選択肢の値を控える文（SKU で合わせる。SKU が返らないときは名前で）。 */
+function varOptStmts(env, listId, vars, at) {
+  return (vars || []).filter((v) => v.sku || v.name).map((v) => {
+    const col = v.sku ? "sku" : "name";
+    return env.DB.prepare(`UPDATE var_opt SET left_n=?3, sold_n=?4, price=CASE WHEN ?5>0 THEN ?5 ELSE price END, seen_at=?6, at=?6 WHERE list_id=?1 AND ${col}=?2`)
+      .bind(String(listId), v.sku || v.name, v.left, v.sold, v.price || 0, at);
+  });
+}
+/* 出品の取り込み（GetMyeBaySelling）のついでに、選択肢ごとの残り・売れた数・売値を控える。
+   全ページ読めた回で一覧に無ければ「Ended」とする（出してすぐは一覧に出ないことがあるので、VAR_END_MS までは待つ）。 */
+async function varActiveSave(env, run, rows, okAll, runAt) {
+  if (!(await varOk(env))) return 0;
+  const q = await env.DB.prepare(`SELECT id, item_id, status, added_at FROM var_list WHERE state='added' AND COALESCE(item_id,'')<>''`).all();
+  const all = (q && q.results) || [], by = {}, seen = {}, st = [], at = nowIso();
+  all.forEach((r) => { by[String(r.item_id)] = r; });
+  for (const it of rows) {
+    const L = by[String(it.itemId || "")];
+    if (!L) continue;
+    seen[L.id] = 1;
+    st.push(env.DB.prepare(`UPDATE var_list SET status='Active', seen_at=?2 WHERE id=?1`).bind(L.id, at));
+    st.push(...varOptStmts(env, L.id, it.vars, at));
+  }
+  if (okAll) for (const L of all) {
+    if (seen[L.id] || String(L.status) === "Ended" || Date.parse(String(L.added_at || "")) > Date.parse(runAt) - VAR_END_MS) continue;
+    st.push(env.DB.prepare(`UPDATE var_list SET status='Ended', seen_at=?2 WHERE id=?1`).bind(L.id, at));
+  }
+  if (st.length) await runBatch(env, run, st);
+  return st.length;
+}
+/* JAN ごとの、同じ状態のバリエーション出品の選択肢（出品中・出品の途中）。返り：{ JAN: [{ item_id, sku, name, left, state }] } */
+async function varOthers(env, jansIn, cond, exceptSku) {
+  const out = {}, jans = mwJanList(jansIn);
+  if (!jans.length || !(await varOk(env))) return out;
+  const step = d1Step(1) - 2;
+  for (let i = 0; i < jans.length; i += step) {
+    const part = jans.slice(i, i + step), marks = part.map(() => "?").join(",");
+    const q = await env.DB.prepare(
+      `SELECT o.jan AS jan, o.sku AS sku, o.name AS name, o.left_n AS left_n, l.item_id AS item_id, l.state AS state FROM var_opt o JOIN var_list l ON l.id=o.list_id
+        WHERE o.jan IN (${marks}) AND l.cond=? AND l.sku<>? AND (l.state='adding' OR (l.state='added' AND COALESCE(l.status,'')<>'Ended'))`)
+      .bind(...part, String(cond || ""), String(exceptSku || "")).all();
+    for (const r of (q && q.results) || [])
+      (out[String(r.jan)] = out[String(r.jan)] || []).push({ item_id: String(r.item_id || ""), sku: String(r.sku || ""), name: String(r.name || ""), left: r.left_n == null ? null : Number(r.left_n), state: String(r.state || "") });
+  }
+  return out;
+}
+/* 単品を出すときの止め（同じ品がバリエーションの選択肢にある）。無ければ null。 */
+function varLiveText(m, jan) {
+  const h = ((m || {})[String(jan || "").replace(/\D/g, "")] || []).filter((x) => x.state === "adding" || x.left === null || x.left > 0)[0];
+  return h ? { ok: false, error: "live", item_id: h.item_id, sku: h.sku, detail: "同じ商品・同じ状態が、バリエーション出品の選択肢「" + h.name + "」にあります（ItemID " + (h.item_id || "出品の途中")
+    + (h.left === null ? "" : ("・残り " + h.left)) + "）。新しく出さずに、その選択肢の数量を増やしてください" } : null;
+}
+/* 選択肢ごとの重複：同じ JAN・同じ状態の単品の出品か、別のバリエーション出品。
+   数量1以上（か出品の途中）は止める（stop）。数量0の出品は知らせるだけ（warn・戻すと重複になる）。JAN の無い選択肢は見られない（nojan）。 */
+async function varDup(env, k) {
+  const res = { stop: [], warn: [], nojan: k.opts.filter((o) => !o.jan).map((o) => o.n) };
+  const jans = k.opts.map((o) => o.jan).filter(Boolean);
+  if (!jans.length) return res;
+  const live = await mwLiveOf(env, jans);
+  /* 仕入れの記録（skus）・スマホで出品の控え（direct_list）の JAN → ASIN でも引く（jan_map に無い品のため）。 */
+  const by = {}, step = d1Step(1);
+  for (let i = 0; i < jans.length; i += step) {
+    const part = jans.slice(i, i + step), marks = part.map(() => "?").join(",");
+    for (const t of ["skus", "direct_list"]) {
+      if (!(await colOk(env, t, "jan"))) continue;
+      const q = await env.DB.prepare(`SELECT DISTINCT asin, jan FROM ${t} WHERE jan IN (${marks}) AND COALESCE(asin,'')<>''`).bind(...part).all();
+      for (const r of (q && q.results) || []) (by[String(r.asin)] = by[String(r.asin)] || {})[String(r.jan)] = 1;
+    }
+  }
+  const asins = Object.keys(by);
+  for (let i = 0; i < asins.length; i += step) {
+    const part = asins.slice(i, i + step), marks = part.map(() => "?").join(",");
+    const q = await env.DB.prepare(`SELECT asin, cond, ebay_item_id, ebay_sku, ebay_qty FROM items WHERE asin IN (${marks}) AND COALESCE(ebay_item_id,'')<>''`).bind(...part).all();
+    for (const r of (q && q.results) || []) for (const j of Object.keys(by[String(r.asin)])) {
+      const a = live[j] = live[j] || [];
+      if (!a.some((y) => y.item_id === String(r.ebay_item_id))) a.push({ item_id: String(r.ebay_item_id), sku: String(r.ebay_sku || ""), cond: String(r.cond || ""), qty: Number(r.ebay_qty || 0), state: "live" });
+    }
+  }
+  const others = await varOthers(env, jans, k.cond, k.sku);
+  for (const o of k.opts) {
+    if (!o.jan) continue;
+    const same = (live[o.jan] || []).filter((x) => x.cond === k.cond);
+    const on = same.filter((x) => x.state === "adding" || x.qty === null || x.qty > 0)[0], off = same.filter((x) => x.qty === 0)[0];
+    const v = (others[o.jan] || [])[0];
+    if (on) res.stop.push({ n: o.n, name: o.name, item_id: on.item_id, why: "同じ商品・同じ状態の単品の出品があります（ItemID " + (on.item_id || "出品の途中") + (on.qty === null ? "" : ("・数量 " + on.qty)) + "）。重複出品になるので、この選択肢は出せません" });
+    else if (v && (v.state === "adding" || v.left === null || v.left > 0)) res.stop.push({ n: o.n, name: o.name, item_id: v.item_id, why: "別のバリエーション出品の選択肢「" + v.name + "」と同じ商品です（ItemID " + (v.item_id || "出品の途中") + "）" });
+    else if (off || v) res.warn.push({ n: o.n, name: o.name, item_id: (off || v).item_id, why: "同じ商品の数量0の出品があります（ItemID " + (off || v).item_id + "）。そちらの数量を戻すと重複出品になります" });
+  }
+  return res;
+}
+/* 題名と Model・MPN の型番（英字と数字の混ざった4文字以上の言葉。OBSF-30・JLF-TP-8YT など）。大きさ・個数・機種の名前は型番とみなさない。 */
+function varWords(t) { return String(t || "").toUpperCase().match(/[A-Z0-9]+(?:-[A-Z0-9]+)*/g) || []; }
+function varModels(k) {
+  const out = [], src = [k.title].concat((k.specs || []).filter((x) => /^(?:compatible )?(?:model|mpn)$/i.test(x.name)).map((x) => x.value));
+  for (const w of src.reduce((a, t) => a.concat(varWords(t)), []))
+    if (w.length >= 4 && /[A-Z]/.test(w) && /\d/.test(w) && !/^\d+(?:MM|CM|KG|G|PCS?|PINS?|ST|ND|RD|TH|GB|MB)$/.test(w) && !/^(?:PS\d|X360|SWITCH2|N3DS|3DS)$/.test(w) && out.indexOf(w) < 0) out.push(w);
+  return out.slice(0, 4);
+}
+/* 同じ型番の、いま出ている出品（JAN も SKU も無い手作りの出品は、JAN では見つけられないため）。**止めずに知らせる**（型番が同じでも、まとめ売りなど違う品のことがある）。 */
+async function varSimilar(env, k) {
+  const out = [], words = varModels(k), has = (t, w) => varWords(t).some((x) => x === w || x.indexOf(w + "-") === 0);
+  if (!words.length) return out;
+  const add = (w, id, title, qty, n) => { if (id && has(title, w) && !out.some((x) => x.item_id === id) && out.length < 6) out.push({ item_id: id, title: String(title).slice(0, 90), qty: qty, n_opt: n || 0, word: w }); };
+  let un = [];
+  try { un = (JSON.parse((await stateGet(env, "ebay.unparsed.list")) || "{}") || {}).rows || []; } catch (e) { un = []; }
+  for (const w of words) {
+    for (const x of un) if (Number(x.q) > 0) add(w, String(x.i || ""), x.t, Number(x.q), Number(x.v) || 0);
+    const q = await env.DB.prepare(`SELECT ebay_item_id AS i, title AS t, ebay_qty AS q FROM items WHERE COALESCE(ebay_item_id,'')<>'' AND ebay_qty>0 AND UPPER(COALESCE(title,'')) LIKE ?1 LIMIT 20`).bind("%" + w + "%").all();
+    for (const x of (q && q.results) || []) add(w, String(x.i || ""), x.t, Number(x.q) || 0, 0);
+    const v = await env.DB.prepare(`SELECT item_id AS i, title AS t, n_opt AS n FROM var_list WHERE state='added' AND COALESCE(status,'')<>'Ended' AND sku<>?2 AND UPPER(COALESCE(title,'')) LIKE ?1 LIMIT 20`).bind("%" + w + "%", String(k.sku || "")).all();
+    for (const x of (v && v.results) || []) add(w, String(x.i || ""), x.t, null, Number(x.n) || 0);
+  }
+  return out;
+}
+function varDupText(d) { return d.stop.map((x) => "選択肢" + x.n + "（" + x.name + "）：" + x.why); }
+
+/* POST /var/pics { urls } */
+async function varPics(env, body) {
+  const urls = (Array.isArray(body.urls) ? body.urls : []).map((u) => String(u || "").trim()).filter(Boolean);
+  if (!urls.length || urls.length > VAR_PICS_ONCE) return { ok: false, error: "bad_input", detail: "写真は1回に1〜" + VAR_PICS_ONCE + "枚です" };
+  if (urls.some((u) => !picsUrlOk(u))) return { ok: false, error: "bad_url", detail: "写真の URL の形が違います（画像サーバーに上げた写真だけ使えます）" };
+  const run = newRun("var-pics"), res = { ok: false, rows: [] };
+  try {
+    const token = await ebayToken(env, run);
+    for (let i = 0; i < urls.length; i += 4) {
+      const got = await Promise.all(urls.slice(i, i + 4).map(async (u) => {
+        let r = null;
+        try { r = await epsFromUrl(env, run, token, u); } catch (e) { r = { ok: false, error: String((e && e.message) || e).slice(0, 120) }; }
+        const small = !!(r.ok && !r.ok_for_ebay);
+        return { url: u, ok: !!r.ok && !small, eps: r.ok ? String(r.eps_url) : "", w: r.w || 0, h: r.h || 0,
+          error: small ? ("小さすぎます（" + r.w + "×" + r.h + "・長辺 500px 以上が要ります）") : (r.ok ? "" : String(r.error || r.status || "預けられませんでした")) };
+      }));
+      res.rows.push(...got);
+    }
+    res.ok = res.rows.every((x) => x.ok);
+    if (!res.ok) { const b = res.rows.filter((x) => !x.ok); res.error = "eps"; res.detail = "写真を eBay に預けられませんでした（" + b.length + "枚：" + b[0].error + "）"; }
+    run.notes.push("バリエーション：写真を預ける " + res.rows.filter((x) => x.ok).length + "／" + urls.length + "枚");
+  } catch (e) { run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200); }
+  return Object.assign(await saveRun(env, run), res);
+}
+/* POST /var/verify */
+async function varVerify(env, body) {
+  if (!(await varOk(env))) return VAR_NO_TABLE;
+  const k = varNorm(body), why = varWhy(k);
+  if (why.length) return { ok: false, error: "bad_input", detail: why.join("／"), why: why };
+  const form = JSON.stringify(body.form || {});
+  if (form.length > VAR_FORM_MAX) return { ok: false, error: "too_large", detail: "入力が大きすぎます" };
+  /* 同じ番号で、もう出品した・いま出品している。 */
+  const done = await env.DB.prepare(`SELECT * FROM var_list WHERE sku=?1 AND state IN ('adding','added') ORDER BY CASE state WHEN 'added' THEN 0 ELSE 1 END LIMIT 1`).bind(k.sku).first();
+  if (done && String(done.state) === "added") return Object.assign({ ok: false }, varPub(done, await varOptsOf(env, done.id)), { error: "already", detail: "この番号はもう出品してあります（ItemID " + String(done.item_id) + "）" });
+  if (done) return { ok: false, error: "busy", draft: String(done.id), detail: "この番号は出品の途中です。2分ほど待ってから、もう一度「出品する」を押してください（二重には出品しません）" };
+  const dup = await varDup(env, k);
+  if (dup.stop.length) { const t = varDupText(dup); return { ok: false, error: "live", detail: t.join("／"), why: t, stop: dup.stop, warn: dup.warn }; }
+  let like = [];
+  try { like = await varSimilar(env, k); } catch (e) { like = []; }
+  const cfg = await varCfg(env), run = newRun("var-verify"), res = { ok: false, sku: k.sku };
+  try {
+    const token = await ebayToken(env, run);
+    let uuid = directUuid(), item = varItemXml(k, uuid, false), pid = false;
+    let v = await directCall(env, run, token, "VerifyAddFixedPriceItem", item);
+    /* 商品コード（UPC／EAN）が要ると言われたら、付けてもう1回だけ確かめる。 */
+    if (!v.ok && varNeedPid(v.errors)) {
+      pid = true; uuid = directUuid(); item = varItemXml(k, uuid, true);
+      v = await directCall(env, run, token, "VerifyAddFixedPriceItem", item);
+    }
+    for (const e of v.errors.concat(v.warnings)) e.ja = varErrJa(e);
+    const now = nowIso(), state = v.ok ? "verified" : "verify_ng", fees = { total: v.fee_total, list: v.fees }, errs = { errors: v.errors, warnings: v.warnings };
+    /* 1つの番号に下書きは1行（前の確かめは消して置き換える。出品した行・出品の途中の行はここに来ない）。 */
+    await runBatch(env, run, [
+      env.DB.prepare(`DELETE FROM var_opt WHERE list_id IN (SELECT id FROM var_list WHERE sku=?1 AND state NOT IN ('adding','added'))`).bind(k.sku),
+      env.DB.prepare(`DELETE FROM var_list WHERE sku=?1 AND state NOT IN ('adding','added')`).bind(k.sku),
+      env.DB.prepare(`INSERT INTO var_list (id,state,sku,kind,title,cat,cond,axis,ship,n_opt,item_xml,form_json,eps_json,fees_json,errs_json,made_at,verified_at,at)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?16,?16)`)
+        .bind(uuid, state, k.sku, k.kind, k.title, k.cat, k.cond, k.axis, k.ship, k.opts.length, item, form, JSON.stringify(k.pics.map((p) => p.eps)), JSON.stringify(fees), JSON.stringify(errs), now),
+    ].concat(k.opts.map((o) => env.DB.prepare(
+      `INSERT INTO var_opt (list_id,n,sku,name,jan,cost_yen,gram,ship_g,qty,price,pics_json,at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)`)
+      .bind(uuid, o.n, o.sku, o.name, o.jan || null, o.cost_yen, o.gram || null, o.ship_g, o.qty, o.price, JSON.stringify(o.pics), now))));
+    Object.assign(res, varPub(await env.DB.prepare(`SELECT * FROM var_list WHERE id=?1`).bind(uuid).first(), await varOptsOf(env, uuid)));
+    Object.assign(res, { ok: v.ok, ack: v.ack, errors: v.errors, warnings: v.warnings, fee_total: v.fee_total, fee_list: v.fees, warn: dup.warn, nojan: dup.nojan, like: like, pid: pid,
+      expires_at: new Date(Date.now() + DIRECT_TTL_MS).toISOString(), diff_on: cfg.diff, can_add: v.ok && (k.kind === "color" || cfg.diff) });
+    if (!v.ok) { res.error = "verify_ng"; res.detail = (v.errors[0] || {}).ja || "eBay が受け付けませんでした"; }
+    else if (!res.can_add) res.stop_why = VARLIST.DIFF_WHY;
+    run.notes.push("バリエーション：確かめ " + (v.ok ? "OK" : "NG") + "（選択肢 " + k.opts.length + "・警告 " + v.warnings.length + "・エラー " + v.errors.length + (pid ? "・商品コードを付けた" : "") + "）");
+  } catch (e) { run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200); }
+  return Object.assign(await saveRun(env, run), res);
+}
+/* POST /var/add { draft }（流れはスマホで出品の directAdd と同じ）。 */
+async function varAdd(env, body) {
+  if (!(await varOk(env))) return VAR_NO_TABLE;
+  const id = String(body.draft || "").trim().toUpperCase();
+  if (!/^[0-9A-F]{32}$/.test(id)) return { ok: false, error: "bad_draft", detail: "確かめた下書きの番号がありません（先に「eBay で確かめる」を押してください）" };
+  const read = () => env.DB.prepare(`SELECT * FROM var_list WHERE id=?1`).bind(id).first();
+  const pub = async (r) => varPub(r, await varOptsOf(env, r.id));
+  let row = await read();
+  if (!row) return { ok: false, error: "no_draft", detail: "確かめた下書きが見つかりません（もう一度「eBay で確かめる」を押してください）" };
+  const st = String(row.state || "");
+  if (st === "added") return Object.assign({ ok: true, same: true }, await pub(row));
+  /* ★「違うソフト」は、⚙が入になるまで出品しない（画面だけでなく、ここでも止める）。 */
+  if (String(row.kind) !== "color" && !(await varCfg(env)).diff) return { ok: false, error: "diff_off", detail: VARLIST.DIFF_WHY, draft: id };
+  const other = await env.DB.prepare(`SELECT * FROM var_list WHERE sku=?1 AND state='added' AND id<>?2 LIMIT 1`).bind(String(row.sku), id).first();
+  if (other) return Object.assign({ ok: true, same: true, note: "この番号はもう出品してあります" }, await pub(other));
+  const now = Date.now(), busy = { ok: false, error: "busy", detail: "いま出品しています。少し待ってから結果を確かめてください（二重には出品しません）", draft: id };
+  if (st === "adding" && now - Date.parse(String(row.at || "")) < DIRECT_ADDING_MS) return busy;
+  if (st !== "verified" && st !== "adding") return { ok: false, error: "not_verified", detail: "確かめが通っていない下書きです。直してから、もう一度「eBay で確かめる」を押してください", draft: id };
+  if (now - Date.parse(String(row.verified_at || "")) > DIRECT_TTL_MS) return { ok: false, error: "expired", detail: "確かめてから時間がたちました。もう一度「eBay で確かめる」を押してください", draft: id };
+  /* 確かめてから出品するまでのあいだに、同じ品の単品が出ていないか。出品の途中のやり直し（adding）では見ない（前の呼び出しが通っていることがある）。 */
+  if (st === "verified") {
+    const op = await varOptsOf(env, id);
+    const d = await varDup(env, { sku: String(row.sku), cond: String(row.cond), opts: op.map((o) => ({ n: Number(o.n), name: String(o.name), jan: String(o.jan || "") })) });
+    if (d.stop.length) { const t = varDupText(d); return { ok: false, error: "live", detail: t.join("／"), why: t, stop: d.stop, draft: id }; }
+  }
+  /* 状態を1回だけ進める（二度押しで二重に出品しない）。 */
+  const w = await env.DB.prepare(`UPDATE var_list SET state='adding', at=?2 WHERE id=?1 AND (state='verified' OR (state='adding' AND at < ?3))`)
+    .bind(id, nowIso(), new Date(now - DIRECT_ADDING_MS).toISOString()).run();
+  if (Number(((w || {}).meta || {}).changes || 0) !== 1) {
+    row = await read();
+    return String((row || {}).state || "") === "added" ? Object.assign({ ok: true, same: true }, await pub(row)) : busy;
+  }
+  const run = newRun("var-add"), res = { ok: false, draft: id };
+  try {
+    const token = await ebayToken(env, run);
+    const a = await directCall(env, run, token, "AddFixedPriceItem", String(row.item_xml || ""));
+    for (const e of a.errors.concat(a.warnings)) e.ja = varErrJa(e);
+    let itemId = a.item_id;
+    /* 同じ UUID の2回目（前の呼び出しが通っていた）：前の ItemID を使う。 */
+    const dup = a.errors.filter((e) => String(e.code) === "488")[0];
+    if (!a.ok && dup) { const m = /item ID\s*=\s*(\d{9,15})/i.exec(String(dup.long || "")); if (m) itemId = m[1]; }
+    const t = nowIso(), errs = JSON.stringify({ errors: a.errors, warnings: a.warnings });
+    if ((a.ok || dup) && /^\d{9,15}$/.test(String(itemId || ""))) {
+      await runBatch(env, run, [
+        env.DB.prepare(`UPDATE var_list SET state='added', item_id=?2, status='Active', added_at=?3, seen_at=?3, at=?3, fees_json=COALESCE(?4, fees_json), errs_json=?5 WHERE id=?1`)
+          .bind(id, String(itemId), t, a.ok ? JSON.stringify({ total: a.fee_total, list: a.fees }) : null, errs),
+        env.DB.prepare(`UPDATE var_opt SET left_n=qty, sold_n=0, seen_at=?2, at=?2 WHERE list_id=?1`).bind(id, t),
+      ]);
+      Object.assign(res, await pub(await read()), { ok: true, warnings: a.warnings, same: !a.ok });
+      run.notes.push("バリエーション：出品しました（ItemID …" + String(itemId).slice(-4) + "・選択肢 " + Number(row.n_opt) + "）");
+    } else {
+      await env.DB.prepare(`UPDATE var_list SET state='add_ng', at=?2, errs_json=?3 WHERE id=?1`).bind(id, t, errs).run();
+      Object.assign(res, { error: "add_ng", errors: a.errors, warnings: a.warnings, ack: a.ack, detail: (a.errors[0] || {}).ja || "eBay が受け付けませんでした" });
+      run.notes.push("バリエーション：出品できませんでした（" + String((a.errors[0] || {}).code || a.ack) + "）");
+    }
+  } catch (e) {
+    /* 途中で落ちた：状態は adding のまま（2分たてば、同じ UUID でやり直せる＝二重には出ない）。 */
+    run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200)
+      + "（出品できたか分からないときは、2分ほど待ってからもう一度「出品する」を押してください。二重には出品しません）";
+  }
+  return Object.assign(await saveRun(env, run), res);
+}
+/* GET /var/list */
+async function varListGet(env) {
+  if (!(await varOk(env))) return Object.assign({}, VAR_NO_TABLE, { rows: [], drafts: [] });
+  const cfg = await varCfg(env);
+  const q = await env.DB.prepare(`SELECT id,state,sku,kind,title,cat,cond,axis,ship,n_opt,eps_json,fees_json,errs_json,item_id,status,verified_at,added_at,seen_at,at FROM var_list ORDER BY at DESC LIMIT 100`).all();
+  const all = (q && q.results) || [], rows = [], drafts = [];
+  for (const r of all) {
+    if (String(r.state) === "added") rows.push(varPub(r, await varOptsOf(env, r.id)));
+    else drafts.push(varPub(r, []));
+  }
+  rows.sort((a, b) => (a.added_at < b.added_at ? 1 : -1));
+  return { ok: true, at: nowIso(), diff_on: cfg.diff, server: { varDiffOk: cfg.server, at: cfg.at }, rows, drafts };
+}
+/* GET /var/draft?id= … 画面の入力（続きから開く）。 */
+async function varDraftGet(env, idIn) {
+  if (!(await varOk(env))) return VAR_NO_TABLE;
+  const r = await env.DB.prepare(`SELECT id, state, sku, form_json FROM var_list WHERE id=?1`).bind(String(idIn || "").trim().toUpperCase()).first();
+  if (!r) return { ok: false, error: "no_draft", detail: "その下書きはありません" };
+  let f = null; try { f = JSON.parse(String(r.form_json || "null")); } catch (e) { f = null; }
+  return { ok: !!f, draft: String(r.id), state: String(r.state), sku: String(r.sku), form: f };
+}
+/* POST /var/del { draft } … 出品していない下書きだけ。 */
+async function varDel(env, body) {
+  if (!(await varOk(env))) return VAR_NO_TABLE;
+  const id = String(body.draft || "").trim().toUpperCase();
+  const w = await env.DB.prepare(`DELETE FROM var_list WHERE id=?1 AND state IN ('verified','verify_ng','add_ng')`).bind(id).run();
+  if (Number(((w || {}).meta || {}).changes || 0) !== 1) return { ok: false, error: "not_draft", detail: "消せるのは、出品していない下書きだけです" };
+  await env.DB.prepare(`DELETE FROM var_opt WHERE list_id=?1`).bind(id).run();
+  return { ok: true, draft: id };
+}
+/* GetItem（読むだけ）。 */
+async function varGetItem(env, run, token, itemId) {
+  const resp = await net(run, EBAY_API + "/ws/api.dll", { method: "POST",
+    headers: { "X-EBAY-API-CALL-NAME": "GetItem", "X-EBAY-API-COMPATIBILITY-LEVEL": "1193", "X-EBAY-API-SITEID": "0", "X-EBAY-API-IAF-TOKEN": token, "content-type": "text/xml" },
+    body: '<?xml version="1.0" encoding="utf-8"?><GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><ItemID>' + esc(itemId) + "</ItemID><DetailLevel>ReturnAll</DetailLevel></GetItemRequest>" });
+  const xml = await resp.text();
+  if (!resp.ok || /^Failure$/i.test(xmlTag(xml, "Ack")))
+    return { ok: false, why: [xmlTag(xml, "ErrorCode"), xmlTag(xml, "ShortMessage")].filter(Boolean).join(" ").slice(0, 200) || ("HTTP " + resp.status) };
+  return { ok: true, status: String(xmlTag(xmlTag(xmlNoVars(xml), "SellingStatus"), "ListingStatus") || ""), opts: varParse(xml) };
+}
+async function varRowOf(env, itemId) {
+  const id = String(itemId || "").replace(/\D/g, "");
+  return id ? await env.DB.prepare(`SELECT * FROM var_list WHERE item_id=?1 AND state='added' LIMIT 1`).bind(id).first() : null;
+}
+async function varSeenSave(env, run, listId, g) {
+  const at = nowIso(), ended = /^(completed|ended)$/i.test(g.status);
+  await runBatch(env, run, [env.DB.prepare(`UPDATE var_list SET status=?2, seen_at=?3 WHERE id=?1`).bind(listId, ended ? "Ended" : (g.status || "Active"), at)].concat(varOptStmts(env, listId, g.opts, at)));
+  return ended;
+}
+/* POST /var/look { item_id } */
+async function varLook(env, body) {
+  if (!(await varOk(env))) return VAR_NO_TABLE;
+  const row = await varRowOf(env, body.item_id);
+  if (!row) return { ok: false, error: "not_found", detail: "その ItemID のバリエーション出品はありません" };
+  const run = newRun("var-look"), res = { ok: false };
+  try {
+    const g = await varGetItem(env, run, await ebayToken(env, run), String(row.item_id));
+    if (!g.ok) { res.error = "ebay"; res.detail = "eBay から読めませんでした（" + g.why + "）"; }
+    else { await varSeenSave(env, run, row.id, g); Object.assign(res, varPub(await varRowOf(env, row.item_id), await varOptsOf(env, row.id)), { ok: true }); }
+    run.notes.push("バリエーション：読み直し …" + String(row.item_id).slice(-4) + " " + (g.ok ? ("選択肢 " + g.opts.length) : "NG"));
+  } catch (e) { run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200); }
+  return Object.assign(await saveRun(env, run), res);
+}
+/* ReviseInventoryStatus（4件まで）。選択肢は ItemID と SKU の両方で指す。数量は「いま買える数」（残り）。 */
+function varInvXml(itemId, list) {
+  return list.map((x) => "<InventoryStatus><ItemID>" + esc(itemId) + "</ItemID><SKU>" + esc(x.sku) + "</SKU>"
+    + (x.price === null ? "" : ('<StartPrice currencyID="USD">' + x.price.toFixed(2) + "</StartPrice>")) + (x.qty === null ? "" : ("<Quantity>" + x.qty + "</Quantity>")) + "</InventoryStatus>").join("");
+}
+/* POST /var/revise { item_id, rows:[{ sku, qty?, price?, seen? }] }
+   送る前に GetItem でいまの残りを読み直す。画面で見ていた残り（seen）と違う選択肢があれば、1つも送らずに今の数を返す（売れた直後に数量を上書きしない）。
+   送ったあとも読み直して、入ったかを確かめる。 */
+async function varRevise(env, body) {
+  if (!(await varOk(env))) return VAR_NO_TABLE;
+  const row = await varRowOf(env, body.item_id);
+  if (!row) return { ok: false, error: "not_found", detail: "その ItemID のバリエーション出品はありません" };
+  const mine = {}, bad = [], want = [], nil = (v) => v === undefined || v === null || v === "";
+  for (const o of await varOptsOf(env, row.id)) mine[String(o.sku)] = o;
+  for (const x of (Array.isArray(body.rows) ? body.rows : []).slice(0, VARLIST.OPT_MAX)) {
+    const sku = String((x || {}).sku || "").trim(), m = mine[sku], who = m ? ("選択肢" + m.n + "（" + m.name + "）") : sku;
+    if (!m) { bad.push(sku + "：この出品の選択肢ではありません"); continue; }
+    if (want.some((y) => y.sku === sku)) { bad.push(who + "：2回入っています"); continue; }
+    const qty = nil(x.qty) ? null : Number(x.qty), price = nil(x.price) ? null : Math.round(Number(x.price) * 100) / 100;
+    if (qty === null && price === null) continue;
+    if (qty !== null && !(qty >= 0 && qty <= VARLIST.QTY_MAX && Math.floor(qty) === qty)) bad.push(who + "：数量は0〜" + VARLIST.QTY_MAX + "です");
+    if (price !== null && !(price > 0 && price < 100000)) bad.push(who + "：売値の形が違います");
+    want.push({ sku, who, qty, price, seen: nil(x.seen) ? null : Number(x.seen) });
+  }
+  if (!bad.length && !want.length) bad.push("直すものがありません");
+  if (bad.length) return { ok: false, error: "bad_input", detail: bad.join("／"), why: bad };
+  const run = newRun("var-revise"), res = { ok: false, results: [] };
+  const pub = async () => varPub(await varRowOf(env, row.item_id), await varOptsOf(env, row.id));
+  try {
+    const token = await ebayToken(env, run), itemId = String(row.item_id);
+    const g = await varGetItem(env, run, token, itemId);
+    if (!g.ok) { res.error = "ebay"; res.detail = "いまの数量を eBay から読めなかったので、送っていません（" + g.why + "）"; return res; }
+    const ended = await varSeenSave(env, run, row.id, g), now = {}, moved = [], ng = [];
+    if (ended) { Object.assign(res, await pub(), { ok: false, error: "ended", detail: "この出品は eBay で終わっています" }); return res; }
+    g.opts.forEach((o) => { now[o.sku] = o; });
+    for (const x of want) {
+      const c = now[x.sku];
+      if (!c) { ng.push(x.who + "：eBay の出品に見つかりません"); continue; }
+      if (x.seen !== null && x.seen !== c.left) moved.push(x.who + "：残りが " + x.seen + " から " + c.left + " に変わっています");
+      if (x.price !== null && (x.qty === null ? c.left : x.qty) === 0) ng.push(x.who + "：残りが0の選択肢は売値を直せません（数量を戻すときに一緒に直してください）");
+    }
+    if (moved.length || ng.length) {
+      const t = moved.concat(ng);
+      Object.assign(res, await pub(), { ok: false, error: moved.length ? "moved" : "bad_input", why: t, detail: t.join("／") + (moved.length ? "。まだ送っていません。いまの数を見て、もう一度押してください" : "") });
+      return res;
+    }
+    const errs = [];
+    for (let i = 0; i < want.length; i += RV_BATCH) {
+      const p = await directCall(env, run, token, "ReviseInventoryStatus", varInvXml(itemId, want.slice(i, i + RV_BATCH)));
+      if (!p.ok) errs.push(...p.errors.map((e) => (varErrJa(e) || "") + "（" + e.code + " " + (e.long || e.short) + "）"));
+      if (!p.ok && !p.errors.length) errs.push("eBay の応答が読めませんでした（" + p.ack + "）");
+    }
+    /* 入ったかを読み直して確かめる。 */
+    const g2 = await varGetItem(env, run, token, itemId), after = {};
+    if (g2.ok) { await varSeenSave(env, run, row.id, g2); g2.opts.forEach((o) => { after[o.sku] = o; }); }
+    for (const x of want) {
+      const c = after[x.sku], good = !!c && (x.qty === null || c.left === x.qty) && (x.price === null || Math.abs(c.price - x.price) < 0.005);
+      res.results.push({ sku: x.sku, who: x.who, ok: good, left: c ? c.left : null, price: c ? c.price : null });
+    }
+    const n = res.results.filter((x) => x.ok).length;
+    Object.assign(res, await pub(), { ok: n === want.length && !errs.length, n_ok: n, n: want.length });
+    if (!res.ok) {
+      res.error = g2.ok ? "partial" : "unread"; res.why = errs.concat(res.results.filter((x) => !x.ok).map((x) => x.who + "：" + (x.left === null ? "読み直せませんでした" : ("eBay の値は 残り " + x.left + "・$" + Number(x.price).toFixed(2)))));
+      res.detail = res.why.join("／");
+    }
+    run.notes.push("バリエーション：数量・売値の直し …" + itemId.slice(-4) + " " + n + "／" + want.length + (errs.length ? ("・エラー " + errs.length) : ""));
+    if (errs.length) run.errors++;
+    return res;
+  } catch (e) { run.errors++; res.error = "exception"; res.detail = String((e && e.message) || e).slice(0, 200) + "（入ったかどうかは「読み直す」で確かめてください）"; return res; }
+  finally { Object.assign(res, await saveRun(env, run)); }
+}
+const VAR_POST = { "/var/pics": varPics, "/var/verify": varVerify, "/var/add": varAdd, "/var/del": varDel, "/var/look": varLook, "/var/revise": varRevise };
 
 /* ===== 8.186（カジの依頼）写真の背景加工を Photoroom（Remove Background API・Basic プラン）でも =====
    画面の⚙「背景加工の方法：端末で（無料）／Photoroom（有料）」（既定 端末で）が Photoroom のときだけ、画面がここを呼ぶ。
@@ -25181,7 +25833,8 @@ async function ebaySellerPage(env, run, token, page, opt) {
   const pr = xmlTag(xml, "PaginationResult");
   const items = [];
   let specN = 0;
-  for (const it of storeXmlAll("Item", xmlTag(xml, "ItemArray"))) {
+  for (const it0 of storeXmlAll("Item", xmlTag(xml, "ItemArray"))) {
+    const it = xmlNoVars(it0);                            // 8.260 選択肢の SKU を出品の SKU と取り違えない
     if (storeXmlAll("NameValueList", xmlTag(it, "ItemSpecifics")).length) specN++;
     const spec = {}, specAll = {};
     for (const nv of storeXmlAll("NameValueList", xmlTag(it, "ItemSpecifics"))) {
@@ -34714,6 +35367,12 @@ async function statusBody(env, url) {
     `SELECT channel, order_id, sku, asin, cond, qty, amount, currency, ordered_at, status
      FROM orders WHERE ordered_at>=?1 ORDER BY ordered_at DESC LIMIT 200`).bind(since).all();
 
+  /* 8.260 バリエーション出品（V-）の明細には、選択肢の名前を付ける。 */
+  try {
+    const sr = (sold && sold.results) || [], vb = await varBySku(env, sr.map((x) => x.sku));
+    for (const x of sr) { const vo = vb[String(x.sku || "")]; if (vo) { x.vari = vo.name; x.vari_cost = vo.cost_yen; } }
+  } catch (e) { /* 名前が付かなくても一覧は返す */ }
+
   /* 数え方（どれも items の行数。items は ASIN＋新品/中古で1行）
        ebay              … eBay対象カテゴリの行すべて（在庫0の過去SKUも含む）
        ebay_in_stock     … そのうちFBA在庫が1点以上ある行
@@ -34990,7 +35649,9 @@ const SCHEMA_TABLES = ["_migrations", "amz_dg", "amz_drop", "amz_ptype",
   /* 8.227 関税の直しを適用した出品・eBay で終わっていた出品。 */
   "duty_o", "item_end",
   /* 8.256 FBA で売り切れて無在庫で続けている・買える先を待っている出品。 */
-  "sold_out"];
+  "sold_out",
+  /* 8.260 バリエーション出品（出品1行・選択肢1行ずつ）。 */
+  "var_list", "var_opt"];
 const SCHEMA_ITEM_COLS = ["asin", "cond", "scope", "title", "ebay_item_id",
   "ebay_sku", "ebay_qty", "ebay_price", "ebay_currency", "ebay_seen_at",
   "ebay_start", "ebay_ship_profile", "ebay_bo", "ebay_bo_accept",
@@ -35013,6 +35674,8 @@ const SCHEMA_ITEM_COLS = ["asin", "cond", "scope", "title", "ebay_item_id",
 /* 足りない名前 → 流すマイグレーション。pj_price の SYNC_MIGRATE と同じ考え方。
    新しい順に見て、最初に当たったものを返す。 */
 const SCHEMA_FIX = [
+  /* 8.260 バリエーション出品。 */
+  ["var_", "migrate-0100-var-list.sql"],
   /* 8.256 FBA で売り切れて無在庫で続けている出品。 */
   ["sold_out", "migrate-0099-sold-out.sql"],
   /* 8.222 MW で買えない W- の Amazon（本体・すぐ発送）の新品の最安値（mw_amz より先に見る＝名前の頭が同じ）。 */
@@ -35879,6 +36542,9 @@ export default {
     /* 8.174 スマホからの直接出品は管理者だけ（eBay に出品する・仕入原価が入るため）。 */
     if (role !== "admin" && url.pathname.indexOf("/direct/") === 0)
       return forbidStaff("スマホからの直接出品は管理者用のキーが必要です", [], origin);
+    /* 8.260 バリエーション出品も管理者だけ（eBay に出品する・仕入れ値が入るため）。 */
+    if (role !== "admin" && url.pathname.indexOf("/var/") === 0)
+      return forbidStaff("バリエーション出品は管理者用のキーが必要です", [], origin);
     /* 8.22（【2】）1点ものは管理者だけ（仕入原価・販売価格が出るため）。 */
     if (role !== "admin"
         && (url.pathname === "/one" || url.pathname.indexOf("/one/") === 0))
@@ -36329,6 +36995,13 @@ export default {
         return json(await mwTitleStop(env, (await request.json().catch(() => ({}))) || {}), 200, origin);
       if (request.method === "POST" && url.pathname === "/direct/mw/live")
         return json(await mwApiLive(env, (await request.json().catch(() => ({}))) || {}), 200, origin);
+      /* 8.260 バリエーション出品（写真を預ける・確かめる・出品する・一覧・読み直す・数量と売値を直す）。 */
+      if (request.method === "GET" && url.pathname === "/var/list")
+        return json(await varListGet(env), 200, origin);
+      if (request.method === "GET" && url.pathname === "/var/draft")
+        return json(await varDraftGet(env, url.searchParams.get("id") || ""), 200, origin);
+      if (request.method === "POST" && VAR_POST[url.pathname])
+        return json(await VAR_POST[url.pathname](env, (await request.json().catch(() => ({}))) || {}), 200, origin);
       /* 8.181 スマホで出品したオークションの一覧（終わる日時・落札／未落札）。 */
       if (request.method === "GET" && url.pathname === "/direct/auc")
         return json(await directAucList(env), 200, origin);
@@ -37336,4 +38009,6 @@ export const __test = { soJanGet, soJanFill, SO_HEAD, SO_DAY_MAX, SO_WAIT_MAX, i
   subQtyBy, subOverQty, subOverHook, SUB_OVERQ_KEY,
   /* 8.86 チャンネルの説明文（トピック）。 */
   subTopicWant, subTopicPlan, subTopicSync, jobSubTopic, SUB_TOPIC_KEY,
-  unparsedInfo, mwDropInfo, putListings };
+  unparsedInfo, mwDropInfo, putListings,
+  /* 8.260 バリエーション出品（tests/varlist.mjs が読む）。 */
+  VARLIST, varNorm, varWhy, varItemXml, varParse, varModels, varSimilar, varErrJa, varNeedPid, varDup, varBySku, varLines, varSoldStmts, varActiveSave, varOthers, varInvXml, variAspOf, xmlNoVars };

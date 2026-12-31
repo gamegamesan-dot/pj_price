@@ -89,6 +89,12 @@ function harness(title){
     page=await ctx.newPage();
     page.on('pageerror',(e)=>errs.push(e.message));
     await page.goto(PAGE);
+    /* 8.260 端末の保存（IndexedDB）を読み終わって、出品リストなどを当て直す（pjStoreInit → pjStoreApply）まで待つ。
+       待たないと、試験が入れた行があとから空の控えで上書きされて、ときどき落ちていた（mwcatacc・jandup・dpqueueui）。 */
+    try{
+      await page.waitForFunction(()=>typeof pjStoreReady==='undefined'||pjStoreReady===true,null,{timeout:5000});
+      await page.evaluate(()=>new Promise((r)=>setTimeout(r,0)));
+    }catch(e){}
     return page;
   }
   async function done(){

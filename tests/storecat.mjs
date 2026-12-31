@@ -171,7 +171,9 @@ console.log('=== ④ スマホで出品・ほかの Revise ===');
   ok(/<StoreCategoryID>3859910012</.test(d)&&/<StoreCategoryID>3210253012</.test(e),'★★スマホで出品：周辺機器は Accessories・262324 は Figures');
   const src=readFileSync('proxy-sync/worker.js','utf8');
   const hits=(src.match(/<Storefront>/g)||[]).length;
-  ok(hits===2,'★★★<Storefront> を送るのは新規出品と store fix の2か所だけ（価格・数量・写真の Revise はストアカテゴリを送らない＝消さない）');
+  /* 8.260 新規出品が1か所増えた（バリエーション出品の varItemXml）。直し（Revise）で送るのは今までどおり store fix だけ。 */
+  const inVar=((/function varItemXml[\s\S]*?\n}\n/.exec(src)||[''])[0].match(/<Storefront>/g)||[]).length;
+  ok(hits===3&&inVar===1,'★★★<Storefront> を送るのは新規出品（スマホで出品・バリエーション出品）と store fix の3か所だけ（価格・数量・写真の Revise はストアカテゴリを送らない＝消さない）');
   ok(/const EBAY_WRITE_CALLS = \["ReviseFixedPriceItem", "ReviseInventoryStatus"\];/.test(src),'書き込みの呼び出しは今までの2つのまま（ReviseItem は足していない）');
 }
 await T.done();

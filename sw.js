@@ -1,5 +1,5 @@
 // バージョンを変えるとキャッシュが更新されます
-const V = 'pj-pricing-v498';
+const V = 'pj-pricing-v499';
 const ASSETS = [
   './',
   './index.html',
@@ -34,6 +34,8 @@ const ASSETS = [
   './shared/amcd.js',
   // 8.132 無料の人に見せる商品（10点）の選び方（pj-sync も同じこれを読む）。
   './shared/subfree.js',
+  // 8.260 バリエーション出品の決まり（pj-sync も同じこれを読む）。
+  './shared/varlist.js',
   // 会員向け Discord のプランとカード（8.11）。pj-sync も同じこれを読む。
   './shared/subplan.js',
   // 8.37 売り方ごとの「赤字にならない売値」（率・送料・梱包材は⚙）。

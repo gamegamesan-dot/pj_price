@@ -13079,17 +13079,17 @@ EXECUTE（本番の出品）は呼ばない。12/20 カジの OK で 8.243 を�
 
 | 呼び出し | 使っている場所（worker.js の関数 → 呼ぶ側） | 移行先 | 必要な権限 | 終了日 |
 |---|---|---|---|---|
-| GetMyeBaySelling | tradingGet → ebayActive（出品の取り込み・15分ごと） | Listing API **sellerListingSearch** | sell.listing.read | 2027-06-30 |
-| GetItem | ebayGetOne → ebayLink・itemCats・itemLook・jobDirectAuc・jobItemEndTick・shipCats・shipPolIdOf・shipPolSet／pbGetItem → jobPhaseB・jobSoldKeep／getItemPics → boRetry・jobGetItem・jobPicsCheck・jobPicsScan・pbBackRun・pbKickWhy・picSwitchOnce／regionGet → itemFix・regionFix／gqlGetItem（8.243） | Listing API **sellerListings**（1件ずつ） | sell.listing.read | 2027-06-30 |
+| GetMyeBaySelling | tradingGet → ebayActive（出品の取り込み・15分ごと。8.260 からバリエーション出品の選択肢ごとの残り・売れた数・売値も読む） | Listing API **sellerListingSearch** | sell.listing.read | 2027-06-30 |
+| GetItem | ebayGetOne → ebayLink・itemCats・itemLook・jobDirectAuc・jobItemEndTick・shipCats・shipPolIdOf・shipPolSet／pbGetItem → jobPhaseB・jobSoldKeep／getItemPics → boRetry・jobGetItem・jobPicsCheck・jobPicsScan・pbBackRun・pbKickWhy・picSwitchOnce／regionGet → itemFix・regionFix／gqlGetItem（8.243）／varGetItem → varLook・varRevise（8.260 選択肢ごとの残り・売れた数・売値） | Listing API **sellerListings**（1件ずつ） | sell.listing.read | 2027-06-30 |
 | GetSellerList | ebaySellerPage → dutyScanPage・jobStoreKickTick | **sellerListingSearch** | sell.listing.read | 2027-06-30 |
 | GetItemTransactions | ebayItemTxns → pbKickWhy（数量0の理由） | Order API（GraphQL）**orders**（listingId で絞る）。未払いは Item Commitment API | sell.order.read（未払いは sell.commitment.read＝鍵に無い） | 2027-06-30 |
 | GeteBayDetails | shipCarriers（8.239 追跡番号の配送会社） | Metadata API **getShippingCarriers** | アプリのトークン（同意は要らない） | **2027-03-15** |
 | GetAccount | ebayFeesMonth（8.241 手数料） | Finances API **getBillingActivities**／getTransactions | sell.finances | 2027-06-30 |
-| VerifyAddFixedPriceItem | directCall → directVerifyGo（/direct/verify・MW API の確かめ） | **createListing**（operationMode=VALIDATE） | sell.listing | 2027-06-30 |
-| AddFixedPriceItem | directCall → directAdd（/direct/add・MW API 出品） | **createListing** | sell.listing | 2027-06-30 |
+| VerifyAddFixedPriceItem | directCall → directVerifyGo（/direct/verify・MW API の確かめ）・**varVerify（8.260 /var/verify・Variations あり）** | **createListing**（operationMode=VALIDATE） | sell.listing | 2027-06-30 |
+| AddFixedPriceItem | directCall → directAdd（/direct/add・MW API 出品）・**varAdd（8.260 /var/add・Variations あり）** | **createListing** | sell.listing | 2027-06-30 |
 | VerifyAddItem・AddItem | directCall（8.181 オークション）※依頼の一覧には無かった | **createListing**（listingFormat=AUCTION） | sell.listing | 2027-06-30 |
 | ReviseFixedPriceItem | ebayRevise → boRetry・jobPriceMany・jobPriceOne・reviseFix／shipPolRevise → shipPolSet／regionRevise・itemFixBody → itemFix・regionFix／ebayStoreCatSet → jobStoreKickTick | **updateListing**（配列は丸ごと置き換え） | sell.listing | 2027-06-30 |
-| ReviseInventoryStatus | ebayReviseInv → jobMwDrop・jobPhaseB・jobRestockStart・jobReview・jobRkPrice・jobSoldKeep・pbBackRun | **bulkUpdateInventory**（4件まで） | sell.listing | 2027-06-30 |
+| ReviseInventoryStatus | ebayReviseInv → jobMwDrop・jobPhaseB・jobRestockStart・jobReview・jobRkPrice・jobSoldKeep・pbBackRun／directCall → **varRevise（8.260・ItemID と SKU の両方で選択肢を指す）** | **bulkUpdateInventory**（4件まで） | sell.listing | 2027-06-30 |
 | CompleteSale | shipTrackSend（8.239 追跡番号） | Fulfillment API **createShippingFulfillment** | sell.fulfillment | 2027-06-30 |
 | EndFixedPriceItem | **使っていない**（7.x で「出品を終わらせる呼び出しは足さない」と決めてある・依頼の一覧にはあった） | endListing | sell.listing | — |
 
@@ -13155,6 +13155,8 @@ EBAY_USER_REFRESH_TOKEN の順に両方へ入れる。pj-sync は EBAY_USER_REFR
 | BestOfferDetails・ListingDetails.MinimumBestOfferPrice | listingTerms.bestOfferTerms.bestOfferEnabled・autoDeclineThreshold | 入れ物が変わる |
 | PictureDetails.PictureURL | product.imageUrls（https だけ・24枚） | EPS と自前の URL を混ぜられない |
 | ItemSpecifics.NameValueList | product.aspects（name と values の配列） | 同じ名前の値を1つにまとめる |
+| **Variations**（8.260 バリエーション出品）：VariationSpecificsSet・Variation（SKU・StartPrice・Quantity・VariationSpecifics）・Pictures | **未確認**（listingItems.items が配列なので、選択肢ごとに1つ入れる形と思われるが、書類に項目の説明が見つかっていない・2027/1/1） | 移す前に、型の問い合わせで「選ぶ欄の名前・選択肢の名前・選択肢ごとの SKU／売値／数量／写真」の入れ場所を確かめる。出品全体の売値と数量は今も送っていない |
+| Variation.VariationProductListingDetails（EAN／UPC・要ると言われたときだけ） | **未確認** | 同上 |
 
 directItemXml が作る項目で、行き先の無いものは無い（テストで確かめた）。
 
@@ -13177,7 +13179,7 @@ ListingDetails・SellerProfiles・PictureDetails・ItemSpecifics）で、**行�
 | 4 | GetItem → sellerListings（数量・売値・状態だけ読む pbGetItem・regionGet から）。WatchCount・HitCount など無い項目は別の道を探す | 2027-06-30 | 中（呼ぶ側が多い） |
 | 5 | ReviseInventoryStatus → bulkUpdateInventory（売値・数量の書き込みで一番多い。**先に 8 の在庫0の扱いを確かめる**。並べて1週間見比べる） | 2027-06-30 | 中 |
 | 6 | ReviseFixedPriceItem → updateListing（配列は丸ごと置き換えなので、写真・Item specifics は全部送る） | 2027-06-30 | 中 |
-| 7 | AddFixedPriceItem・AddItem → createListing（ポリシーの番号・idempotencyKey・SKU の重複） | 2027-06-30 | 中 |
+| 7 | AddFixedPriceItem・AddItem → createListing（ポリシーの番号・idempotencyKey・SKU の重複）。**バリエーション出品（8.260 varVerify・varAdd）も一緒に**（Variations の入れ場所を先に確かめる。数量・売値の直し varRevise は段5・読み直し varGetItem は段4） | 2027-06-30 | 中 |
 | 8 | GetMyeBaySelling・GetSellerList → sellerListingSearch（15分ごとの取り込みの芯・ページ送り。最後に並べて見比べる） | 2027-06-30 | 大 |
 
 段1は 2027-03-15 に間に合わせる（期限が早い）。2027-06-30 の前に余裕を持たせるため、段8は 2027年春までに終える。
@@ -13471,3 +13473,21 @@ MW の CSV の出荷日が「12/29」「1/7(木)」のように日付で書い�
 1. 無在庫で続ける仕組みの新品のうち、`jan_map`・`mw_amz` のどちらからも JAN が分からない ASIN を、SP-API の searchCatalogItems（`identifiers`・20件ずつ・1回60件まで）で引く（`soJanFill`）。49／45 で始まる13桁だけを使う。
 2. 控えは `sync_state` の `so.jan`。JAN の対応表（`jan_map`・`mw_amz`）は書き換えない。JAN が無かった ASIN は7日後に聞き直す。
 3. 引けた JAN は MW の在庫との照らし合わせ（MW を使う条件・商品名の見比べはそのまま）と、「同じ商品の W- が出品中」の判定に使う。
+
+## 8.260 バリエーション出品：1つの出品の中で、買い手に選択肢を選んでもらう（2027/1/1 カジの依頼・画面 v499）
+1. **画面**：eBay タブ → 有在庫 →「バリエーション」（管理者だけ）。① 全体（使い道・カテゴリ・状態・英題・選ぶ欄の名前・配送ポリシー・梱包の重さ）→ ② 選択肢（名前50字まで・JAN 任意・仕入れ値・重さ・数量・売値・写真12枚まで。2〜30個）→ ③ 代表写真 → ④ Item specifics と説明文 → ⑤「eBay で確かめる」（出品しない）→「出品する」。その下に「出品したもの」（選択肢ごとの残り・売れた数・売値）と下書き。
+2. **使い道は2つ**：`color`＝色違い（⚙に関係なく出せる）／`diff`＝違うソフト。`diff` は **⚙「違う商品をまとめる出品（eBay に確認済み）」（`varDiffOk`・既定 切・管理者だけ）が入になるまで確かめ（Verify）まで**。画面のボタンと pj-sync の `/var/add` の両方で止める（`diff_off`）。ゲームソフトのカテゴリ（139973）を `color` で出すことも止める（⚙をすり抜けない）。
+3. **eBay の決まり**（調べた日 2027/1/1・https://www.ebay.com/help/Policy/-/Search_and_browse_manipulation_policy?id=4243 ）：1つの出品で**違う商品**を選ばせるのは「不可」の例に入っている。見本（FryCo）のような出品は出ているが、同じ形で消された報告もある。⚙は、eBay から「出してよい」と返事をもらうまで切のままにする。
+4. **表**：`var_list`（出品1行・下書きも同じ形）と `var_opt`（選択肢1行ずつ）＝ migrate-0100。**items・skus・direct_list には入れない**ので、フェイズB・自動値下げ・売値の追従・在庫補充・写真の入れ替えは動かない（どれも items の行だけを見る）。
+5. **SKU**：`V-<日時10桁>`（出品）と `V-<日時10桁>-<連番2桁>`（選択肢）。`parseLabel` は読まない。**eBay の応答は `<Variations>` の塊を外してから、出品の SKU・数量・売値を読む**（`xmlNoVars`：`ebayActive`・`ebayGetOne`・`pbGetItem`・`ebaySellerPage`）。前は、出品の SKU が空だと選択肢の最初の SKU を拾っていた。
+6. **重複**（`varDup`）：同じ JAN・同じ状態（新品／中古／カートリッジのみ）の単品の出品（数量1以上か出品の途中）がある選択肢は止めて、どの選択肢かと ItemID を出す。別のバリエーション出品の選択肢とも見比べる。数量0の出品は知らせるだけ。JAN の無い選択肢は見られない（画面にそう書く）ので、**題名と Model・MPN の型番**（OBSF-30 など英字と数字の混ざった言葉）が同じ、いま出ている出品を知らせる（`varSimilar`・止めない）。SKU の無い手作りの出品も見られるように、取り込みで対応付けできなかった出品の題名・数量・選択肢の数を `sync_state` の `ebay.unparsed.list` に控える。出品する直前にも、もう一度見る。逆向き（スマホで出品・MW の API 出品で、同じ品がバリエーションにある）も止める（`varLiveText`）。
+7. **eBay に送る中身**（`varItemXml`）：項目は `directItemXml` と同じ。違いは、出品全体の `StartPrice`・`Quantity`・ベストオファーを送らない／`Variations` は VariationSpecificsSet → Variation（続けて並べる）→ Pictures（1つだけ・選択肢ごとの VariationSpecificPictureSet）の順。商品コード（EAN＝JAN・UPC＝Does not apply）は、eBay に「要る」と言われたときだけ選択肢ごとに付けて、1回だけ確かめ直す。
+8. **eBay の上限・決まり**（Trading の書類）：1つの名前につき値は30まで・選択肢の組み合わせは重ねられない・選ぶ欄の名前は Item specifics の名前と同じにできない・作るときの数量は1以上・写真は1つにつき12枚（EPS）・残り0の選択肢は売値だけは直せない。決まりは `shared/varlist.js` の1か所（画面と pj-sync が同じものを読む）。
+9. **二重出品よけ**は `direct_list` と同じ：下書きの状態を1回だけ進める／`Item.UUID`＝下書きの番号／同じ番号（SKU）で出品済みならその ItemID を返す／確かめてから6時間で切れる。確かめたあと（途中も）中身を直したら、確かめ直すまで出品できない。
+10. **窓口**（管理者だけ）：`POST /var/pics`（写真を eBay に預ける・1回12枚まで）・`/var/verify`・`/var/add`・`/var/del`（出品していない下書きだけ）・`/var/look`（GetItem で読み直す）・`/var/revise`、`GET /var/list`・`/var/draft`。出品を終わらせる・選択肢を消す口は作っていない。
+11. **数量・売値の直し**（`/var/revise`）：GetItem でいまの残りを読み直す → 画面で見ていた残り（`seen`）と違えば1つも送らずに今の数を返す（`moved`）→ `ReviseInventoryStatus`（4件ずつ・**ItemID と SKU の両方**）→ もう一度読み直して、入ったかを確かめる。0 にした選択肢は「売り切れ」で残る。
+12. **残り・売れた数**：出品の取り込み（GetMyeBaySelling）のついでに控える。注文が入ったら、読み直しより新しい注文だけ残りを減らす（二重に引かない）。全ページ読めた回の一覧に無ければ「終了」（出してから3時間は待つ）。
+13. **売れたとき**：getOrders の `variationAspects`（選ばれた選択肢）を読み、売れた知らせ（`EBAY_SOLD_UNMATCHED`）・発送待ち・追跡番号の画面・`/status` の最近売れた品に出す。仕入れ値・重さは SKU から引く。明細の SKU が出品のもの（`V-<番号>`）か空のときは、ItemID と選択肢の名前で決める（`varLines`）。pj のものでないバリエーション出品でも、選ばれた選択肢は出す。重さは目安として出すだけ（はかった重さの欄には入れない）。`GET /ebay/item?id=` は、バリエーション出品なら選択肢ごとの残り・売れた数・売値（`variations`）も返す。
+14. **Game Name（ゲームソフトの必須項目）の案**：A) 選択肢の名前に共通する言葉（例 Mario・初期値）／B) `Multiple Titles`／C) 選ぶ欄の名前そのものを `Game Name` にして、Item specifics では送らない。画面のボタンで選ぶ。
+15. **できないこと**：出品したあとに、選択肢を足す・名前や写真を変える・説明文を直す（eBay の画面で直す）。複数の欄（色×大きさ）。オークション。
+16. 試験：`tests/varlist.mjs`・`tests/varlistui.js`（通信はすべて作り物。本番の Verify・出品は試験でしていない。最初の Verify はカジが画面から押す）。createListing への移行の表（8.243）にも足した。
