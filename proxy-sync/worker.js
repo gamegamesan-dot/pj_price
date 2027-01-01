@@ -7594,6 +7594,7 @@ async function soCtx(env, run, rows, ps0) {
     ng: noteAll ? [] : String((st.mwNoteNg === undefined || st.mwNoteNg === null) ? SO_NOTE_NG : st.mwNoteNg).split(/[,、]/).map((x) => x.trim()).filter(Boolean) };
   const info = await itemOrigins(env, rows.map((r) => r.ebay_item_id));
   for (const k of Object.keys(info)) c.cat[k] = String(info[k].cat || "");
+  c.oInfo = info;                                      // 8.263 売れた知らせの利益に原産国を使う
   const run0 = await env.DB.prepare(`SELECT at FROM mw_runs ORDER BY id DESC LIMIT 1`).first();
   const csvT = Date.parse(String((run0 && run0.at) || ""));
   c.csvOld = !(csvT && Date.now() - csvT <= RK_LOW_MS);
@@ -13484,6 +13485,7 @@ function buyNoteText(x) {
   t.push("");
   t.push("eBay 注文番号 " + x.orderId + "　" + buyLink("Seller Hub で開く", BUY_SH_URL
     + encodeURIComponent(x.orderId)));
+  if (x.jp) t.push("※ 日本製のゲームとして計算しています（米国の関税0%・Zonos の手数料あり）。届いたら MADE IN JAPAN の表示を確かめてください");
   t.push("※ 利益の目安は pj の式で、いちばん利益の薄い地域の送料で計算しています。買うのは手で行ってください");
   return t.join("\n");
 }
@@ -13505,7 +13507,7 @@ async function buyEbayOrders(env, run, ids) {
       for (const li of o.lineItems || []) {
         const qty = Number(li.quantity || 0) || 1;
         const cost = Number((li.lineItemCost && li.lineItemCost.value) || 0);
-        lines[String(li.lineItemId || "")] = { sku: String(li.sku || ""), qty: qty,
+        lines[String(li.lineItemId || "")] = { sku: String(li.sku || ""), qty: qty, item: String(li.legacyItemId || ""),
           usd: Math.round(cost / qty * 100) / 100 };
       }
       const cs = String((o.cancelStatus && o.cancelStatus.cancelState) || "");
@@ -13555,9 +13557,10 @@ async function jobSoBuyNote(env, run) {
     const w = (w0.from === "def" && c.sizeBy[r.asin] > 0) ? c.sizeBy[r.asin] : w0.v;
     const prof = (cost) => {
       if (!(cost > 0) || !(li.usd > 0)) return null;
-      const md = PRICING.model(S, { cost: cost, weight: w, flat: 0 });
+      const md = PRICING.model(So, { cost: cost, weight: w, flat: 0 });
       return Math.round(md.zoneProfit(li.usd, md.basisZone).profit * li.qty);
     };
+    let So = S;                                        // 8.263 原産国で分けた関税（下で MW の行が決まってから入れる）
     const own = g[lowestKey(it)], nw = g[r.asin + "|new"], lo = PRICING.lowOf(S, it);
     let low = (own || nw) ? Math.round(lo.low) : 0, who = "";
     /* 新品は、すぐ発送（本体・FBA・48時間以内に発送）の最安値を先に使う（W- の知らせと同じ）。 */
@@ -13566,7 +13569,8 @@ async function jobSoBuyNote(env, run) {
     const k = used ? { mw: null, jan: "", why: "" } : soMwPick(c, it, low > 0);
     const jan = k.jan || r.jan || (c.janBy[r.asin] || [])[0] || "", m = used ? null : (k.mw || c.mwBy[jan] || null);
     const fee = Number(c.S.mwShipFee) || 176, mwCost = (m && Number(m.wholesale) > 0) ? Math.round(Number(m.wholesale) * 1.1) + fee : 0;
-    const x = { orderId: r.order_id, jan, qty: li.qty, usd: li.usd, used, head: "無在庫で続けている出品（FBA 売り切れ）が売れました",
+    So = originS(S, c.st, (c.oInfo || {})[String(li.item || it.ebay_item_id || "")] || null, m);
+    const x = { orderId: r.order_id, jan, qty: li.qty, usd: li.usd, used, jp: So.origin === "JP", head: "無在庫で続けている出品（FBA 売り切れ）が売れました",
       name: it.title || (m && m.name) || r.asin,
       mw: { cost: mwCost, wholesale: Number((m && m.wholesale) || 0), fee, stock: Number((m && m.stock) || 0), gone: !!(m && m.gone_at),
             ng: !k.mw, profit: prof(mwCost), url: jan ? MWSITE.searchUrl(jan) : "" },
@@ -13616,7 +13620,7 @@ async function jobBuyNote(env, run, o) {
     ? ", (SELECT ms.asin FROM mw_same ms WHERE ms.jan = mw_amz.jan) AS same_asin" : "";
   for (const j of jans) {
     const m = await env.DB.prepare(
-      `SELECT jan, name, wholesale, stock, gone_at, list_price FROM mw_stock
+      `SELECT jan, name, kishu, wholesale, stock, gone_at, list_price FROM mw_stock
         WHERE jan=?1 ORDER BY pick DESC, (gone_at IS NULL) DESC LIMIT 1`).bind(j).first();
     if (m) mwBy[j] = m;
     const a = await env.DB.prepare(
@@ -13652,7 +13656,15 @@ async function jobBuyNote(env, run, o) {
   } catch (e) { run.notes.push("buy-amz: " + String((e && e.message) || e)); }
   let ps = null;
   try { ps = await pricingSettings(env, run); } catch (e) { ps = null; }
-  const S = (ps && ps.S) || null;
+  const S0 = (ps && ps.S) || null;
+  /* 8.263（カジの依頼）日本製のゲームソフトは米国の関税 0%＋Zonos の手数料。値付け・粗利の見回りと同じ決まり（originS）。
+     原産国は eBay の出品の控え（ship_cat）→ 無ければ MW の機種がゲームソフトなら日本製とみなす。 */
+  let oInfo = {};
+  try {
+    const ids = [];
+    for (const k of Object.keys(eb.by)) for (const l of Object.keys(eb.by[k].lines || {})) ids.push(eb.by[k].lines[l].item);
+    oInfo = await itemOrigins(env, ids);
+  } catch (e) { oInfo = {}; }
   const fee = Number((ps && ps.st && ps.st.mwShipFee) || 176);
   /* 在庫CSV の最後の取り込み。 */
   let csvAt = "";
@@ -13680,6 +13692,7 @@ async function jobBuyNote(env, run, o) {
     const m = mwBy[jan] || null, a = azBy[jan] || null;
     const w = Number(it.weight_g) || (a && Number(a.size_g) > 0 ? Number(a.size_g) : 0)
       || (skuCatOf(it.prefix) === "game" ? 150 : 400);
+    const S = S0 ? originS(S0, ps && ps.st, oInfo[String(li.item || "")] || null, m) : null;
     const prof = (cost) => {
       if (!S || !(cost > 0) || !(li.usd > 0)) return null;
       try {
@@ -13689,7 +13702,7 @@ async function jobBuyNote(env, run, o) {
     };
     const mwCost = (m && Number(m.wholesale) > 0) ? Math.round(Number(m.wholesale) * 1.1) + fee : 0;
     const x = {
-      orderId: r.order_id, jan, qty: li.qty, usd: li.usd,
+      orderId: r.order_id, jan, qty: li.qty, usd: li.usd, jp: !!(S && S.origin === "JP"),
       name: (m && m.name) || (a && a.name) || it.title || "",
       mw: { cost: mwCost, wholesale: Number((m && m.wholesale) || 0), fee: fee,
             stock: Number((m && m.stock) || 0), gone: !!(m && m.gone_at),

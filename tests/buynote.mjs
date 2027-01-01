@@ -62,7 +62,7 @@ const eOrder=(id,lines,o)=>Object.assign({ orderId:id, creationDate:new Date().t
   orderFulfillmentStatus:'NOT_STARTED', orderPaymentStatus:'PAID', buyer:BUYER,
   fulfillmentStartInstructions:[{ shippingStep:SHIP }],
   cancelStatus:{ cancelState:'NONE_REQUESTED' },
-  lineItems:lines.map((l)=>({ lineItemId:l.line, sku:l.sku, title:'Game '+l.sku, quantity:l.qty||1,
+  lineItems:lines.map((l)=>({ lineItemId:l.line, legacyItemId:l.item, sku:l.sku, title:'Game '+l.sku, quantity:l.qty||1,
     lineItemCost:{ value:String(l.usd*(l.qty||1)), currency:'USD' },
     total:{ value:String(l.usd*(l.qty||1)+12), currency:'USD' } })) },o||{});
 
@@ -125,7 +125,9 @@ console.log('=== ① MW が安い（おすすめ：MW）===');
   /* 利益の目安は shared/pricing.js の式と同じ。 */
   const S=PRICING.settings({ fx:155, fee:13.6, intlFee:1.65, adRate:6, feeTax:10, fixed:0.4,
     pack:220, usTaxRate:8, baseProfit:1000, linkRate:30, saleRate:15, targetMode:'auto' });
-  const pf=(c)=>{ const m=PRICING.model(S,{ cost:c, weight:400, flat:0 }); return Math.round(m.zoneProfit(45,m.basisZone).profit); };
+  /* 8.263 MW の機種が Switch（NS）なので、日本製のゲーム＝関税0%＋Zonos の手数料で計算する。 */
+  const SJ=PRICING.forOrigin(S,'JP',true);
+  const pf=(c)=>{ const m=PRICING.model(SJ,{ cost:c, weight:400, flat:0 }); return Math.round(m.zoneProfit(45,m.basisZone).profit); };
   const pm=pf(3476), pa=pf(4200);
   console.log('   利益の目安 MW '+pm+'／Amazon '+pa);
   const yen=(n)=>(n<0?'🔴 −':'')+'¥'+Math.abs(n).toLocaleString('en-US');
@@ -251,6 +253,34 @@ console.log('\n=== ⑦ 15分ごとの注文の取り込みから（二度出さ�
   ok(s2.body.buy&&s2.body.buy.found===0&&!notes.some((x)=>/MW 無在庫が売れました/.test(x)),
      '★★★同じ注文がまた返っても二度知らせない');
   listOrders=[];
+}
+
+console.log('\n=== ⑦の2 8.263 利益の目安：原産国で分けた関税 ===');
+{
+  /* 2027/1/1 の注文：$93.37・Amazon ¥10,114。通常の関税だと赤字、日本製のゲームなら黒字。 */
+  const SET={ fx:'162.74', fxc:'2', fee:'13.6', intlFee:'1.35', autoAdRate:'8', feeTax:'10', fixed:'0.40', pack:'100', usTaxRate:'8',
+    baseProfit:'600', linkRate:'9', saleRate:'9', targetMode:'auto', taxRefund:true, stampDisc:true, mwShipFee:'176' };
+  const one=async(origin,cat,mw)=>{
+    reset(); ebayOrders={}; amzLow={};
+    const env=mkEnv(); await setup(env);
+    await asJson(await worker.fetch(post('/settings',{ at:new Date(Date.now()+1000).toISOString(), settings:SET }),env));
+    const J='4570077240723';
+    if(mw!==false)seedMw(env,J,10548,2,{ name:'試験のゲーム' });
+    seedAmz(env,J,'B0HFS8Q1W3',10114);
+    seedOrder(env,'17-00000-00001','1',('W-'+J),1);
+    ebayOrders['17-00000-00001']=eOrder('17-00000-00001',[{ line:'1', item:'110000000001', sku:'W-'+J, usd:93.37 }]);
+    if(cat)env.DB._db.prepare(`INSERT INTO ship_cat (item_id,cat,origin,at) VALUES ('110000000001',?,?,'2027-01-01')`).run(cat,origin);
+    await W.jobBuyNote(env,run0(),{});
+    const t=notes[0]||'', m=/最安値[^]*?利益の目安 (🔴 −)?¥([\d,]+)/.exec(t);
+    return { t, p:m?(m[1]?-1:1)*Number(m[2].replace(/,/g,'')):null };
+  };
+  const jp=await one('Japan','139973'), cn=await one('China','139973'), non=await one('',''), nomw=await one('Japan','139973',false), fig=await one('Japan','261055');
+  console.log('   日本製 '+jp.p+'／中国製 '+cn.p+'／控え無し '+non.p+'／MW 無し '+nomw.p+'／日本製のゲーム以外 '+fig.p);
+  ok(jp.p>0&&/MADE IN JAPAN/.test(jp.t),'★★★日本製のゲーム：黒字（関税0%）・表示を確かめる注意を出す');
+  ok(cn.p<0&&!/MADE IN JAPAN/.test(cn.t),'★★★中国製の控えがあるとき：今までの関税のまま');
+  ok(non.p===jp.p,'★★控えが無くても、MW の機種がゲームソフトなら日本製とみなす（値付けと同じ）');
+  ok(nomw.p===jp.p,'★★MW に無い品でも、eBay の控えで決める');
+  ok(fig.p===cn.p,'★★日本製でもゲームソフト以外は今までの関税のまま');
 }
 
 console.log('\n=== ⑧ 小さな部品 ===');
