@@ -81,7 +81,9 @@ ok(cell(csv,1,'Published')==='false'&&cell(csv,1,'Status')==='draft',
      '★⚙で「公開」にすると公開で出す');
 }
 /* 8.85（カジの依頼）行にブランドが無ければ空欄（⚙の名前は入れない）。 */
-ok(cell(csv,1,'Vendor')==='','★Vendor は行のブランド（無ければ空欄・⚙の値は使わない）');
+ok(cell(csv,1,'Vendor')==='Nintendo','★★8.261 行にブランドが無ければ JAN の会社番号から（⚙の値は使わない）');
+ok(cell(A.build([{...IT,jan:'4999990000014'}],{...OPT,date:DAY}),1,'Vendor')==='','★★★会社番号の表に無ければ空欄のまま');
+ok(A.COLS.indexOf('Barcodes')===A.COLS.indexOf('Variant SKU')+1&&cell(csv,1,'Barcodes')==='gtin:4902370550467','★★★8.261 JAN をバーコードの欄に入れる（gtin:）');
 ok(cell(csv,1,'Variant Requires Shipping')==='true','★送るものとして出す');
 
 console.log('=== 値段（8.94：卸値（税込）＋目標利益＋決済手数料）===');
@@ -222,6 +224,30 @@ console.log('=== 8.94 値段だけを直す CSV ===');
   ok(A.UPD_COLS[1]==='Title'&&A.VEND_COLS.join()==='Handle,Title,Vendor','★★★在庫の直し・販売元の直しにも Title（8.98）');
   ok(!/3500|3850|wholesale|いろは/.test(px),'★★★卸値・仕入れ先は入れない');
   ok(A.pxName(DAY,1,5)==='shopify-os-price-20261113-01-5.csv','★ファイル名');
+}
+
+console.log('=== 8.261 JAN とメーカー（Google ショッピング用）===');
+{
+  ok(A.gtinOf('4902370550467')==='gtin:4902370550467'&&A.gtinOf('49700000')===(A.gtinOf('49700000')),'★JAN の読み方');
+  ok(A.gtinOf('4902370550468')===''&&A.gtinOf('')===''&&A.gtinOf('B0D1GSZJ8T')==='','★★★チェックデジットが合わない番号・JAN でないものは空');
+  ok(A.gtinOf('2000000000008')==='','★★店の中だけの番号（2 で始まる13桁）は入れない');
+  ok(A.makerKey('4571442048159')==='457144204'&&A.makerKey('4902370550467')==='4902370'&&A.makerKey('6975805500012')==='69758055'&&A.makerKey('49700000')==='',
+     '★★★会社番号：456〜459 は9桁・ほかの日本の JAN は7桁・日本のほかは先頭8桁・8桁の JAN は見ない');
+  ok(A.makerOf('4976219000000')==='Capcom'&&A.makerOf('4999990000014')===''&&A.makerOf('constructor')==='','★★表にある会社だけ返す');
+  const keys=Object.keys(A.MAKER);
+  ok(keys.length>=100&&keys.every((k)=>/^(45[6-9]\d{6}|4[59]\d{5}|(?!45|49)\d{8})$/.test(k))&&keys.every((k)=>A.MAKER[k]&&!/[^\x20-\x7E]/.test(A.MAKER[k])),
+     '★★★会社番号の形（9桁か7桁）と、英語の名前（'+keys.length+'社ぶん）');
+  const its=[{jan:'4902370550467',title:'Game A'},{jan:'4999990000014',title:'Game B, "X"'},{jan:'4902370550467',title:'重複'},
+    {jan:'4902370550468',title:'番号違い'},{jan:'4999990000021'},{jan:'4999990000038',title:'会員',member:true},{jan:'4999990000038',title:'Game C',vendor:'Sega'}];
+  const k1=A.janCsv(its,true), k0=A.janCsv(its,false);
+  console.log('   '+k1.trim().split('\n').join(' | ')+'\n   '+k0.trim().split('\n').join(' | '));
+  ok(cells(k1)[0].join()==='Handle,Title,Option1 Name,Option1 Value,Variant SKU,Barcodes,Vendor'&&cells(k1).length===3
+     &&cell(k1,1,'Vendor')==='Nintendo'&&cell(k1,2,'Vendor')==='Sega','★★★メーカーが分かる行：Vendor の列あり');
+  ok(cells(k0)[0].join()==='Handle,Title,Option1 Name,Option1 Value,Variant SKU,Barcodes'&&cells(k0).length===2
+     &&cell(k0,1,'Title')==='Game B, "X"'&&cell(k0,1,'Barcodes')==='gtin:4999990000014','★★★分からない行は別のファイル（Vendor の列が無い＝いまの値を空で上書きしない）');
+  ok(!/Variant Price|Variant Inventory|Status|Body/.test(k1+k0),'★★★値段・在庫・状態・説明の列は入れない');
+  ok(cell(k1,1,'Option1 Name')==='Title'&&cell(k1,1,'Option1 Value')==='Default Title'&&cell(k1,1,'Variant SKU')==='W-4902370550467','★★★バリアントを見分ける列はいまのまま（変えると作り直しになる）');
+  ok(A.janName(DAY,1,5)==='shopify-os-jan-20261113-01-5.csv','★ファイル名');
 }
 
 console.log('=== ファイル名（【7】日付・通し番号・件数）===');

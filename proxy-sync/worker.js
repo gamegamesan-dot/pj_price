@@ -19703,6 +19703,9 @@ function shopWhyJa(r) {
   if (w === "overseas")
     return "海外向けの商品リストから外せませんでした："
       + String(x.msg || "").slice(0, 200);
+  if (w === "ext")
+    return "オンラインストア以外の販売チャネル（Google など）から外せませんでした："
+      + String(x.msg || "").slice(0, 200);
   if (w === "none") return "Shopify にその商品がありません";
   if (w === "late") return "時間切れ（次の回に回します）";
   return w || "分かりません";
@@ -19858,6 +19861,33 @@ function shopOverWhyJa(rdy) {
     t += "。Shopify が返した販売チャネル・カタログ：" + x.over_seen.join("、");
   return t.slice(0, 600);
 }
+/* 8.261（カジの依頼：Google ショッピング・2027/1/1）オンラインストアの見つけ方。
+   「先の日付で公開できるのはオンラインストアだけ」と決めて、印（supportsFuturePublishing）が
+   付いたチャネルが1つのときだけ使っていた。**Google & YouTube のアプリを入れると、その
+   チャネルにも同じ印が付く**ので2つになり、名前（catalog.title）も返らない店では
+   「オンラインストアが見つかりません」になって、会員向けの自動配信などが止まった。
+   ・印が1つ … それ
+   ・印が2つ以上 … 名前で1つに決まればそれ。決まらなければ**番号がいちばん小さいもの**
+     （オンラインストアは店を作ったときに最初にできる。あとから入れたアプリは番号が大きい）
+   ・ext … 印の付いた残り（Google など、外に商品を出すチャネル）。会員用の商品（sub-・one-）は
+     ここに入れない（会員のリストが外に出るため）。POS と Shop には印が付かない。 */
+function shopPubNo(id) {
+  const m = /(\d+)$/.exec(String(id || ""));
+  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+}
+function shopOnlinePick(pubs) {
+  const all = (pubs || []).filter((x) => x && x.id);
+  const fut = all.filter((x) => x.supportsFuturePublishing === true);
+  const named = all.filter((x) => /^(online store|オンラインストア)$/i
+    .test(String(((x.catalog || {}).title) || "").trim()));
+  let on = null;
+  if (fut.length === 1) on = fut[0];
+  else if (named.length === 1) on = named[0];
+  else if (fut.length > 1)
+    on = fut.slice().sort((a, b) => shopPubNo(a.id) - shopPubNo(b.id))[0];
+  const pub = on ? String(on.id) : "";
+  return { pub: pub, ext: pub ? fut.map((x) => String(x.id)).filter((id) => id !== pub) : [] };
+}
 async function shopReady(env, run, st) {
   const host = shopHostOf(st);
   if (!host) return { ok: false, why: "no_host", host: "" };
@@ -19884,23 +19914,17 @@ async function shopReady(env, run, st) {
     if (hit.length === 1) loc = String(hit[0].id);
     else return { ok: false, why: "loc", host: host };
   } else return { ok: false, why: "no_loc", host: host };
-  /* オンラインストア。**先の日付で公開できるのはオンラインストアだけ**
-     なので、まずその印で見分ける（店の言語に左右されない）。
-     決まらないときだけ名前で見る。 */
+  /* オンラインストア。先の日付で公開できるチャネルの印で見分ける（店の言語に左右されない）。
+     Google などのアプリにも同じ印が付くので、2つ以上のときの決め方は shopOnlinePick（8.261）。 */
   const pubs = (((r.data || {}).publications || {}).nodes || [])
     .filter((x) => x && x.id);
-  let pub = "";
-  const fut = pubs.filter((x) => x.supportsFuturePublishing === true);
-  if (fut.length === 1) pub = String(fut[0].id);
-  else {
-    const byName = pubs.filter((x) => /^(online store|オンラインストア)$/i
-      .test(String(((x.catalog || {}).title) || "").trim()));
-    if (byName.length === 1) pub = String(byName[0].id);
-  }
+  const sp = shopOnlinePick(pubs);           // 8.261
+  const pub = sp.pub;
   if (!pub) return { ok: false, why: "pub", host: host };
   /* 海外向けの商品リスト（⚙ の ID → 名前。大文字小文字は見ない）。 */
   const of = await shopOverFind(env, run, host, st, pubs, pub);
   const out = { ok: true, host: host, loc: loc, pub: pub,
+                ext: sp.ext.filter((id) => of.over.indexOf(id) < 0),   // 8.261 Google など
                 over: of.over, over_miss: of.miss, over_why: of.why,
                 over_seen: of.seen, over_cats: of.cats, over_err: of.err,
                 over_scopes: of.scopes, over_key: overKey,
@@ -19948,6 +19972,7 @@ const SHOP_M_UNPUB = `mutation pjUnpub($id: ID!, $pub: ID!) {
      ok       … UNLISTED・オンラインストアに公開・海外向けカタログに無い
      active／draft／archived … そのステータスのまま
      over     … 海外向けカタログ（Overseas products）に入っている
+     ext      … オンラインストア以外の販売チャネル（Google など）に入っている（8.261）
      online   … オンラインストアに公開されていない（リンクで開けない）
      over_miss… 海外向けの商品リストが Shopify に見つからない（確かめられない）
      missing  … Shopify に無い
@@ -19960,6 +19985,7 @@ const SHOP_VIS_JA = {
   draft: "Shopify で下書き（draft）のままです",
   archived: "Shopify でアーカイブされています",
   over: "海外向けカタログ（Overseas products）に入っています",
+  ext: "オンラインストア以外の販売チャネル（Google など）に入っています",
   online: "オンラインストアに公開されていません（リンクで開けません）",
   over_miss: "海外向けの商品リストが Shopify に見つかりません",
   missing: "Shopify にありません（まだ取り込んでいない）",
@@ -19995,8 +20021,9 @@ async function shopVisSave(env, handle, vis) {
         .bind(Number(h.slice(4)), String(vis || ""), at).run();
   } catch (e) { /* 控えが書けなくても止めない */ }
 }
-/* 商品1つの状態から shop_vis を決める。 */
-function shopVisOf(pr, rdy, nOver) {
+/* 商品1つの状態から shop_vis を決める。
+   8.261 nExt … 海外向けカタログ（nOver 個）のあとに並べて聞いた、ほかの販売チャネルの数。 */
+function shopVisOf(pr, rdy, nOver, nExt) {
   if (!pr || !pr.id) return "missing";
   const stt = String(pr.status || "").toUpperCase();
   if (stt === "ARCHIVED") return "archived";
@@ -20004,6 +20031,8 @@ function shopVisOf(pr, rdy, nOver) {
   if (stt === "DRAFT") return "draft";
   if (stt !== "UNLISTED") return "err";
   for (let k = 0; k < nOver; k++) if (pr["ov" + k] === true) return "over";
+  for (let k = nOver; k < nOver + (Number(nExt) || 0); k++)
+    if (pr["ov" + k] === true) return "ext";
   if (pr.on === false) return "online";
   if ((rdy && rdy.over_miss || []).length) return "over_miss";
   return "ok";
@@ -20076,6 +20105,9 @@ async function jobShopUnlist(env, opt) {
     res.vis = {};
     const from = Math.max(0, Math.round(Number(o.from) || 0));
     const over = rdy.over || [];
+    /* 8.261 Google など、オンラインストア以外の販売チャネルからも外す。 */
+    const ext = rdy.ext || [], outs = over.concat(ext);
+    res.ext_n = ext.length; res.ext_in = 0;
     res.over_miss = rdy.over_miss || [];
     /* 8.89 直し：見つからなかった理由・Shopify が返した名前・足りない権限。 */
     res.over_ja = rdy.over_ja || "";
@@ -20114,14 +20146,14 @@ async function jobShopUnlist(env, opt) {
       }
       res.look.push(x);
     };
-    const q = shopQStat(over.length);
+    const q = shopQStat(outs.length);
     const dl = Date.now() + SHOP_UNLIST_MS;
     let i = from;
     for (; i < handles.length; i++) {
       if (Date.now() > dl) break;
       const h = handles[i];
       const vars = { identifier: { handle: h }, on: rdy.pub };
-      over.forEach((id, k) => { vars["o" + k] = id; });
+      outs.forEach((id, k) => { vars["o" + k] = id; });
       const r = await shopGql(env, run, rdy.host, q, vars);
       res.checked++;
       if (!r.ok) { res.fail++; if (res.errors.length < 5)
@@ -20132,20 +20164,22 @@ async function jobShopUnlist(env, opt) {
         if (/^one-/.test(h)) await look(h, null, "", false);
         await shopVisSave(env, h, "missing"); continue; }
       const stt = String(pr.status || "").toUpperCase();
-      const inOver = over.map((id, k) => pr["ov" + k] === true ? id : "")
+      const inAll = outs.map((id, k) => pr["ov" + k] === true ? id : "")
         .filter(Boolean);
+      const inOver = inAll.filter((id) => over.indexOf(id) >= 0);
       if (stt === "ARCHIVED") { res.archived++; res.vis[h] = "archived";
         await shopVisSave(env, h, "archived"); continue; }
       if (stt === "UNLISTED") res.unlisted++;
       else if (stt === "DRAFT") res.draft++;
       else res.active++;
       if (inOver.length) res.over_in++;
-      if (/^one-/.test(h) || stt !== "UNLISTED" || inOver.length || pr.on === false)
+      if (inAll.length > inOver.length) res.ext_in++;
+      if (/^one-/.test(h) || stt !== "UNLISTED" || inAll.length || pr.on === false)
         await look(h, pr, stt, inOver.length > 0);
-      const need = stt !== "UNLISTED" || inOver.length > 0 || pr.on === false;
+      const need = stt !== "UNLISTED" || inAll.length > 0 || pr.on === false;
       if (!need || !res.approve) {
         /* 読んだ状態をそのまま控える（確かめるだけのときも）。 */
-        const v0 = shopVisOf(pr, rdy, over.length);
+        const v0 = shopVisOf(pr, rdy, over.length, ext.length);
         res.vis[h] = v0; await shopVisSave(env, h, v0);
       }
       if (!need) continue;
@@ -20173,7 +20207,7 @@ async function jobShopUnlist(env, opt) {
           if (!pb.ok || pe.length) bad = pb.ok ? shopUserErr(pe) : shopWhyJa(pb);
         }
       }
-      for (const id of inOver) {
+      for (const id of inAll) {
         if (bad) break;
         const un = await shopGql(env, run, rdy.host, SHOP_M_UNPUB, { id: pr.id, pub: id });
         const ue2 = un.ok ? ((((un.data || {}).publishableUnpublish || {}).userErrors) || []) : [];
@@ -20184,7 +20218,7 @@ async function jobShopUnlist(env, opt) {
       /* 8.89 直したあと、もう一度読んで**確かめる**（非公開・オンラインストア・
          海外向けカタログ）。確かめた結果だけを控え、配信はこれを見る。 */
       const r2 = await shopGql(env, run, rdy.host, q, vars);
-      const v2 = r2.ok ? shopVisOf((r2.data || {}).productByIdentifier, rdy, over.length)
+      const v2 = r2.ok ? shopVisOf((r2.data || {}).productByIdentifier, rdy, over.length, ext.length)
                        : "err";
       /* 8.92（カジの報告）結果の「pj が Shopify で読んだ商品」は、直したあとに
          読み直した状態を出す（直す前の状態は before に残す）。 */
@@ -20219,6 +20253,78 @@ async function jobShopUnlist(env, opt) {
     res.error = String((e && e.message) || e);
   }
   return Object.assign(await saveRun(env, run), res);
+}
+/* ===== 8.261 会員用の商品が Google などの販売チャネルに入っていないかの見回り（毎時7分の回）=====
+   アプリを入れたとき・商品を作ったときに、Shopify が全商品を自動でそのチャネルに入れることがある
+   （2027/1/1 に Google & YouTube を入れたら、非公開の会員用の商品まで入った）。
+   ・外に出してよいのは**海外向け（os-・タグ export）だけ**。ここで外すのは、Handle が sub-・one- の
+     商品と、ステータスが非公開（UNLISTED＝月額の会員商品など）の商品。ほかの商品は触らない
+   ・オンラインストア・POS・Shop・海外向けカタログからは外さない
+   ・Google などのチャネルが無い店では、何もしない（記録も残さない） */
+const SHOP_Q_EXT = `query pjExt($q: String!, $after: String, $p: ID!) {
+  products(first: 100, query: $q, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id handle status on: publishedOnPublication(publicationId: $p) }
+  }
+}`;
+const SHOP_EXT_MAX = 150;          // 1回に外す上限（残りは次の回）
+const SHOP_EXT_PAGES = 5;
+function shopExtOut(x) {
+  const h = String((x && x.handle) || "").toLowerCase();
+  return /^(sub|one)-/.test(h) || String((x && x.status) || "").toUpperCase() === "UNLISTED";
+}
+async function jobShopExt(env) {
+  const res = { ok: false, ext: 0, seen: 0, hit: 0, out: 0, fail: 0, left: 0, errors: [] };
+  let st = {};
+  try { st = (await settingsGet(env)).settings || {}; } catch (e) { st = {}; }
+  if (!shopHostOf(st) || !shopKeyKind(env)) { res.ok = true; return res; }
+  const run = newRun("shop-ext");
+  try {
+    const rdy = await shopReady(env, run, st);
+    if (!rdy.ok) { res.error = "shop"; res.detail = shopWhyJa(rdy); return res; }
+    const ext = rdy.ext || [];
+    res.ext = ext.length;
+    for (const id of ext) {
+      const todo = [];
+      let after = null;
+      for (let i = 0; i < SHOP_EXT_PAGES; i++) {
+        const r = await shopGql(env, run, rdy.host, SHOP_Q_EXT,
+          { q: "publication_ids:" + shopPubNo(id) + " AND -tag:" + OSSCSV.TAG_EXPORT, after: after, p: id });
+        if (!r.ok) { res.errors.push(shopWhyJa(r)); break; }
+        const pg = ((r.data || {}).products) || {};
+        for (const x of (pg.nodes || [])) {
+          if (!x || !x.id) continue;
+          res.seen++;
+          /* 絞り込みが効かなかったときのため、本当に入っている商品だけを外す。 */
+          if (x.on !== false && shopExtOut(x)) todo.push(x);
+        }
+        const pi = pg.pageInfo || {};
+        if (!pi.hasNextPage || !pi.endCursor) break;
+        after = pi.endCursor;
+      }
+      res.hit += todo.length;
+      for (const x of todo) {
+        if (res.out + res.fail >= SHOP_EXT_MAX) { res.left++; continue; }
+        const u = await shopGql(env, run, rdy.host, SHOP_M_UNPUB, { id: x.id, pub: id });
+        const ue = u.ok ? ((((u.data || {}).publishableUnpublish || {}).userErrors) || []) : [];
+        if (!u.ok || ue.length) {
+          res.fail++;
+          if (res.errors.length < 3) res.errors.push(u.ok ? shopUserErr(ue) : shopWhyJa(u));
+        } else res.out++;
+      }
+    }
+    res.ok = !res.errors.length;
+  } catch (e) {
+    run.errors++; res.errors.push(String((e && e.message) || e).slice(0, 200));
+  }
+  if (res.hit || res.errors.length) {
+    run.notes.push("会員用の商品を Google などの販売チャネルから外した " + res.out + "件"
+      + (res.fail ? ("・外せなかった " + res.fail + "件") : "")
+      + (res.left ? ("・残り " + res.left + "件（次の回）") : ""));
+    if (res.errors.length) run.errors++;
+    return Object.assign(await saveRun(env, run), res);
+  }
+  return res;
 }
 function shopUserErr(list) {
   return (list || []).map((e) => String((e || {}).message || ""))
@@ -20266,6 +20372,17 @@ async function shopPut(env, run, rdy, item, opt) {
       continue;                          // 薄物は止めない（次に直すときにまた外す）
     }
     ov++;
+  }
+  /* 8.261 Google など、オンラインストア以外の販売チャネルからも外す。外せなければ
+     **作れなかった扱い**（会員のリストが外に出るのを防ぐ。次の回にまた作り直す）。 */
+  for (const id of (rdy.ext || [])) {
+    const u = await shopGql(env, run, rdy.host, SHOP_M_UNPUB,
+      { id: pid, pub: id });
+    const ue3 = u.ok
+      ? ((((u.data || {}).publishableUnpublish || {}).userErrors) || []) : [];
+    if (!u.ok || ue3.length)
+      return { ok: false, why: "ext", pid: pid, iid: iid,
+               msg: u.ok ? shopUserErr(ue3) : shopWhyJa(u) };
   }
   const wv = (((a.input.variants[0] || {}).inventoryItem || {}).measurement
     || {}).weight || {};
@@ -37690,6 +37807,9 @@ export default {
          「いまは仕入れ対象外です」に）。配信の回を待たずに毎時見る。当たる品が無ければ何もしない。 */
       try { await jobSubNeg(env, {}); }
       catch (e) { /* 落ちても本体は止めない */ }
+      /* 8.261 会員用の商品が Google などの販売チャネルに入っていたら外す。 */
+      try { await jobShopExt(env); }
+      catch (e) { /* 落ちても本体は止めない */ }
       try { await jobSubPrune(env, {}); }
       catch (e) { /* カードの片づけで落ちても本体は止めない */ }
       /* 8.56（カジの依頼）会員のロールの見回り（期限＋猶予で外す）。
@@ -37766,7 +37886,7 @@ export default {
 /* 受け入れテスト用に、外部通信を伴わない小さな関数だけ公開する。
    本番の動きには関与しない（fetch / scheduled からは使わない）。 */
 export const __test = { soJanGet, soJanFill, SO_HEAD, SO_DAY_MAX, SO_WAIT_MAX, isSoRow, soSkip, soZeroWhy, soMap, soCtx, soJudge, soFollow, soRelist, soTick, soLook, soShipPick, soNotifyText,
-                        jobSoLookTick, jobSoBuyNote, jobRkPrice, amcdApiStop, amcdMktList, mktIsChoice, mktNoChoice, mwDropWeight, MW_KEEP_TOLD, sameTitleOf, mwTitleStop, jobAmcdMkt, mwShipDateVal, mwShipDateFill, jobMwShipDate, MW_SHIPDATE_DAY, mwPickRun, TITLE_FIX_KICK, TITLE_FIX_LAST, titleHeadOf, titleDescNew, titleReviseBody, titleFixOne, jobTitleFixTick, TTBX_BOX_FROM, jobTtbxMkt, mwMktOne, mwMarketRun, TTBX, jpFixList, jobJpFixTick, dutyGameRow, DUTY_JPFIX_OK, DUTY_JPFIX_KICK, DUTY_JPFIX_LAST, gdriveKindOf, gdrivePlatOf, gdriveMwOf, gdriveAmzExport, gdriveAmzBody, gdriveItemOf, gdriveStMerge, gdriveToken, gdriveAmzPut, gdriveAmzLast, GDRIVE_FIELDS, GDRIVE_AMZ_LAST, AMZ_JAN_ST, amazonLowest, spCall, saveRun, newRun, amzLogOf, amzLogCall, amzLogCatalogRows, amzLogOfferRows, amzLogKind, amzLogJanFill, AMZ_LOG_API, mwScanPrice, jobMwAuto, jobMwAutoPrice, gspecAudit, gspecAuditInfo, gaReasons, gaRatingSys, gaSupport, GSPEC_AUDIT, catPreview, CAT_PREVIEW, ebayCatalogSearch, ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipTrackRead, shipToOf, shipMoney, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
+                        jobSoLookTick, jobSoBuyNote, jobRkPrice, amcdApiStop, amcdMktList, mktIsChoice, mktNoChoice, mwDropWeight, MW_KEEP_TOLD, sameTitleOf, mwTitleStop, jobAmcdMkt, mwShipDateVal, mwShipDateFill, jobMwShipDate, MW_SHIPDATE_DAY, mwPickRun, TITLE_FIX_KICK, TITLE_FIX_LAST, titleHeadOf, titleDescNew, titleReviseBody, titleFixOne, jobTitleFixTick, TTBX_BOX_FROM, jobTtbxMkt, mwMktOne, mwMarketRun, TTBX, jpFixList, jobJpFixTick, dutyGameRow, DUTY_JPFIX_OK, DUTY_JPFIX_KICK, DUTY_JPFIX_LAST, gdriveKindOf, gdrivePlatOf, gdriveMwOf, gdriveAmzExport, gdriveAmzBody, gdriveItemOf, gdriveStMerge, gdriveToken, gdriveAmzPut, gdriveAmzLast, GDRIVE_FIELDS, GDRIVE_AMZ_LAST, AMZ_JAN_ST, amazonLowest, spCall, saveRun, newRun, amzLogOf, amzLogCall, amzLogCatalogRows, amzLogOfferRows, amzLogKind, amzLogJanFill, AMZ_LOG_API, mwScanPrice, jobMwAuto, jobMwAutoPrice, gspecAudit, gspecAuditInfo, gaReasons, gaRatingSys, gaSupport, GSPEC_AUDIT, catPreview, CAT_PREVIEW, ebayCatalogSearch, ebayToken, gqlCheck, gqlPlan, gqlValidate, gqlRead, gqlLastAll, gqlTokenFor, gqlItemOf, GQL_PLAN, GQL_DONE, GQL_LAST, GQL_CHECK, GQL_READ, EBAYGQL, mwResults, mwResData, jobMwResAmt, MWRES_AMT_KEY, MWRES_AMT_STEP, MWRES_AMT_TRIES, feeGroupOf, feeMonthRange, feeMonthNow, feeKindOf, feeParse, feeSum, feeReqXml, ebayFeesMonth, ebayFees, feeCaps, ebayCaps, jobFeeCapWatch, jobFeesKick, FEE_KICK, FEE_LAST, FEE_B_FLAG, FEE_CAP_A, FEE_CAP_B, FEE_B_WARN, EBAY_READ_CALLS, shipTrackOid, shipTrackNorm, shipTrackRead, shipToOf, shipMoney, shipS10Check, shipTrackCheckNo, shipCompleteSaleXml, shipCarriers, shipCarrierCode, shipTrackCheck, shipTrackSend, shipTrackLogGet, shipTrackLock, EBAY_SHIP_CALLS, AMZ_FIN_KICK, AMZ_FIN_LAST, AMZ_FIN_STEP, amzFinOf, amzFinOne, jobAmzFinTick, RESTOCK_OFF_LAST, jobRestockOff, restockOffBo, restockEvidence, restockCostRec, restockSkuCost, PRICE_CHECK_LAST, PRICE_CHECK_SHIP, priceCheckList, priceCheckBlocks, jobPriceCheck, ebayReviseInv, ENDED_ERR, ITEM_END_KICK, ITEM_END_LAST, itemEndMark, itemEndOnErr, itemEndQueue, jobItemEndTick, DUTY_APPLY_KICK, DUTY_APPLY_LAST, DUTY_APPLY_STEP, DUTY_GAME_CAT, dutyGamePlat, dutyApplyBo, dutyApplyStart, jobDutyApplyTick, dutyFlagNew, dutyCapTargets, mwAmzMis, MW_IMG_APP_MIN, mwImgGet, DUTY_REAL_SEEN, dutyRealJudge, jobDutyRealTick, dutyRealBlocks, MW_PRIO_KEY, mwPrioGet, DUTY_LOOK_KICK, DUTY_LOOK_LAST, DUTY_SCAN_AT, dutyOriginOn, originOfRow, originS, itemOrigins, dutyScanPage, jobDutyLookTick, dutyLookList, dutyLookBlocks, mwPlanCtx, AD_SWITCH, adSwitchDue, autoAdOf, jobAdSwitch, MW_AMZ_APPLY_KICK, MW_AMZ_APPLY_LAST, mwAmzApplyTick, mwAmzApplyBlocks, MW_ZERO_LAST, jobMwAmzNow, mwAmzAlt, mwNgOf, MW_AMZ_NOW_MS, MW_AMZ_NOW_STEP, amzNowOf, AMZ_NOW_HOURS, mwAmzPlanRow, mwAmzPlanTick, MW_AMZ_PLAN, MW_AMZ_PLAN_KICK, MW_AMZ_PLAN_STEP, picsRetry, picsRetrySkipIds, PICS_RETRY_LAST, mediaErrOf, pbTarget, pbNewStock, pbZeroWait, pbBackRows, pbBackList, pbBackRun, pbBackTick, pbKickBack, pbKickWhy, ebayItemTxns, PB_KICK_LAST, jobStoreKickTick, storeCount, ebaySellerPage, STORE_KICK, STORE_LAST, jobPhaseB, jobPicsScan, picsScanCount, jobPicsNew, jobPicsKickTick, PICS_KICK, PICS_LAST, PB_BACK_NEED, ebayCatNeedVals, ebayCatList, directCatKey, directCatPick, directCatMap, directCatMapList, directCatMapSet, directCatMapDel, DIRECT_CATMAP, DIRECT_CATMAP_MAX, subFreeRow, subFreePlanOf, subFreeCardOpt, subFreeCard, subListN, subFreePeek, jobSubFreeRetext, mwRelYmd, mwPreDaysOf, mwPreCutOf, mwRelIsPre, mwRelFill, mwPreOpt, MW_PRE_DAYS_DEFAULT, regionFix, regionLangOf, regionTargetOf, regionSpecsOf, regionReviseBody, REGION_LAST, settingsGetFill, START_MODE_DEFAULT, gspecByGtin, gspecFromCatalog, gspecFromBrowseItem, gspecVote, gspecFromAmazonItem, gspecVal, gspecKeyOf, GSPEC_KEYS, GSPEC_BROWSE_MAX, getCatalog, ebayCatalogSearch, EBAY_CAT_SCOPE, pricingS, mwBackWhy, mwDropNotifyBlocks, mwDropLastKinds, mwDropLogPut, MW_DROP_AMZ_HOLD_MS, directEpsMark, directEpsOf, directListed, directPhotoCutout, directPhotoUsage, prKeyInfo, prUsage, prMonth, prErrJa, PR_URL, PR_MAX_BYTES, directPlatTexts, DIRECT_PLAT_ATTRS, directLook, directAucList, jobDirectAuc, directAucState, directBinMin, DIRECT_AUC_DAYS, directFmtOf, directAucIds, ebayActive, syncOrders, jobCatFindKick, CAT_FIND_KICK, CAT_FIND_LAST, MW_IMG_UP_MIN, mwImgRun, mwImgGet, mwVirtSrc, jobMwManualKick, MW_MANUAL_KICK, MW_MANUAL_LAST, mwManualSync, mwManualPut, MW_MANUAL_SHA, jobSubWhyKick, subWhyOf, SUB_WHY_KICK, SUB_WHY_LAST, directCheck, directItemXml, directParse, directErrJa, DIRECT_SKU_RE, mwApiVerify, mwApiLive, mwLiveOf, mwApiSameSku, mwApiRecord, mwApiCfg, directAdd, directVerify, MW_API_SKU_RE, jobMonPostKick, MON_PASS_HOW, jobSubFreeKick, SUB_QTY_REDO_MAX, jobSubQtyRedo, jobSubNeg, jobShopExt, shopExtOut, shopOnlinePick, subNegOut, subNegCutOf, SUB_NEG_MAX, assertReadOnly, keyRole, eqKey, staffDenyFields,
                         rkTarget, rkBo, pricingHotWhere, PRICING_HOT_MAX,
                         /* 7.131（v254）大事な行の優先と、1行だけの売値直し。 */
                         pricingHotPri, PRICING_HOT_KEEP_MS, syncPricingHot,

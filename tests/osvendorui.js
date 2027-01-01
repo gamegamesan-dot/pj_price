@@ -38,7 +38,7 @@ console.log('=== ① ⚙の欄 ===');
 /* 出品リストの行（MW 無在庫）。 */
 const setup=async()=>await p.evaluate(()=>{
   var mk=function(n,cat,x){
-    return Object.assign({ id:'r'+n, src:'mw', sku:'', jan:'490237055'+String(1000+n),
+    return Object.assign({ id:'r'+n, src:'mw', sku:'', jan:'499999055'+String(1000+n),
       asin:'B0OS0000'+n, titleJa:'テスト'+n,
       titleEn:'Test Item '+n+' Nintendo Switch Japan',
       cat:cat, catFixed:true, catDone:true, condId:1000, cost:1200, qty:1, weight:200,
@@ -101,8 +101,8 @@ console.log('\n=== ③④ Shopify 用CSV と eBay 用CSV ===');
     rows.slice(1).forEach(function(r){
       var k=r[h.indexOf('Handle')];
       if(!first[k]&&r[h.indexOf('Title')])first[k]=r; });
-    var v=function(n){ return (first['os-490237055'+String(1000+n)]||[])[h.indexOf('Vendor')]; };
-    var b=function(n){ return (first['os-490237055'+String(1000+n)]||[])[h.indexOf('Body (HTML)')]; };
+    var v=function(n){ return (first['os-499999055'+String(1000+n)]||[])[h.indexOf('Vendor')]; };
+    var b=function(n){ return (first['os-499999055'+String(1000+n)]||[])[h.indexOf('Body (HTML)')]; };
     var e=csvList.map(function(r){ return csvRowFor(r); });
     return { same:eb0===eb1, v:[1,2,3,4,5,6,7].map(v), csv:csv,
              b1:b(1), b3:b(3),
@@ -126,7 +126,7 @@ console.log('\n=== ⑤ 販売元（Vendor）の直しCSV ===');
     $('syncApi').value='https://sync.example'; $('syncKey').value='k';
     syncRole='admin'; roleApply();
     var calls=[]; var real=window.fetch;
-    var J=function(n){ return '490237055'+String(1000+n); };
+    var J=function(n){ return '499999055'+String(1000+n); };
     window.fetch=async function(u,i){
       var url=String(u);
       if(/\/os\//.test(url)){
@@ -135,7 +135,7 @@ console.log('\n=== ⑤ 販売元（Vendor）の直しCSV ===');
           return new Response(JSON.stringify({ ok:true, n:8, rows:
             [1,2,3,4,5,6,7].map(function(n){
               return { jan:J(n), handle:'os-'+J(n), name:'Item '+n, at:'2026-11-18' }; })
-            .concat([{ jan:'4902370559999', handle:'os-4902370559999',
+            .concat([{ jan:'4999990559999', handle:'os-4999990559999',
                        name:'リストに無い商品', at:'2026-11-10' }]) }),{status:200});
         return new Response('{"ok":true}',{status:200});
       }
@@ -175,12 +175,12 @@ console.log('\n=== ⑤ 販売元（Vendor）の直しCSV ===');
   const rows=t.text.trim().split('\n');
   ok(rows[0]==='Handle,Title,Vendor','★★★直しCSV は Handle・Title・Vendor だけ（8.98）');
   ok(rows.length===6,'★★★直す対象は5件（前からブランドが入っている2件は入れない）');
-  ok(rows.some((l)=>/^os-4902370551001,[^,]+,Nintendo$/.test(l))&&rows.some((l)=>/^os-4902370551005,[^,]+,Sega$/.test(l)),
+  ok(rows.some((l)=>/^os-4999990551001,[^,]+,Nintendo$/.test(l))&&rows.some((l)=>/^os-4999990551005,[^,]+,Sega$/.test(l)),
      '★★★発売元が分かるゲームに、発売元を入れる');
-  ok(rows.some((l)=>/^os-4902370551002,[^,]+,$/.test(l))&&rows.some((l)=>/^os-4902370551004,[^,]+,$/.test(l))
-     &&rows.some((l)=>/^os-4902370551006,[^,]+,$/.test(l)),
+  ok(rows.some((l)=>/^os-4999990551002,[^,]+,$/.test(l))&&rows.some((l)=>/^os-4999990551004,[^,]+,$/.test(l))
+     &&rows.some((l)=>/^os-4999990551006,[^,]+,$/.test(l)),
      '★★★分からない行は Vendor を空欄にする（店の名前を消す）');
-  ok(!/os-4902370551003|os-4902370551007|os-4902370559999/.test(t.text),
+  ok(!/os-4999990551003|os-4999990551007|os-4999990559999/.test(t.text),
      '★★前からブランドが入っている行・出品リストに無い行は入れない');
   ok(t.text.indexOf('Omakase Ship')<0&&!/sub-/.test(t.text),
      '★★店の名前・会員用の商品は出てこない');
@@ -206,7 +206,7 @@ console.log('\n=== ⑥ 会員用（sub-）の CSV の販売元は変わらない
 {
   const t=await p.evaluate(()=>{
     $('mwSubVendor').value='Omakase Stock';
-    var row={ jan:'4902370551011', kishu:'NS', grades:'light', amz_name:'テストのゲーム',
+    var row={ jan:'4999990551011', kishu:'NS', grades:'light', amz_name:'テストのゲーム',
               price:3645, max_qty:3, size_tier:'s', size_g:110 };
     var r=PJ_SHOPCSV.rowOf(row,mwSubOpt());
     var k=Object.keys(r).filter(function(x){ return /^Vendor$/i.test(x); })[0];

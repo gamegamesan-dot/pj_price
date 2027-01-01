@@ -26,6 +26,8 @@ const read=(p)=>fs.readFileSync(new URL('../'+p,import.meta.url),'utf8');
 globalThis.fetch=async()=>new Response('{}',{status:200});
 
 const J='4902370550467';
+/* 8.261 会社番号の表に無い JAN（発売元が分からない行の試験用）。 */
+const U='4999990000014', U2='4999990000021';
 const item=(o)=>Object.assign({ jan:J, titleEn:'Nintendo Switch Super Mario Party Jamboree Japan',
   kishu:'NS', vendor:'Nintendo', brand:'', type:'Video Game',
   platform:'Nintendo Switch', cond:'new', stockPhoto:true, notes:[],
@@ -59,12 +61,15 @@ console.log('\n=== ② 商品CSV：店の名前は入れない ===');
 {
   const r=OSS.rowOf(item(),OPT);
   ok(r['Vendor']==='Nintendo','★★★販売元は行の値（発売元）');
-  const r2=OSS.rowOf(item({ vendor:'' }),OPT);
+  const r2=OSS.rowOf(item({ vendor:'', jan:U }),OPT);
   console.log('   分からない行の Vendor：「'+r2['Vendor']+'」');
   ok(r2['Vendor']==='','★★★分からない行は空欄（⚙に「Omakase Ship」と入っていても入れない）');
-  const csv=OSS.build([item({ vendor:'' }),item({ jan:'4902370550474', vendor:'Sega' })],OPT);
+  /* 8.261 発売元が分からなくても、JAN の会社番号が表にあればメーカーを入れる（行の値が先）。 */
+  ok(OSS.rowOf(item({ vendor:'' }),OPT)['Vendor']==='Nintendo'&&OSS.rowOf(item({ vendor:'Sega' }),OPT)['Vendor']==='Sega',
+     '★★★8.261 分からない行は JAN の会社番号から（行に発売元があればそちらが先）');
+  const csv=OSS.build([item({ vendor:'', jan:U }),item({ jan:'4902370550474', vendor:'Sega' })],OPT);
   ok(csv.indexOf('Omakase Ship')<0,'★★★CSV のどこにも店の名前が出ない');
-  ok(OSS.rowOf(item({ vendor:'Does not apply' }),OPT)['Vendor']==='',
+  ok(OSS.rowOf(item({ vendor:'Does not apply', jan:U }),OPT)['Vendor']==='',
      '★★eBay の「Does not apply」は販売元に入れない');
   ok(OSS.vendorOf.length===1&&!/opt\)\.vendor/.test(read('shared/osscsv.js')),
      '★★⚙の代わりの名前（opt.vendor）は、もう読まない');
@@ -88,7 +93,7 @@ console.log('\n=== ④ 直しCSV（Handle と Vendor の2列だけ）===');
 {
   /* 8.98 Title（必須）はいまの Shopify の題名。分からない行は出さない。 */
   const items=[{ jan:J, vendor:'Nintendo', title:'Game A' },
-               { jan:'4902370550474', vendor:'', title:'Game B' },
+               { jan:U2, vendor:'', title:'Game B' },
                { jan:'4902370550481', vendor:'Bandai Namco Entertainment, Inc.', title:'Game C' },
                { jan:J, vendor:'重複', title:'Game A' },
                { jan:'4902370550528', vendor:'NoTitle' },
@@ -103,7 +108,7 @@ console.log('\n=== ④ 直しCSV（Handle と Vendor の2列だけ）===');
      '★★★列は Handle・Title（いまの題名のまま）・Vendor だけ（ほかの項目を上書きしない・8.98）');
   ok(rows.length===4,'★★行は3つ（重複・会員向け・JAN でない行・題名が分からない行は入れない）');
   ok(rows[1][0]==='os-'+J&&rows[1][1]==='Game A'&&rows[1][2]==='Nintendo','★★★Handle は os-<JAN>・Title・Vendor は発売元');
-  ok(rows[2][0]==='os-4902370550474'&&rows[2][2]==='',
+  ok(rows[2][0]==='os-'+U2&&rows[2][2]==='',
      '★★★分からない行は Vendor を空欄で出す（店の名前を消す）');
   ok(rows[3][2]==='Bandai Namco Entertainment, Inc.','★カンマの入った名前も壊れない');
   ok(rows.every((r)=>r.length===3),'★どの行も3列');

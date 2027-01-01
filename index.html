@@ -32655,6 +32655,7 @@ var SHOP_UNLIST_LOOP=20;
 var SHOP_VIS_JA={ ok:'非公開を確かめました', active:'Shopify で公開（active）のままです',
   draft:'Shopify で下書き（draft）のままです', archived:'Shopify でアーカイブされています',
   over:'海外向けカタログ（Overseas products）に入っています',
+  ext:'オンラインストア以外の販売チャネル（Google など）に入っています',
   online:'オンラインストアに公開されていません（リンクで開けません）',
   over_miss:'海外向けの商品リストが Shopify に見つかりません',
   missing:'Shopify にありません（まだ取り込んでいない）',
@@ -32761,7 +32762,7 @@ function shopUnlistGo(kind,noteId){
     note.textContent='pj-sync のURLとキーを⚙設定に入れてください。'; return; }
   var name=(kind==='one')?'1点もの（one-）':'会員用（sub-）';
   var sum=function(a,b){
-    ['checked','unlisted','active','draft','archived','missing','over_in','need','done','fail','ok_all']
+    ['checked','unlisted','active','draft','archived','missing','over_in','ext_in','need','done','fail','ok_all']
       .forEach(function(k){ a[k]=(+a[k]||0)+(+b[k]||0); });
     a.items=(a.items||[]).concat(b.items||[]).slice(0,40);
     a.errors=(a.errors||[]).concat(b.errors||[]).slice(0,5);
@@ -32796,6 +32797,7 @@ function shopUnlistGo(kind,noteId){
       +(+a.archived?('・アーカイブ '+mwN(+a.archived)+'（触りません）'):'')
       +'・Shopify に無い '+mwN(+a.missing||0)
       +(+a.over_in?('<br>海外向けカタログに入っている <b>'+mwN(+a.over_in)+'件</b>'):'')
+      +(+a.ext_in?('<br>オンラインストア以外の販売チャネル（Google など）に入っている <b>'+mwN(+a.ext_in)+'件</b>'):'')
       +(approve?('<br>直した <b>'+mwN(+a.done||0)+'件</b>'
         +'・<b>非公開を確かめた '+mwN(+a.ok_all||0)+'件</b>（この品だけ配ります）'
         +(+a.fail?('・<b style="color:var(--bad)">できなかった '+mwN(+a.fail)+'件</b>'):'')
@@ -32820,7 +32822,7 @@ function shopUnlistGo(kind,noteId){
     if(!need)return;
     if(!confirm(name+'の商品を「非公開（Unlisted）」にそろえます。\n\n'
       +'・公開（active）'+(+a.active||0)+'件・下書き（draft）'+(+a.draft||0)+'件 → 非公開\n'
-      +'・海外向けカタログに入っている商品は外します\n'
+      +'・海外向けカタログ・Google などの販売チャネルに入っている商品は外します\n'
       +'・カードのリンクからは買えるようになります（一覧・検索には出ません）\n'
       +'・海外向けの os- の商品は触りません\n\nよろしいですか？'))return;
     note.textContent='非公開にしています…';
@@ -42631,7 +42633,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v499';   // sw.js の const V と必ず同じ値にする
+var APP_V='v500';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

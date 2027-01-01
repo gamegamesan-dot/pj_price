@@ -40,6 +40,10 @@
     "Option1 Name",
     "Option1 Value",
     "Variant SKU",
+    /* 8.261（カジの依頼：Google ショッピング）JAN。ゲームソフトは JAN が無いと Google に載らない。
+       列の名前は Shopify の今の名前（Barcodes）。ほかの列が古い名前のままでも読める
+       （2027/1/1 に1商品で確かめた。種類は gtin: を付けて入れる）。 */
+    "Barcodes",
     "Variant Grams",
     "Variant Weight Unit",
     "Variant Inventory Tracker",
@@ -250,7 +254,96 @@
     return o.game ? (pub || br) : (br || pub);
   }
   function vendorOf(it) {
-    return brandWord((it || {}).vendor);
+    var r = it || {};
+    return brandWord(r.vendor) || makerOf(r.jan);
+  }
+  /* ---- 8.261 JAN → バーコードの欄・メーカー ----
+     バーコード：チェックデジットまで合う JAN だけ（間違った番号は Google に断られる）。 */
+  function gtinOf(jan) {
+    var t = digits(jan);
+    if (!/^(\d{8}|\d{12}|\d{13})$/.test(t) || /^2/.test(t)) return "";     // 2 で始まる13桁は店の中だけの番号
+    var d = ("00000000000000" + t).slice(-14), sum = 0;
+    for (var i = 0; i < 13; i++) sum += Number(d.charAt(i)) * (i % 2 === 0 ? 3 : 1);
+    return ((10 - sum % 10) % 10 === Number(d.charAt(13))) ? "gtin:" + t : "";
+  }
+  /* メーカー：発売元が分からないゲームは、販売元（Google の「ブランド」になる）が空になり、
+     Shopify が店の名前を入れていた。Google は「作っていない店の名前をブランドにしない」
+     決まりなので、JAN の会社番号から引く。
+     会社番号は 456〜459 で始まるものが9桁・それ以外の日本の JAN が7桁（日本のほかは先頭8桁で見る）。
+     **確かめられた会社だけ**を入れる（無い番号は今までどおり空欄）。2027/1/1 に、海外向けに出ている
+     ゲームの会社番号ごとに1〜2件を Amazon と eBay の発売元で照らして作った（食い違う番号は入れていない）。 */
+  var MAKER = {
+    /* 7桁 */
+    "4510417": "Broccoli", "4510772": "Arc System Works", "4521329": "The Pokemon Company",
+    "4527823": "D3 Publisher", "4534530": "Aniplex", "4535506": "Marvelous",
+    "4535520": "Silver Star Japan", "4549576": "Microsoft", "4549767": "Nippon Columbia",
+    "4902370": "Nintendo", "4904810": "Takara Tomy", "4907940": "Sunsoft",
+    "4907953": "Happinet", "4935066": "Entergram", "4938833": "Electronic Arts",
+    "4940261": "Spike Chunsoft", "4942330": "Gotcha Gotcha Games", "4944076": "Success",
+    "4948297": "Starfish-SD", "4948872": "Sony Interactive Entertainment", "4949244": "Ubisoft",
+    "4949776": "FromSoftware", "4956027": "Nihon Falcom", "4964808": "SNK",
+    "4965857": "Imagineer", "4974365": "Sega", "4976219": "Capcom",
+    "4984995": "Atlus", "4988105": "Shochiku", "4988601": "Square Enix",
+    "4988602": "Konami", "4988611": "Taito", "4988615": "Koei Tecmo",
+    "4995506": "Nippon Ichi Software", "4995857": "Idea Factory", "4996802": "Aquaplus",
+    /* 9桁（456〜459） */
+    "456022191": "Sonic Powered", "456046704": "Bandai Namco Entertainment",
+    "456210678": "SystemSoft Beta", "456224023": "FuRyu",
+    "456225205": "Moss", "456238272": "CyberConnect2",
+    "456241213": "MAGES.", "457000594": "Clouded Leopard Entertainment",
+    "457001650": "Teyon Japan", "457003583": "Kakehashi Games",
+    "457007724": "SystemSoft Beta", "457010105": "Superdeluxe Games",
+    "457012436": "Shueisha Games", "457013129": "Bandai Namco Entertainment",
+    "457013136": "Bandai Namco Entertainment", "457014201": "Cygames",
+    "457016465": "Wright Flyer Studios", "457123766": "Level-5",
+    "457130447": "Take-Two Interactive Japan", "457144204": "City Connection",
+    "457155164": "Tozai Games", "457157497": "THQ Nordic Japan",
+    "457157795": "Bandai Namco Entertainment", "457157796": "Bandai Namco Entertainment",
+    "457157797": "Bandai Namco Entertainment", "457157798": "Bandai Namco Entertainment",
+    "457157900": "Bandai Namco Entertainment", "457317330": "Bandai Namco Entertainment",
+    "457317332": "Bandai Namco Entertainment", "457317333": "Bandai Namco Entertainment",
+    "457317334": "Bandai Namco Entertainment", "457317335": "Bandai Namco Entertainment",
+    "457341941": "Mebius", "457355353": "Izanagi Games",
+    "457359175": "Soft Source", "457360813": "Bandai Namco Entertainment",
+    "457360815": "Bandai Namco Entertainment", "457360818": "Bandai Namco Entertainment",
+    "457360819": "Bandai Namco Entertainment", "457368511": "Bandai Namco Entertainment",
+    "457368514": "Bandai Namco Entertainment", "457368517": "Bandai Namco Entertainment",
+    "457368518": "Bandai Namco Entertainment", "458020627": "Prototype",
+    "458060750": "Fangamer", "458063595": "Neos Corporation",
+    "458065075": "Rainy Frog", "458069404": "Game Source Entertainment",
+    "458069576": "Beep Japan", "458071779": "PLAION",
+    "458089149": "Bandai Namco Entertainment", "458089150": "Bandai Namco Entertainment",
+    "458089151": "Bandai Namco Entertainment", "458089152": "Bandai Namco Entertainment",
+    "458089153": "Bandai Namco Entertainment", "458089158": "Bandai Namco Entertainment",
+    "458089415": "qureate", "458217356": "Inti Creates",
+    "458222449": "Bandai Namco Entertainment", "458248613": "Bliss Brain",
+    "458252840": "Bandai Namco Entertainment", "458252841": "Bandai Namco Entertainment",
+    "458252842": "Bandai Namco Entertainment", "458269225": "Bushiroad",
+    "458274789": "Bandai Namco Entertainment", "458274791": "Bandai Namco Entertainment",
+    "458274793": "Bandai Namco Entertainment", "458274794": "Bandai Namco Entertainment",
+    "458953164": "Granzella", "458966427": "M2",
+    "458979458": "PLAYISM", "458985709": "3goo",
+    "458986447": "Pikii", "458987198": "Kemco",
+    "458988695": "Flyhigh Works", "458988929": "Edia",
+    "459505500": "Alliance Arts", "459505585": "Sting",
+    "459505640": "Dragami Games", "459512053": "G-MODE",
+    "459512148": "Binary Haze Interactive", "459531603": "Alfa System",
+    "459543177": "Astrolabe Games", "459555548": "LUCAS GAMES",
+    "459564302": "Phoenixx", "459598792": "Tatsujin",
+    "459598879": "Gravity Game Arise",
+    /* 日本のほか（先頭8桁） */
+    "42606507": "ININ Games", "47128654": "Justdan International",
+    "50605280": "Outright Games", "50611271": "Kepler Interactive",
+    "88094592": "H2 Interactive"
+  };
+  function makerKey(jan) {
+    var t = digits(jan);
+    if (t.length !== 13) return "";
+    return /^45[6-9]/.test(t) ? t.slice(0, 9) : (/^4[59]/.test(t) ? t.slice(0, 7) : t.slice(0, 8));
+  }
+  function makerOf(jan) {
+    var k = makerKey(jan);
+    return (k && Object.prototype.hasOwnProperty.call(MAKER, k)) ? MAKER[k] : "";
   }
   function typeOf(it, opt) {
     return word((it || {}).type) || word((opt || {}).type);
@@ -496,6 +589,7 @@
     row["Option1 Name"] = s(o1.name);
     row["Option1 Value"] = s(o1.value);
     row["Variant SKU"] = skuOf(jan);
+    row["Barcodes"] = gtinOf(jan);
     row["Variant Grams"] = String(gramsOf(r));
     row["Variant Weight Unit"] = "g";
     row["Variant Inventory Tracker"] = "shopify";
@@ -664,6 +758,35 @@
   function vendCsv(items) { return toCsv(VEND_COLS, vendRowsOf(items)); }
   function vendName(d, seq, n) { return fileName("shopify-os-vendor", d, seq, n); }
 
+  /* ---- 8.261 JAN（バーコード）とメーカーだけを入れる CSV ----
+     もう Shopify に出ている os- の商品のうち、バーコードが空のもの用。
+     Handle・Title・バリアントを見分ける列・Barcodes（とメーカーが分かる行は Vendor）だけなので、
+     値段・在庫・説明・画像・タグ・状態は上書きされない。
+     Vendor の列があると空の行は空で上書きされるため、**メーカーが分かる行と分からない行は
+     別のファイル**にする（maker=true：分かる行だけ・Vendor あり／false：分からない行だけ・Vendor なし）。 */
+  var JAN_COLS = ["Handle", "Title", "Option1 Name", "Option1 Value", "Variant SKU", "Barcodes"];
+  function janRowsOf(items, maker, opt) {
+    var o1 = (opt || {}).option1 || OPT1, out = [], seen = {};
+    for (var i = 0; i < (items || []).length; i++) {
+      var r = items[i] || {};
+      if (!janOk(r.jan) || memberish(r)) continue;
+      var jan = digits(r.jan), h = handleOf(jan), g = gtinOf(jan), v = vendorOf(r);
+      if (seen[h] || !g || !fixTitleOf(r) || !!v !== !!maker) continue;
+      seen[h] = 1;
+      var row = { "Handle": h, "Title": fixTitleOf(r), "Option1 Name": s(o1.name), "Option1 Value": s(o1.value),
+                  "Variant SKU": skuOf(jan), "Barcodes": g };
+      if (maker) row["Vendor"] = v;
+      out.push(row);
+    }
+    return out;
+  }
+  /* 注意：Vendor の列が無い上書きインポートは、プレビューで販売元が店名と出る。
+     いまの販売元を残したい商品は、Vendor に今の値を入れて読み込む（2027-01-01 はそうした）。 */
+  function janCsv(items, maker, opt) {
+    return toCsv(maker ? JAN_COLS.concat(["Vendor"]) : JAN_COLS, janRowsOf(items, maker, opt));
+  }
+  function janName(d, seq, n) { return fileName("shopify-os-jan", d, seq, n); }
+
   var API = {
     COLS: COLS, UPD_COLS: UPD_COLS, OPT1: OPT1,
     HANDLE_PRE: HANDLE_PRE, SUB_PRE: SUB_PRE, ONE_PRE: ONE_PRE,
@@ -676,6 +799,9 @@
     kishuJa: kishuJa, kishuEn: kishuEn, titleOf: titleOf,
     bodyOf: bodyOf, shopBody: shopBody, word: word,
     vendorOf: vendorOf, typeOf: typeOf, liveOf: liveOf,
+    /* 8.261 JAN → バーコードの欄・メーカー。 */
+    gtinOf: gtinOf, makerOf: makerOf, makerKey: makerKey, MAKER: MAKER,
+    JAN_COLS: JAN_COLS, janRowsOf: janRowsOf, janCsv: janCsv, janName: janName,
     /* 8.85 販売元の決め方と、販売元だけを直す CSV。 */
     BRAND_NG: BRAND_NG, brandWord: brandWord, vendorPick: vendorPick,
     VEND_COLS: VEND_COLS, vendRowsOf: vendRowsOf, vendCsv: vendCsv,
