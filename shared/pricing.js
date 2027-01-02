@@ -150,6 +150,9 @@
     BOOL_KEYS.forEach(function (k) { s[k] = boolOf(src[k], D[k]); });
     var m = String(src.targetMode || "");
     s.targetMode = MODES[m] ? m : DEFAULTS.targetMode;
+    /* 8.264 中古ゲームだけの下限利益（円）・連動率（%）。空なら null＝共通の値を使う（0 は 0 として使う）。 */
+    s.usedGameBase = ugNum(src.usedGameBase);
+    s.usedGameRate = ugNum(src.usedGameRate);
     var bs = String(src.buySrc || "");
     s.buySrc = BUY_SRCS_OK[bs] ? bs : ROW_DEFAULTS.buySrc;
     /* 12/24 米国関税の通常の式の切り替え（日付を過ぎたら新しい式を S に入れる。model・forOrigin はそれを使う）。 */
@@ -761,8 +764,33 @@
      ほかの出品は S のまま（今までの計算）。 */
   /* duty_o は 8.227 のゲームソフトの値下げだけが付ける印なので、ゲームソフトとして扱う。 */
   function rowS(S, r) {
+    S = usedS(S, usedGame(r));          // 8.264
     if (!S || S.origin === "JP" || !r || String(r.duty_o || "") !== "JP") return S;
     return forOrigin(S, "JP", true);
+  }
+  /* 8.264（カジの依頼・2027/1/2）中古のゲームソフトだけ、下限利益と仕入への連動率を別にする（⚙ usedGameBase・usedGameRate）。
+     中古＝cond が new・loose 以外（カートリッジのみも含む）。ゲームソフトかは eBay のカテゴリ、分からなければ SKU の種類。
+     両方とも空なら S をそのまま返す。何度通しても同じ（ug の印）。売上比の下限（saleRate）は共通のまま。 */
+  function ugNum(v) {
+    if (v === "" || v === null || v === undefined) return null;
+    var n = Number(v);
+    return (isFinite(n) && n >= 0) ? n : null;
+  }
+  function usedGame(r) {
+    var c = String((r && r.cond) || "");
+    if (!c || c === "new" || c === "loose") return false;
+    if (String(r.ebay_cat || "")) return isGameSoft(String(r.ebay_cat));
+    return String(r.prefix || "").toLowerCase() === "game";
+  }
+  function usedS(S, yes) {
+    if (!S || !yes || S.ug) return S;
+    var b = ugNum(S.usedGameBase), t = ugNum(S.usedGameRate), o = {}, k;
+    if (b === null && t === null) return S;
+    for (k in S) if (Object.prototype.hasOwnProperty.call(S, k)) o[k] = S[k];
+    if (b !== null) o.baseProfit = b;
+    if (t !== null) o.linkRate = t;
+    o.ug = 1;
+    return o;
   }
   function isGameSoft(game) {
     if (game === true) return true;
@@ -829,7 +857,7 @@
     buyAmazon: buyAmazon, buyMw: buyMw, buySource: buySource,
     skKeepOff: skKeepOff, skRelist: skRelist,
     /* 8.225 原産国 */
-    originCode: originCode, originOf: originOf, forOrigin: forOrigin, usDutyEst: usDutyEst, rowS: rowS,
+    originCode: originCode, originOf: originOf, forOrigin: forOrigin, usDutyEst: usDutyEst, usedGame: usedGame, usedS: usedS, rowS: rowS,
     /* 12/24 Japan の 0% はゲームソフトだけ・通常の式の切り替え */
     isGameSoft: isGameSoft, dutyParts: dutyParts, DUTY_NEW: DUTY_NEW, dutyNewAtMs: dutyNewAtMs
   };

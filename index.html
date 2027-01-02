@@ -2898,6 +2898,9 @@ body.staff #syncOnHandFix{display:none !important}
         <div class="row"><label>仕入への連動率</label><input type="number" id="linkRate" value="30" step="1" inputmode="decimal"><span class="unit">%</span></div>
         <div class="row"><label>売上比下限</label><input type="number" id="saleRate" value="15" step="1" inputmode="decimal"><span class="unit">%</span></div>
         <div class="row"><label>米国の想定税率</label><input type="number" id="usTaxRate" value="8" step="0.1" inputmode="decimal"><span class="unit">%</span></div>
+        <!-- 8.264（カジの依頼・2027/1/2）中古のゲームソフトだけ利益の決まりを別にする。空なら上の共通の値。 -->
+        <div class="row"><label for="usedGameBase">中古ゲーム：下限利益</label><input type="number" id="usedGameBase" placeholder="共通と同じ" step="10" min="0" inputmode="numeric"><span class="unit">円</span></div>
+        <div class="row"><label for="usedGameRate">中古ゲーム：仕入への連動率</label><input type="number" id="usedGameRate" placeholder="共通と同じ" step="1" min="0" inputmode="decimal"><span class="unit">%</span></div>
         <button class="btn" id="resetAuto">初期値に戻す</button>
         <span class="note2" id="autoNote" style="margin:0 0 0 8px"></span>
         <div class="note2" id="advSyncNote" style="margin:6px 0 0"></div>
@@ -4774,7 +4777,7 @@ var ADV_SUB=['subHour','subDomain',
              /* 8.127 アメリカの関税が高い種類（pj-sync も読む）。8.225 関税を原産国で分ける。 */
              'dutyKinds','dutyOrigin',
              /* 12/24 通常の式の切り替え（pj-sync も読む）。 */
-             'dutyNewAt','dutyNewRate','dutyNewFee','dutyNewFeePct',
+             'dutyNewAt','dutyNewRate','dutyNewFee','dutyNewFeePct','usedGameBase','usedGameRate',
              /* 8.18 今日の配信の案（振り分けの決まり）。
                 8.21 通常版でない言葉（足す分）。pj-sync も同じ判定を使う。 */
              'subStockPct','subWantQty','subQtyDays','subNormalNg',
@@ -5313,7 +5316,7 @@ function advSyncInit(){
   try{ fxSyncShow(false); }catch(e){}
 }
 // 詳細設定と相場入力は触るたびに引き直す。詳細設定は変えた値も保存する。
-['baseProfit','linkRate','saleRate','usTaxRate','targetMode','soldPrice','soldOrigin']
+['baseProfit','linkRate','saleRate','usTaxRate','targetMode','soldPrice','soldOrigin','usedGameBase','usedGameRate']
   .forEach(function(id){
     var hit=function(){
       applyTargetUnit();
@@ -5507,6 +5510,7 @@ function pricingBase(){
     fixed:$('fixed').value, pack:$('pack').value, shipCharge:$('shipCharge').value,
     usTaxRate:$('usTaxRate').value, baseProfit:$('baseProfit').value,
     linkRate:$('linkRate').value, saleRate:$('saleRate').value,
+    usedGameBase:(($('usedGameBase')||{}).value)||'', usedGameRate:(($('usedGameRate')||{}).value)||'',   // 8.264
     targetMode:$('targetMode').value,
     dutyShip:$('dutyShip').checked, taxRefund:$('taxRefund').checked,
     stampDisc:$('stampDisc').checked,
@@ -9571,7 +9575,7 @@ var CSV_CFG_IDS=['csvPackGame','csvPackFig','csvDispatch','csvPriority','csvRank
                  /* 8.127 アメリカの関税が高い種類。8.225 関税を原産国で分ける。 */
                  'dutyKinds','dutyOrigin',
                  /* 12/24 通常の式の切り替え。 */
-                 'dutyNewAt','dutyNewRate','dutyNewFee','dutyNewFeePct',
+                 'dutyNewAt','dutyNewRate','dutyNewFee','dutyNewFeePct','usedGameBase','usedGameRate',
                  /* 8.18 今日の配信の案（振り分けの決まり）。
                     8.21 通常版でない言葉（足す分）。 */
                  'subStockPct','subWantQty','subQtyDays','subNormalNg',
@@ -10306,8 +10310,10 @@ function csvCatFromLine(r){
    floor … 基準地帯の利益が「下限利益」（設定・既定1,000円）ちょうどになる売値
             ＝最低利益ライン。Best Offer の自動拒否ラインにも使っている
    be    … 基準地帯の利益が0になる売値 ＝ 損益分岐 */
-function csvPriceFor(cost,weight,flat,origin){
-  try{ return PJP.priceFor(csvOriginS(pricingSettings(),origin),cost,weight,flat); }
+/* 8.264 出品リストの行が中古のゲームソフトか（利益の決まりが別）。 */
+function csvIsUsedGame(r){ return !!r&&String(r.cat||'')==='139973'&&(+r.condId||0)>=2750; }
+function csvPriceFor(cost,weight,flat,origin,usedGame){
+  try{ return PJP.priceFor(PJP.usedS(csvOriginS(pricingSettings(),origin),usedGame===true),cost,weight,flat); }
   catch(e){ return {price:0,floor:0,be:0,zone:0,profit:0}; }
 }
 /* 8.225 関税を原産国で分ける（⚙ dutyOrigin・既定は入）。12/24 Japan のゲームソフトだけ米国あての関税 0%・Zonos の手数料 ¥799
@@ -10393,7 +10399,7 @@ function csvDutyRuleOf(r){
   catch(e){ return null; }
 }
 function csvRecalc(r){
-  var p=csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r),csvPriceOrigin(r));
+  var p=csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r),csvPriceOrigin(r),csvIsUsedGame(r));
   r.price=p.price; r.floor=p.floor; r.profit=p.profit; r.zone=p.zone;
   var dr=csvDutyRuleOf(r);
   if(dr){
@@ -10408,7 +10414,7 @@ function csvRecalc(r){
 function csvDutyP0(r){
   var p0=+(r||{}).dutyP0||0;
   if(p0>0)return p0;
-  try{ return +csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r),csvPriceOrigin(r)).price||0; }catch(e){ return 0; }
+  try{ return +csvPriceFor(csvCostOf(r),r.weight,csvFlatOf(r),csvPriceOrigin(r),csvIsUsedGame(r)).price||0; }catch(e){ return 0; }
 }
 /* 決まりを満たしているか。決まりの無い行は null。
    { rule, p0, price, ok, up, need, have, over（相場の上限を超える）, total, sold } */
@@ -15737,8 +15743,9 @@ function csvCostStat(r){
 
    利益の色 … 目標利益以上は緑、下限利益以上は黄、下限未満・赤字は赤。
    目標利益は「下限利益 ＋ 仕入値 × 連動率」（円式。⚙設定の値をそのまま使う）。 */
-function csvTargetYen(cost){
-  return (+$('baseProfit').value||0)+(+cost||0)*((+$('linkRate').value||0)/100);
+function csvTargetYen(cost,usedGame){
+  var S=PJP.usedS(pricingSettings(),usedGame===true);
+  return (+S.baseProfit||0)+(+cost||0)*((+S.linkRate||0)/100);
 }
 /* その売値（商品代$）で売ったときの利益（円）。基準地帯で計上する
    （推奨売値の利益・相場の利益と同じ見方）。 */
@@ -15771,7 +15778,7 @@ function moneyBarHtml(o){
   var fx=+$('fx').value||0;
   var cost=+o.cost||0, price=+o.price||0;
   var prof=(o.profit===null||o.profit===undefined)?null:Math.round(o.profit);
-  var tgt=Math.round(csvTargetYen(cost)), base=+$('baseProfit').value||0;
+  var tgt=Math.round(csvTargetYen(cost,o.usedGame)), base=+PJP.usedS(pricingSettings(),o.usedGame===true).baseProfit||0;
   var col='', note='';
   if(prof!==null){
     if(prof>=tgt)col='var(--good)';
@@ -15821,7 +15828,7 @@ function csvMoneyBar(r){
   var price=+csvStartPrice(r)||0;
   /* 8.191 API で出品した行は、いま eBay に出している売値（推奨売値ではなく）。 */
   if(csvApiDone(r)&&csvApiPrice(r)>0)price=csvApiPrice(r);
-  return moneyBarHtml({ key:r.id, cost:cost, costTemp:csvCostIsTemp(r), costUnknown:unk,
+  return moneyBarHtml({ key:r.id, usedGame:csvIsUsedGame(r), cost:cost, costTemp:csvCostIsTemp(r), costUnknown:unk,
     costNote:(csvCostFixed(r)?'手で直した値':''),
     costEdit:r.id,                     // 枠をタップで直せる（6.56）
     price:price,
@@ -15867,7 +15874,7 @@ function syncMoneyBar(r){
   }
   var price=+r.ebay_price||0;
   var w=syncWeightOf(r).v;
-  return moneyBarHtml({ key:r.asin+'|'+r.cond, cost:c.v, costTemp:temp,
+  return moneyBarHtml({ key:r.asin+'|'+r.cond, usedGame:PJP.usedGame(r), cost:c.v, costTemp:temp,
     costUnknown:!(c.v>0), costNote:syncFromName(c.from),
     price:price,
     /* セール中は eBay に出ている値段（CurrentPrice）がセール後の値段なので、
@@ -16179,7 +16186,7 @@ function csvNotes(r){
    数量0の出品 … 既定で対象外（復活のときに売値を直すため。設定で入れられる） */
 // いまの設定での推奨売値（この行の仕入値と重量で引き直す）
 function csvRecOf(r){
-  var p=csvPriceFor(+r.cost||0,+r.weight||0,0,csvPriceOrigin(r));
+  var p=csvPriceFor(+r.cost||0,+r.weight||0,0,csvPriceOrigin(r),csvIsUsedGame(r));
   return (p&&p.price>0)?p:null;
 }
 // 相場（総額$）→ 商品代（$）。販売連携・無在庫（新品）と同じ決まり
@@ -42633,7 +42640,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v500';   // sw.js の const V と必ず同じ値にする
+var APP_V='v501';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){

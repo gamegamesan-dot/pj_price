@@ -2297,6 +2297,7 @@ function pricingS(st, fxRate, nowMs) {
     adRate: autoAdOf(st, nowMs),
     feeTax: st.feeTax, fixed: st.fixed, pack: st.pack, shipCharge: st.shipCharge,
     usTaxRate: st.usTaxRate, baseProfit: st.baseProfit, linkRate: st.linkRate,
+    usedGameBase: st.usedGameBase, usedGameRate: st.usedGameRate,     // 8.264 中古ゲームだけの利益
     saleRate: st.saleRate, targetMode: st.targetMode,
     dutyShip: st.dutyShip, taxRefund: st.taxRefund, stampDisc: st.stampDisc,
     /* 12/24 米国関税の通常の式の切り替え（⚙ の日付・率・金額。空なら shared/pricing.js の既定）。 */
