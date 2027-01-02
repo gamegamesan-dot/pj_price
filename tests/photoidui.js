@@ -79,7 +79,13 @@ console.log('=== ① 「JAN なし（写真で探す）」の欄 ===');
       txt:$('dpBox').textContent }; });
   ok(g.n===1&&g.cap==='environment'&&g.acc==='image/*','★★★押すとカメラ（背面）を開く（8.235・PC は写真を選ぶ画面）');
   ok(g.inBox===false&&g.box==='none','★★★写真を選ぶ口は閉じている欄の外（iPhone でも開く）・押しただけでは欄を開かない');
-  ok(g.side===false&&g.files===1&&!/側面/.test(g.txt)&&!/この写真で探す/.test(g.txt),'★★★側面の写真・「この写真で探す」は無い（写真の口は1つ）');
+  ok(g.side===false&&g.files===2&&!/側面/.test(g.txt)&&!/この写真で探す/.test(g.txt),'★★★側面の写真・「この写真で探す」は無い（写真の口はカメラと保存した写真の2つ）');
+  /* 8.265 保存した写真から選ぶ。 */
+  const l=await p.evaluate(()=>{ const f=$('dpPhFileL'); let n=0,m=0; f.click=()=>{ n++; }; const g=$('dpPhFileF'); g.click=()=>{ m++; };
+    $('dpPhPick').click(); delete f.click; delete g.click;
+    return { n, m, cap:f.hasAttribute('capture'), acc:f.getAttribute('accept'), inBox:!!f.closest('#dpPhBox'), w:document.documentElement.scrollWidth<=window.innerWidth }; });
+  ok(l.n===1&&l.m===0&&l.cap===false&&l.acc==='image/*','★★★「保存した写真から選ぶ」はカメラを指定しない口を開く（写真の一覧が出る）');
+  ok(l.inBox===false&&l.w,'★★写真の一覧の口も閉じている欄の外・横にはみ出さない');
   await p.evaluate(()=>dpPhGo());
   ok(/先に箱の正面を撮ってください/.test(await p.textContent('#dpPhNote')),'写真が無いうちは探さない');
   /* カメラをやめた（写真なし）ときは何も起きない。 */
@@ -164,6 +170,17 @@ console.log('=== ⑥ JAN を読めば JAN ありの今の流れに戻る ===');
   await p.fill('#dpCost','1500');
   const r=await p.evaluate(()=>{ const r=dpBuildRow(); return typeof r==='string'?{ err:r }:{ sku:r.sku, nj:!!r.noJan, ean:(dpCols(r)['C:EAN']||'') }; });
   ok(/^D-B0ARETHA01-N-\d{10}$/.test(r.sku)&&!r.nj&&r.ean!=='Does not apply','★★★JAN ありの品の SKU・EAN は今までどおり');
+}
+
+console.log('=== ⑥の2 保存した写真から選んでも、そのまま探す（8.265）===');
+{
+  const n0=await p.evaluate(()=>{ dpPhClear(); return window.__photo.length; });
+  await mkFile(1500,2000);
+  await p.evaluate(()=>{ const dt=new DataTransfer(); dt.items.add(window.__file); const el=$('dpPhFileL'); el.files=dt.files; el.dispatchEvent(new Event('change')); });
+  await p.waitForTimeout(400);
+  const t=await p.evaluate(()=>({ n:window.__photo.length, h:(dpPh.imgs[0]||{}).h, res:!!$('dpPhName'), left:$('dpPhFileL').files.length }));
+  ok(t.n===n0+1&&t.h===1024&&t.res===true,'★★★選んだ写真1枚を縮めて送り、結果まで出る');
+  ok(t.left===0,'同じ写真をもう一度選べる（口を空に戻す）');
 }
 
 console.log('=== ⑦ 「新しい品を始める」で写真で探す欄も空に ===');

@@ -537,7 +537,10 @@ body.staff #syncOnHandFix{display:none !important}
            8.235（カジの依頼）押したらカメラが開き、撮ったらそのまま探す。側面の写真・説明の文・「この写真で探す」はやめた。
            ★写真を選ぶ口（dpPhFileF）は**閉じている欄（dpPhBox）の外**に置く。display:none の親の中にあると、iPhone ではカメラが開かない。 -->
       <button class="btn" id="dpPhOpen" style="margin-top:6px;width:100%">🖼 JAN なし（写真で探す）</button>
+      <!-- 8.265（カジの依頼）スマホに保存してある写真からも探せる。capture を付けない口なので、写真の一覧が開く。 -->
+      <button class="btn" id="dpPhPick" style="margin-top:6px;width:100%">📁 保存した写真から選ぶ（JAN なし）</button>
       <input type="file" id="dpPhFileF" accept="image/*" capture="environment" style="display:none">
+      <input type="file" id="dpPhFileL" accept="image/*" style="display:none">
       <div id="dpPhBox" style="display:none;margin-top:6px;border:1px solid var(--line);border-radius:8px;padding:8px">
         <div id="dpPhThumbs" style="display:flex;gap:8px;align-items:center"></div>
         <div class="note2" id="dpPhNote" style="margin-top:4px"></div>
@@ -11532,8 +11535,8 @@ function dpPhShrink(file){
 function dpPhThumbs(){
   var el=$('dpPhThumbs'); if(!el)return;
   var p=dpPh.imgs[0];
-  el.innerHTML=p?('<img src="'+p.url+'" alt="撮った写真" style="max-width:96px;max-height:96px;border-radius:6px;flex:0 0 auto">'
-    +'<span class="note2" style="margin:0">撮り直すときは、上の「JAN なし（写真で探す）」をもう一度押します。</span>'):'';
+  el.innerHTML=p?('<img src="'+p.url+'" alt="探している写真" style="max-width:96px;max-height:96px;border-radius:6px;flex:0 0 auto">'
+    +'<span class="note2" style="margin:0">撮り直す・選び直すときは、上のボタンをもう一度押します。</span>'):'';
 }
 /* 8.235 「もう一度探す」は、探せなかったときだけ出す。 */
 function dpPhRetry(on){ var b=$('dpPhGo'); if(!b)return; b.style.display=on?'':'none'; b.disabled=false; }
@@ -11559,7 +11562,7 @@ function dpPhShot(file){
 /* 探す：pj-title の /photo-id（読めた内容・5項目・似た出品）→ pj-sync の /ebay/cat/find（カテゴリ候補）。 */
 function dpPhGo(){
   if(dpPh.busy)return Promise.resolve();
-  if(!dpPh.imgs[0]){ dpPhNote('先に箱の正面を撮ってください（上の「JAN なし（写真で探す）」）。',1); return Promise.resolve(); }
+  if(!dpPh.imgs[0]){ dpPhNote('先に箱の正面を撮ってください（上の「JAN なし（写真で探す）」か「保存した写真から選ぶ」）。',1); return Promise.resolve(); }
   var api=String(($('csvTitleApi')||{}).value||'').trim().replace(/\/+$/,'');
   if(!api){ dpPhNote('⚠ ⚙の「英語タイトル生成のURL」が空です。',1); return Promise.resolve(); }
   var my=++dpPhSeq, cur=function(){ return my===dpPhSeq; };
@@ -11581,7 +11584,7 @@ function dpPhGo(){
     })['catch'](function(e){
       if(!cur())return;
       dpPh.busy=false; dpPhRetry(true);
-      dpPhNote('⚠ 探せませんでした（'+esc(e.message)+'）。「もう一度探す」を押すか、撮り直してください。商品名を手で入れて進めることもできます。',1);
+      dpPhNote('⚠ 探せませんでした（'+esc(e.message)+'）。「もう一度探す」を押すか、写真を撮り直す・選び直してください。商品名を手で入れて進めることもできます。',1);
     });
 }
 /* getCategorySuggestions（pj-sync /ebay/cat/find）。言葉は読めた英語の5項目から。取れなくても止めない。 */
@@ -13999,6 +14002,9 @@ $('dpJanGo').onclick=function(){ dpLookGo(); return false; };
 $('dpPhOpen').onclick=function(){ $('dpPhFileF').click(); return false; };
 $('dpPhClose').onclick=function(){ $('dpPhBox').style.display='none'; return false; };
 $('dpPhFileF').onchange=function(){ var f=(this.files||[])[0]; this.value=''; dpPhShot(f); };
+/* 8.265（カジの依頼）保存した写真から選ぶ。選んだあとは撮ったときと同じ。 */
+$('dpPhPick').onclick=function(){ $('dpPhFileL').click(); return false; };
+$('dpPhFileL').onchange=$('dpPhFileF').onchange;
 $('dpPhGo').onclick=function(){ dpPhGo(); return false; };
 /* 8.180 JAN が13桁そろったら（チェックデジットが合えば）「引く」を押さなくても引く。 */
 $('dpJan').addEventListener('input',function(){
@@ -42640,7 +42646,7 @@ addEventListener('online',net);addEventListener('offline',net);net();
    ホーム画面アプリはアイコンを押しても前の画面がそのまま出る（読み込み直さない）ので、
    SWが入れ替わってもHTMLは古いままになる。表示はHTML自身の版にし、
    SW側の版と違うときだけ「新しい版があります」と知らせて読み込み直す。 */
-var APP_V='v501';   // sw.js の const V と必ず同じ値にする
+var APP_V='v502';   // sw.js の const V と必ず同じ値にする
 function appVerPick(names){
   var best=0;
   (names||[]).forEach(function(n){
